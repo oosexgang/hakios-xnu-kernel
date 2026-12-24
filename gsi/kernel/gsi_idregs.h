@@ -5,7 +5,7 @@
  * system's code, hw.optional.*). Linux answers those reads at EL0 from 4.11 on (HWCAP_CPUID); before, each is an
  * undefined instruction -- and the phones with ARMv8.0 cores (the Snapdragon 625 to 835) mostly have Linux 4.4.
  * There the kernel's SIGILL is answered with this: each register made of what AT_HWCAP says, field by field, as
- * Linux 4.11 and later make AT_HWCAP of the registers (arch/arm64/kernel/cpufeature.c, arm64_elf_hwcaps). A field
+ * Linux 4.11 and later make AT_HWCAP of the registers (osfmk/arm64/cpufeature.c, arm64_elf_hwcaps). A field
  * AT_HWCAP says nothing of is 0 (nothing), but FP and AdvSIMD, where 0 is "there" and 0xf "not". MIDR_EL1, MPIDR_EL1
  * and REVIDR_EL1 as Linux 4.11 and later answer them (emulate_id_reg()): the processor's own MIDR (which the launcher
  * reads from Linux's sysfs or /proc/cpuinfo: gsi_boot's midr), bit 31 alone, 0. The registers not here are 0.

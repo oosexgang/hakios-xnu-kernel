@@ -10,10 +10,10 @@ __pycache__/
 *.apfs
 *.metallib
 tools/export.local
-arch/arm64/tools/a64census
-arch/arm64/tools/pacstrip
-darwin/userland/obj26/
-darwin/userland/obj27/
+tools/arm64/a64census
+tools/arm64/pacstrip
+userland/darwin/userland/obj26/
+userland/darwin/userland/obj27/
 *.obj
 
 # what tools/boards.py gen writes (the tables the code is built with, for the boards that are there)
@@ -27,19 +27,19 @@ darwin/userland/obj27/
 /boot/opencore/*.bin
 # the userland's own builds
 /userland/build/
-# Metal's builds (components/metal/tools/air/mk-host.sh: Mesa for this machine; mk-mesa26-linux.sh, mk-metal-linux.sh)
+# Metal's builds (userland/components/metal/tools/air/mk-host.sh: Mesa for this machine; mk-mesa26-linux.sh, mk-metal-linux.sh)
 /components/metal/build
 # device packages brought in with tools/device.py: they are kept on the devices branch, not here
-/arch/arm64/boot/dts/*/
-!/arch/arm64/boot/dts/_template/
-!/arch/arm64/boot/dts/qemu-virt/
+/pexpert/boards/*/
+!/pexpert/boards/_template/
+!/pexpert/boards/qemu-virt/
 /devices/
 qemu-kernel.log
 
-# the package manager's prefix components/tweaks/tools/mk-jb.sh fetches (Procursus, Sileo, ElleKit): somebody else's packages
-/components/tweaks/jb/
+# the package manager's prefix userland/components/tweaks/tools/mk-jb.sh fetches (Procursus, Sileo, ElleKit): somebody else's packages
+/userland/components/tweaks/jb/
 
-# a phone's own files, taken from it or built from its firmware (arch/arm64/boot/mkboot.py, Documentation/porting.md): never published
+# a phone's own files, taken from it or built from its firmware (boot/loader/mkboot.py, doc/porting/porting.md): never published
 /firmware/*
 !/firmware/README.md
 !/firmware/README.zh.md
@@ -54,11 +54,11 @@ qemu-kernel.log
 /run-payload.bin
 /run-identity.bin
 
-# made by arch/arm64/boot/build.sh from the device tree of your own IPSW (arch/arm64/boot/mkidentity.py): Apple's data
-/arch/arm64/boot/identity.h
+# made by boot/loader/build.sh from the device tree of your own IPSW (boot/loader/mkidentity.py): Apple's data
+/boot/loader/identity.h
 
 # the board lock bench takes for a run (BOARD.lock at the top)
 /*.lock
 
 # ath11k text taken out at build time (tools/mk-wlfw.sh)
-/drivers/net/wlfw_ath11k.h
+/bsd/dev/board/net/wlfw_ath11k.h

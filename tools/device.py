@@ -2,10 +2,10 @@
 """Device packages: bring a phone's description into this checkout, or take it out again.
 
   tools/device.py available [--from SOURCE]     the packages a source has
-  tools/device.py add NAME... [--from SOURCE]   copy packages into arch/arm64/boot/dts/ and check them
+  tools/device.py add NAME... [--from SOURCE]   copy packages into pexpert/boards/ and check them
   tools/device.py add --from SOURCE             all the packages SOURCE has: a phone's own repository, its one
   tools/device.py remove NAME...                take them out again
-  tools/device.py export NAME DIR               copy the package arch/arm64/boot/dts/NAME to DIR/NAME: into a checkout of
+  tools/device.py export NAME DIR               copy the package pexpert/boards/NAME to DIR/NAME: into a checkout of
                                                 the devices branch, to send it there
   tools/device.py list                          the packages that are here, and where each is from
   tools/device.py update [NAME...]              each package brought in again from where it came (all of them when
@@ -13,13 +13,13 @@
   tools/device.py init DIR --name NAME --soc SOC [--dts FILE] [--description TEXT]
                                                 a phone's own repository, made: its package (tools/boards.py new,
                                                 the SoC's file copied from a package here that has it) and what
-                                                samples/device-repo/ has (BUILDING.md, .gitignore, a check on push)
+                                                tools/samples/device-repo/ has (BUILDING.md, .gitignore, a check on push)
 
-A device package is a directory NAME with board.dts in it (arch/arm64/boot/dts/_template/board.dts explains the
+A device package is a directory NAME with board.dts in it (pexpert/boards/_template/board.dts explains the
 file) and whatever else belongs to the phone: its soc.dtsi, its README, its notes. What a phone's repository has around
 it -- .git, .github/, .gitignore, BUILDING.md, images/ -- is not brought in, and neither is what such a repository
-never holds (samples/device-repo/.gitignore: the vendor's firmware and device tree, Apple's files); `export` sends
-neither on. Documentation/porting.md, "Or keep it in a repository of your own", has the layout.
+never holds (tools/samples/device-repo/.gitignore: the vendor's firmware and device tree, Apple's files); `export` sends
+neither on. doc/porting/porting.md, "Or keep it in a repository of your own", has the layout.
 
 The repository itself describes no phone: packages are kept on its `devices` branch, one directory each, and whoever
 builds for a phone brings its package in. What is built -- the kernel, the loader, the libraries -- then knows the boards
@@ -35,7 +35,7 @@ SOURCE is where packages are taken from:
 A directory or repository with board.dts at its very top is one package, named as its board.dts names it: a phone's
 repository needs nothing else, and may be called anything.
 
-arch/arm64/boot/dts/NAME is not tracked here (.gitignore): a package is changed where it is kept, not in a checkout
+pexpert/boards/NAME is not tracked here (.gitignore): a package is changed where it is kept, not in a checkout
 of the code. A new phone is made here (tools/boards.py new), and sent with `export`:
   git worktree add ../darwin-devices devices
   tools/device.py export NAME ../darwin-devices
@@ -53,10 +53,10 @@ import boards  # noqa: E402  (what a board file is, and whether one is right)
 import files  # noqa: E402  (the repository's own files: git's list, or a release's)
 
 BRANCH = 'devices'              # where packages are kept when nothing else is said
-NOTE = '.from'                  # arch/arm64/boot/dts/NAME/.from: where a package that was brought in is from
-# a line of arch/arm64/boot/dts/_template/README.md that a README somebody has written no longer has
+NOTE = '.from'                  # pexpert/boards/NAME/.from: where a package that was brought in is from
+# a line of pexpert/boards/_template/README.md that a README somebody has written no longer has
 TEMPLATE_LINE = boards.README_FORM
-SAMPLE = Path(__file__).resolve().parents[1] / 'samples/device-repo'   # (the repository's own, wherever boards look)
+SAMPLE = Path(__file__).resolve().parents[1] / 'tools/samples/device-repo'   # (the repository's own, wherever boards look)
 # what a phone's repository has around its package, which is the repository's and not the package's: its git, its
 # check, how to build from it, its images
 AROUND = ('.git', '.github', '.gitignore', 'BUILDING.md', 'images', NOTE)
@@ -121,7 +121,7 @@ def clone(given):
 
 
 def never_held():
-    """What a phone's repository never holds, as samples/device-repo/.gitignore names it (the vendor's firmware and
+    """What a phone's repository never holds, as tools/samples/device-repo/.gitignore names it (the vendor's firmware and
     device tree, Apple's files, what the tools make): (names at the package's top, names anywhere), fnmatch patterns."""
     top, anywhere = [], []
     for line in (SAMPLE / '.gitignore').read_text().splitlines() if (SAMPLE / '.gitignore').is_file() else []:
@@ -204,8 +204,8 @@ class Source:
 
 
 def tracked(name):
-    """Is arch/arm64/boot/dts/NAME part of the repository itself (the emulator's board, the templates)?"""
-    return bool(files.listed([f'arch/arm64/boot/dts/{name}'], root=boards.ROOT, on_disk_too=False))
+    """Is pexpert/boards/NAME part of the repository itself (the emulator's board, the templates)?"""
+    return bool(files.listed([f'pexpert/boards/{name}'], root=boards.ROOT, on_disk_too=False))
 
 
 def described(directory, name, board=None):
@@ -226,9 +226,9 @@ def add(names, source):
             raise SystemExit(f'{source.name} has no package "{name}" (it has: {", ".join(there) or "none"})')
         target = boards.DEVICES / name
         if tracked(name):
-            raise SystemExit(f'arch/arm64/boot/dts/{name} is part of the repository itself: not replaced')
+            raise SystemExit(f'pexpert/boards/{name} is part of the repository itself: not replaced')
         if target.exists() and not (target / NOTE).exists():
-            raise SystemExit(f'arch/arm64/boot/dts/{name} is there and was not brought in by this tool: it may be work of '
+            raise SystemExit(f'pexpert/boards/{name} is there and was not brought in by this tool: it may be work of '
                              f'yours. Move it away first (or tools/device.py remove {name})')
         # build the whole package in a hidden sibling (not a package: boards skips a name that begins with a dot), with its
         # .from, then swap it in with one rename -- an interrupted add leaves this staging copy, never a half real package
@@ -243,15 +243,15 @@ def add(names, source):
             staging.rename(target)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-        print(f'arch/arm64/boot/dts/{name}: from {source.name}')
+        print(f'pexpert/boards/{name}: from {source.name}')
     problems = boards.Problems()
     boards.load(problems)
-    mine = [problem for problem in problems if any(f'arch/arm64/boot/dts/{name}/' in problem for name in names)]
+    mine = [problem for problem in problems if any(f'pexpert/boards/{name}/' in problem for name in names)]
     for problem in mine:
         print(problem, file=sys.stderr)
     if mine and any('unknown ' in problem or 'is not one the kernel knows' in problem for problem in mine):
         print('the package does not fit this checkout: a package and the code change together when a key is added '
-              '(arch/arm64/boot/dts/_template/board.dts has every key of this checkout)', file=sys.stderr)
+              '(pexpert/boards/_template/board.dts has every key of this checkout)', file=sys.stderr)
         return 1
     if mine:
         # (a package that is being written: what it lacks is its own, and is filled in where it is kept)
@@ -268,11 +268,11 @@ def remove(names):
     for name in names:
         target = boards.DEVICES / name
         if not boards.NAME.match(name) or not (target / 'board.dts').exists():
-            raise SystemExit(f'there is no package arch/arm64/boot/dts/{name}')
+            raise SystemExit(f'there is no package pexpert/boards/{name}')
         if tracked(name):
-            raise SystemExit(f'arch/arm64/boot/dts/{name} is part of the repository itself: not removed')
+            raise SystemExit(f'pexpert/boards/{name} is part of the repository itself: not removed')
         shutil.rmtree(target)
-        print(f'arch/arm64/boot/dts/{name}: removed')
+        print(f'pexpert/boards/{name}: removed')
     return 0
 
 
@@ -280,17 +280,17 @@ def export(name, directory):
     """The package as it is here to DIR/NAME, checked first: what is sent is what was validated."""
     source = boards.DEVICES / name
     if not boards.NAME.match(name) or not (source / 'board.dts').exists():
-        raise SystemExit(f'there is no package arch/arm64/boot/dts/{name}')
+        raise SystemExit(f'there is no package pexpert/boards/{name}')
     directory = Path(directory)
     if not directory.is_dir():
         raise SystemExit(f'{directory} is not a directory (a checkout of the devices branch: git worktree add DIR {BRANCH})')
     problems = boards.Problems()
     boards.load(problems)
-    mine = [problem for problem in problems if f'arch/arm64/boot/dts/{name}/' in problem]
+    mine = [problem for problem in problems if f'pexpert/boards/{name}/' in problem]
     for problem in mine:
         print(problem, file=sys.stderr)
     if mine:
-        print(f'arch/arm64/boot/dts/{name} is not right yet: not exported', file=sys.stderr)
+        print(f'pexpert/boards/{name} is not right yet: not exported', file=sys.stderr)
         return 1
     target = directory / name
     if target.exists():
@@ -305,12 +305,12 @@ def export(name, directory):
 
 
 def init(directory, name, soc, dts=None, description=None, with_git=True):
-    """A phone's own repository at DIRECTORY: its package at the top, and what samples/device-repo/ has."""
+    """A phone's own repository at DIRECTORY: its package at the top, and what tools/samples/device-repo/ has."""
     directory = Path(directory)
     if directory.exists() and any(directory.iterdir()):
         raise SystemExit(f'{directory} is there and not empty: a repository is made in a new directory')
     if (boards.DEVICES / name).exists():
-        raise SystemExit(f'arch/arm64/boot/dts/{name} is there already: a package of that name is made elsewhere '
+        raise SystemExit(f'pexpert/boards/{name} is there already: a package of that name is made elsewhere '
                          f'(tools/device.py remove {name}, or another name)')
     # made where tools/boards.py makes packages, beside the others (a SoC's file is copied from one that has it), then
     # moved: nothing of it is left in this checkout
@@ -330,7 +330,7 @@ def init(directory, name, soc, dts=None, description=None, with_git=True):
                                                       if with_git else ''))
     for path in sorted(p for p in directory.rglob('*') if p.is_file() and '.git' not in p.relative_to(directory).parts):
         print(f'  {path.relative_to(directory)}')
-    print(f'next: fill in {directory}/board.dts and soc.dtsi (Documentation/porting.md, step 1), then '
+    print(f'next: fill in {directory}/board.dts and soc.dtsi (doc/porting/porting.md, step 1), then '
           f'tools/device.py add --from {directory} brings it into this checkout, where tools/boards.py check and '
           f'tools/boards.py status {name} read it; after a change there, tools/device.py update {name}')
     return 0
@@ -349,7 +349,7 @@ def update(names):
     here = [path.parent.name for path in sorted(boards.DEVICES.glob('*/board.dts')) if (path.parent / NOTE).is_file()]
     for name in names:
         if name not in here:
-            raise SystemExit(f'arch/arm64/boot/dts/{name} was not brought in by this tool: there is nowhere to take it again from')
+            raise SystemExit(f'pexpert/boards/{name} was not brought in by this tool: there is nowhere to take it again from')
     names = names or here
     if not names:
         print('no package here was brought in by this tool (tools/device.py add NAME)')

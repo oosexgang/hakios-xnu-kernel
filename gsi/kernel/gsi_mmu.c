@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the memory management unit and the caches (Documentation/gsi-internals.md).
+ * Darwin GSI: the memory management unit and the caches (doc/gsi/gsi-internals.md).
  *
  * The page tables are the machine's pmap's own (osfmk/arm/pmap): ARMv8 descriptors in the kernel's memory, as
  * on a phone. What makes them the translation is the host's mappings of the memory file.

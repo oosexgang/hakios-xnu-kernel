@@ -51,10 +51,10 @@
 #include <sys/ucontext.h>
 #include <unistd.h>
 
-#include "board/gl.h"
-#include "board/hid.h"
-#include "board/input.h"
-#include "board/motion.h"
+#include "../../../bsd/sys/board/uapi/gl.h"
+#include "../../../bsd/sys/board/uapi/hid.h"
+#include "../../../bsd/sys/board/uapi/input.h"
+#include "../../../bsd/sys/board/uapi/motion.h"
 
 extern const void *_dyld_get_shared_cache_range(size_t *length);
 
@@ -1082,9 +1082,9 @@ make_service(IOHIDEventSystemClientRef client, const char *product, int page, in
 /* ---- backboardd: the motion sensors, and the device's orientation from them ------------------------- */
 
 /*
- * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (drivers/sensors/ssc.c,
+ * The kernel has the phone's accelerometer, gyroscope and magnetometer from its sensor hub (bsd/dev/board/sensors/ssc.c,
  * boot-arg sensors=1): their latest samples in sysctl kern.darwin.motion, in Android's frame and units, as float
- * bits (include/uapi/board/motion.h). They become HID services of ours here, where an iPhone's sensor processor has them:
+ * bits (bsd/sys/board/uapi/motion.h). They become HID services of ours here, where an iPhone's sensor processor has them:
  *   - the device's orientation, {0x20, 0x8a} built in, which locationd's CLOrientationNotifier opens (an iPhone 11's
  *     comes from its sensor processor) and from which CoreMotion gives backboardd the orientation the interface
  *     turns with: event 10 (device orientation) with usage 0x64 + n (1 portrait, 2 upside down, 3 landscape left,
@@ -1584,7 +1584,7 @@ ssc_motion_start(IOHIDEventSystemClientRef client)
 	{
 		/*
 		 * The light sensor, {0xff00, 4}: CoreBrightness's ALS manager and locationd read it (the panel's automatic
-		 * brightness itself is the kernel's, which has every reading: drivers/video/backlight.c); a sensor of no colour
+		 * brightness itself is the kernel's, which has every reading: bsd/dev/board/video/backlight.c); a sensor of no colour
 		 * channels (ALSSensorType 0). The proximity sensor, {0xff00, 8}: backboardd takes the one at the top of the
 		 * display (Placement 1) and switches it with "DetectionMode", 0 off.
 		 */
@@ -1788,7 +1788,7 @@ micros(uint64_t absolute)
 #include "hid_gyro.h"
 
 /*
- * /dev/darwin-touch, opened for reading. One program may read it (drivers/input/input.c): while another does -- a
+ * /dev/darwin-touch, opened for reading. One program may read it (bsd/dev/board/input/input.c): while another does -- a
  * backboardd of before that is still going away -- the open is EBUSY, and is tried again each second
  * rather than leaving this one without touches for good. -1: it cannot be read at all (said why).
  */
@@ -1817,8 +1817,8 @@ open_touch_device(void)
 
 /*
  * bluetoothd makes a device for a Bluetooth keyboard, mouse or game controller through IOHIDUserDevice, which the
- * kernel's stand-in for IOHIDResource hands on to /dev/darwin-hid (drivers/iokit/MiniIOHIDResource.cpp,
- * drivers/input/hid.c): the device's properties (its report descriptor among them) and its input reports. Each
+ * kernel's stand-in for IOHIDResource hands on to /dev/darwin-hid (iokit/Kernel/MiniIOHIDResource.cpp,
+ * bsd/dev/board/input/hid.c): the device's properties (its report descriptor among them) and its input reports. Each
  * device becomes a HID service of ours here, with the usage of its first application collection, and each report
  * keyboard events: the keys of the keyboard page (7), the consumer page (0xc: volume, play) and the button page (9),
  * a key down when a usage appears in a report and up when it leaves -- what IOHIDFamily's event driver does for a

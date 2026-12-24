@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the GSI into DSU's place, on a phone whose /data DSU does not take (Documentation/gsi-internals.md, "The
+ * Darwin GSI: the GSI into DSU's place, on a phone whose /data DSU does not take (doc/gsi/gsi-internals.md, "The
  * GSI").
  *
  * gsid installs a GSI only where /data sits on device-mapper (metadata encryption, mandatory since Android 11): it
@@ -95,7 +95,7 @@
 #define USERDATA "/dev/block/by-name/userdata"
 #define CHUNK (4u << 20)
 #ifndef USERDATA_LEAST
-#define USERDATA_LEAST 1024u            /* MB: the least -u and -g take (workbench/dsuput_test.c: less) */
+#define USERDATA_LEAST 1024u            /* MB: the least -u and -g take (tests/dsuput_test.c: less) */
 #endif
 #define USERDATA_MOST (1u << 30)
 

@@ -6,7 +6,7 @@
   tools/gpuhang.py LOG --at ADDRESS    that buffer only (the first one is what the GPU was given; the others what its
                                        packets ran: CP_INDIRECT_BUFFER's buffers and CP_SET_DRAW_STATE's groups)
 
-The kernel writes them with boot-arg gpu_hang_dump=1 (drivers/iokit/BoardGPU.cpp, DarwinGPUUserClient::dump), eight
+The kernel writes them with boot-arg gpu_hang_dump=1 (iokit/Kernel/BoardGPU.cpp, DarwinGPUUserClient::dump), eight
 words a line: "gpu hang: ADDRESS AT/WORDS w0 ... w7". A report written again (the waits that time out one after the
 other) gives the same buffers: each line is taken once. Lines another message cut in two are left out, and the words
 they had are shown as deadbeef.

@@ -316,7 +316,7 @@ if os.environ.get('OSLOG_LEVEL'):
 # phone, and with the names there they keep doing what they do now. Only the restarts are spaced out. KeepAlive is
 # off, and ThrottleInterval -- the time launchd waits before it starts again a job that ran for less than that -- is
 # ten minutes, which costs nothing if fairplayd ever comes to work here: one that runs longer is restarted at once,
-# as before. Nothing waits on a restart: locationd's signer no longer asks it (components/location/inject_locationd.c)
+# as before. Nothing waits on a restart: locationd's signer no longer asks it (userland/components/location/inject_locationd.c)
 # and its other clients never had an answer. After the idea of the OnePlus Nord 2 port's respawn1
 # (frxncyyy/ios-denniz, heat-20261114), which measured the same loop and would take the job out instead.
 FAIRPLAYD_THROTTLE = 600

@@ -135,7 +135,7 @@ def made_config_of(made: dict) -> dict:
 
 
 def defconfig_args(hakios: Path | None, name: str | None) -> list[str]:
-    """Read kernel boot-args from hakios/arch/arm64/configs/<NAME>_defconfig via tools/defconfig.py."""
+    """Read kernel boot-args from hakios/SETUP/configs/<NAME>_defconfig via tools/defconfig.py."""
     if not hakios or not name:
         return []
     tool = hakios / 'tools/defconfig.py'
@@ -256,7 +256,7 @@ def build(dump: Path | None, out: Path, hakios: Path | None = None, kernel: Path
 def teach_hakios(efi: Path, hakios: Path, say=print) -> bool:
     """A phone HackiOS has never seen: its package (EFI/OC/DeviceTree) brought into the HackiOS checkout with its own
     tools/device.py, the kernel and the loader built again with it (so that they know the board), and both put into
-    the EFI folder. Writes into the checkout only what device.py adds (arch/arm64/boot/dts/NAME, not tracked there)."""
+    the EFI folder. Writes into the checkout only what device.py adds (pexpert/boards/NAME, not tracked there)."""
     python = python312()
     bash = first('/opt/homebrew/bin/bash', '/usr/local/bin/bash', 'bash')
     package = efi / C.DEVICE_TREE
@@ -264,8 +264,8 @@ def teach_hakios(efi: Path, hakios: Path, say=print) -> bool:
         say('  note: the board was not added: Python 3.12, bash, a HackiOS checkout and EFI/OC/DeviceTree are needed')
         return False
     steps = ((f'adding the package to {hakios}', [python, 'tools/device.py', 'add', '--from', str(package)]),
-             ('building the kernel', [bash, 'kernel/build.sh']),
-             ('building the loader', [bash, 'arch/arm64/boot/build.sh']))
+             ('building the kernel', [bash, 'makedefs/build.sh']),
+             ('building the loader', [bash, 'boot/loader/build.sh']))
     for what, command in steps:
         say(f'  {what}')
         done = subprocess.run(command, cwd=hakios, capture_output=True, text=True)

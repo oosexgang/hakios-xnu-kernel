@@ -53,7 +53,7 @@ public:
     }
 
     int64_t nowNs() override {
-        // the driver's deadlines are of mach_continuous_time (drivers/iokit/BoardGPU.cpp, millisecondsUntil)
+        // the driver's deadlines are of mach_continuous_time (iokit/Kernel/BoardGPU.cpp, millisecondsUntil)
         return int64_t(mach_continuous_time() * timebase_.numer / timebase_.denom);
     }
 

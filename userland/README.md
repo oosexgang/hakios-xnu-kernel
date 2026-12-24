@@ -3,8 +3,8 @@
 > **Earlier generation.** These are the user-space sources of the Darwin 16.5 port, with its own layout and
 > build scripts. Parts are still used or being ported to Darwin 26/27: `userland/src/` (init, the injected
 > libraries, the audio plug-in), `../tools/apfs/` (image tools). The Metal driver and its shader compiler for Mesa
-> were here and are [`../components/metal`](../components/metal) now. The current project starts at the
-> [top-level README](../README.md); the Darwin 26/27 side is `../darwin/`.
+> were here and are [`../userland/components/metal`](../components/metal) now. The current project starts at the
+> [top-level README](../README.md); the Darwin 26/27 side is `../userland/darwin/`.
 
 **Darwin** boots Apple's open-source **XNU kernel** (`xnu-8796.121.2`, the kernel of Darwin 16.5) on Android phone
 hardware and runs the **unmodified Darwin 16.5 user space** on top of it: launchd → backboardd → SpringBoard →
@@ -43,7 +43,7 @@ Photographed on the phone, the Adreno GPU drawing (`gpu=1`). More in [Screenshot
 |---|---|
 | Lock screen, swipe to unlock, home screen with all icons (two pages), stock Darwin 16 wallpapers | Cellular, Bluetooth |
 | System gestures: swipe up (home, app switcher), edge swipe (back), Control Center | Charging under our kernel (the phone only discharges) |
-| Apps: Settings, Clock, Calendar, Photos, Notes, Safari and more; widgets (Weather, Calendar) on the phone | Metal for apps (in progress: 293 of 456 system shaders already run on the Adreno, see `../components/metal/docs/air.md` in darwin-xnu-userland) |
+| Apps: Settings, Clock, Calendar, Photos, Notes, Safari and more; widgets (Weather, Calendar) on the phone | Metal for apps (in progress: 293 of 456 system shaders already run on the Adreno, see `../userland/components/metal/docs/air.md` in darwin-xnu-userland) |
 | Phone touchscreen (Goodix GT9916), multitouch, wake on touch; real power and volume keys | App Store content and Apple ID sign-in (no Secure Enclave; FairPlay daemon exits) |
 | Up to 8 CPU cores (`cpus=8`), big core at 2.4 GHz, ~20 s to the lock screen | Video and Live Photo recording |
 | Adreno 642L GPU through Mesa/freedreno (`gpu=1`, OpenGL ES for CoreAnimation) | |
@@ -139,7 +139,7 @@ Every release has a boot image of the first phone attached: its UEFI with our lo
   ```sh
   xnu/apply.sh && xnu-deps/setup.sh && ./xnu-build.sh -j8 -k
   ```
-- **Loader** — `arch/arm64/boot/build.sh` (clang + lld-link, an EFI application without EDK2).
+- **Loader** — `boot/loader/build.sh` (clang + lld-link, an EFI application without EDK2).
 - **Images** — `REST=1 userland/build.sh` (variables documented at the top of that file).
 - **UEFI** — [uefi/README.md](uefi/README.md) (Project Silicium port); not needed to run, `prebuilt/uefi` has it.
 - After rebuilding: `tools/update-prebuilt.sh` refreshes `prebuilt/`.
@@ -181,7 +181,7 @@ kernel (driver replacements) or by a library the kernel injects with `DYLD_INSER
 
 | Path | What |
 |---|---|
-| `common/` | `setup.sh` (workspace), `build.sh` / `run.sh` (per device), `new-device.sh`, `arch/arm64/boot/dts/*.conf`, `ugit` |
+| `common/` | `setup.sh` (workspace), `build.sh` / `run.sh` (per device), `new-device.sh`, `pexpert/boards/*.conf`, `ugit` |
 | `xl` | drives the phone over USB: loader, kernel runs, logs, screenshots, screen and sound recording |
 | `xnuloader/` | the loader: `loader.c` (UEFI application), `mkpayload.py` (kernel + images + arguments container) |
 | `xnu/` | our XNU changes: patch, new files, `apply.sh` / `export.sh` |

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A root for the kernel in QEMU, made of nothing of Apple's: an APFS image (tools/apfs/mkapfs.py)
 # with /dev, where the kernel mounts devfs, /etc/motd, and /sbin/launchd, tools/qemu-init/ built as a static arm64
-# program with clang and ld64.lld (kernel/host/llvm/place-kernel.py --program makes it one a kernel runs
+# program with clang and ld64.lld (makedefs/host/llvm/place-kernel.py --program makes it one a kernel runs
 # without dyld).
 #
 #   tools/qemu-root.sh OUT.img
@@ -27,6 +27,6 @@ done
 mkdir -p "$W/root/sbin" "$W/root/dev" "$W/root/etc" "$W/root/mnt" "$W/root/tmp"
 printf '%s\n' "This root was made by tools/qemu-root.sh: an APFS image of nothing of Apple's, with" \
 	"/sbin/launchd, which is tools/qemu-init/, and /dev, where the kernel mounts devfs." > "$W/root/etc/motd"
-python3 "$HERE/kernel/host/llvm/place-kernel.py" --program "$W/init.lld" "$W/root/sbin/launchd" > /dev/null
+python3 "$HERE/makedefs/host/llvm/place-kernel.py" --program "$W/init.lld" "$W/root/sbin/launchd" > /dev/null
 chmod 755 "$W/root/sbin/launchd"
 python3 "$HERE/tools/apfs/mkapfs.py" -o "$out" Root="$W/root" | tail -1

@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the host's signals, which are this machine's exceptions (Documentation/gsi-internals.md): a fault of the
+ * Darwin GSI: the host's signals, which are this machine's exceptions (doc/gsi/gsi-internals.md): a fault of the
  * kernel's (SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE) and a processor's interrupt (GSI_SIG_IRQ, gsi_cpu.c). A
  * thread of the kernel takes them on the stack it is on, its kernel stack, which the host always has mapped
  * (gsi_mmu.c): the frame Linux pushes is the one the hardware's exception would.

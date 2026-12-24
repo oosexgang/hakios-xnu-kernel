@@ -19,8 +19,8 @@ else
 fi
 # (which sanitizers' programs run under here: in the kernel's tree, its tests' own way to ask)
 sanitize=()
-if [ -x ../../workbench/sanitizers.sh ]; then
-	read -r -a sanitize <<< "$(../../workbench/sanitizers.sh clang)"
+if [ -x ../../tests/sanitizers.sh ]; then
+	read -r -a sanitize <<< "$(../../tests/sanitizers.sh clang)"
 fi
 # (the warnings left out are of the Mac's newer Metal headers beside iOS 16.5's.)
 # The plug-in shows its device to the programs it lists, this one among them here, and keeps its stages where the phone does

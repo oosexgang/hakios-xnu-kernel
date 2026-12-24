@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Darwin GSI: kernel.gsi, the image of the kernel the launcher loads (a static Mach-O), linked from the library
-# kernel/build.sh makes, into OUT (default gsi/host/build):
+# makedefs/build.sh makes, into OUT (default gsi/host/build):
 #
-#   MACHINE_CONFIG=GSI kernel/build.sh RC_ProjectName=xnu_libraries XNU_LibAllFiles=1 XNU_LibFlavour=GSI
+#   MACHINE_CONFIG=GSI makedefs/build.sh RC_ProjectName=xnu_libraries XNU_LibAllFiles=1 XNU_LibFlavour=GSI
 #   gsi/host/link.sh [OUT]
 #
-# XNU_SRC and XNUDEPS as for kernel/build.sh (kernel/env.sh). Nothing of Android's is needed for it.
+# XNU_SRC and XNUDEPS as for makedefs/build.sh (makedefs/env.sh). Nothing of Android's is needed for it.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# shellcheck source=../../kernel/env.sh
-source "$HERE/../../kernel/env.sh"
+# shellcheck source=../../makedefs/env.sh
+source "$HERE/../../makedefs/env.sh"
 OUT=$(mkdir -p "${1:-$HERE/build}" && cd "${1:-$HERE/build}" && pwd)
 OBJ=$XNU_SRC/BUILD/obj/${KERNEL_CONFIG}_ARM64_GSI
 LIB=$OBJ/libmach.$(printf '%s' "$KERNEL_CONFIG" | tr '[:upper:]' '[:lower:]').gsi.a

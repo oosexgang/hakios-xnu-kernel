@@ -74,7 +74,7 @@
  * the caller once (then on powers of two, with the count) and returns zeros, which is what Metal's own nil-stubs
  * return; a selector no protocol declares prints the same line and then raises, which is what Metal's own abstract
  * methods do. Nil-stubs INHERITED from Metal's base classes stay silent -- the runtime cannot tell them from a real
- * method, and only reading the cache can (the private tree's components/metal/tools/metal/absmeth.py did) -- which is why the ones
+ * method, and only reading the cache can (the private tree's userland/components/metal/tools/metal/absmeth.py did) -- which is why the ones
  * known to matter are overridden by name here.
  *
  * Every line carries the process it was written by: a driver is a library, several Metal clients may be alive in one
@@ -162,7 +162,7 @@ struct hm_paths_stat {
  * more -- a frame at 60 Hz -- said with its name, how long and when it began, in microseconds of mach_absolute_time as
  * the "tl:" lines are (inject_sb.c: tl: a, SpringBoard's main-loop turns): "main-slow: WHAT took N ms from US". A
  * turn of SpringBoard's over 100 ms with such a line inside it is this plug-in's; one without, somebody else's
- * (waitstack=sbfull and darwin/tools/sbtree.py for what that was). HM_MAIN_TIMED("name") at the top of a method.
+ * (waitstack=sbfull and userland/darwin/tools/sbtree.py for what that was). HM_MAIN_TIMED("name") at the top of a method.
  */
 struct hm_main_timed {
 	const char *what;
@@ -211,7 +211,7 @@ struct hm_main_timed {
 /* The render pipeline state's base (what AGXA11FamilyRenderPipeline sends to super). It answers <MTLRenderPipelineState>
  * itself: -label and -device are ivars its initialiser fills, -gpuResourceID is -gpuHandle is the resourceIndex ivar,
  * and allocatedSize, imageblockSampleLength, imageblockMemoryLengthForDimensions:, maxTotalThreadsPerThreadgroup and
- * uniqueIdentifier are nil-stubs (components/metal/tools/metal/absmeth.py over the class: 65 selectors, 5 nil-stubs, 21 ivars). The
+ * uniqueIdentifier are nil-stubs (userland/components/metal/tools/metal/absmeth.py over the class: 65 selectors, 5 nil-stubs, 21 ivars). The
  * initialiser asserts a non-nil _MTLDevice and a non-nil MTLRenderPipelineDescriptor (see the header) and reads six
  * properties none of which is a function or an attachment, so what is handed to it has been checked here first. */
 @interface _MTLRenderPipelineState : NSObject

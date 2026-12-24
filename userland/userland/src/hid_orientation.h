@@ -1,7 +1,7 @@
 /*
  * The phone's orientation, given to Darwin the way an iPhone's always-on processor gives it.
  *
- * The kernel follows which way up the phone is held (drivers/sensors/imu.c, sensors=2: hw.sensors.orientation, a
+ * The kernel follows which way up the phone is held (bsd/dev/board/sensors/imu.c, sensors=2: hw.sensors.orientation, a
  * UIDeviceOrientation, 1 portrait ... 6 face down, 0 not known), and until now only its log heard of a turn: nothing
  * of Darwin's reads a sysctl of ours. On an iPhone the orientation is worked out by the always-on processor, which
  * hands it to the HID event system as events of a service of its own: usage page 0x20 (sensors), usage 0x8a (device
@@ -37,7 +37,7 @@
  * does not start.
  *
  * This file is included in the middle of each library's input part, after make_service(), say() and the HID
- * declarations it uses, and is compiled with that part by workbench/backboard_input_test.c and
+ * declarations it uses, and is compiled with that part by tests/backboard_input_test.c and
  * backboard_input16_test.c; its first half -- what is sent when -- is plain arithmetic.
  */
 #ifndef DARWIN_HID_ORIENTATION_H

@@ -17,13 +17,13 @@
 #                                   (default: src/inject.c in backboardd, src/inject_sb.c in SpringBoard,
 #                                   src/inject_media.c in mediaserverd);
 #                                   init hands the list to the kernel (etc/inject.conf -> sysctl kern.exec_inject)
-#                      STOREFRONT=1 ... and ../../components/apple-id/first-generation/inject_store.c inside appstored: the storefront answered,
+#                      STOREFRONT=1 ... and ../components/apple-id/first-generation/inject_store.c inside appstored: the storefront answered,
 #                                   and a bag request watched for (an experiment; see that file)
 #                      EXTRA="..."  more programs for /darwin/bin (files on this machine): one-off
 #                                   diagnostics, which a file given as RC_JOBS can then run
 #                      EXTRA_SHARE="..." directories on this machine to copy whole into /darwin/share,
 #                                   each under its own name: the data a one-off diagnostic reads, when it
-#                                   needs more than a program (../../components/metal/tools/air/intrincheck.py --emit writes such
+#                                   needs more than a program (../components/metal/tools/air/intrincheck.py --emit writes such
 #                                   a directory). This goes into the boot volume, which every recipe
 #                                   carries and which the flash recipe puts in RAM, so its size is paid
 #                                   for at every boot -- a few megabytes, not more
@@ -35,13 +35,13 @@
 #                                   fails with "No such file or directory" and status 127 on a flash-root
 #                                   boot. The /var/jb/bin/sh that rc.jobs.jb and rc.jobs.sileo run is the
 #                                   package manager's prefix, which only a JB=1 image carries. And init
-#                                   runs these lines itself (init/init.c, run_command): words split on
+#                                   runs these lines itself (userland/init/init.c, run_command): words split on
 #                                   blanks, no quoting, no variable assignment, no redirection beyond a
 #                                   trailing ">> FILE" and "&". So a program that needs a value passed to
 #                                   it needs an option for it, not an environment variable -- which is why
 #                                   air_run grew --buffer.
 #                      GL=1         with an OpenGL ES implementation for the window server: Mesa
-#                                   (../../components/metal/tools/mk-mesa.sh fetches and builds it) behind src/eagl.c, as
+#                                   (../components/metal/tools/mk-mesa.sh fetches and builds it) behind src/eagl.c, as
 #                                   lib/libOSMesa.8.dylib (15 MB) and lib/libdarwin-gl.dylib. Where the
 #                                   kernel has started the phone's GPU, CoreAnimation then draws with its
 #                                   OpenGL ES renderer, by that GPU (boot-arg gpu=1); anywhere else -- QEMU,
@@ -55,7 +55,7 @@
 #                                   the kernel. adsp=1 needs none of it: the system image has the firmware in /fw.
 #   system.apfs      the system image, the root filesystem (the resident RAM disk, /dev/md0), an
 #                    APFS container: the part of Darwin 16.5 chosen by ../darwin165/select-system.py at
-#                    its real paths, the dyld shared cache, and init/stage0.c as /sbin/launchd (the
+#                    its real paths, the dyld shared cache, and userland/init/stage0.c as /sbin/launchd (the
 #                    real one is /sbin/launchd.darwin). 2.5 GB; upload once per loader session with
 #                    `xl ramdisk userland/system.apfs`. Rebuilt when missing, when its inputs
 #                    (stage0, the manifest, the cryptex files) are newer, or with SYSTEM=1 (after
@@ -77,8 +77,8 @@
 set -e
 cd "$(dirname "$(readlink -f "$0")")"
 source ../xnu-env.sh
-# shellcheck source=../../scripts/compat.sh
-source "../../scripts/compat.sh"
+# shellcheck source=../../tools/compat.sh
+source "../../tools/compat.sh"
 
 # This script and its helpers are written for GNU userland (sed -i and \t in patterns, stat -c,
 # wc without padding, find -printf...).  On macOS put Homebrew's GNU coreutils/findutils/sed first
@@ -101,7 +101,7 @@ LD="-Wl,-e,_start -Wl,-pagezero_size,0x100000000"
 # at run time). Override with DARWIN_SDK.
 DARWIN_SDK=${DARWIN_SDK:-${THEOS:-$HOME/theos}/sdks/iPhoneOS16.5.sdk}
 [ -d "$DARWIN_SDK" ] || { [ -n "$XNU_HOST_DARWIN" ] && DARWIN_SDK=$(/usr/bin/xcrun --sdk iphoneos --show-sdk-path); }
-DYN="xnu-clang -arch $ARCH -isysroot $DARWIN_SDK -I../../include/uapi -O1"   # (include/uapi: what the kernel says to programs)
+DYN="xnu-clang -arch $ARCH -isysroot $DARWIN_SDK -O1"
 DARWIN_FW=${DARWIN_FW:-../darwin165}   # DARWIN_FW=../darwin26 for the Darwin 26 system (darwin26/fetch.sh)
 CACHE=${CACHE:-$DARWIN_FW/20F66__iPhone10,3_6}
 # darwin165/rootfs and darwin165/cryptex must be this copy's own directories of hard links, the way
@@ -141,9 +141,9 @@ DARWIN_JOBS=${JOBS-"
 # (src/inject.c is libdarwin.dylib, src/inject_sb.c is libdarwin-sb.dylib, src/inject_media.c is
 # libdarwin-media.dylib).
 # What Sileo runs from /bin (see the package manager's prefix below): the system image's /bin, or the
-# boot volume's bin, bound over the Darwin volume's /bin when that is the root (init/init.c, flash_root).
+# boot volume's bin, bound over the Darwin volume's /bin when that is the root (userland/init/init.c, flash_root).
 SILEO_BIN="chmod cp mkdir mv rm"
-# (libdarwin-tweaks is the tweak loader of the package manager's prefix, ../../components/tweaks/inject_tweaks.c: in
+# (libdarwin-tweaks is the tweak loader of the package manager's prefix, ../components/tweaks/inject_tweaks.c: in
 # SpringBoard the library above opens it, here it is named for the programs that have no library of
 # ours -- Settings, where a tweak's own pane belongs. Add a program's name to have tweaks in it.)
 # Darwin 26: only src/inject26.c, in backboardd (the touch screen and the buttons); the Darwin 16.5 libraries
@@ -157,7 +157,7 @@ INJECT=${INJECT-"/darwin/lib/libdarwin.dylib backboardd containermanagerd contai
 /darwin/lib/libdarwin-media.dylib mediaserverd
 /darwin/lib/libdarwin-app.dylib Sileo
 /darwin/lib/libdarwin-tweaks.dylib Preferences"}
-# STOREFRONT=1: and a library of ours inside appstored as well (../../components/apple-id/first-generation/inject_store.c). It is not in the
+# STOREFRONT=1: and a library of ours inside appstored as well (../components/apple-id/first-generation/inject_store.c). It is not in the
 # list above because it changes what the daemon believes: AMS's account is made to answer with the
 # storefront Apple's bag server returned for this device, which is how the App Store is asked whether
 # a storefront is the only thing it is missing. It also writes down whether a bag request is ever
@@ -177,11 +177,11 @@ if [ -n "$PREBUILT" ]; then
 	cp obj/hello hello
 else
 	$CC $LD -o hello src/hello.c
-	# (process 1 and the first programs: init/ at the top of the repository; their libc: lib/libmini)
-	$CC -I../../lib/libmini -c ../../lib/libmini/mini.c -o obj/mini.o
-	$CC -c ../../lib/libmini/start.S -o obj/start.o
+	# (process 1 and the first programs: userland/init/ at the top of the repository; their libc: libsyscall/libmini)
+	$CC -I../../libsyscall/libmini -c ../../libsyscall/libmini/mini.c -o obj/mini.o
+	$CC -c ../../libsyscall/libmini/start.S -o obj/start.o
 	for prog in init child stage0 stage0dsu var_store; do
-		$CC -I../../lib/libmini $LD -o obj/$prog.new ../../init/$prog.c obj/mini.o obj/start.o
+		$CC -I../../libsyscall/libmini $LD -o obj/$prog.new ../init/$prog.c obj/mini.o obj/start.o
 		# keep the old file (and its time stamp) when nothing changed: system.apfs depends on stage0
 		cmp -s obj/$prog.new obj/$prog && rm obj/$prog.new || mv obj/$prog.new obj/$prog
 	done
@@ -196,7 +196,7 @@ cp obj/init root/sbin/init
 [ -f obj/stage0dsu ] && cp obj/stage0dsu root/sbin/launchd
 mkdir -p root/flash
 cp obj/child root/bin/child
-# The data volume into the flash and back (init/var_store.c), and the job that saves it when a run
+# The data volume into the flash and back (userland/init/var_store.c), and the job that saves it when a run
 # ends: the program and its job together, away from the Darwin job list below, which several working
 # copies are editing at once.
 [ -f obj/var_store ] && cp obj/var_store root/bin/
@@ -235,35 +235,35 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 			  echo "build.sh: no ldid: jit_test is unsigned, and the system gives it no JIT"; }
 		# the kernel's thermal pressure passed on to Darwin (src/thermald.c)
 		$DYN -o obj/thermald src/thermald.c
-		$DYN -framework CoreFoundation -framework AudioToolbox -framework AVFoundation -lobjc -o obj/sound_test ../../components/audio/sound_test.c
+		$DYN -framework CoreFoundation -framework AudioToolbox -framework AVFoundation -lobjc -o obj/sound_test ../components/audio/sound_test.c
 		$DYN -framework CoreFoundation -lMobileGestalt -o obj/mg_test src/mg_test.c
 		$DYN -framework CoreFoundation -framework CoreMotion -framework CoreLocation -lMobileGestalt -o obj/sensors_probe src/sensors_probe.m
 		$DYN -framework CoreFoundation -framework AVFoundation -lobjc -o obj/torch_test src/torch_test.c
-		$DYN -O2 -o obj/camera_test ../../components/camera/src/camera_test.c ../../components/camera/src/camera_isp.c
-		$DYN -fobjc-arc -framework Foundation -framework AVFoundation -o obj/camera_avtest ../../components/camera/src/camera_avtest.m
+		$DYN -O2 -o obj/camera_test ../components/camera/src/camera_test.c ../components/camera/src/camera_isp.c
+		$DYN -fobjc-arc -framework Foundation -framework AVFoundation -o obj/camera_avtest ../components/camera/src/camera_avtest.m
 		# (the microphone as an application records: allowed to, by an entitlement, if ldid is there)
-		$DYN -framework CoreFoundation -framework AVFoundation -lobjc -o obj/record_test ../../components/audio/record_test.c &&
-			{ ${LDID:-ldid} -S../../components/audio/record_test.entitlements obj/record_test 2>/dev/null ||
+		$DYN -framework CoreFoundation -framework AVFoundation -lobjc -o obj/record_test ../components/audio/record_test.c &&
+			{ ${LDID:-ldid} -S../components/audio/record_test.entitlements obj/record_test 2>/dev/null ||
 			  echo "build.sh: no ldid: record_test is unsigned, and the system may not let it record"; }
 		$DYN -o obj/cpu_test src/cpu_test.c
 		$DYN -framework CoreFoundation -framework IOSurface -o obj/cow_test src/cow_test.c
 		$DYN -framework CoreFoundation -framework CoreGraphics -framework IOSurface -o obj/cg_test src/cg_test.c
-		# what Darwin here believes about Metal, and what CoreImage does without it (../../components/metal/src/metal_test.m);
+		# what Darwin here believes about Metal, and what CoreImage does without it (../components/metal/src/metal_test.m);
 		# OpenGLES for the CIContext made over an EAGLContext, which is deprecated and the point
 		$DYN -fobjc-arc -Wno-deprecated-declarations -framework Foundation -framework CoreGraphics \
 			-framework CoreImage -framework IOKit -framework Metal -framework OpenGLES \
-			-lMobileGestalt -o obj/metal_test ../../components/metal/src/metal_test.m
+			-lMobileGestalt -o obj/metal_test ../components/metal/src/metal_test.m
 		# the first question of subsystem (2): can a subclass of the private _MTLDevice be
-		# made here, and what does its initWithAcceleratorPort: do (../../components/metal/src/metal_dev.m). No ARC:
+		# made here, and what does its initWithAcceleratorPort: do (../components/metal/src/metal_dev.m). No ARC:
 		# it calls objc_msgSend by hand and allocates a class at runtime.
 		$DYN -framework Foundation -framework IOKit -framework Metal -framework IOSurface -lobjc \
-			-o obj/metal_dev ../../components/metal/src/metal_dev.m
+			-o obj/metal_dev ../components/metal/src/metal_dev.m
 		# a device object that implements nothing and logs what Apple's own init asks it
-		# for (../../components/metal/src/metal_stubdev.m); same reasons for no ARC and for -lobjc
+		# for (../components/metal/src/metal_stubdev.m); same reasons for no ARC and for -lobjc
 		$DYN -framework Foundation -framework IOKit -framework Metal -framework IOSurface -lobjc \
-			-o obj/metal_stubdev ../../components/metal/src/metal_stubdev.m
+			-o obj/metal_stubdev ../components/metal/src/metal_stubdev.m
 		# the device object of the driver itself, as the library a bundle would hold
-		# (../../components/metal/src/metal_driver.m). It links against Metal's private _OBJC_CLASS_$__MTLDevice,
+		# (../components/metal/src/metal_driver.m). It links against Metal's private _OBJC_CLASS_$__MTLDevice,
 		# which is bindable because IOGPU.framework imports the same symbol; -lobjc for
 		# class_addProtocol and no ARC because it calls objc_msgSend by hand.
 		# (with src/drawable.m beside it: the IOSurface a CAMetalLayer hands a
@@ -271,17 +271,17 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 		# not Metal, and the two meet in one method -- docs/metal.md 10.46.)
 		$DYN -dynamiclib -install_name /darwin/lib/libdarwin-metal.dylib \
 			-framework Foundation -framework IOKit -framework Metal -framework IOSurface -lobjc \
-			-o obj/libdarwin-metal.dylib ../../components/metal/src/metal_driver.m src/drawable.m
+			-o obj/libdarwin-metal.dylib ../components/metal/src/metal_driver.m src/drawable.m
 		# and the program that walks Metal's own steps 4 and 5 against it
 		$DYN -framework Foundation -framework IOKit -framework Metal -framework IOSurface -lobjc \
-			-o obj/metal_drv_test ../../components/metal/src/metal_drv_test.m
+			-o obj/metal_drv_test ../components/metal/src/metal_drv_test.m
 		# An application of this port's own: a window, a CAMetalLayer, a drawable and a
 		# triangle in it (src/triangle_app.m). UIKit because that is the point -- every
 		# Metal result so far is from inside one of Apple's daemons, and this is an
 		# ordinary bundle in /Applications that SpringBoard launches; IOSurface because
 		# it reads the drawable's own surface back to say whether the texture WAS those
 		# pages; no ARC and -lobjc because it sends -initWithAcceleratorPort: by hand,
-		# the way ../../components/metal/src/metal_drv_test.m does. The bundle is assembled further down, where
+		# the way ../components/metal/src/metal_drv_test.m does. The bundle is assembled further down, where
 		# a PREBUILT tree can assemble it too.
 		# (signed, if ldid is there, for the entitlements an application has and a
 		# /darwin/bin program does not: see src/triangle_app.entitlements, which says
@@ -293,19 +293,19 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 			{ ${LDID:-ldid} -Ssrc/triangle_app.entitlements obj/DarwinTriangle 2>/dev/null ||
 			  echo "build.sh: no ldid: DarwinTriangle is unsigned, which still runs (AMFI here accepts everything) but holds no entitlements"; }
 		# what the device ANSWERS when an application asks what it supports
-		# (../../components/metal/src/metal_caps.m). It takes the device from MTLCreateSystemDefaultDevice() so
+		# (../components/metal/src/metal_caps.m). It takes the device from MTLCreateSystemDefaultDevice() so
 		# that the ivars behind Apple's inherited answers are filled by the registration
 		# Metal itself ran; no ARC and -lobjc because most of what it asks is MTLDeviceSPI,
 		# whose header this port has not got, so every send is an objc_msgSend by hand. MetalFX
 		# because the acceptance test's own capability gate is +supportsDevice: on its two
 		# scaler descriptors, and that gate can be measured without the game.
 		$DYN -framework Foundation -framework IOKit -framework Metal -framework IOSurface -lobjc \
-			-framework MetalFX -o obj/metal_caps ../../components/metal/src/metal_caps.m
+			-framework MetalFX -o obj/metal_caps ../components/metal/src/metal_caps.m
 		# ... and the switch that steps 1 and 2 need: it puts MetalPluginName and
-		# MetalPluginClassName on the IOAcceleratorES service (../../components/metal/src/metal_props.c). IOKit and
+		# MetalPluginClassName on the IOAcceleratorES service (../components/metal/src/metal_props.c). IOKit and
 		# CoreFoundation only -- a program that flips this switch must not itself ask Metal,
 		# whose conditions are asserts. It needs the kernel booted with metal=1.
-		$DYN -framework CoreFoundation -framework IOKit -o obj/metal_props ../../components/metal/src/metal_props.c
+		$DYN -framework CoreFoundation -framework IOKit -o obj/metal_props ../components/metal/src/metal_props.c
 		# where every thread of a process that hangs is (src/stackof.c), with the entitlement task_for_pid wants
 		$DYN -o obj/stackof src/stackof.c
 		$DYN -o obj/shm_test src/shm_test.c
@@ -314,17 +314,17 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 		$DYN -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o obj/snap_test src/snap_test.c
 		$DYN -framework CoreFoundation -framework CoreGraphics -framework CoreText -o obj/font_test src/font_test.c
 		$DYN -fobjc-arc -framework Foundation -framework SystemConfiguration -o obj/net_test src/net_test.m
-		# (the account database answers only a client with the entitlements its own daemons hold: ../../components/apple-id/first-generation/store_test.m)
-		$DYN -fobjc-arc -framework Foundation -framework Accounts -o obj/store_test ../../components/apple-id/first-generation/store_test.m &&
-			{ ${LDID:-ldid} -S../../components/apple-id/first-generation/store_test.entitlements obj/store_test 2>/dev/null ||
+		# (the account database answers only a client with the entitlements its own daemons hold: ../components/apple-id/first-generation/store_test.m)
+		$DYN -fobjc-arc -framework Foundation -framework Accounts -o obj/store_test ../components/apple-id/first-generation/store_test.m &&
+			{ ${LDID:-ldid} -S../components/apple-id/first-generation/store_test.entitlements obj/store_test 2>/dev/null ||
 			  echo "build.sh: no ldid: store_test is unsigned, and accountsd will not show it the accounts"; }
 		# (with an entitlement for "battery_test open URL", if ldid is there: src/battery_test.c)
 		$DYN -framework CoreFoundation -framework IOKit -lsqlite3 -o obj/battery_test src/battery_test.c &&
 			{ ${LDID:-ldid} -Ssrc/battery_test.entitlements obj/battery_test 2>/dev/null ||
 			  echo "build.sh: no ldid: battery_test is unsigned, and SpringBoard will not open URLs for it"; }
 		# (the keychain answers only a program that has a keychain access group: signed with one, if ldid is there)
-		$DYN -framework CoreFoundation -framework Security -o obj/keychain_test ../../components/sep/keychain_test.c &&
-			{ ${LDID:-ldid} -S../../components/sep/keychain_test.entitlements obj/keychain_test 2>/dev/null ||
+		$DYN -framework CoreFoundation -framework Security -o obj/keychain_test ../components/sep/keychain_test.c &&
+			{ ${LDID:-ldid} -S../components/sep/keychain_test.entitlements obj/keychain_test 2>/dev/null ||
 			  echo "build.sh: no ldid: keychain_test is unsigned, and the keychain will refuse it (-34018)"; }
 		# (and wifid's way of keeping a network's password, by wifid's name: src/wifipw_test.c)
 		$DYN -framework CoreFoundation -framework Security -o obj/wifipw_test src/wifipw_test.c &&
@@ -340,29 +340,29 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 			-Wl,-U,_IOMobileFramebufferSwapSetEventWait -Wl,-U,_IOMobileFramebufferSwapSetEventSignal \
 			-o obj/libdarwin26.dylib src/inject26.c &&   # (the framework's five calls: dyld finds them in backboardd, which has it)
 			/usr/bin/codesign -f -s - obj/libdarwin26.dylib   # Darwin 26's dyld: "missing code signature" otherwise
-		# ... the tweak loader of the package manager's prefix (../../components/tweaks/inject_tweaks.c): it goes into a
+		# ... the tweak loader of the package manager's prefix (../components/tweaks/inject_tweaks.c): it goes into a
 		# program either as the one library the kernel inserts or opened by a library of ours
 		$DYN -dynamiclib -install_name /darwin/lib/libdarwin-tweaks.dylib -framework CoreFoundation -lobjc \
-			-o obj/libdarwin-tweaks.dylib ../../components/tweaks/inject_tweaks.c
+			-o obj/libdarwin-tweaks.dylib ../components/tweaks/inject_tweaks.c
 		# ... and inside an application, to say what killed it (src/inject_app.c)
 		$DYN -dynamiclib -install_name /darwin/lib/libdarwin-app.dylib -lobjc \
 			-o obj/libdarwin-app.dylib src/inject_app.c
 		$DYN -O2 -dynamiclib -install_name /darwin/lib/libdarwin-media.dylib -framework CoreFoundation -framework CoreMedia \
 			-framework CoreVideo -framework IOSurface -lobjc \
-			-o obj/libdarwin-media.dylib src/inject_media.c ../../components/camera/src/camera_device.c ../../components/camera/src/camera_isp.c
+			-o obj/libdarwin-media.dylib src/inject_media.c ../components/camera/src/camera_device.c ../components/camera/src/camera_isp.c
 		# ... and inside appstored (STOREFRONT=1), which answers with a storefront and watches for a bag
-		# request being built (../../components/apple-id/first-generation/inject_store.c)
+		# request being built (../components/apple-id/first-generation/inject_store.c)
 		# (-lc++abi for __cxa_throw: every C++ exception thrown in the process is watched, which is how
 		#  the jetpack parser's rejections are seen -- a throw somebody catches logs nothing of itself)
 		$DYN -O2 -dynamiclib -install_name /darwin/lib/libdarwin-store.dylib -framework CoreFoundation -lobjc \
-			-lc++abi -o obj/libdarwin-store.dylib ../../components/apple-id/first-generation/inject_store.c
+			-lc++abi -o obj/libdarwin-store.dylib ../components/apple-id/first-generation/inject_store.c
 		# ... and inside fairplayd.H2, which starts and leaves at once: what it looks for, and where it
-		# gives up (../../components/apple-id/first-generation/inject_fairplay.c; watches only, replaces nothing)
+		# gives up (../components/apple-id/first-generation/inject_fairplay.c; watches only, replaces nothing)
 		$DYN -O2 -dynamiclib -install_name /darwin/lib/libdarwin-fairplay.dylib -framework CoreFoundation \
 			-framework IOKit -framework Security -lMobileGestalt \
-			-o obj/libdarwin-fairplay.dylib ../../components/apple-id/first-generation/inject_fairplay.c
+			-o obj/libdarwin-fairplay.dylib ../components/apple-id/first-generation/inject_fairplay.c
 		# the output device of the audio server: a plug-in for CoreAudio's HAL
-		$DYN -bundle -framework CoreFoundation -o obj/DarwinAudio ../../components/audio/audio_plugin.c
+		$DYN -bundle -framework CoreFoundation -o obj/DarwinAudio ../components/audio/audio_plugin.c
 		# The same driver again as a loadable bundle, which is the form Metal's own
 		# discovery wants: step 3 builds the path /System/Library/Extensions/<name>.bundle
 		# and opens it with NSBundle, and -[NSBundle classNamed:] then tests that the class
@@ -370,23 +370,23 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 		# executable: dyld uniques images by install_name, so a process that already has
 		# /darwin/lib/libdarwin-metal.dylib would bind the bundle to it and fail that test.
 		$DYN -bundle -framework Foundation -framework IOKit -framework Metal -framework IOSurface -lobjc \
-			-o obj/DarwinMetal ../../components/metal/src/metal_driver.m src/drawable.m
+			-o obj/DarwinMetal ../components/metal/src/metal_driver.m src/drawable.m
 		if [ -n "$GL" ]; then
 			# the OpenGL ES library, and the table of functions that hands CoreAnimation's calls to it
 			# (Mesa says beside the library what it was built from: one from other patches is built again)
 			M=../xnu-deps/build/mesa/out
-			[ "$(cat $M/built-from 2>/dev/null)" = "$(cat ../../components/metal/tools/mesa/*.patch ../../components/metal/tools/mesa/darwin-drm/* | sha256sum)" ] ||
-				../../components/metal/tools/mk-mesa.sh
+			[ "$(cat $M/built-from 2>/dev/null)" = "$(cat ../components/metal/tools/mesa/*.patch ../components/metal/tools/mesa/darwin-drm/* | sha256sum)" ] ||
+				../components/metal/tools/mk-mesa.sh
 			# ... and the compiler library separately, because the hash above covers the PATCHES
-			# and the library is built from ../../components/metal/tools/mesa/air/, which they do not mention. Two boots
+			# and the library is built from ../components/metal/tools/mesa/air/, which they do not mention. Two boots
 			# of 22 October carried a libdarwin-air.dylib three hours older than the driver beside
 			# it while rwa_render_shape had grown IN THE MIDDLE -- the image was the mismatch the
 			# contract warns about, and nothing in it said so. Silence is what made it expensive:
 			# the library is stripped, so the driver found the symbols it wanted and read a stride
 			# where a pixel format was.
-			[ "$(cat $M/built-from-air 2>/dev/null)" = "$(cat ../../components/metal/tools/mesa/air/* | sha256sum)" ] || {
-				echo "build.sh: ../../components/metal/tools/mesa/air/ has changed since libdarwin-air.dylib was built"
-				AIR=1 ../../components/metal/tools/mk-mesa.sh
+			[ "$(cat $M/built-from-air 2>/dev/null)" = "$(cat ../components/metal/tools/mesa/air/* | sha256sum)" ] || {
+				echo "build.sh: ../components/metal/tools/mesa/air/ has changed since libdarwin-air.dylib was built"
+				AIR=1 ../components/metal/tools/mk-mesa.sh
 			}
 			./mkeagl.py src/eagl_slots.txt $M/gl.xml $M/exported-gl.txt src/eagl.c > obj/eagl_gen.h
 			$DYN -dynamiclib -install_name /darwin/lib/libdarwin-gl.dylib -Iobj -framework CoreFoundation \
@@ -397,14 +397,14 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 			$DYN $M/libOSMesa.8.dylib -o obj/u2f_test src/u2f_test.c
 			cp $M/libOSMesa.8.dylib obj/
 			# air_run draws with a Metal shader translated by the AIR frontend
-			# and reads the pixels back (../../components/metal/docs/air.md). It is built inside the
+			# and reads the pixels back (../components/metal/docs/air.md). It is built inside the
 			# Mesa build, because it needs Gallium itself and not the gl*
-			# entry points this library exports; AIR=1 ../../components/metal/tools/mk-mesa.sh makes
+			# entry points this library exports; AIR=1 ../components/metal/tools/mk-mesa.sh makes
 			# it, and it is copied in when it is there.
 			[ -f $M/air_run ] && cp $M/air_run obj/air_run
 			# The compiler the Metal driver asks for: AIR in, a dispatch on the
-			# Adreno out (../../components/metal/tools/mesa/air/air_metal.h). It is copied whether or not
-			# GL is wanted, because ../../components/metal/src/metal_driver.m dlopens it by that path --
+			# Adreno out (../components/metal/tools/mesa/air/air_metal.h). It is copied whether or not
+			# GL is wanted, because ../components/metal/src/metal_driver.m dlopens it by that path --
 			# and its absence is a sentence the driver prints, not a crash.
 			[ -f $M/libdarwin-air.dylib ] && cp $M/libdarwin-air.dylib obj/
 		fi
@@ -505,25 +505,25 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 	[ -f obj/libdarwin-metal.dylib ] && cp obj/libdarwin-metal.dylib root/lib/
 	[ -f obj/libdarwin-air.dylib ] && cp obj/libdarwin-air.dylib root/lib/
 	# Darwin 26: the Metal driver's compiler and its test program from Mesa 26
-	# (../../components/metal/tools/mk-mesa26.sh), which replace the Mesa 25 ones above when they have been built
+	# (../components/metal/tools/mk-mesa26.sh), which replace the Mesa 25 ones above when they have been built
 	M26=../xnu-deps/build/mesa26/out
 	if [ -f $M26/libdarwin-air.dylib ]; then
-		[ "$(cat $M26/built-from-air 2>/dev/null)" = "$(cat ../../components/metal/tools/mesa/air/* | sha256sum)" ] ||
-			echo "build.sh: WARNING: ../../components/metal/tools/mesa/air/ changed since $M26/libdarwin-air.dylib was built (../../components/metal/tools/mk-mesa26.sh)"
+		[ "$(cat $M26/built-from-air 2>/dev/null)" = "$(cat ../components/metal/tools/mesa/air/* | sha256sum)" ] ||
+			echo "build.sh: WARNING: ../components/metal/tools/mesa/air/ changed since $M26/libdarwin-air.dylib was built (../components/metal/tools/mk-mesa26.sh)"
 		cp $M26/libdarwin-air.dylib root/lib/
 		mkdir -p root/bin
 		cp $M26/air_run root/bin/
 		# tools/air/glasscase: tools/air/glassref's draws again on the phone's GPU (rc.launchd26.glasscase)
-		$DYN -I../../components/metal/tools/mesa/air -o obj/glasscase ../../components/metal/tools/air/glasscase.c -L$M26 -ldarwin-air &&
+		$DYN -I../components/metal/tools/mesa/air -o obj/glasscase ../components/metal/tools/air/glasscase.c -L$M26 -ldarwin-air &&
 			cp obj/glasscase root/bin/
 	fi
-	# the pipelines a metal_bisect run skips one after another (../../components/metal/src/metal_driver.m), when there is a list
+	# the pipelines a metal_bisect run skips one after another (../components/metal/src/metal_driver.m), when there is a list
 	if [ -f bisect.txt ]; then cp bisect.txt root/bisect.txt; else rm -f root/bisect.txt; fi
 	if [ -f "${TAPS:-taps.txt}" ]; then cp "${TAPS:-taps.txt}" root/taps.txt; else rm -f root/taps.txt; fi     # boot-arg taps=1 (inject26.c); TAPS= another script
 	if [ -f obj/DarwinAudio ]; then
 		mkdir -p root/lib/DarwinAudio.driver
 		cp obj/DarwinAudio root/lib/DarwinAudio.driver/
-		cp ../../components/audio/audio_plugin.plist root/lib/DarwinAudio.driver/Info.plist
+		cp ../components/audio/audio_plugin.plist root/lib/DarwinAudio.driver/Info.plist
 	fi
 	# The Metal plug-in bundle, flat and unsigned -- which is enough here: AMFI in this
 	# kernel is a stand-in that accepts every signature (libkern/amfi/miniamfi.c), and
@@ -535,7 +535,7 @@ if [ -d $DARWIN_FW/rootfs/usr/lib ]; then
 	if [ -f obj/DarwinMetal ]; then
 		mkdir -p root/lib/DarwinMetal.bundle
 		cp obj/DarwinMetal root/lib/DarwinMetal.bundle/
-		cp ../../components/metal/src/metal_plugin.plist root/lib/DarwinMetal.bundle/Info.plist
+		cp ../components/metal/src/metal_plugin.plist root/lib/DarwinMetal.bundle/Info.plist
 	fi
 	if [ -n "$GL" ]; then
 		cp obj/libOSMesa.8.dylib root/lib/
@@ -642,7 +642,7 @@ PY
 	fi
 	cp ${RC:-rc.launchd} root/etc/rc
 	cp ${RC_JOBS:-rc.jobs} root/etc/rc.jobs
-	# QUIET=1: launchd's own standard error goes nowhere (init/init.c). It says a few thousand
+	# QUIET=1: launchd's own standard error goes nowhere (userland/init/init.c). It says a few thousand
 	# lines about its own business in the first minutes and pushes everything else out of the
 	# kernel's log; the daemons keep their own standard error on the console all the same.
 	rm -f root/etc/quiet
@@ -702,15 +702,15 @@ for module in ../fw-camera/com.qti.sensormodule.*.bin; do
 	[ -f "$module" ] || continue
 	sensor=$(basename "$module" .bin | sed 's/^com\.qti\.sensormodule\.[a-z0-9]*_[a-z]*_\([a-z0-9]*\)_.*/\1/')
 	mkdir -p root/fw
-	../../components/camera/tools/camsensor.py "$module" "root/fw/camera-$sensor.tab" >/dev/null
+	../components/camera/tools/camsensor.py "$module" "root/fw/camera-$sensor.tab" >/dev/null
 done
-# ... and their colour tuning (libdarwin-media's processor, ../../components/camera/src/camera_isp.c), made by ../components/camera/tools/camtuning.py out of the
+# ... and their colour tuning (libdarwin-media's processor, ../components/camera/src/camera_isp.c), made by ../components/camera/tools/camtuning.py out of the
 # cameras' tuning files beside them, com.qti.tuned.<phone>_<maker>_<sensor>_<camera>.bin: camera-<sensor>.isp
 for tuned in ../fw-camera/com.qti.tuned.*.bin; do
 	[ -f "$tuned" ] || continue
 	sensor=$(basename "$tuned" .bin | sed 's/^com\.qti\.tuned\.[a-z0-9]*_[a-z]*_\([a-z0-9]*\)_.*/\1/')
 	mkdir -p root/fw
-	../../components/camera/tools/camtuning.py "$tuned" "root/fw/camera-$sensor.isp" >/dev/null
+	../components/camera/tools/camtuning.py "$tuned" "root/fw/camera-$sensor.isp" >/dev/null
 done
 # ... and with ADSP=1 the image of the audio DSP, from the same place into ../fw-audio (bsd/dev/board/adsp.c):
 # adsp.mdt and adsp.b02 to adsp.b36, 20 MB. Only when asked for: beside GL=1 the payload would be more than the 64 MB
@@ -741,7 +741,7 @@ if [ -n "$secrets" ]; then
 	echo "build.sh: do not pass it on as it is; SHARE=1 builds the same image without them."
 fi
 # When the Darwin volume on the phone's flash is to become the root (boot-arg root_apfs=ufs_darwin,
-# with flashboot.apfs resident; ../../init/init.c, flash_root): an empty directory to hide Darwin's
+# with flashboot.apfs resident; ../init/init.c, flash_root): an empty directory to hide Darwin's
 # NanoLaunchDaemons and LaunchAngels with,
 # xpc without launchd.plist (launchd would read that list of all of Darwin's jobs instead of
 # LaunchDaemons) and the audio server's plug-in directory with only our device in it.
@@ -789,7 +789,7 @@ python3 ../../tools/apfs/mkapfs.py -z --plain fw -o root.apfs darwin=root | tail
 # boot volume to the volume's /private/preboot, then mounts the second container -- the OS cryptex -- on
 # the boot volume's empty Cryptexes/OS and the third -- Apple's App cryptex as it is -- on Cryptexes/App:
 # /private/preboot/Cryptexes/OS and App, where the volume's own /System/Cryptexes/OS and App point and
-# where Darwin grafts the cryptexes (init/init.c, flash_root; the kernel's apfs takes "/dev/md0,c=1" and
+# where Darwin grafts the cryptexes (userland/init/init.c, flash_root; the kernel's apfs takes "/dev/md0,c=1" and
 # "c=2", and bsd/vm/vm_unix.c takes a shared cache from Cryptexes/OS). CRYPTEX_IMAGE=FILE:
 # Apple's own image of the cryptex as it is instead of this one remade (2.6 GB against 1 GB: too much
 # for the phone's memory beside Darwin, not for QEMU's). Upload it with `xl ramdisk userland/flashboot.apfs`.
@@ -816,7 +816,7 @@ if [ -n "$FLASHBOOT" ] && [ -f $CACHE/dyld_shared_cache_$ARCH ]; then
 	fi
 	# the audio DSP's firmware and the speaker amplifiers' configuration, as in the system image's /fw: the kernel
 	# reads the firmware as soon as there is a root (this image, adsp=1), the configuration maybe later -- by then
-	# from the Darwin volume's /fw, which ../../init/init.c (flash_root) binds to this
+	# from the Darwin volume's /fw, which ../init/init.c (flash_root) binds to this
 	if [ -f ../fw-audio/adsp.mdt ]; then
 		mkdir -p flashboot/fw
 		cp ../fw-audio/adsp.mdt ../fw-audio/adsp.b0[2-9] ../fw-audio/adsp.b[1-9][0-9] flashboot/fw/
@@ -825,12 +825,12 @@ if [ -n "$FLASHBOOT" ] && [ -f $CACHE/dyld_shared_cache_$ARCH ]; then
 		mkdir -p flashboot/fw
 		cp ../fw-audio/aw882xx_acf.bin flashboot/fw/
 	fi
-	# the package manager's prefix, when ../components/tweaks/tools/mk-jb.sh has fetched one: /jb of the boot volume, which is
+	# the package manager's prefix, when userland/components/tweaks/tools/mk-jb.sh has fetched one: /jb of the boot volume, which is
 	# /private/preboot/jb once the Darwin volume is the root -- the volume where a rootless jailbreak keeps its
-	# Procursus on an iPhone as well; init grafts it onto /var/jb (init/init.c, mount_writable)
-	if [ -d ../../components/tweaks/jb/root/var/jb ]; then
-		cp -a ../../components/tweaks/jb/root/var/jb flashboot/jb
-		mkdir -p flashboot/jb-rw        # where init mounts the prefix's writable copy (init/init.c)
+	# Procursus on an iPhone as well; init grafts it onto /var/jb (userland/init/init.c, mount_writable)
+	if [ -d ../components/tweaks/jb/root/var/jb ]; then
+		cp -a ../components/tweaks/jb/root/var/jb flashboot/jb
+		mkdir -p flashboot/jb-rw        # where init mounts the prefix's writable copy (userland/init/init.c)
 		# and what Sileo runs from /bin, for init to put over the Darwin volume's /bin (see the system image below)
 		mkdir -p flashboot/jb-bin
 		for c in $SILEO_BIN; do
@@ -915,12 +915,12 @@ if [ -f $DARWIN_FW/system.manifest ] && [ -f $CACHE/dyld_shared_cache_$ARCH ] &&
 		mkdir -p sysroot/fw
 		cp ../fw-audio/aw882xx_acf.bin sysroot/fw/
 	fi
-	# the package manager's prefix, when ../components/tweaks/tools/mk-jb.sh has fetched one: the Procursus bootstrap with
+	# the package manager's prefix, when userland/components/tweaks/tools/mk-jb.sh has fetched one: the Procursus bootstrap with
 	# Sileo in it, as /jb. It cannot live at /var/jb in the image -- /private/var is a memory
-	# filesystem made afresh at every boot -- so init copies it there (init/init.c, copy_tree).
-	if [ -d ../../components/tweaks/jb/root/var/jb ]; then
+	# filesystem made afresh at every boot -- so init copies it there (userland/init/init.c, copy_tree).
+	if [ -d ../components/tweaks/jb/root/var/jb ]; then
 		rm -rf sysroot/jb
-		cp -a ../../components/tweaks/jb/root/var/jb sysroot/jb
+		cp -a ../components/tweaks/jb/root/var/jb sysroot/jb
 		# the applications of the prefix are system applications here: LaunchServices builds its
 		# database afresh at every boot by walking /Applications, which is how their icons appear
 		for app in sysroot/jb/Applications/*.app; do

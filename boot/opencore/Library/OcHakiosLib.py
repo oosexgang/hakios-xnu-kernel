@@ -22,24 +22,24 @@ def find(given: Path | None) -> Path | None:
         candidates = ([EMBEDDED_ROOT] if EMBEDDED_ROOT else []) + [
             where / name for where in (BESIDE, Path.home()) for name in PLACES
         ]
-    found = [c for c in candidates if (c / 'arch/arm64/boot').is_dir()]
+    found = [c for c in candidates if (c / 'boot/loader').is_dir()]
     if not given and EMBEDDED_ROOT and EMBEDDED_ROOT in found:
         return EMBEDDED_ROOT.resolve()
     # (one with its loader built first, the most recently built of them: a fresh clone beside a working one is not the
     # one to take, nor an old checkout beside the one being worked on)
     def built(c: Path) -> float:
-        loader = c / 'arch/arm64/boot/loader.efi'
+        loader = c / 'boot/loader/loader.efi'
         return loader.stat().st_mtime if loader.is_file() else 0.0
     found.sort(key=lambda c: (built(c) == 0.0, -built(c)))
     return found[0].resolve() if found else None
 
 
 def device_manifest(hakios: Path | None, name: str) -> dict:
-    """Load device/<vendor>/<name>/product.json (or device/<name>/product.json) when present."""
+    """Load SETUP/device/<vendor>/<name>/product.json (or SETUP/device/<name>/product.json) when present."""
     if hakios is None or not name:
         return {}
-    candidates = [hakios / 'device' / name / 'product.json']
-    device_root = hakios / 'device'
+    candidates = [hakios / 'SETUP/device' / name / 'product.json']
+    device_root = hakios / 'SETUP/device'
     if device_root.is_dir():
         candidates.extend(sorted(device_root.glob(f'*/{name}/product.json')))
     for path in candidates:
@@ -62,7 +62,7 @@ def parts(hakios: Path | None, name: str) -> dict[str, Path]:
         xnu_src / 'BUILD/obj/mach.development.bcm2837'
     )
     loader = Path(os.environ['BENCH_LOADER']) if os.environ.get('BENCH_LOADER') else (
-        hakios / 'arch/arm64/boot/loader.efi'
+        hakios / 'boot/loader/loader.efi'
     )
     ios_dir = Path(os.environ['IOS']) if os.environ.get('IOS') else hakios.parent / 'ios27'
     found = {

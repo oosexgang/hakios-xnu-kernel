@@ -1,0 +1,755 @@
+/*
+ * The modem of the POCO X5 Pro (redwood), started, and asked about the network: step 1 of
+ * cellular. Every address below belongs to this phone, and nothing here is touched unless a
+ * boot-arg asks for it.
+ *
+ * The modem ("MPSS", Android's "modem") is a Hexagon of its own inside the SoC, exactly as the
+ * Wi-Fi's and the audio's are (bsd/dev/board/net/wifi.c, bsd/dev/board/soc/adsp.c): it stays in reset until somebody
+ * loads its signed image -- modem.mdt and modem.b00 to modem.b29 from /vendor/firmware_mnt/image
+ * of its Android, 85 MB, in the system image under /fw (MODEM=1 SYSTEM=1 userland/build.sh, from
+ * fw-modem/) -- into the 246 MB reserved for it and asks TrustZone to authenticate and start it.
+ * From there everything is conversation through the shared memory: SMP2P for "up", "given up",
+ * "stopped"; GLINK for channels; QRTR on the channel "IPCRTR" for the modem's services, which
+ * speak QMI (bsd/dev/board/soc/qmi.c knows the protocol; here only two of its messages are made by
+ * hand): the device management service is asked to put the modem online, and the network access
+ * service what network it is on and how strong the signal is (bsd/dev/board/modem/nas.c). What this
+ * learns goes to sysctl kern.darwin.cellular_* for the rest of the system; calls, SMS and data
+ * are for the steps after this one.
+ *
+ * The way is the modem's, which is the Wi-Fi DSP's: bsd/dev/board/soc/adsp.c's comments say why each
+ * thing is done so; this file is that one with the modem's numbers (dt: qcom,mss@4080000,
+ * qcom,smp2p-modem, qcom,glink/modem, reserved-memory mpss@8b800000):
+ *   - processor 1 in the shared memory; its SMP2P items 435 (its) and 428 (ours); its last words
+ *     in item 421; GLINK's three items in our partition with it
+ *   - its doorbells are IPCC client 2 (MPSS): signal 0 GLINK, signal 2 SMP2P
+ *   - TrustZone knows it as image 4; its memory (modem { } of the board file) is 246 MB at 0x8b800000, of which the image takes
+ *     the first 85 (TrustZone is told of all of it: the modem uses the rest)
+ *   - its rails are CX and MSS (cx.lvl and mss.lvl), asked for at level 384 while it boots
+ *   - the always-on processor is told of it as "modem"
+ *   - the channel is IPCRTR only; the modem's others (DS, DATA*, glink_ssr) are left unanswered
+ *   - the ports of QRTR are the Wi-Fi driver's (sys/board/qrtr.h): what the NAS client needs
+ * The modem and the Wi-Fi DSP may run at the same time: the mailbox to the always-on
+ * processor and the lock for allocating in the shared memory are shared, each behind a lock.
+ *
+ * Boot-arg modem_step=N performs steps 1 to N and stops; modem=1 is all of them, on a thread
+ * beside the system's start, and the modem stays on, its network state asked every two seconds.
+ *
+ *   1  reads   the shared memory: our partition with the modem, its items, whether it has run
+ *   2  reads   the firmware on the root (or in the small image): is it whole, does it fit
+ *   3  writes  the always-on processor's mailbox open, unless it is
+ *   4  asks    TrustZone to take the image's header (image 4) and where the image will be; a
+ *              modem that a kernel before this one left running is asked to stop and shut down first
+ *   5  writes  the image into the modem's memory, and reads it back
+ *   6  writes  our SMP2P item (428) into the shared memory, and our two marks of GLINK to zero
+ *   7  asks    RPMh for the modem's rails, writes "modem: on" to the always-on processor, asks
+ *              TrustZone to authenticate and start the modem, and watches for its first words
+ *   8  reads   GLINK's queues
+ *   9  writes  our side of GLINK: the versions, the channel "IPCRTR" opened both ways, our intents;
+ *              from here a thread of ours listens to the modem
+ *  10  talks   QRTR on that channel: hello both ways, and the services the modem tells of
+ *  11  talks   QMI: the modem put online, its SIM seen to, the network and the signal asked after until it
+ *              is registered, and the data session brought up (bsd/dev/board/modem/cellular.c)
+ *
+ * What is started is stopped: when the steps are over (unless modem_keep=1, and then when the run
+ * ends), and on a panic's way back to the loader. More boot-args: modem_new=K, modem_pause=MS,
+ * modem_wait=S (step 7's watch, default 10), modem_listen=S (step 10, default 3), modem_again=1,
+ * modem_return=1, as the modem's.
+ *
+ * For looking for a fault, one thing at a time left out or done otherwise:
+ *
+ *   modem_share_off=1          that buffer not given to the modem at all
+ *   modem_no_tftp=1            none of the services beside its file systems: no TFTP, no registry, no IPA handshake
+ *   modem_ipa_fw=0             the IPA not made ready: its firmware not loaded (bsd/dev/board/modem/ipa_firmware.c, with its own switches)
+ *
+ * Nothing here writes a clock or changes a pin. One request goes to RPMh (the two rails), as
+ * Linux's remoteproc makes it; the SIM is not touched, no call is made, no data session opened.
+ */
+#include <kern/clock.h>
+#include <kern/kalloc.h>
+#include <kern/locks.h>
+#include <kern/thread.h>
+#include <libkern/libkern.h>
+#include <os/atomic_private.h>
+#include <mach/mach_types.h>
+#include <mach/vm_param.h>
+#include <vm/memory_types.h>
+#include <pexpert/pexpert.h>
+#include <sys/errno.h>
+#include <sys/systm.h>
+#include <sys/vnode_internal.h>
+#include <vm/vm_kern.h>
+#include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
+#include <sys/board/drivers.h>
+#include "kernel.h"
+#include "board.h"
+#include "log.h"
+#include "option.h"
+#include "mdt_loader.h"
+#include "mpss.h"
+#include "time.h"
+#include "text.h"
+#include "cache.h"
+#include <sys/board/ipa.h>
+#include <sys/board/qrtr.h>
+#include <sys/sysctl.h>
+
+/* What the Wi-Fi's DSP and this one both use (bsd/dev/board/net/wifi.c). */
+
+static LCK_GRP_DECLARE(mpss_lock_group, "darwin-mpss");
+
+static bool ipa_loaded;                 /* the IPA's firmware runs (bsd/dev/board/modem/ipa_firmware.c) */
+
+#define STEPS                   11
+
+static uint32_t last_step, listen_seconds = 3;
+static bool leaving;                    /* on the way back to the loader after a panic: no lock is taken, nothing sleeps */
+
+/*
+ * What the steps say goes to both logs (board/log.h), and with modem=1 to the kernel's own alone: for the loader's, which an
+ * ordinary session is read from, are then the few lines that say how it went (tell()).
+ */
+static bool quiet;
+DARWIN_DEFINE_SHARED_LOG(darwin_mpss_say, leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL : DARWIN_LOG_BOTH)
+DARWIN_DEFINE_SHARED_LOG(darwin_mpss_tell, leaving ? DARWIN_LOG_LOADER : DARWIN_LOG_BOTH)
+#define tell(...)       darwin_mpss_tell(__VA_ARGS__)
+#define printf          darwin_mpss_say
+
+/* ---- what the kernel starts, hears and stops it with (bsd/dev/board/soc/remoteproc.h) ----------------------------- */
+
+/* One access is one plain "ldr" or "str" in a function of its own (board/mmio.h; a host test puts its model behind them) */
+#define DARWIN_MMIO_EXACT
+#include "mmio.h"
+#define BRINGUP_OF              "mpss"
+#define BRINGUP_LEAVING         leaving
+#define REMOTE                  "the modem"
+#define REMOTE_LOUD             "THE MODEM"
+#define REMOTE_HOST             1               /* dt: qcom,remote-pid of qcom,smp2p-modem and qcom,glink/modem */
+#define REMOTE_CLIENT           IPCC_MPSS
+#define REMOTE_IMAGE            "modem"
+#define REMOTE_GLINK_BELL       true
+/*
+ * The DSP's items (dt: qcom,smem of qcom,smp2p-modem, <435 428>: the item the DSP writes first, then
+ * ours -- the Wi-Fi's <617 616> are in the same order; taken the other way round, the DSP made
+ * our item its own and never said "up" --, and qcom,smem-id of qcom,mss@4080000).
+ */
+#define ITEM_SMP2P_OURS         428
+#define ITEM_SMP2P_THEIRS       435
+#define ITEM_CRASH_REASON       421
+#include "remoteproc.h"
+
+/* ---- RPMh: the DSP's two rails, asked for while it boots ------------------------------------------------ */
+
+/*
+ * The modem's logic runs from the chip's CX rail and its own MSS (the RPMh resources cx.lvl and mss.lvl), which the
+ * boot loader leaves at retention (16). Linux and Android ask for level 384 while a DSP boots, until it says it has
+ * asked for its own (bit 2, "proxy-unvote"); the audio DSP, started without it, rang once and left "SFR Init: wdog or
+ * kernel error suspected." in its last words (bsd/dev/board/soc/adsp.c).
+ */
+static bool
+rails(uint32_t level)
+{
+	static const char *const names[2] = { "cx.lvl", "mss.lvl" };
+
+	return rails_ask(names, level);
+}
+
+/* ---- step 1: the shared memory --------------------------------------------------------------------- */
+
+static bool
+step_survey(void)
+{
+	struct smp2p words;
+	uint32_t size = 0;
+
+	announce("read our partition with the modem in the shared memory, and its items");
+	show_partition();
+	if (dsp_words(&words)) {
+		show_words("the DSP's item (435) is there: it has run since the phone was started", &words);
+	} else {
+		step_say("the DSP's SMP2P item (435) is not there: it has not run since the phone was started\n");
+	}
+	step_say("our SMP2P item (428): %s; GLINK's descriptor (478): %s, our queue (479): %s, the DSP's (480): %s\n",
+	    smem_item(ITEM_SMP2P_OURS, &size) ? "there" : "not there", smem_item(478, &size) ? "there" : "NOT THERE",
+	    smem_item(479, &size) ? "there" : "NOT THERE", smem_item(480, &size) ? "there" : "not there (the DSP makes it)");
+	show_crash_reason();
+	need(&ipcc);
+	step_say("the doorbells say %#x\n", rd(ipcc.base + IPCC_RECEIVED));
+	return darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &size, &size) != 0;
+}
+
+/* ---- step 2: the firmware -------------------------------------------------------------------------- */
+
+#define MPSS_MEMORY             (darwin_board()->modem.memory)          /* the board file's modem { } */
+#define MPSS_MEMORY_SIZE        (darwin_board()->modem.memory_size)
+#define PAS_MPSS                4               /* TrustZone's number for a modem's image, on every SoC (dt: qcom,pas-id) */
+
+/*
+ * The image (bsd/dev/board/soc/mdt_loader.h), from the small image or the phone's partitions, else from the root file system: once that is
+ * mounted, so the steps wait for it. TrustZone is told that the whole of the modem's memory is the image's, as Linux tells it.
+ */
+static struct darwin_mdt_image image = { .who = "mpss", .what = "the modem", .say = darwin_mpss_say, .loud = darwin_mpss_tell,
+	.trustzone = scm, .pas = PAS_MPSS, .whole_memory = true };
+
+static bool
+step_firmware(void)
+{
+	announce("find the modem's image in the small image or on the root, and check it against its own header");
+	image.memory = MPSS_MEMORY;
+	image.memory_size = MPSS_MEMORY_SIZE;
+	if (!darwin_mdt_read(&image, "fw", "modem")) {
+		return false;
+	}
+	announce("read the modem's four file systems from the phone's storage into memory of ours (rmtfs below)");
+	{
+		unsigned loaded = darwin_rmtfs_load();
+
+		step_say("%u of the modem's 4 file systems are here%s\n", loaded, loaded == 4 ? "" :
+		    ": WITHOUT THEM ALL THE MODEM OFFERS NO SERVICES BUT ITS OWN (DMS, NAS... stay away)");
+		darwin_servreg_load();
+	}
+	return true;
+}
+
+/* ---- TrustZone, and stopping the DSP --------------------------------------------------------------- */
+
+static LCK_MTX_DECLARE(dsp_lock, &mpss_lock_group);     /* the DSP being started or stopped */
+static bool rails_asked;                /* our request for its rails stands (until it asks for its own, or is shut down) */
+static bool buffer_shared;              /* the modem has been let into the buffer of bsd/dev/board/modem/rmtfs.c */
+static volatile bool ending;            /* darwin_mpss_stop() has begun: no link is taken up any more */
+
+/* ... for the parts of the driver that are files of their own: waited before, if the step is a new one (board/bringup.h) */
+int32_t
+darwin_mpss_trustzone(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third,
+    uint64_t fourth, uint64_t *answer)
+{
+	hold(false);
+	return scm4(what, function, arguments, first, second, third, fourth, answer);
+}
+
+static void link_stop(void);
+
+/* Our request for its rails, if it stands, given back. */
+static void
+rails_give_back(void)
+{
+	if (rails_asked) {
+		rails(0);
+		rails_asked = false;
+	}
+}
+
+/* ... once the modem has asked for its own */
+static void
+own_power(void)
+{
+	lck_mtx_lock(&dsp_lock);
+	rails_give_back();
+	lck_mtx_unlock(&dsp_lock);
+}
+
+/* What was made ready around the modem for it, over: the IPA, and the buffer its files go through. */
+static void
+surroundings_undo(void)
+{
+	if (ipa_loaded) {
+		darwin_ipa_firmware_stop(leaving);
+		ipa_loaded = false;
+	}
+	if (!leaving && buffer_shared) {
+		buffer_shared = !darwin_rmtfs_share(false);
+	}
+}
+
+/* Asked to stop, then shut down by TrustZone, then the always-on processor told that the image is gone. */
+static bool
+dsp_shutdown(const char *why)
+{
+	step_say("%s: the modem is asked to stop, then TrustZone to shut it down\n", why);
+	if (!leaving) {
+		link_stop();
+	}
+	if (!remote_stop(&image)) {
+		return false;
+	}
+	surroundings_undo();
+	rails_give_back();
+	return true;
+}
+
+/* ---- step 4: TrustZone takes the header ------------------------------------------------------------ */
+
+static bool
+step_header(void)
+{
+	struct smp2p words;
+
+	if (image.segments == 0) {
+		return false;
+	}
+	if (dsp_words(&words)) {
+		show_words("the DSP has left words in the shared memory", &words);
+		announce("ask TrustZone to shut down an modem that a kernel before this one may have left running");
+		if (!dsp_shutdown("it may be running")) {
+			return false;
+		}
+		if (!stopped_by_its_word && !darwin_boot_option("modem_again")) {
+			step_say("THE MODEM IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and "
+			    "with the Wi-Fi's DSP a start after that reset the phone (modem_again=1 to try all the same)\n");
+			return false;
+		}
+	} else {
+		step_say("the DSP has left nothing in the shared memory: it has not run since the phone was started\n");
+	}
+
+	announce("hand the image's header to TrustZone to check its signature, in a page of ours, and tell it where the image will be");
+	return darwin_mdt_introduce(&image);
+}
+
+/* ---- step 5: the image, in the DSP's memory --------------------------------------------------------- */
+
+static bool
+step_image(void)
+{
+	const uint64_t began = now_us();
+	bool placed;
+
+	if (image.segments == 0) {
+		return false;
+	}
+	announce("put the image's segments into the modem's memory (the board file's modem { }: memory of nobody's until TrustZone starts "
+	    "the modem), with zeroes where a segment is longer than its file, and read them back");
+	step_did("wrote the image at %#x", MPSS_MEMORY);
+	placed = darwin_mdt_place(&image);
+	darwin_mdt_release_files(&image);       /* (it is in the modem's memory now: what was read of the root, given back) */
+	step_say("%llu ms for that\n", (now_us() - began) / 1000);
+	return placed;
+}
+
+/* ---- step 6: our SMP2P item ------------------------------------------------------------------------ */
+
+static void glink_reset(void);
+
+static bool
+step_our_item(void)
+{
+	uint32_t ipa = 3, ipa_item = 497, ipa_size = 0, ignored;
+
+	announce("look for an SMP2P item of ours (428) in our partition with the modem, make it if there is none, and fill it in");
+	/*
+	 * A second word, "ipa" (dt: qcom,smp2p-ipa-1-out of qcom,smp2p-modem): the IPA driver's answer to the modem's question
+	 * whether the IPA's clock is on, as Linux's ipa_smp2p.c gives it: bit 0 "the answer is valid", bit 1 "the clock is on".
+	 * The modem's IPA driver waits for this word to exist (see the IPA's handshake). modem_ipa=0: no such word.
+	 */
+	PE_parse_boot_argn("modem_ipa", &ipa, sizeof(ipa));
+	step_say("our word \"ipa\": %#x%s\n", ipa, ipa != 0 ? "" : ", so none");
+	if (!our_words_ready((const struct smp2p_word[]){ { OUR_WORD_STOP, 0 }, { "ipa", ipa } }, ipa != 0 ? 2 : 1)) {
+		return false;
+	}
+	/*
+	 * The IPA's item: SMEM_IPA_FILTER_TABLE (497), 0x9000 bytes (dt: qcom,ipa-q6-smem-size of ipa_smmu_ap), which
+	 * Android's IPA driver allocates in this partition at its probe (techpack/dataipa, ipa_smmu_ap_cb_probe():
+	 * qcom_smem_alloc(SMEM_MODEM, SMEM_IPA_FILTER_TABLE, size)) and maps into the IPA's SMMU context as it is:
+	 * the modem puts its filter tables there for the IPA to read. The modem looks for it when its IPA driver
+	 * initializes; before the IPA ran here (22 October) an item of 0x2000 made the modem give up before any
+	 * service, since it then went on to the unclocked IPA. Now that the IPA runs, made by default, zeroed
+	 * (modem_ipa_item=0: not; our SMMU context maps all of DDR, so the item needs no mapping of its own).
+	 */
+	PE_parse_boot_argn("modem_ipa_item", &ipa_item, sizeof(ipa_item));
+	if (ipa_item == 0) {
+		step_say("no item for the IPA (modem_ipa_item=0)\n");
+	} else if (smem_item(ipa_item, &ipa_size) != 0) {
+		step_say("the IPA's item %u is there already (%u bytes)\n", ipa_item, ipa_size);
+	} else if (our_item_make(darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &ignored, &ignored), ipa_item, 0x9000)) {
+		tell("mpss: %u: THE IPA'S ITEM %u MADE, 0x9000 bytes, zeroed (the modem's filter tables go there)\n", bringup.step, ipa_item);
+	} else {
+		step_say("the IPA's item %u could not be made\n", ipa_item);
+	}
+	glink_reset();
+	return true;
+}
+
+/* ---- step 7: the DSP, started ---------------------------------------------------------------------- */
+
+/*
+ * Android's kernel (this phone, dmesg): the IPA's firmware first, then modem.mdt and its segments
+ * into 0x8b800000..0x9ae00000, "Power/Clock ready", and QRTR's "ready" after that. Here the modem
+ * is watched for as the audio DSP is (bsd/dev/board/soc/adsp.c, step 7): its SMP2P item, its doorbells, its
+ * "slave-kernel" word, and its last words in item 421 if it gives up.
+ */
+static bool
+step_start(void)
+{
+	struct smp2p before;
+	uint64_t started;
+	uint32_t wait_seconds = 10;
+	bool had, up, spoke;
+
+	if (!image.placed) {
+		step_say("the image is not in place\n");
+		return false;
+	}
+	PE_parse_boot_argn("modem_wait", &wait_seconds, sizeof(wait_seconds));
+	had = dsp_words(&before);
+	announce("listen for the modem's doorbells, ask RPMh for its rails, tell the always-on processor that its image is "
+	    "loaded, and ask TrustZone to authenticate the image and let the DSP out of reset");
+	remote_listen();
+	lck_mtx_lock(&dsp_lock);
+	{
+		uint32_t ipa_fw = 1;
+
+		PE_parse_boot_argn("modem_ipa_fw", &ipa_fw, sizeof(ipa_fw));
+		ipa_loaded = ipa_fw != 0 && darwin_ipa_firmware_load();
+	}
+	if (darwin_boot_option("modem_share_off")) {
+		step_say("the buffer is not shared with the modem (modem_share_off)\n");
+	} else if (!(buffer_shared = darwin_rmtfs_share(true))) {
+		step_say("THE MODEM GETS NO BUFFER FOR ITS FILES: it is started all the same, and will offer little\n");
+	}
+	up = (rails_asked = rails(384)) && remote_start(&image, &started);
+	if (!up) {
+		rails_give_back();
+		surroundings_undo();
+	}
+	lck_mtx_unlock(&dsp_lock);
+	if (!up) {
+		return false;
+	}
+	step_say("TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET " REMOTE_LOUD " OUT OF RESET; watching for %u s\n", wait_seconds);
+	up = remote_watch(had ? &before : NULL, started, wait_seconds, 3, own_power, &spoke);
+	show_partition();
+	show_partition_bottom();
+	return up;
+}
+
+/* ---- GLINK ----------------------------------------------------------------------------------------------- */
+
+#include "glink.h"                  /* the engine: queues, channels, intents */
+
+/* The one channel we answer when the modem opens it: IPCRTR, which carries QRTR (dt: qcom,intents of qcom,modem_qrtr). */
+enum { CHANNEL_QRTR, CHANNELS };
+
+static struct glink_channel glink_channels[CHANNELS] = {
+	[CHANNEL_QRTR] = { .name = "IPCRTR", .ours = 1, .intents = { { 0x800, 5 }, { 0x2000, 3 }, { 0x4400, 2 } } },
+};
+
+#define LINK_LOCKS              mpss_lock_group
+#define LINK_SAY                darwin_mpss_say
+#include "remoteproc_link.h"         /* GLINK, the QRTR router on it, and the thread that listens */
+
+/* ---- QRTR: the modem's services, and ports of ours on its router ------------------------------------- */
+
+/*
+ * The router is bsd/dev/board/soc/qrtr_router.c's; here is which link it is on. Of the modem's services the rest of the kernel takes NAS
+ * and location (bsd/dev/board/modem/nas.c, bsd/dev/board/modem/loc.c) and what QMI helpers look up (bsd/dev/board/soc/qmi.c), through sys/board/qrtr.h.
+ * What we offer the modem is below: its file systems, its files over TFTP, the service registry, the IPA's host side.
+ */
+
+/* The link given up, and what the modem's files and questions came to while it was there. */
+static void
+link_stop(void)
+{
+	if (link_end()) {
+		const struct darwin_rmtfs_counts files = darwin_rmtfs_counts();
+		const struct darwin_tqftp_counts tftp = darwin_tqftp_counts();
+
+		printf("mpss: link: rmtfs: %u requests, %u reads (%u sectors), %u writes (%u sectors), %u refused\n", files.requests,
+		    files.reads, files.sectors_read, files.writes, files.sectors_written, files.refused);
+		printf("mpss: link: tftp: %u requests, %u served whole, %u refused; the registry: %u questions\n", tftp.requests,
+		    tftp.served, tftp.refused, darwin_servreg_questions());
+	}
+}
+
+/* ---- what the modem asks of us: its services, each a file of its own (bsd/dev/board/modem/mpss.h) ------------------------- */
+
+/* All of them offered; the partitions and the registry's table are read in step 2, the buffer shared in step 7. */
+static bool
+services_start(void)
+{
+	darwin_qrtr_withdraw_all(&qrtr);                /* (the link may be taken up a second time) */
+	if (!darwin_rmtfs_start(&qrtr)) {
+		return false;
+	}
+	if (!darwin_boot_option("modem_no_tftp")) {
+		(void)darwin_tqftp_start(&qrtr);
+		(void)darwin_servreg_start(&qrtr);
+		(void)darwin_ipa_qmi_start(&qrtr, darwin_ipa_memory_at());
+	}
+	return true;
+}
+
+static void
+services_stop(void)
+{
+	darwin_qrtr_withdraw_all(&qrtr);
+	darwin_rmtfs_stop();
+	darwin_tqftp_stop();
+	darwin_servreg_stop();
+	darwin_ipa_qmi_stop();
+}
+
+/* ---- step 9: GLINK, spoken -------------------------------------------------------------------------- */
+
+static bool
+step_link(void)
+{
+	if (!dsp_started || glink.descriptor == 0 || link_runs || ending) {
+		return false;
+	}
+	if (!services_start()) {
+		step_say("no port for the modem's file systems\n");
+	}
+	return link_take_up();
+}
+
+/* ---- step 10: QRTR ---------------------------------------------------------------------------------- */
+
+static bool
+step_qrtr(void)
+{
+	unsigned services;
+
+	if (!glink.channel[CHANNEL_QRTR].open) {
+		return false;
+	}
+	PE_parse_boot_argn("modem_listen", &listen_seconds, sizeof(listen_seconds));
+	announce("listen to QRTR on the channel: the DSP's hello (answered from the link's thread), and the services it tells of");
+	for (unsigned ms = 0; ms < listen_seconds * 1000; ms++) {
+		sleep_ms(1);
+	}
+	services = darwin_qrtr_services(&qrtr);
+	step_say("after %u s: %s; the DSP is node %u and has told of %u services; it looked for %u of ours; QRTR received %u "
+	    "and sent %u datagrams\n", listen_seconds, qrtr.hellos ? "HELLO BOTH WAYS" : "NO HELLO FROM THE DSP", qrtr.peer,
+	    services, qrtr.lookups, qrtr.in, qrtr.out);
+	return qrtr.hellos != 0;
+}
+
+/* ---- step 11: the modem on its network (bsd/dev/board/modem/cellular.c) -------------------------------------------- */
+
+static bool keep;                       /* the DSP and the link stay up while the system runs (modem_keep, modem=1) */
+
+static bool
+step_cellular(void)
+{
+	struct smp2p words;
+	bool there;
+
+	if (!glink.channel[CHANNEL_QRTR].open) {
+		return false;
+	}
+	announce("look the modem's services up as they come (they take some 30 s): the modem asked to go online as soon as it can be "
+	    "(modem_online=0: not), the network and the signal asked after every second, until the phone is registered with a signal read "
+	    "or modem_nas_wait seconds (default 90) are over");
+	step_did("asked the modem to go online");
+	hold(false);
+	there = darwin_cellular_start(&qrtr, keep);
+	if (ipa_loaded) {
+		darwin_ipa_firmware_tell("at the end of step 11");
+	}
+	if (dsp_words(&words)) {
+		show_words("the modem's item now", &words);
+	}
+	return there;
+}
+
+/* The questions end before the link does. */
+static void
+questions_stop(void)
+{
+	darwin_cellular_stop();
+	services_stop();
+}
+
+/* ---- the steps, and their end ----------------------------------------------------------------------- */
+
+static bool (*const steps[STEPS])(void) = {
+	step_survey, step_firmware, step_mailbox_ready, step_header, step_image, step_our_item, step_start, step_queues, step_link,
+	step_qrtr, step_cellular,
+};
+
+static void
+steps_over(uint32_t done)
+{
+	lck_mtx_lock(&dsp_lock);
+	if (dsp_started && done == last_step && keep) {
+		printf("mpss: THE MODEM STAYS ON while the system runs%s\n", link_runs ? ", and the link with it" : "");
+	} else if (dsp_started) {
+		dsp_shutdown("the steps are over");
+	}
+	lck_mtx_unlock(&dsp_lock);
+}
+
+/* When the run ends in order: a DSP that runs is shut down, for the next kernel to start again. */
+void
+darwin_mpss_stop(void)
+{
+	char network[100];
+
+	/* (nothing sent from here on waits for the modem, which may have died: the run's end is not held up by it) */
+	ending = true;
+	darwin_glink_give_up(&glink);
+	(void)darwin_cellular_words(network, sizeof(network));
+	questions_stop();                       /* the questions first, then the ports (the modem is told nothing of them) */
+	lck_mtx_lock(&dsp_lock);
+	if (dsp_started) {
+		const uint32_t node = qrtr.peer;
+		bool down;
+
+		down = dsp_shutdown("the run is about to end");
+		/* (said again at the end: a long run's log keeps its beginning and its end, and the middle may be gone) */
+		tell("mpss: the modem is off: it had been up%s (node %u; %s), it %s, and TrustZone %s\n", node ? " and linked" : ", NOT LINKED",
+		    node, network, stopped_by_its_word ? "stopped when asked" : "DID NOT SAY IT HAD STOPPED", down ? "has shut it down" :
+		    "DID NOT SHUT IT DOWN");
+	}
+	lck_mtx_unlock(&dsp_lock);
+}
+
+/* The same on a panic's way back to the loader: one processor, interrupts off, no lock, no sleep. */
+void
+darwin_mpss_quiesce(void)
+{
+	if (!dsp_started) {
+		return;
+	}
+	leaving = true;
+	bringup.new_from = ~0u;
+	dsp_shutdown("the kernel is on its way back to the loader");
+}
+
+static void
+run_steps(void)
+{
+	uint32_t failed;
+	const uint32_t done = bringup_run(steps, last_step, 0, &failed);
+
+	steps_over(done);
+	printf("mpss: over after step %u; %s\n", done, bringup.last_write);
+}
+
+/*
+ * Until the modem's image can be found: in the small image, or on the root. With the iOS volume on the flash as
+ * the root (root_apfs=) there is a root before that one, the loader's resident image, from the kernel's start
+ * until init has moved to the flash: a look then found no /fw/modem.mdt and step 2 failed, or not, by how the boot
+ * went. Two minutes at most.
+ */
+static void
+wait_for_image(void)
+{
+	for (unsigned waited = 0; waited < 600 && !darwin_firmware_exists("fw", "modem.mdt", NULL); waited++) {
+		sleep_ms(200);
+	}
+}
+
+/* modem_step=N: the steps once the root is there, then back to the loader if modem_return=1 says so. */
+static void
+steps_thread(__unused void *parameter, __unused wait_result_t result)
+{
+	for (unsigned waited = 0; waited < 300 && rootvnode == NULLVP; waited++) {
+		sleep_ms(200);
+	}
+	wait_for_image();
+	if (rootvnode == NULLVP) {
+		printf("mpss: no root file system within a minute: the steps are not performed\n");
+	} else {
+		run_steps();
+	}
+	if (darwin_boot_option("modem_return")) {
+		printf("mpss: back to the loader (modem_return)\n");
+		loader_return();
+	}
+	thread_terminate(current_thread());
+}
+
+static void
+whole_thread(__unused void *parameter, __unused wait_result_t result)
+{
+	const uint64_t began = now_us();
+	char network[100];
+
+	/* (the firmware may be on the root file system, which is not mounted yet when this begins: a minute at most) */
+	for (unsigned waited = 0; waited < 300 && rootvnode == NULLVP; waited++) {
+		sleep_ms(200);
+	}
+	wait_for_image();
+	run_steps();
+	if (bringup.step == STEPS && dsp_started) {
+		tell("mpss: THE MODEM IS UP AND LINKED, %llu ms after the kernel began on it (the root's waited for included): node %u, %u "
+		    "services; %s; it stays on, asked every two seconds\n", (now_us() - began) / 1000, qrtr.peer, darwin_qrtr_services(&qrtr),
+		    darwin_cellular_words(network, sizeof(network)));
+		darwin_cellular_watch();
+	} else {
+		tell("mpss: THE MODEM DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", bringup.step + 1,
+		    bringup.last_write);
+	}
+	thread_terminate(current_thread());
+}
+
+/* Where the blocks are, from the SoC file. False: it, or the board file, leaves out what the modem needs. */
+static bool
+blocks_from_board(void)
+{
+	const struct darwin_board *b = darwin_board();
+
+	if (b->ipc.aoss == 0 || b->rpmh.rsc == 0 || b->ipa.registers == 0 || b->modem.memory == 0) {
+		return false;
+	}
+	ipcc.phys = b->ipc.ipcc;
+	return true;
+}
+
+/* Called while the system starts (bsd/dev/board/input/input.c), after the Wi-Fi's start has been set going. */
+void
+darwin_mpss_init(void)
+{
+	uint32_t on = 0;
+	thread_t thread;
+
+	PE_parse_boot_argn("modem_step", &last_step, sizeof(last_step));
+	if (last_step == 0 && (!PE_parse_boot_argn("modem", &on, sizeof(on)) || on != 1)) {
+		return;
+	}
+	if (!darwin_board_has(DARWIN_HAS_MODEM_SM7325)) {
+		printf("mpss: modem=1 and modem_step=N are for a phone whose board.dts lists \"modem-sm7325\", and this is not one\n");
+		return;
+	}
+	if (!blocks_from_board()) {
+		printf("mpss: the SoC file does not say where its processors, RPMh and the IPA are (ipc { }, rpmh { }, ipa { }), or the board "
+		    "file where the modem's memory is (modem { }): the modem is not brought up\n");
+		return;
+	}
+	if (last_step == 0) {
+		/* all of it, on a thread of its own, and left up */
+		last_step = STEPS;
+		keep = true;
+		quiet = true;
+		bringup.pause_ms = 0;
+		listen_seconds = 1;
+		bringup.new_from = STEPS + 1;
+		if (kernel_thread_start(whole_thread, NULL, &thread) != KERN_SUCCESS) {
+			printf("mpss: no thread: the modem is not brought up\n");
+			return;
+		}
+		thread_deallocate(thread);
+		tell("mpss: the modem is being brought up beside the system's start (modem=1)\n");
+		return;
+	}
+	if (last_step > STEPS) {
+		last_step = STEPS;
+	}
+	keep = darwin_boot_option("modem_keep");
+	bringup.new_from = last_step;
+	PE_parse_boot_argn("modem_new", &bringup.new_from, sizeof(bringup.new_from));
+	PE_parse_boot_argn("modem_pause", &bringup.pause_ms, sizeof(bringup.pause_ms));
+	printf("mpss: steps up to %u; those from %u on are new and wait %u ms after each announcement\n", last_step, bringup.new_from,
+	    bringup.pause_ms);
+	/*
+	 * The image is on the root (85 MB: too much for the small image), which is not mounted yet: the
+	 * steps wait for it on a thread of their own, while the system goes on starting (sb_delay=N
+	 * keeps SpringBoard out of the way meanwhile).
+	 */
+	if (kernel_thread_start(steps_thread, NULL, &thread) != KERN_SUCCESS) {
+		printf("mpss: no thread: the steps are not performed\n");
+		return;
+	}
+	thread_deallocate(thread);
+	printf("mpss: the steps wait for the root file system, and the system goes on starting\n");
+}

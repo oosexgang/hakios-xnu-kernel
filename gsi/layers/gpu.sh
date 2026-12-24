@@ -3,7 +3,7 @@
 # kernel's GPU with the phone's own driver, and the plug-in is what Metal loads in iOS's processes:
 #
 #   GSI_GPU=arcturus  darwin-gpud on the Adreno's own kgsl, and this tree's Metal engine (graphics/arcturus,
-#                   darwin/userland/arcturus.sh), for the Adreno it knows: the A635 family (gsi/gpud/kgsl.cpp asks
+#                   userland/darwin/userland/arcturus.sh), for the Adreno it knows: the A635 family (gsi/gpud/kgsl.cpp asks
 #                   chip.hpp). Another phone's GPU: its OpenGL ES, for CoreAnimation alone. Nothing but this repository
 #                   and Mesa's shader compiler, which graphics/arcturus/tools/mk-mesa.sh gets
 #   GSI_GPU=gpud    darwin-gpud over reims-vgpu (REIMS=its checkout, built for aarch64-linux-android; not part of this
@@ -37,8 +37,8 @@ layer_needs() {
 }
 
 layer_build() {
-	# shellcheck source=../../kernel/env.sh
-	source "$DARWIN_TREE/kernel/env.sh"
+	# shellcheck source=../../makedefs/env.sh
+	source "$DARWIN_TREE/makedefs/env.sh"
 	rm -rf "$D/obj" "$D/arcturus" "$D/arcturus-engine" "$D/reims-graphics" "$D/libvulkan_freedreno.so"
 	if [ "$GSI_GPU" = gpud ]; then
 		"$GSI/gpud/build.sh" "$D" && "$GSI/gpud/bundle.sh" "$D" || return 1
@@ -49,7 +49,7 @@ layer_build() {
 	fi
 	mv "$D/darwin-gpud.stripped" "$D/darwin-gpud"
 	if with_arcturus; then
-		(export OBJ=$D/arcturus-engine && "$DARWIN_TREE/darwin/userland/arcturus.sh") || return 1
+		(export OBJ=$D/arcturus-engine && "$DARWIN_TREE/userland/darwin/userland/arcturus.sh") || return 1
 		echo "Arcturus Engine's plug-in is in root26-ios.apfs" > "$D/arcturus"
 	fi
 }

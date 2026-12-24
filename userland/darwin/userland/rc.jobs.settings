@@ -1,0 +1,51 @@
+# iOS 27 (RC_JOBS=userland/darwin/userland/rc.jobs.settings root26-darwin.sh): every page of Settings opened by its address, seven
+# seconds each, nothing in them touched; then Settings sent to the background and brought back after a short, a longer
+# and a long time. What to look for in the log: "darwin: crash Preferences" (it stopped by itself: the frames) and
+# "darwin: late Preferences" (a watchdog ended it, since it did not answer for ten seconds: the stacks), after the
+# "darwin: open:" line of the page it was on. Settings gone in between shows as another "exec: Preferences".
+/darwin/bin/rwtouch wait 150 swipe 0.5 0.985 0.5 0.3 200 wait 5 swipe 0.5 0.985 0.5 0.3 200 wait 5
+/darwin/bin/rwtouch open com.apple.Preferences wait 10
+/darwin/bin/rwtouch open prefs:root=WIFI wait 7
+/darwin/bin/rwtouch open prefs:root=Bluetooth wait 7
+/darwin/bin/rwtouch open prefs:root=AIRPLANE_MODE wait 7
+/darwin/bin/rwtouch open prefs:root=MOBILE_DATA_SETTINGS_ID wait 7
+/darwin/bin/rwtouch open prefs:root=INTERNET_TETHERING wait 7
+/darwin/bin/rwtouch open prefs:root=BATTERY_USAGE wait 7
+/darwin/bin/rwtouch open prefs:root=VPN wait 7
+/darwin/bin/rwtouch open prefs:root=General wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=About wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=AIRDROP wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=CONTINUITY_SPEC wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=STORAGE_MGMT wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=AUTO_CONTENT_DOWNLOAD wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=DATE_AND_TIME wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=Keyboard wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=FONT_SETTING wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=INTERNATIONAL wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=ManagedConfigurationList wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=LEGAL_AND_REGULATORY wait 7
+/darwin/bin/rwtouch open prefs:root=General&path=AUTOFILL wait 7
+/darwin/bin/rwtouch open prefs:root=ACCESSIBILITY wait 7
+/darwin/bin/rwtouch open prefs:root=CAMERA wait 7
+/darwin/bin/rwtouch open prefs:root=ControlCenter wait 7
+/darwin/bin/rwtouch open prefs:root=DISPLAY wait 7
+/darwin/bin/rwtouch open prefs:root=HOME_SCREEN wait 7
+/darwin/bin/rwtouch open prefs:root=SIRI wait 7
+/darwin/bin/rwtouch open prefs:root=SEARCH wait 7
+/darwin/bin/rwtouch open prefs:root=StandBy wait 7
+/darwin/bin/rwtouch open prefs:root=Wallpaper wait 7
+/darwin/bin/rwtouch open prefs:root=NOTIFICATIONS_ID wait 7
+/darwin/bin/rwtouch open prefs:root=Sounds wait 7
+/darwin/bin/rwtouch open prefs:root=DO_NOT_DISTURB wait 7
+/darwin/bin/rwtouch open prefs:root=SCREEN_TIME wait 7
+/darwin/bin/rwtouch open prefs:root=PASSCODE wait 7
+/darwin/bin/rwtouch open prefs:root=EMERGENCY_SOS wait 7
+/darwin/bin/rwtouch open prefs:root=Privacy wait 7
+/darwin/bin/rwtouch open prefs:root=Privacy&path=LOCATION wait 7
+/darwin/bin/rwtouch open prefs:root=GAMECENTER wait 7
+/darwin/bin/rwtouch open prefs:root=PASSBOOK wait 7
+/darwin/bin/rwtouch open prefs:root=APPS wait 7
+/darwin/bin/rwtouch button home wait 20 open com.apple.Preferences wait 15 swipe 0.5 0.8 0.5 0.3 150 wait 2
+/darwin/bin/rwtouch button home wait 60 open com.apple.Preferences wait 15 swipe 0.5 0.8 0.5 0.3 150 wait 2
+/darwin/bin/rwtouch button home wait 180 open com.apple.Preferences wait 15 swipe 0.5 0.8 0.5 0.3 150 wait 2
+/bin/ps -A

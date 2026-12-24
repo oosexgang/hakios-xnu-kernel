@@ -1,7 +1,7 @@
 /*
  * Darwin gsi/image: the kernel's log into a file, for reading a GSI's boot after it -- from the phone's own system,
  * on a phone that keeps no log across a reboot (no pstore). /metadata is mounted from first-stage init on, and outlives
- * the reboot that a critical service's failure makes (Documentation/gsi-internals.md, "The GSI").
+ * the reboot that a critical service's failure makes (doc/gsi/gsi-internals.md, "The GSI").
  *
  *   klog [-s] [-p] [-m COPY] -f FILE    from the first record the kernel still has, everything until the system stops:
  *                                       FILE up to 1 MB, then FILE.1 (FILE of the boot before goes to FILE.1 first)

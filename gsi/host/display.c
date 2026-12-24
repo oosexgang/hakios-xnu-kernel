@@ -979,7 +979,7 @@ display_open(struct display *d, const char *path, int ways)
 
 	/*
 	 * (-F auto: SurfaceFlinger's layer first, and the vendor's composer kept -- the camera's HAL waits for the composer's
-	 * services (Documentation/gsi-internals.md, "The cameras"), and Arcturus Engine's frames are shown from Android's buffer as fast
+	 * services (doc/gsi/gsi-internals.md, "The cameras"), and Arcturus Engine's frames are shown from Android's buffer as fast
 	 * as from DRM's plane; DRM only where there is no layer)
 	 */
 	if ((ways & DISPLAY_SF_FIRST) && (ways & DISPLAY_SF) && sf_open(d) == 0) {

@@ -1,6 +1,6 @@
 /*
  * Darwin GSI: which buffers of the kernel's kgsl has, for darwin-gpud (kgsl.cpp), apart from how kgsl is asked for them, so
- * that the build machine can try it (workbench/kgsl_buffers_test.cpp).
+ * that the build machine can try it (tests/kgsl_buffers_test.cpp).
  *
  * A buffer comes in by GSI_GPU_KGSL_MAP, its pages in one message or several, and is kgsl's with the last of them. The kernel may
  * enter one range of addresses as several buffers that follow each other (the ones it makes ahead: BoardGPU.cpp,

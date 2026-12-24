@@ -2,7 +2,7 @@
  * Darwin GSI: disks. A file of the Linux the kernel runs on -- or one of its block devices -- is a disk of the
  * kernel's: `darwin-launcher -d NAME=PATH` (read only) or `-D NAME=PATH` (written too) opens it, and the kernel has it
  * as /dev/gsi_NAME and /dev/rum_NAME. The system volume of a GSI, an APFS image on the phone's storage, is one
- * (init/stage0dsu.c mounts it). NAME:ALSO: the nodes /dev/ALSO and /dev/rALSO too, the names a phone has its own
+ * (userland/init/stage0dsu.c mounts it). NAME:ALSO: the nodes /dev/ALSO and /dev/rALSO too, the names a phone has its own
  * partition by, for the code that is the phones' as well -- init's data volume, /dev/ufs_darwin_var (var_apfs=1),
  * is the GSI's -D var:ufs_darwin_var=FILE.
  *

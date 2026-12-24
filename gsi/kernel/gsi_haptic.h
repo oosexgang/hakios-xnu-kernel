@@ -1,7 +1,7 @@
 /*
  * Darwin GSI: the vibration motor, and what the launcher, the kernel and the motor's host say to each other.
  *
- * Darwin plays its haptics as waveforms on the actuator of its audio plug-in (components/audio/audio_plugin.c), which
+ * Darwin plays its haptics as waveforms on the actuator of its audio plug-in (userland/components/audio/audio_plugin.c), which
  * writes them to /dev/darwin-haptic. On a phone of its own that is the motor driver's (bsd/dev/board/haptic.c,
  * haptic=5), which plays them on the motor's chip; here the motor is Android's, and what plays on it is
  * darwin-hapticd (gsi/daemons/hapticd), a process of Android's that the launcher starts before the kernel: it finds the

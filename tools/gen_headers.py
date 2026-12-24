@@ -6,7 +6,7 @@ Android's gen_headers are:
       into DIR (build/boards): the board tables of the device packages that are there (tools/boards.py gen:
       board_table.h for the kernel, platforms.h for the loader, user_boards.h for user space) and the kernel's
       configuration (tools/kconfig.py: kconfig.h, of FRAGMENT..., else of KCONFIG_FRAGMENTS, else every default).
-      kernel/build.sh, the loader's build and the tests run this.
+      makedefs/build.sh, the loader's build and the tests run this.
 
 A header is written only when it differs from what is there: a build with the same boards and configuration
 recompiles nothing for it.

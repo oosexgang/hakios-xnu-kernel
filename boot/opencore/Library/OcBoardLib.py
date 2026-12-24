@@ -39,7 +39,7 @@ def insert_nodes(board: str, nodes: str) -> str:
 def board_minimal(p: dict) -> str:
     title = f'{p["maker"]} {p["marketname"] or p["model"]}'.strip()
     return (f'/dts-v1/;\n\n// {title}. Made by HackiOS OpenCore {__version__} from the phone itself: check every value '
-            'before\n// relying on it (HackiOS: Documentation/porting.md). Drivers are listed in features once seen '
+            'before\n// relying on it (HackiOS: doc/porting/porting.md). Drivers are listed in features once seen '
             f'working.\n/ {{\n\tname = "{p["codename"]}";\n\tdescription = "{title}";\n\tsoc = "{p["soc"] or "unknown"}";'
             '\n\n\tfeatures = <>;\n\n\tbacklight {\n\t\ttype = "soft";\n\t};\n\n};\n')
 
@@ -86,7 +86,7 @@ def fill_io_window(soc: str) -> str:
 
 def soft_backlight(board: str, soc: str) -> str:
     """A "dcs" backlight needs the display clocks' register offsets in soc.dtsi, which no device tree has
-    (HackiOS: Documentation/porting.md): until they are there, "soft", with what the panel said kept beside it."""
+    (HackiOS: doc/porting/porting.md): until they are there, "soft", with what the panel said kept beside it."""
     if 'type = "dcs"' not in board or all(re.search(rf'^\s*{c}\s*=', soc, re.M) for c in DCS_CLOCKS):
         return board
     match = re.search(r'\n(\tbacklight \{\n)(.*?)(\n\t\};)', board, re.S)
@@ -108,7 +108,7 @@ def from_hakios(p: dict, hakios: Path, dts: Path, out: Path) -> bool:
     work = out.parent / '.board-work'
     shutil.rmtree(work, ignore_errors=True)
     description = f'{p["maker"]} {p["marketname"] or p["model"]}'.strip()
-    made = hakios / 'arch/arm64/boot/dts' / p['codename']
+    made = hakios / 'pexpert/boards' / p['codename']
     done = None
     if p['display'].get('panel') and not made.exists():
         # boards.py new reads the panel's brightness from its node; init cannot be told which panel. It writes into the
@@ -139,7 +139,7 @@ def from_hakios(p: dict, hakios: Path, dts: Path, out: Path) -> bool:
 
 def make(p: dict, hakios: Path | None, dts: Path | None, out: Path, args: list[str]):
     """The package in OUT: HackiOS's board tool's (Qualcomm), existing DTS package, or a draft, with the start nodes."""
-    pkg = (hakios / 'arch/arm64/boot/dts' / p['codename']) if hakios and p.get('codename') else None
+    pkg = (hakios / 'pexpert/boards' / p['codename']) if hakios and p.get('codename') else None
     if hakios and p['qualcomm'] and dts is not None and dts.is_file() and from_hakios(p, hakios, dts, out):
         if (out / 'soc.dtsi').is_file():
             (out / 'soc.dtsi').write_text(fill_io_window((out / 'soc.dtsi').read_text()))

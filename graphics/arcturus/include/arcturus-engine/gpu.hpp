@@ -1,5 +1,5 @@
-// The GPU as the kernel's driver (DarwinGPU, drivers/iokit/BoardGPU.cpp in darwin, its interface
-// include/uapi/board/gpu.h) offers it: Linux's msm DRM requests (include/uapi/drm/msm_drm.h), each one a call of the
+// The GPU as the kernel's driver (DarwinGPU, iokit/Kernel/BoardGPU.cpp in darwin, its interface
+// bsd/sys/board/uapi/gpu.h) offers it: Linux's msm DRM requests (include/uapi/drm/msm_drm.h), each one a call of the
 // driver's IOKit user client whose selector is the request's number and whose structure goes in and comes back as it
 // is. freedreno reaches the same driver the same way, through darwin's stand-in for libdrm (tools/mesa/darwin-drm);
 // this is the Metal driver's own way there, without Mesa.
@@ -247,7 +247,7 @@ public:
     // CP_INDIRECT_BUFFER a run in the kernel's ring, so each at most pm4::kMaxIbWords, and kMaxSubmitCmds of them
     int submit(uint32_t queue, const Bo& commands, const std::vector<std::pair<uint32_t, uint32_t>>& runs, const std::vector<BoUse>& uses,
                uint32_t* fence);
-    static constexpr size_t kMaxSubmitCmds = 128;   // the kernel's GPU_SUBMIT_CMDS (drivers/iokit/BoardGPU.cpp)
+    static constexpr size_t kMaxSubmitCmds = 128;   // the kernel's GPU_SUBMIT_CMDS (iokit/Kernel/BoardGPU.cpp)
 
     // until the fence has passed, or TIMEOUT_NS: 0, ETIMEDOUT, or another errno
     int wait(uint32_t queue, uint32_t fence, int64_t timeoutNs);

@@ -1,7 +1,7 @@
 /*
  * The accelerometer's samples, given to Darwin's motion stack the way an iPhone's motion processor gives them.
  *
- * The kernel reads the phone's accelerometer (drivers/sensors/imu.c, sensors=2) and says its latest sample in
+ * The kernel reads the phone's accelerometer (bsd/dev/board/sensors/imu.c, sensors=2) and says its latest sample in
  * hw.sensors.sample: the sample's number, the time it was read (mach_absolute_time) and gravity's pull on Darwin's
  * axes in milli-g, the five together. On an iPhone the samples come from the motion processor as events of a HID
  * service of its own: usage page 0xff00 (Apple's), usage 0x03 (accelerometer), built in. locationd, which is what
@@ -42,7 +42,7 @@
  * no accelerometer service and a line that says so.
  *
  * Included right after hid_orientation.h, whose kernel number, wait and HID declarations it uses, and compiled with
- * the input part by workbench/backboard_input_test.c and backboard_input16_test.c; its first half -- what is sent
+ * the input part by tests/backboard_input_test.c and backboard_input16_test.c; its first half -- what is sent
  * when -- is plain arithmetic.
  */
 #ifndef DARWIN_HID_MOTION_H
@@ -50,7 +50,7 @@
 
 /* ---- what is sent when ------------------------------------------------------------------------------ */
 
-#define MOTION_KERNEL_MS        100     /* how often the kernel reads the chip (drivers/sensors/imu.c, POLL_MS) */
+#define MOTION_KERNEL_MS        100     /* how often the kernel reads the chip (bsd/dev/board/sensors/imu.c, POLL_MS) */
 #define MOTION_LOOK_MS          50      /* how often its latest sample is looked at: twice as often */
 #define MOTION_NOT_CONFIGURED   0xffffffffLL    /* a "ReportInterval" of this or more (or below 0): nobody has said */
 

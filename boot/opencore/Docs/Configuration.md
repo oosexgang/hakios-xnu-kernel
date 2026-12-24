@@ -262,7 +262,7 @@ What the loader starts, and what with.
 1. **`Path`**\
    **Type**: `plist string`\
    **Failsafe**: `OC/Kernel/kernel`\
-   **Description**: the HackiOS kernel, built by HackiOS's `kernel/build.sh` with the phone's package in it.
+   **Description**: the HackiOS kernel, built by HackiOS's `makedefs/build.sh` with the phone's package in it.
 
 2. **`RamDisk`**\
    **Type**: `plist string`\

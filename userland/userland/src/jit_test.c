@@ -5,7 +5,7 @@
  * RW- in the alias -- then JavaScriptCore's own, signed (jit_test.entitlements) for the JIT.
  *
  * The thunk ends in PACIBSP .. RETAB as JavaScriptCore's: on a processor without pointer authentication the kernel
- * does RETAB (arch/arm64/kernel/a64emu.c), reading it from a page the process may run and not read. Before that was
+ * does RETAB (osfmk/arm64/a64emu.c), reading it from a page the process may run and not read. Before that was
  * so, and before the GSI's fill let a process run an execute-only page, the first JIT compilation ended on SIGILL or
  * faulted forever: a run that does not end is a failure too.
  *

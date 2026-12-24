@@ -5,9 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        `./bench run` ends with what each part said; `tools/logcheck.py --all logs/last.log` gives every line of each.
-        Documentation/phone-test.ru.md has the runs in order and what each must say. A whole day of runs
-        (`scripts/phone-day.sh`) leaves `logs/day-TIME/summary.md`: paste it below instead.
+        `tools/bench run` ends with what each part said; `tools/logcheck.py --all logs/last.log` gives every line of each.
+        doc/boot/phone-test.ru.md has the runs in order and what each must say. A whole day of runs
+        (`tools/phone-day.sh`) leaves `logs/day-TIME/summary.md`: paste it below instead.
 
         Do not attach Apple's files, the phone maker's firmware or device trees, or a log that has your Wi-Fi's name
         and passphrase in it: look before you paste.
@@ -31,7 +31,7 @@ body:
     id: ready
     attributes:
       label: What make ready says
-      description: "scripts/phone-ready.py for the run, before it: the kernel and the loader current and knowing the phone, the identity, the small image, the firmware."
+      description: "tools/phone-ready.py for the run, before it: the kernel and the loader current and knowing the phone, the identity, the small image, the firmware."
       render: text
   - type: textarea
     id: logcheck

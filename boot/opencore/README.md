@@ -17,7 +17,7 @@ nothing made per phone.
 git clone https://github.com/oosexgang/hackios-xnu-kernel
 cd hackios-xnu-kernel
 tools/opencore.sh                                  # interactive ADB dump + EFI build + boot from RAM
-tools/opencore.sh init-device NAME --soc sm8550    # or scaffold a portable Snapdragon target in device/
+tools/opencore.sh init-device NAME --soc sm8550    # or scaffold a portable Snapdragon target in SETUP/device/
 tools/opencore.sh configure EFI --profile arcturus # preset tuning (bringup, smp, arcturus, save)
 ```
 

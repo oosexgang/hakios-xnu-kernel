@@ -10,7 +10,7 @@
   opencore info boot.img            what an image holds: header, OpenDuet's config, payload, device trees, AVB footer
   opencore build DUMP               the EFI folder (out/NAME/EFI) and its OC/config.plist
   opencore configure EFI            apply presets (--profile bringup|smp|arcturus|save, --hz, --picker, --save-data)
-  opencore init-device NAME         scaffold device/<vendor>/<NAME>/ for any Snapdragon phone (--soc sm8550)
+  opencore init-device NAME         scaffold SETUP/device/<vendor>/<NAME>/ for any Snapdragon phone (--soc sm8550)
   opencore validate EFI             the folder held to its config.plist (Utilities/ocvalidate)
   opencore pack EFI [-o boot.img]   the image fastboot boot takes
   opencore boot EFI [--secs N]      pack it and boot it from RAM (asks first; nothing is written to the phone);
@@ -81,7 +81,7 @@ def doctor() -> int:
     say(f'  {"ok     " if hakios else "-      "} HackiOS    {hakios or "no kernel checkout found (--hakios DIR)"}')
     if hakios:
         built = OcHakiosLib.parts(hakios, '')
-        for part, how in (('loader', 'arch/arm64/boot/build.sh'), ('kernel', 'kernel/build.sh')):
+        for part, how in (('loader', 'boot/loader/build.sh'), ('kernel', 'makedefs/build.sh')):
             say(f'  {"ok     " if part in built else "MISSING"}   {part:7} {built.get(part) or "not built: " + how}')
             bad += 0 if part in built else 1
     return 1 if bad else 0
@@ -291,8 +291,8 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument('--identity', type=Path)
     ap.add_argument('--resident', type=Path, help='build: an image the loader puts at its resident place as the root '
                     '(md0), the RAM disk then md1: the RAM part of a Darwin boot whose system is on the phone (flashboot.apfs)')
-    ap.add_argument('--defconfig', help='build: merge kernel boot-args from arch/arm64/configs/NAME_defconfig')
-    ap.add_argument('--device', help='build: synthesize EFI from device/*/<NAME>/product.json when no ADB dump exists')
+    ap.add_argument('--defconfig', help='build: merge kernel boot-args from SETUP/configs/NAME_defconfig')
+    ap.add_argument('--device', help='build: synthesize EFI from SETUP/device/*/<NAME>/product.json when no ADB dump exists')
     ap.add_argument('--arg', action='append')
     ap.add_argument('--add-board', action='store_true', help='build: a phone HackiOS does not know yet: its package '
                     'into the HackiOS checkout, the kernel and loader built again with it')

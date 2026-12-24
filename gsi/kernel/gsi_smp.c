@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the processors other than the boot processor (Documentation/gsi-internals.md).
+ * Darwin GSI: the processors other than the boot processor (doc/gsi/gsi-internals.md).
  *
  * What osfmk/arm64/psci_smp.c is on a phone, for the platform expert (iokit/Kernel/GenericARMPE.cpp): there the
  * firmware starts a core at the kernel's reset vector (PSCI CPU_ON) and signals between the processors are the

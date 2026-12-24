@@ -23,7 +23,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 make rust-test             # the crate's own tests, and clippy
 make test RUST=1           # the engine's tests with the Rust parts in, each held to the C++ it came from
 make check RUST=1          # and the Metal plug-in's (macOS)
-RUST=1 bash darwin/userland/arcturus.sh     # from the repository's top: the plug-in for iOS
+RUST=1 bash userland/darwin/userland/arcturus.sh     # from the repository's top: the plug-in for iOS
 ```
 
 For the build machine any Rust from 1.88 on should do; it was tried with one, the nightly of 2026-12-24. For iOS it has

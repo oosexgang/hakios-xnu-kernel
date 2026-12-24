@@ -61,7 +61,7 @@ def git_rev(path: Path) -> str:
 
 def discover_devices() -> list[dict]:
     found: dict[str, dict] = {}
-    for p in sorted((ROOT / 'device').glob('*/*/product.json')):
+    for p in sorted((ROOT / 'SETUP/device').glob('*/*/product.json')):
         try:
             data = json.loads(p.read_text())
         except ValueError:
@@ -119,7 +119,7 @@ def main(argv=None) -> int:
     ap.add_argument('--device', '-d', default='redwood', help='Device codename (default: redwood)')
     ap.add_argument('--soc', help='Qualcomm SoC override when packaging an unported device (e.g. sm8550)')
     ap.add_argument('--dump', type=Path, help='Optional OpenCore ADB dump directory')
-    ap.add_argument('--defconfig', help='Kernel boot-arg defconfig under arch/arm64/configs/')
+    ap.add_argument('--defconfig', help='Kernel boot-arg defconfig under SETUP/configs/')
     ap.add_argument('--profile', choices=tuple(OpenCoreSetup.PRESET_ARGS),
                     help='Optional OpenCore preset (bringup, smp, arcturus, save) applied to generated EFI')
     ap.add_argument('--variant', default='userdebug', choices=('user', 'userdebug', 'eng'))

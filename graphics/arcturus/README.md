@@ -144,7 +144,7 @@ make test MESA=1 -j4
 ### Target Device Build (iOS / arm64e for darwin)
 From the parent kernel workspace (`hakios-gpu`):
 ```sh
-bash ./darwin/userland/arcturus.sh
+bash ./userland/darwin/userland/arcturus.sh
 ```
 Or standalone with an iOS SDK:
 ```sh

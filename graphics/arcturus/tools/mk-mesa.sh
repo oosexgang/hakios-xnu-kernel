@@ -7,7 +7,7 @@
 #   tools/mk-mesa.sh            into $XNUDEPS/build/mesa: mesa-VERSION/ (the sources, patched) and
 #                               build-$IOS_ARCH/ (the archives)
 #
-#   XNUDEPS     where the kernel's build keeps what it needs (kernel/env.sh sets it): the cross compiler is
+#   XNUDEPS     where the kernel's build keeps what it needs (makedefs/env.sh sets it): the cross compiler is
 #               $XNUDEPS/host/bin/xnu-clang
 #   IOS_ARCH    arm64e (the default: iOS 26 and 27 load nothing else into their processes) or arm64 (16.5)
 #   THEOS       theos, for iPhoneOS16.5.sdk
@@ -21,14 +21,14 @@ set -euo pipefail
 VERSION=25.0.7
 SHA256=592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# shellcheck source=../../../scripts/compat.sh
-source "$HERE/../../../scripts/compat.sh"
-: "${XNUDEPS:?set XNUDEPS (source kernel/env.sh)}"
-: "${THEOS:?set THEOS (source kernel/env.sh)}"
+# shellcheck source=../../../tools/compat.sh
+source "$HERE/../../../tools/compat.sh"
+: "${XNUDEPS:?set XNUDEPS (source makedefs/env.sh)}"
+: "${THEOS:?set THEOS (source makedefs/env.sh)}"
 IOS_ARCH=${IOS_ARCH:-arm64e}
 CC=$XNUDEPS/host/bin/xnu-clang
-SDK=${DARWIN_SDK:-$THEOS/sdks/iPhoneOS16.5.sdk}   # (DARWIN_SDK: as kernel/build.sh takes it)
-[ -x "$CC" ] || { echo "mk-mesa.sh: no $CC: build the kernel first (kernel/build.sh)" >&2; exit 1; }
+SDK=${DARWIN_SDK:-$THEOS/sdks/iPhoneOS16.5.sdk}   # (DARWIN_SDK: as makedefs/build.sh takes it)
+[ -x "$CC" ] || { echo "mk-mesa.sh: no $CC: build the kernel first (makedefs/build.sh)" >&2; exit 1; }
 [ -d "$SDK" ] || { echo "mk-mesa.sh: no $SDK" >&2; exit 1; }
 B=$XNUDEPS/build/mesa
 mkdir -p "$B"

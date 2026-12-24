@@ -12,7 +12,7 @@ holding power for 15 s brings Android back.
 | LLVM (OpenDuet, the RAM disk) | `brew install llvm lld python@3.12` | `sudo apt install clang lld llvm python3` | `winget install LLVM.LLVM` |
 | for QEMU | `brew install qemu bash coreutils` | `sudo apt install qemu-system-arm` | |
 
-A HackiOS kernel checkout, with its kernel and loader built (`kernel/build.sh`, `arch/arm64/boot/build.sh`), gives
+A HackiOS kernel checkout, with its kernel and loader built (`makedefs/build.sh`, `boot/loader/build.sh`), gives
 the EFI its kernel, loader and RAM disk (a kernel with the console-scale change draws the screen twice as large); it is found in the home folder, or given with `--hakios DIR`.
 
 ```bash
@@ -67,7 +67,7 @@ checkout and builds the kernel and loader with it:
 `./opencore` alone asks for it when the phone is new. What is drafted from the phone's tree -- the chip's window,
 the cores, the screen -- is checked by HackiOS's own tools (`tools/boards.py status NAME`); the package starts with no
 driver turned on, so the first boot shows the boot menu and the shell, and the parts come one by one
-(HackiOS: Documentation/porting.md). A package that works is worth sending back: `tools/device.py export NAME`.
+(HackiOS: doc/porting/porting.md). A package that works is worth sending back: `tools/device.py export NAME`.
 
 ## 4. Boot it
 

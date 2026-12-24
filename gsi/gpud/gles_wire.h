@@ -1,6 +1,6 @@
 /*
  * Darwin GSI: what a command of OpenGL ES (gsi_gles.h) may have the phone's driver read and write, for darwin-gpud (gles.cpp),
- * apart from the driver, so that the build machine can try it (workbench/gles_wire_test.cpp).
+ * apart from the driver, so that the build machine can try it (tests/gles_wire_test.cpp).
  *
  * The driver is given addresses and counts, and believes them: a draw of more vertices than the command has, or a texture
  * larger than its pixels, is read on past the command -- into the span of another process, whose picture or shaders would

@@ -95,7 +95,7 @@ is_signed_part(const char *s)
  *
  * and ir3 lowers it to the same three instructions (ir3_compiler.c sets
  * .lower_fmod). Two things are wrong with the formula, and
- * components/metal/tools/air/intrincheck.py counted both: of 264 cases of air.fmod.f32 it
+ * userland/components/metal/tools/air/intrincheck.py counted both: of 264 cases of air.fmod.f32 it
  * reported 47 wrong, 25 of them a sign and 22 of them a number.
  *
  *   - THE SIGN OF A ZERO IS LOST. fmod(-0, 5) is -0 and fmod(-1.5, 0.5) is
@@ -308,7 +308,7 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
        * inputs with 1 614 wrong by more than four half-ulp (sinpi 42 494) --
        * which is a C model of that formula and not this code, since the
        * un-widened lowering was never built.
-       * `components/metal/tools/air/intrincheck.py --domain16` sweeps that whole domain -- the
+       * `userland/components/metal/tools/air/intrincheck.py --domain16` sweeps that whole domain -- the
        * only width where "does it ever disagree" can be answered rather than
        * sampled -- and this lowering is bit-exact on 65 536 of 65 536 for both.
        *
@@ -455,7 +455,7 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
        * A DIFFERENCE OF TWO EXPONENTIALS HAS NO LOW BITS LEFT NEAR ZERO: at
        * x = 1e-8 both e^x and e^-x round to 1.0 in a float, so the formula
        * answers 0 where sinh(1e-8) is 1e-8 -- not an imprecise answer but a
-       * wrong one, and the first thing components/metal/tools/air/intrincheck.py said about
+       * wrong one, and the first thing userland/components/metal/tools/air/intrincheck.py said about
        * this lowering. sinh(x) = x + x^3/6, so below the x where x^3/6 falls
        * under the type's own precision the argument IS the answer, exactly;
        * 2^-12 is that point for a float (x^2/6 < 2^-24) and 2^-5 for a half.
@@ -586,9 +586,9 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
        *
        * 11 of RenderBox's 47 modules call air.fmax3.f16 -- it is how a shape
        * function takes the widest of three coverage estimates -- and
-       * air.fmin3.f16 beside it. components/metal/tools/air/intrincheck.py now carries the
+       * air.fmin3.f16 beside it. userland/components/metal/tools/air/intrincheck.py now carries the
        * reference for both, so each is folded and drawn against it like every
-       * other operation here, and components/metal/tools/air/airdefs.py emits an LLVM body so
+       * other operation here, and userland/components/metal/tools/air/airdefs.py emits an LLVM body so
        * that a whole module calling one can still be compared on the CPU.
        */
       bool lo = strstr(op, "min") != NULL;   /* fmin3 or fmax3 */
@@ -810,7 +810,7 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
        * So no input this operation can be given separates Apple's rounding
        * mode from the other one, and it is spelled rne because that is what
        * Apple's code names. Truncation does differ, on 7 551 of them, and that
-       * is the mistake the check can catch (components/metal/tools/air/intrincheck.py, and
+       * is the mistake the check can catch (userland/components/metal/tools/air/intrincheck.py, and
        * tools/air/pack565.ll for four colours readable by eye).
        */
       static const unsigned pack565_width[3] = { 5, 6, 5 };
@@ -977,7 +977,7 @@ atomic_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n
     * spuriously; this one never does, which is a strong exchange, allowed
     * wherever a weak one is. Both orders must be relaxed (the corpus passes 0
     * and 0), for the reason the other atomics below give. Checked by
-    * components/metal/tools/air/atomiccheck.py's CAS kernel (sixteen threads, a retry loop
+    * userland/components/metal/tools/air/atomiccheck.py's CAS kernel (sixteen threads, a retry loop
     * each, a permutation of the old values they won with).
     */
    if (!strcmp(op, "cmpxchg")) {
@@ -1803,7 +1803,7 @@ llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name)
     * Which answer the Adreno gives is then ir3's: nir_ffma is one rounding,
     * and a backend that has no fused multiply-add would lower it. softpipe
     * does not have one -- TGSI's own specification lets MAD round the product
-    * first and its interpreter does -- which is why components/metal/tools/air/intrincheck.py
+    * first and its interpreter does -- which is why userland/components/metal/tools/air/intrincheck.py
     * sets air.fma aside on softpipe and leaves it to the phone. The same
     * applies to every llvm.fmuladd this translates.
     */

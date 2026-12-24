@@ -1,6 +1,6 @@
 /*
  * Darwin GSI: panfrost's DRM interface (1.6) over Arm's kbase driver, for Mesa's PanVK on a phone whose Mali has
- * kbase and no panfrost (Samsung's Exynos phones; Documentation/gsi-internals.md, "Samsung's GPUs").
+ * kbase and no panfrost (Samsung's Exynos phones; doc/gsi/gsi-internals.md, "Samsung's GPUs").
  *
  * Linked into libvulkan_panfrost.so with the linker's --wrap of open, close, dup, fcntl, ioctl, mmap, munmap and of
  * libdrm's device listing (panvk.sh): a file of /dev/mali0 that the driver opens is a DRM device of panfrost's here --

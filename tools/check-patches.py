@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Every patch of kernel/patches says of itself what it holds: the line counts in each hunk's header are those of the
+"""Every patch of makedefs/patches says of itself what it holds: the line counts in each hunk's header are those of the
 hunk, and patches/series names the patches there are. Part of `make lint`.
 
 Two branches that each add a line to the same hunk merge without a conflict, and leave a header that counts one of
 them: git then calls the patch corrupt, which nothing says until a kernel is assembled.
 
-usage: check-patches.py [FILE...]          (default: kernel/patches/*.patch, and their series)
+usage: check-patches.py [FILE...]          (default: makedefs/patches/*.patch, and their series)
 """
 import re
 import sys
@@ -44,15 +44,15 @@ def problems(text):
 
 
 def main(arguments):
-    patches = ROOT / 'kernel/patches'
+    patches = ROOT / 'makedefs/patches'
     files = [Path(a) for a in arguments] or sorted(patches.glob('*.patch'))
     bad = [f'{f}:{line}: {what}' for f in files for line, what in problems(f.read_text(errors='surrogateescape'))]
     if not arguments:
         # the series: NAME.patch, then the files of Apple's it may touch
         named = re.findall(r'(?m)^\s*([\w.-]+\.patch)\b', (patches / 'series').read_text())
         there = [f.name for f in files]
-        bad += [f'kernel/patches/series: {n} is not there' for n in named if n not in there]
-        bad += [f'kernel/patches/{n} is in no line of series' for n in there if n not in named]
+        bad += [f'makedefs/patches/series: {n} is not there' for n in named if n not in there]
+        bad += [f'makedefs/patches/{n} is in no line of series' for n in there if n not in named]
     for line in bad:
         print(line, file=sys.stderr)
     if not bad:

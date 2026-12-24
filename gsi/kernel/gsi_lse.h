@@ -23,7 +23,7 @@
  * architecture leaves unpredictable or unallocated), or the branch back cannot reach.
  * gsi_lse_inplace(insn): an instruction of the same size that does what insn does (LDAPR: LDAR, which orders more),
  * 0 if there is none.
- * Both freestanding: the kernel's (gsi_lse.c) and workbench/gsi_lse_test.c's.
+ * Both freestanding: the kernel's (gsi_lse.c) and tests/gsi_lse_test.c's.
  */
 #ifndef GSI_LSE_H
 #define GSI_LSE_H
@@ -760,7 +760,7 @@ gsi_lse_tramp(uint32_t insn, uint64_t site, uint64_t at, uint32_t *w)
  * its own -- which is right where an aligned pair is one access (FEAT_LSE2, and every processor of Apple's), as
  * libobjc says it counts on. Before ARMv8.4 each register of the pair is an access of its own, and a processor reading
  * a bucket another fills can see its SEL with the IMP still 0: on redwood's Cortex-A55 and A78, a thread that reads a
- * bucket as another's STP fills it sees so 0.2 to 3 times in a hundred (workbench/gsi_objc_test.c's torn). objc_msgSend
+ * bucket as another's STP fills it sees so 0.2 to 3 times in a hundred (tests/gsi_objc_test.c's torn). objc_msgSend
  * then branches to 0 -- geod's signal 11 at pc 0, in -[NSURL description]'s message to relativeString, x9 and x1 the
  * same selector, x17 0, the bucket in the class's live table.
  *
@@ -776,7 +776,7 @@ gsi_lse_tramp(uint32_t insn, uint64_t site, uint64_t at, uint32_t *w)
  *	...                              EOR x10, x17, x17, LSL #1, which sets x10 again)
  *	MISS: cbz x9, UNCACHED
  *
- * and the two EORs make the IMP's PAC modifier, which the image's code (arch/arm64/tools/pacstrip.c: BRAB is BR,
+ * and the two EORs make the IMP's PAC modifier, which the image's code (tools/arm64/pacstrip.c: BRAB is BR,
  * AUTIB a NOP) no longer uses. The first becomes CBZ x17, UNCACHED: a bucket read with its SEL and no IMP is taken as
  * the empty one it was a moment before -- a miss, the runtime's slow path, which looks the method up under its lock
  * and finds it cached or caches it. The other half torn (an IMP, the SEL still 0) is a miss already, and a bucket is

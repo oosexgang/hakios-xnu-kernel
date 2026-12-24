@@ -98,7 +98,7 @@ fi
 haptic="-v /system/bin/darwin-hapticd"
 # The panel: a layer of SurfaceFlinger's first (darwin-launcher -F auto), the vendor's composer kept running -- the camera's HAL waits
 # for its services (Qualcomm's CamX for vendor.display.config when a camera closes), and where the GPU is kgsl's the
-# frames are shown from Android's buffer with no copy, as fast as from DRM's plane (Documentation/gsi-internals.md, "The
+# frames are shown from Android's buffer with no copy, as fast as from DRM's plane (doc/gsi/gsi-internals.md, "The
 # display"). $LOG/display-drm: DRM's panel first, as before (darwin-launcher stops the composer then).
 display="-F auto"
 [ -e $LOG/display-drm ] && display=
@@ -131,8 +131,8 @@ if [ -s /data/local/tmp/darwin-wifi.txt ]; then
 fi
 chmod 0600 $LOG/wifi-network 2> /dev/null
 [ -f $LOG/wifi-network ] && export DARWIN_WIFI_NETWORK=$LOG/wifi-network
-# /private/var kept from one boot to the next, as on Darwin's phones (var_apfs=1, init/init.c): an APFS volume the
-# kernel writes itself (fs/apfs/apfs_rw.c: committed a second after a change, at every fsync and at a shutdown), here in
+# /private/var kept from one boot to the next, as on Darwin's phones (var_apfs=1, userland/init/init.c): an APFS volume the
+# kernel writes itself (bsd/miscfs/apfs/apfs_rw.c: committed a second after a change, at every fsync and at a shutdown), here in
 # a file of this /data that darwin-launcher gives it as /dev/ufs_darwin_var, the name init looks for (-D
 # var:ufs_darwin_var=, gsi/drivers/gsi_disk.c). The first boot finds no container in the file and writes the empty one
 # the small image carries (etc/var-apfs.tmpl, made by mkroot.sh at VAR_MB too); from then on iOS's data stays -- the
@@ -142,7 +142,7 @@ chmod 0600 $LOG/wifi-network 2> /dev/null
 # $LOG/var-anew has the next boot begin it anew (adb's shell is not root here and cannot remove the file).
 # The file is as big as the room this /data has -- DSU's userdata, "Userdata size" in DSU Sideloader, dsuput -u --
 # but VAR_KEEP_MB for the GSI's own, VAR_MB at least, and the kernel grows the container in it to the file as it
-# mounts it (fs/apfs/apfs_rw.c, rw_grow). Its blocks are had when it is made (fallocate), so that what iOS writes
+# mounts it (bsd/miscfs/apfs/apfs_rw.c, rw_grow). Its blocks are had when it is made (fallocate), so that what iOS writes
 # has its room on the flash whatever else fills /data; sparse where that is refused. A /data with VAR_GROW_MB more
 # room later has the file made bigger at the next start, and the container with it: iOS's data stays.
 VAR_FILE=/data/darwin/var.apfs
@@ -247,7 +247,7 @@ gpu_mode() {
 	fi
 	if [ $arcturus = 1 ]; then
 		export DARWIN_GPU=arcturus DARWIN_ARCTURUS_MARK=$ARC_HANGS
-		# ($LOG/kgsl-uncoherent: the GPU's memory without I/O coherence, the A610's, on any Adreno: Documentation/gsi-internals.md)
+		# ($LOG/kgsl-uncoherent: the GPU's memory without I/O coherence, the A610's, on any Adreno: doc/gsi/gsi-internals.md)
 		[ -e $LOG/kgsl-uncoherent ] && export DARWIN_KGSL_UNCOHERENT=1
 		# (the Shader Cache sheet that has the window server read the compiled stages in at the start is not in this
 		# SpringBoard: they are read in at once)
@@ -262,7 +262,7 @@ metal="metal=1 metal_procs=cameracaptured"
 [ -n "$nogpu" ] && gpu=-N metal=
 # The phone's heat: darwin-launcher stops the vendor's thermal daemon (redwood's held the big cores to 1651 and 1862 of 2400 MHz with
 # the board at 41-44 C) and holds the cores back by the SoC's own sensors from 70 C, as Darwin on a phone of its own
-# (gsi/host/thermal.c; Documentation/gsi-internals.md, "Heat"), giving it all back when it ends. $LOG/thermal-android
+# (gsi/host/thermal.c; doc/gsi/gsi-internals.md, "Heat"), giving it all back when it ends. $LOG/thermal-android
 # there
 # (adb shell touch /data/local/tmp/darwin/thermal-android): Android's, as before.
 while :; do

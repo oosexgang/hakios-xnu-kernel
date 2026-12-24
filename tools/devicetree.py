@@ -6,12 +6,12 @@ be checked against the device, and what it could not find it says in its notes.
 
 The trees it is written for are what a porter has: the live tree of a running Android
 (dtc -I dtb -O dts /sys/firmware/fdt), a dumped dtbo, or a vendor's .dts and .dtsi sources. The parser
-keeps what it needs of the syntax and skips the rest (/directives/, deletions); workbench/boards_test.py
+keeps what it needs of the syntax and skips the rest (/directives/, deletions); tests/boards_test.py
 has trees of each kind.
 """
 import re
 
-TSENS_MAX = 8   # a SoC's TSENS controllers, at most (DARWIN_TSENS_MAX in drivers/board/board.h; tools/boards.py)
+TSENS_MAX = 8   # a SoC's TSENS controllers, at most (DARWIN_TSENS_MAX in bsd/dev/board/core/board.h; tools/boards.py)
 
 KEY_VOLUMEUP = 0x73     # Linux's input-event-codes.h: what gpio-keys calls the key in linux,code
 
@@ -224,7 +224,7 @@ def arbiter_buses(node, notes):
         notes.append(f'the PMIC arbiter {node.name} has a node for each of its buses ('
                      + ', '.join(child.name for child in children) + '), but which bus is which is not plain (two at '
                      'most, numbered in the order of their nodes and of their "cnfg" blocks): spmi { } is left out; '
-                     'fill it in by hand (Documentation/chipsets.md)')
+                     'fill it in by hand (doc/porting/chipsets.md)')
         return []
     return [bus(child, number, block) for child, number, block in zip(children, numbers, blocks)]
 
@@ -272,7 +272,7 @@ def choose_bus(buses, uses, soc, board, keys, clock, notes):
                      f'(cnfg = <{chosen["spmi"]["cnfg"]:#010x}>), {why}. The other, bus {other["bus"]} '
                      f'(cnfg = <{other["spmi"]["cnfg"]:#010x}>), exists{state}: the drivers reach the PMICs of one bus, '
                      f'so for a part on bus {other["bus"]} spmi {{ }} wants that cnfg and bus = <{other["bus"]}> '
-                     '(Documentation/chipsets.md)')
+                     '(doc/porting/chipsets.md)')
     for key, on in where.items():
         if on is None or on is chosen:
             continue
@@ -463,8 +463,8 @@ def from_dts(text, panel=None):
             if tiles:
                 # (Linux's pinctrl drivers of such a chip give each pin the tile it is in: GPIO n is not 0x1000 n into one)
                 notes.append(f'the pin controller {node.name} has its pins in tiles ({", ".join(tiles)}): pins {{ }} and '
-                             'drivers/soc/tlmm.h know one block, GPIO n 0x1000 n into it, so pins { } is left out, and the part '
-                             'drivers that drive pins are not for this chip yet (Documentation/chipsets.md)')
+                             'bsd/dev/board/soc/tlmm.h know one block, GPIO n 0x1000 n into it, so pins { } is left out, and the part '
+                             'drivers that drive pins are not for this chip yet (doc/porting/chipsets.md)')
             elif len(reg) in (2, 4):              # one cell an address, or two
                 base, size = (reg[0], reg[1]) if len(reg) == 2 else (reg[0] << 32 | reg[1], reg[2] << 32 | reg[3])
                 # the vendor's trees give the whole 16 MiB block, in which the pins begin 1 MiB in; Linux's
@@ -708,7 +708,7 @@ def from_dts(text, panel=None):
     elif ipc:
         notes.append('the way to the other processors was not all found (missing: ' +
                      ', '.join(k for k in wanted if k not in ipc) + '): [ipc] is left out; fill it in from '
-                     'arch/arm64/boot/dts/_template/soc.dtsi for the features "adsp" and "wifi-wcn6750"')
+                     'pexpert/boards/_template/soc.dtsi for the features "adsp" and "wifi-wcn6750"')
     if all(key in rpmh for key in ('cmd_db', 'cmd_db_size', 'rsc', 'tcs_offset')):
         soc['rpmh'] = rpmh
     wanted = ('gpu', 'gmu', 'gpucc', 'cx_misc', 'rscc', 'smmu', 'pdc', 'qfprom')
@@ -716,7 +716,7 @@ def from_dts(text, panel=None):
         soc['adreno'] = {key: adreno[key] for key in wanted}
     elif any(key in adreno for key in ('gpu', 'gmu', 'smmu')):
         notes.append("the GPU's blocks were not all found (missing: " + ', '.join(k for k in wanted if k not in adreno) +
-                     '): [adreno] is left out; fill it in from arch/arm64/boot/dts/_template/soc.dtsi for the feature "gpu-a660"')
+                     '): [adreno] is left out; fill it in from pexpert/boards/_template/soc.dtsi for the feature "gpu-a660"')
     if 'registers' in ipa and 'shared' not in ipa:
         ipa['shared'] = ipa['registers'] + 0x10000
         notes.append('where the processors see the IPA\'s own memory is not in a vendor\'s tree: [ipa] shared is 0x10000 past its '

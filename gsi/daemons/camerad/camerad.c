@@ -16,7 +16,7 @@
  * no wider than 1920
  * (else the largest no wider), into an AImageReader; each picture goes, as NV12, into the next of the memfd's places,
  * written seqlock-wise, with the exposure and sensitivity the camera said it was taken with, and is announced
- * (GSI_CAMERA_FRAME). Darwin crops, scales and turns it (components/camera/src/camera_isp.c, format 2).
+ * (GSI_CAMERA_FRAME). Darwin crops, scales and turns it (userland/components/camera/src/camera_isp.c, format 2).
  *
  * A camera Android takes away (an error, another client) is said (GSI_CAMERA_FAILED) and closed; the next
  * GSI_CAMERA_START opens it again. When darwin-launcher's end of the socket goes, the camera is closed and it ends.

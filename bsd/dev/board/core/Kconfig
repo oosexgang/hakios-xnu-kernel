@@ -1,0 +1,17 @@
+# What every driver stands on: which board this is, the list the drivers are started from, the log, registers, caches, waits.
+# The drivers themselves are beside this directory, a directory for each kind (bsd/dev/board/Kconfig).
+
+config BOARD
+	def_bool y
+	help
+	  Which board this is and what it has (board/board.c): every other driver asks it. Not a choice.
+
+menu "Debugging"
+
+config PROFILER
+	bool "A sampling profiler of a process"
+	default y
+	help
+	  Where the threads of the process darwin_prof=NAME are, sampled (board/cputop.c and the profiler it starts).
+
+endmenu

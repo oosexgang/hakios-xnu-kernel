@@ -1,6 +1,6 @@
 /*
  * Darwin GSI: the submissions kgsl has been given and has not done, for darwin-gpud (kgsl.cpp), apart from how kgsl is asked,
- * so that the build machine can try it (workbench/kgsl_queue_test.cpp).
+ * so that the build machine can try it (tests/kgsl_queue_test.cpp).
  *
  * The kernel numbers its submissions (fences) and is told each is retired, in their order, whether it ran or was lost. kgsl
  * numbers what a context was given (timestamps, from 1 on). A hang of the GPU kgsl gives up on takes the context with it, and

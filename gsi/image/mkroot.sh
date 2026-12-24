@@ -5,16 +5,16 @@
 #
 #   gsi/image/mkroot.sh TREE PLUGIN|- OUT
 #
-# TREE: the small image's tree as darwin/userland/root26-darwin.sh leaves it ($IOS/root26-darwin-tree; BOARD= SHARE=1 for a
+# TREE: the small image's tree as userland/darwin/userland/root26-darwin.sh leaves it ($IOS/root26-darwin-tree; BOARD= SHARE=1 for a
 # GSI: no phone's firmware in it, the GSI's hardware is Android's). PLUGIN: bundle.sh's reims-graphics; -: none, for an
 # image whose darwin-gpud was built without reims-vgpu, or one without a GPU (files.list's darwin-gpud left out), whose
 # CoreAnimation draws on the processors.
 #
-# ARCTURUS=FILE: Arcturus Engine's plug-in too (darwin/userland/arcturus.sh), for the phone's Adreno through kgsl
+# ARCTURUS=FILE: Arcturus Engine's plug-in too (userland/darwin/userland/arcturus.sh), for the phone's Adreno through kgsl
 # (osfmk/gsi/gsi_gpu.h, GSI_GPU_KIND_KGSL): a bundle within reims-vgpu's, lib/DarwinMetal.bundle/ArcturusEngine.bundle,
 # which the kernel names to Metal where gpud's GPU is kgsl's (MiniIOMobileFramebuffer.cpp) -- the system image's one
 # link leads to the outer bundle, the name to the inner. With it ARCTURUS_SEED=DIR (default: none): the stages the
-# plug-in compiled, as darwin/tools/arcturus-cache-pull.sh or gsi/image/cache-pull.sh leave them, baked into
+# plug-in compiled, as userland/darwin/tools/arcturus-cache-pull.sh or gsi/image/cache-pull.sh leave them, baked into
 # share/arcturus-engine-cache, where the plug-in looks after its own cache
 # (graphics/arcturus/runtime/ArcturusEngineCA.m: HM_CACHE_SEED): a first boot draws without compiling them --
 # CoreAnimation's warm-up 10 s on redwood's GSI against 576 s with none. A stage is found only by the compiler that made
@@ -23,10 +23,10 @@
 # The empty data volume (etc/var-apfs.tmpl, which init writes the first time /private/var is kept: var_apfs=1) made
 # again at the GSI's size: the phone's build sizes it for the board's darwin partition (8 GiB on the POCO X5 Pro), and
 # the GSI's is the smallest file start.sh makes of DSU's userdata, VAR_MB -- the kernel grows the container to the
-# file, as big as the userdata has room for, as it mounts it (fs/apfs/apfs_rw.c, rw_grow). VAR_MB= another size
+# file, as big as the userdata has room for, as it mounts it (bsd/miscfs/apfs/apfs_rw.c, rw_grow). VAR_MB= another size
 # (start.sh's VAR_MB must say the same); MKAPFS= apfsprogs' mkapfs, if it is not on the PATH.
 #
-# A way in over Wi-Fi, as on the phone: the tree's SSH server (bin/dropbear, darwin/userland/ssh.sh) started among the
+# A way in over Wi-Fi, as on the phone: the tree's SSH server (bin/dropbear, userland/darwin/userland/ssh.sh) started among the
 # jobs where the tree has its keys (etc/ssh: authorized_keys, the keys let in as root, and the host key). SHARE=1: an
 # image that is going to somebody else -- the tree's secrets left out, the keys of this machine's (no SSH then) and
 # fw/network, the Wi-Fi network's name and passphrase (the GSI's Wi-Fi is Android's: start.sh's network file).
@@ -102,7 +102,7 @@ job() { # LINE: put in before the list's first job that is waited for
 	awk -v job="$1" '!done && !/^#/ && NF && !/&[ \t]*$/ { print job; done = 1 } { print } END { if (!done) print job }' \
 		"$jobs" > "$work/rc.jobs" && cat "$work/rc.jobs" > "$jobs"
 }
-# The package manager's prefix made ready, as the phone's jobs do (darwin/userland/root26-darwin.sh): init grafts the
+# The package manager's prefix made ready, as the phone's jobs do (userland/darwin/userland/root26-darwin.sh): init grafts the
 # system image's /jb on /var/jb, and its prep.sh puts "firmware" and the cy+ packages into dpkg's database (what most
 # packages depend on) and registers the prefix's applications, Sileo's among them. Without /jb the exec fails, nothing
 # else.

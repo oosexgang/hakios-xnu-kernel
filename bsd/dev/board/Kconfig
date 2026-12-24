@@ -1,0 +1,25 @@
+# The drivers: the phone's hardware, a directory for each kind, and the stand-ins for Apple's closed kernel extensions
+# Darwin's programs talk to (iokit/Kernel/). In the kernel's tree the first are one directory, bsd/dev/board/, and the
+# last iokit/Kernel/ (makedefs/lib.sh).
+#
+# A driver chosen here is started (bsd/dev/board/core/drivers.c); whether it then does anything is still the board's (its
+# features, its SoC file) and the boot arguments' to say (doc/drivers/drivers.md). Some work on every Snapdragon: what
+# they need of a chip is its SoC file's addresses and the versions its blocks report. The others are drivers of particular
+# parts -- a GPU generation, a radio, a codec, a camera block -- that a chip or a phone may or may not have.
+
+source "bsd/dev/board/core/Kconfig"
+source "bsd/dev/board/soc/Kconfig"
+source "bsd/dev/board/cpufreq/Kconfig"
+source "bsd/dev/board/power/Kconfig"
+source "bsd/dev/board/storage/Kconfig"
+source "bsd/dev/board/virtio/Kconfig"
+source "bsd/dev/board/input/Kconfig"
+source "bsd/dev/board/sensors/Kconfig"
+source "bsd/dev/board/video/Kconfig"
+source "bsd/dev/board/gpu/Kconfig"
+source "bsd/dev/board/sound/Kconfig"
+source "bsd/dev/board/media/Kconfig"
+source "bsd/dev/board/net/Kconfig"
+source "bsd/dev/board/bluetooth/Kconfig"
+source "bsd/dev/board/modem/Kconfig"
+source "iokit/Kernel/Kconfig"

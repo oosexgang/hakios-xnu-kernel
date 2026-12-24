@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The built GSI onto the phone at the other end of adb, where gsid will not put it (Documentation/gsi.md, "Onto a phone").
+# The built GSI onto the phone at the other end of adb, where gsid will not put it (doc/gsi/gsi.md, "Onto a phone").
 #
 #   gsi/install.sh check           what the phone is and what stands in the way, all of it at once. Only reads
 #   gsi/install.sh put             check; then the image into DSU's place (dsuput), its SHA-256 compared. Does not reboot
@@ -16,8 +16,8 @@ set -euo pipefail
 GSI=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DARWIN_TREE=$(cd "$GSI/.." && pwd)
 export DARWIN_TREE
-# shellcheck source=../build.config.gsi
-source "$DARWIN_TREE/${GSI_BUILD_CONFIG:-build.config.gsi}"
+# shellcheck source=../SETUP/build.config.gsi
+source "$DARWIN_TREE/SETUP/${GSI_BUILD_CONFIG:-build.config.gsi}"
 IMAGE=${IMAGE:-$GSI_OUT/5-image/darwin-gsi.img}
 DSUPUT=${DSUPUT:-$GSI_OUT/2-host/dsuput}
 USERDATA_MB=${USERDATA_MB:-4096}

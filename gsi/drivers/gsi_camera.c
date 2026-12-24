@@ -2,7 +2,7 @@
  * Darwin GSI: the cameras of the phone the kernel runs on, which Android drives (osfmk/gsi/gsi_camera.h).
  *
  * /dev/darwin-camera as on a phone of its own (bsd/dev/board/camera_darwin.c, sys/board/uapi/camera.h): Darwin's capture device
- * (components/camera/src/camera_device.c, in mediaserverd) reads frames from it -- each read the newest one it has not
+ * (userland/components/camera/src/camera_device.c, in mediaserverd) reads frames from it -- each read the newest one it has not
  * had, its header then its bytes, waited for up to 3 s (15 s while a camera starts: then EAGAIN) -- and asks for the
  * other camera by writing DARWIN_CAMERA_SENSOR. Here the frames are darwin-camerad's (gsi/daemons/camerad): a read asks it
  * for the camera wanted (GSI_CAMERA_START) when that is not the one running, and the frames come as pictures Android's

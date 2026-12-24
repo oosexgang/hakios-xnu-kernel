@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the machine's device tree, in Apple's format (arch/arm64/boot/src/devicetree.c), and the iPhone and the
+ * Darwin GSI: the machine's device tree, in Apple's format (boot/loader/src/devicetree.c), and the iPhone and the
  * unit of it the machine says it is (machine.h).
  */
 #define _GNU_SOURCE
@@ -75,16 +75,16 @@ static void dt_end(struct dt *w) { w->depth--; }
 
 /*
  * The NVRAM the kernel is given (IODTNVRAM, from /chosen): the loader's image, a valid header and an empty
- * "common" partition (arch/arm64/boot/src/nvram.c, which is written to be included).
+ * "common" partition (boot/loader/src/nvram.c, which is written to be included).
  */
 #define NVRAM_BANK_SIZE 0x2000u
 static size_t str_len(const char *s) { return strlen(s); }
-#include "../../arch/arm64/boot/src/nvram.c"
+#include "../../boot/loader/src/nvram.c"
 
 /*
  * Which iPhone Darwin is told it runs on, and this unit's own serial number, ECID and addresses, as the Darwin loader
- * tells it (arch/arm64/boot/src/run.c), with the loader's own code. The identity is Apple's data and is not built in:
- * -I names the blob made from the user's own IPSW (arch/arm64/boot/mkidentity.py --blob). Without one, a placeholder:
+ * tells it (boot/loader/src/run.c), with the loader's own code. The identity is Apple's data and is not built in:
+ * -I names the blob made from the user's own IPSW (boot/loader/mkidentity.py --blob). Without one, a placeholder:
  * the kernel starts, but MobileGestalt has no device identifier and waits for ever -- and lsd, backboardd and the
  * first frame with it.
  */
@@ -124,8 +124,8 @@ print(const char *format, ...)
 	va_end(ap);
 }
 
-#include "../../arch/arm64/boot/src/identity_given.c"
-#include "../../arch/arm64/boot/src/unit.c"
+#include "../../boot/loader/src/identity_given.c"
+#include "../../boot/loader/src/unit.c"
 
 static struct identity_view id;
 static struct unit_identity unit;
@@ -481,7 +481,7 @@ tree_build(const struct machine *m, uint8_t *place, size_t room)
 	dt_end(w);
 	/*
 	 * The cameras, where darwin-camerad runs: the iPhone's ISP node, of its properties only the camera at the back, as
-	 * the loader of a phone of Darwin's own leaves it with cam=5 (arch/arm64/boot/src/run.c) -- MobileGestalt looks
+	 * the loader of a phone of Darwin's own leaves it with cam=5 (boot/loader/src/run.c) -- MobileGestalt looks
 	 * there (its still-camera and rear-facing-camera), and SpringBoard shows Camera.app only by them: without it there
 	 * was no Camera on the home screen. Neither a compatible nor a device_type: no driver matches it.
 	 */

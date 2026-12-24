@@ -2,7 +2,7 @@
  * Darwin GSI: the vibration motor of the phone the kernel runs on, which Android drives (osfmk/gsi/gsi_haptic.h).
  *
  * Darwin's haptics -- the system's feedbacks and vibrations, UIKit's, CoreHaptics' patterns -- are waveforms of one
- * channel that its audio plug-in writes to /dev/darwin-haptic (components/audio/audio_plugin.c, actuator_write()),
+ * channel that its audio plug-in writes to /dev/darwin-haptic (userland/components/audio/audio_plugin.c, actuator_write()),
  * as on a phone of its own (bsd/dev/board/haptic.c). Here the node is this driver's: what each write holds is said to
  * darwin-hapticd, the motor's host of the launcher's (gsi/daemons/hapticd), in one message on the socket the device
  * tree's /gsi-haptic gives -- how loud and how long (GSI_HAPTIC_SOUND), or silence after sound (GSI_HAPTIC_QUIET) --

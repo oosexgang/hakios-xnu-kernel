@@ -330,7 +330,7 @@ HM_REFUSES_OUT_LOUD
  * iOS 26 and 27 ask this where 16.5 asked -targetDeviceInfo: +[MTLLoader sliceIDForDevice:legacyDriverVersion:
  * airntDriverVersion:] sends -targetDeviceArchitecture and asserts "Target device architecture is nil" on a nil -- the
  * first thing backboardd's CoreAnimation did with a device of ours on iOS 26, 117 ms into its life (measured with the
- * first generation's plug-in, components/metal/src/metal_driver.m, whose answer this is). The answer is Metal's own
+ * first generation's plug-in, userland/components/metal/src/metal_driver.m, whose answer this is). The answer is Metal's own
  * MTLTargetDeviceArchitecture, of which the loader reads the cpu type and subtype (the slice of a binary archive to
  * take) and the driver version: a cpu type of 0 is no Apple GPU's, so every precompiled slice misses and each pipeline
  * is compiled from its AIR, which is what this driver does anyway.

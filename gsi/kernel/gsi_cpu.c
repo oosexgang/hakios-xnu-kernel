@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: a processor's interrupts, timer and idle (Documentation/gsi-internals.md).
+ * Darwin GSI: a processor's interrupts, timer and idle (doc/gsi/gsi-internals.md).
  *
  * The mask (PSTATE.{A,I,F}) is the running context's, as on the hardware: the thread's while it is in the kernel
  * (thread->machine.gsi_masked), before the first thread a word of the boot's. What is raised on a processor

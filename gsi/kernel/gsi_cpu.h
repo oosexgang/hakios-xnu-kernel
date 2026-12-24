@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: between the parts of osfmk/gsi (Documentation/gsi-internals.md).
+ * Darwin GSI: between the parts of osfmk/gsi (doc/gsi/gsi-internals.md).
  */
 #ifndef _GSI_CPU_H_
 #define _GSI_CPU_H_

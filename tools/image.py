@@ -4,7 +4,7 @@
   tools/image.py build [--board NAME] [--defconfig NAME] [--identity FILE] [--out DIR]
   tools/image.py build --every-run [--board NAME] [--out DIR]
         one image for each run of a phone (the defconfigs phone_*), each in DIR/DEFCONFIG/: a day with the phone
-        (Documentation/phone-test.ru.md) without a build between the runs
+        (doc/boot/phone-test.ru.md) without a build between the runs
         build/images/NAME/: NAME.payload (the loader, the kernel and the boot arguments, as the phone's UEFI starts
         them), boot.img when the phone's UEFI build is there (fastboot boot boot.img: one command, nothing written to
         the phone), manifest.json (what went in, with the hashes), README.md (how to boot it)
@@ -24,16 +24,16 @@
   tools/image.py extract FILE [--payload OUT] [--loader OUT]
         its payload and its loader, as files (tools/qemu-kernel.sh --image boots an image in QEMU with them)
 
-The kernel is kernel/build.sh's (--kernel, or BENCH_KERNEL as for ./bench), the loader arch/arm64/boot/build.sh's
+The kernel is makedefs/build.sh's (--kernel, or BENCH_KERNEL as for tools/bench), the loader boot/loader/build.sh's
 (--loader). The boot arguments are the board's own (boot { } of its board.dts) and then the defconfig's
-(arch/arm64/configs, phone_first unless told), each replacing one of the same name, as ./bench does.
+(SETUP/configs, phone_first unless told), each replacing one of the same name, as tools/bench does.
 
 What never goes into an image that is published: Apple's data. Which iPhone Darwin is told it runs on (the identity)
 is taken from an IPSW; a loader built with it (identity.h), or a payload carrying it, is for its builder's own phone.
 `publish` refuses both, and the system image (bench ramdisk) is never part of an image. Whoever boots a published
 image gives it the identity of their own IPSW: `personalize --identity DeviceTree.bin` (the device tree
-darwin/tools/unpack.sh leaves beside the IPSW, or a blob mkidentity.py --blob made), which the loader takes from the
-payload (arch/arm64/boot/src/identity_given.c). A phone's UEFI build carries its vendor's drivers: boot.img goes into
+userland/darwin/tools/unpack.sh leaves beside the IPSW, or a blob mkidentity.py --blob made), which the loader takes from the
+payload (boot/loader/src/identity_given.c). A phone's UEFI build carries its vendor's drivers: boot.img goes into
 a repository only with --with-uefi, which says the repository's owner may publish them.
 """
 import argparse
@@ -54,11 +54,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-sys.path.insert(0, str(ROOT / 'arch/arm64/boot'))
-import boards  # noqa: E402  (arch/arm64/boot/dts/NAME/board.dts)
-import defconfig  # noqa: E402  (arch/arm64/configs)
+sys.path.insert(0, str(ROOT / 'boot/loader'))
+import boards  # noqa: E402  (pexpert/boards/NAME/board.dts)
+import defconfig  # noqa: E402  (SETUP/configs)
 
-PAYLOAD_MAGIC = 0x50554E58      # "XNUP" (arch/arm64/boot/mkpayload.py)
+PAYLOAD_MAGIC = 0x50554E58      # "XNUP" (boot/loader/mkpayload.py)
 IDENTITY_MAGIC = b'IDNT'        # an identity blob (mkidentity.py --blob)
 PLACEHOLDER = b'darwin-placeholder'     # what the placeholder identity puts in a loader, and a real one never does
 DEFAULT_DEFCONFIG = 'phone_first'
@@ -94,7 +94,7 @@ def payload_pack(entries):
 
 
 def payload_entries(data):
-    """[(name, bytes)] of an XNUP container, as the loader reads it (arch/arm64/boot/src/payload.c)."""
+    """[(name, bytes)] of an XNUP container, as the loader reads it (boot/loader/src/payload.c)."""
     if len(data) < 8:
         die('not a payload: too short')
     magic, size = struct.unpack_from('<II', data)
@@ -177,7 +177,7 @@ def board_of(name):
 
 
 def boot_arguments(board, preset):
-    """The board's arguments and its cpus=, then the defconfig's, each replacing one of the same name (as ./bench)."""
+    """The board's arguments and its cpus=, then the defconfig's, each replacing one of the same name (as tools/bench)."""
     boot = board.get('boot', {})
     given = list(boot.get('bootargs', [])) + ([f'cpus={boot["cpus"]}'] if boot.get('cpus') else [])
     merged = {}
@@ -211,7 +211,7 @@ def identity_blob(path, model=None):
         if zipfile.is_zipfile(path):
             path = device_tree_of_ipsw(path, model, work)
         out = Path(work) / 'identity.bin'
-        done = subprocess.run([sys.executable, str(ROOT / 'arch/arm64/boot/mkidentity.py'), '--blob', str(out), str(path)],
+        done = subprocess.run([sys.executable, str(ROOT / 'boot/loader/mkidentity.py'), '--blob', str(out), str(path)],
                               capture_output=True, text=True)
         if done.returncode != 0:
             die(f'{path}: no identity made of it: {(done.stderr or done.stdout).strip()}')
@@ -253,7 +253,7 @@ Nothing is written to the phone: it runs from RAM, and a reboot brings Android b
 {boot_how}
 
 Darwin needs to be told which iPhone it runs on, from your own IPSW: {identity_how}
-The system image (`./bench ramdisk`) is never part of an image.
+The system image (`tools/bench ramdisk`) is never part of an image.
 """
 
 
@@ -271,9 +271,9 @@ def build(options):
     name, board = board_of(options.board)
     kernel_path = Path(options.kernel or os.environ.get('BENCH_KERNEL') or
                        Path(os.environ.get('XNU_SRC') or ROOT.parent / 'xnu-12377-darwin') / 'BUILD/obj/mach.development.bcm2837')
-    loader_path = Path(options.loader or ROOT / 'arch/arm64/boot/loader.efi')
-    for what, path, how in (('kernel', kernel_path, 'kernel/build.sh (or make kernel)'),
-                            ('loader', loader_path, 'arch/arm64/boot/build.sh')):
+    loader_path = Path(options.loader or ROOT / 'boot/loader/loader.efi')
+    for what, path, how in (('kernel', kernel_path, 'makedefs/build.sh (or make kernel)'),
+                            ('loader', loader_path, 'boot/loader/build.sh')):
         if not path.is_file():
             die(f'no {what} {path}: {how}')
     kernel, loader = kernel_path.read_bytes(), loader_path.read_bytes()
@@ -284,12 +284,12 @@ def build(options):
     # (the kernel, too, knows the boards it was built with -- build/boards' table, each by its name -- and one that does
     # not know the phone finds no board on it: every driver of it off)
     if b'\0' + name.encode() + b'\0' not in kernel:
-        die(f'{kernel_path} does not know {name}: it was built before the package was here. kernel/build.sh '
+        die(f'{kernel_path} does not know {name}: it was built before the package was here. makedefs/build.sh '
             f'(or make kernel), then the image again')
     # (the loader knows the boards whose packages were there when it was built: platforms.h, each by its name; one built
     # before this phone's package was brought in would take the phone for the emulator)
     if b'\0' + name.encode() + b'\0' not in loader:
-        die(f'{loader_path} does not know {name}: it was built before the package was here. arch/arm64/boot/build.sh '
+        die(f'{loader_path} does not know {name}: it was built before the package was here. boot/loader/build.sh '
             f'(or make loader), then the image again')
     preset = options.defconfig or DEFAULT_DEFCONFIG
     cmdline = boot_arguments(board, preset)
@@ -321,7 +321,7 @@ def build(options):
         (out / file).write_bytes(data)
 
     package_note = boards.DEVICES / name / '.from'
-    package = package_note.read_text().strip() if package_note.is_file() else f'arch/arm64/boot/dts/{name}'
+    package = package_note.read_text().strip() if package_note.is_file() else f'pexpert/boards/{name}'
     commit = git_says('rev-parse', 'HEAD')
     dirty = bool(git_says('status', '--porcelain', '--untracked-files=no'))
     stamp = git_says('log', '-1', '--format=%cI') or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
@@ -337,8 +337,8 @@ def build(options):
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     boot_how = ('```sh\nfastboot boot boot.img\n```\n\nfrom the phone\'s own bootloader (`adb reboot bootloader`).' if boot else
                 f'This image has no `boot.img`: the phone\'s UEFI build was not there (firmware/{name}/uefi, or --uefi). With it, '
-                f'`arch/arm64/boot/mkboot.py --board {name} -p {name}.payload -o boot.img` makes one; '
-                f'or `./bench` sends the loader and the kernel over USB.')
+                f'`boot/loader/mkboot.py --board {name} -p {name}.payload -o boot.img` makes one; '
+                f'or `tools/bench` sends the loader and the kernel over USB.')
     identity_how = ('this one carries an identity already: it is for its builder\'s phone, not for passing around.'
                     if identity is not None else
                     '`tools/image.py personalize {} --identity DeviceTree.bin` adds it.'.format('boot.img' if boot else f'{name}.payload'))
@@ -385,8 +385,8 @@ def check_against_manifest(directory):
 # the loader and the kernel name it once each, so more than a few is one)
 APPLE_MARKS = ((IDENTITY_MAGIC, 0, 'an identity blob (IDNT)'), (b'IM4P', 0, 'an Apple image file (IM4P)'),
                (b'AAPL,phandle', 4, 'an iPhone\'s device tree'))
-LOADER_REFUSED = ('the loader was built with an identity from an IPSW (Apple\'s data): remove arch/arm64/boot/identity.h '
-                  'and build the loader again with no DeviceTree.bin beside the IPSW (arch/arm64/boot/build.sh) for an '
+LOADER_REFUSED = ('the loader was built with an identity from an IPSW (Apple\'s data): remove boot/loader/identity.h '
+                  'and build the loader again with no DeviceTree.bin beside the IPSW (boot/loader/build.sh) for an '
                   'image that is published')
 
 
@@ -630,9 +630,9 @@ def main(arguments=None):
     commands = parser.add_subparsers(dest='command', required=True)
     command = commands.add_parser('build', help='the image of a phone, into build/images/NAME/')
     command.add_argument('--board', default=os.environ.get('BENCH_BOARD') or os.environ.get('DARWIN_BOARD'))
-    command.add_argument('--defconfig', help=f'the boot arguments of arch/arm64/configs/NAME_defconfig ({DEFAULT_DEFCONFIG})')
-    command.add_argument('--kernel', help='the kernel (kernel/build.sh\'s)')
-    command.add_argument('--loader', help='the loader (arch/arm64/boot/loader.efi)')
+    command.add_argument('--defconfig', help=f'the boot arguments of SETUP/configs/NAME_defconfig ({DEFAULT_DEFCONFIG})')
+    command.add_argument('--kernel', help='the kernel (makedefs/build.sh\'s)')
+    command.add_argument('--loader', help='the loader (boot/loader/loader.efi)')
     command.add_argument('--uefi', help='the phone\'s UEFI build (firmware/NAME/uefi)')
     command.add_argument('--identity', help='an identity to carry: Apple\'s data, for your own phone')
     command.add_argument('--model', help='which iPhone\'s device tree, when --identity is an IPSW with several (n104ap)')

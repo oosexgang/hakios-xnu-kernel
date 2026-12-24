@@ -272,8 +272,8 @@ def checklist(p: dict, efi: Path | None = None) -> list[tuple[str, str, str]]:
         'the phone reserves it: HackiOS\'s loader must be built with another PAYLOAD_BASE')
     add(p['files']['firmware'] > 0, 'the phone\'s firmware (GPU, Wi-Fi, sound)', 'the dump has none', hard=False)
     if efi is not None:
-        for path, what, how in (('BOOT/BOOTAA64.EFI', 'the loader', 'HackiOS: arch/arm64/boot/build.sh, or --loader FILE'),
-                                ('OC/Kernel/kernel', 'the kernel', 'HackiOS: kernel/build.sh, or --kernel FILE'),
+        for path, what, how in (('BOOT/BOOTAA64.EFI', 'the loader', 'HackiOS: boot/loader/build.sh, or --loader FILE'),
+                                ('OC/Kernel/kernel', 'the kernel', 'HackiOS: makedefs/build.sh, or --kernel FILE'),
                                 ('OC/UEFI/OpenDuet.bin', 'OpenDuet, the UEFI OpenCore boots it with',
                                  'opencore build makes it: brew install llvm lld / sudo apt install clang lld llvm'),
                                 ('OC/UEFI/device-tree.dtb', 'the device tree for the boot image', 'opencore build writes it')):
@@ -305,7 +305,7 @@ def portable_bootargs(soc: str | None, cpus_info: dict, entry: dict) -> list[str
 
 
 def profile_from_product(codename: str, hakios: Path | None = None, soc_override: str | None = None) -> dict:
-    """Synthesize a portable OpenCore profile from device/*/<codename>/product.json, Devices.json, or an explicit SoC."""
+    """Synthesize a portable OpenCore profile from SETUP/device/*/<codename>/product.json, Devices.json, or an explicit SoC."""
     name = slug(codename)
     hakios = hakios_lib.find(hakios)
     entry = dict(known(name))
@@ -322,7 +322,7 @@ def profile_from_product(codename: str, hakios: Path | None = None, soc_override
     if not name:
         raise ProfileError('missing device codename')
     if not entry:
-        raise ProfileError(f'unknown device {name}: add device/*/{name}/product.json, pass --soc, or dump with opencore dump')
+        raise ProfileError(f'unknown device {name}: add SETUP/device/*/{name}/product.json, pass --soc, or dump with opencore dump')
     display = dict(entry.get('display', {}))
     if entry.get('framebuffer') and 'framebuffer' not in display:
         display['framebuffer'] = number(entry['framebuffer'])

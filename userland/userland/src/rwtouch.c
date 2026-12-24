@@ -41,7 +41,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "board/input.h"
+#include "../../../bsd/sys/board/uapi/input.h"
 
 static int device;
 

@@ -2,7 +2,7 @@
  * Darwin GSI: the cameras of the phone the kernel runs on, which Android drives, and what the launcher, the kernel
  * and the cameras' host say to each other.
  *
- * Darwin's capture device (components/camera/src/camera_device.c, in mediaserverd) reads its frames from
+ * Darwin's capture device (userland/components/camera/src/camera_device.c, in mediaserverd) reads its frames from
  * /dev/darwin-camera and asks for the other camera there (sys/board/camera.h). On a phone of its own the frames are the
  * sensor's RAW10 and Darwin makes pictures of them itself; here the cameras are Android's, and what drives them is
  * darwin-camerad (gsi/daemons/camerad), a process of Android's that the launcher starts before the kernel. It opens a

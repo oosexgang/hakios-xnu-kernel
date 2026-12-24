@@ -375,7 +375,7 @@ snapshot_output_format(__unused id self, __unused SEL selector, id snapshot)
  * back the value the real implementation computed; the status bar then shows whatever Darwin last
  * knew, which is better than crashing.
  * With adsp=1 the battery is a power source (the service DarwinBattery, an IOPMPowerSource:
- * drivers/iokit/BoardBattery.cpp), which powerd reads like an iPhone's own, and from it Darwin knows
+ * iokit/Kernel/BoardBattery.cpp), which powerd reads like an iPhone's own, and from it Darwin knows
  * everything by itself; once that service is there, the hooks hand everything to Darwin's own code.
  */
 static float  (*original_battery_level)(id self, SEL sel);
@@ -696,10 +696,10 @@ unlock(void)
  * none (an iPad, Guided Access): its policy says the capability is not there, and the long press
  * does nothing.
  *
- * iOS 27 (DARWIN_POSTER_SWITCHER=1, darwin/userland/inj26.sh): offered as iOS offers it. There the long
+ * iOS 27 (DARWIN_POSTER_SWITCHER=1, userland/darwin/userland/inj26.sh): offered as iOS offers it. There the long
  * press restarted SpringBoard ("process was nil" in -[SBApplicationSceneUpdateTransaction
  * _notifyObserversOfClientConnection:]) as long as PosterBoard ran as a system daemon, a process
- * FrontBoard did not know; it is a launch angel again (darwin/tools/mkimage26.py), started in the user's
+ * FrontBoard did not know; it is a launch angel again (userland/darwin/tools/mkimage26.py), started in the user's
  * domain as on an iPhone, and the switcher opens: the row of posters with "Customize" and "+", and a
  * swipe up takes it away. Boot-arg poster_switcher=0 withholds it, poster_switcher=1 offers it.
  */
@@ -1638,7 +1638,7 @@ trait_changes_timed(void)
  * Open the tweak loader of the package manager's prefix, when there is one. Nothing here depends on
  * it: without a prefix (or without ElleKit in it) the file is not there and this does nothing.
  * Whether its tweaks are opened is the loader's to say: not with the boot-arg notweaks=1, nor in a
- * SpringBoard started after one that did not get far past opening them (components/tweaks/inject_tweaks.c).
+ * SpringBoard started after one that did not get far past opening them (userland/components/tweaks/inject_tweaks.c).
  */
 #define DARWIN_TWEAK_LOADER    "/darwin/lib/libdarwin-tweaks.dylib"
 

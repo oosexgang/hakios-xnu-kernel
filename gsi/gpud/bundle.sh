@@ -8,16 +8,16 @@
 # The plug-in is written against macOS 26.5's Metal headers (MACOS_SDK), so it is built for macOS, arm64e, then made
 # iOS's (retarget.py: the platform, the frameworks' flat paths; every import it has is in iOS 27's cache), for an
 # Apple A12's instructions but ARMv8.1's atomics (LSE), RCpc, the half-precision arithmetic and RDM
-# (-mcpu=apple-a12+nolse+norcpc+nofp16+nordm), and without pointer authentication (arch/arm64/tools/pacstrip.c: the
+# (-mcpu=apple-a12+nolse+norcpc+nofp16+nordm), and without pointer authentication (tools/arm64/pacstrip.c: the
 # system's cache is so, and a phone such as redwood has none), and signed ad hoc (ldid -S). ld64 is XNUDEPS's
-# (kernel/env.sh). The plug-in is no part of the shared cache, whose such instructions the kernel rewrites where they
+# (makedefs/env.sh). The plug-in is no part of the shared cache, whose such instructions the kernel rewrites where they
 # first run (gsi/kernel/gsi_lse.c): on an ARMv8.0 core (Cortex-A53, A72, A73: the Galaxy M21) each of the plug-in's
 # would be a trap of the stub's every time it runs -- on the M21 backboardd took 1,073 a second as the home screen
 # was swiped, its reference counts' and its locks' -- so its atomics are ARMv8.0's load- and store-exclusive pairs.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# shellcheck source=../../scripts/compat.sh
-source "$HERE/../../scripts/compat.sh"
+# shellcheck source=../../tools/compat.sh
+source "$HERE/../../tools/compat.sh"
 REIMS=${REIMS:?REIMS: the checkout of reims-vgpu}
 SDK=${MACOS_SDK:?MACOS_SDK: a macOS 26.5 SDK}
 XNUDEPS=${XNUDEPS:?XNUDEPS: the build tools of the kernel, for ld64}
@@ -43,7 +43,7 @@ ls "$B"/src/*.mm "$B"/src/*.cpp | xargs -P "$(nproc)" -I{} bash -c 'compile {}'
 own=$("${NM:-llvm-nm}" -u "$OUT/reims-graphics.macos" | grep -i rgfx || true)
 [ -z "$own" ] || { echo "bundle.sh: the bundle's own symbols are left undefined:" $own >&2; exit 1; }
 python3 -I "$HERE/retarget.py" "$OUT/reims-graphics.macos" "$OUT/reims-graphics" > /dev/null
-cc -O2 -o "$OUT/pacstrip" "$HERE/../../arch/arm64/tools/pacstrip.c" -lcrypto
+cc -O2 -o "$OUT/pacstrip" "$HERE/../../tools/arm64/pacstrip.c" -lcrypto
 "$OUT/pacstrip" macho "$OUT/reims-graphics" "$OUT/reims-graphics.strip" > /dev/null
 mv "$OUT/reims-graphics.strip" "$OUT/reims-graphics"
 # (nothing a core of ARMv8.2 with RCpc lacks may be left: the census's total is 0; nor anything ARMv8.0's Cortex-A53

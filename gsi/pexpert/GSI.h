@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the kernel as a Linux process (Documentation/gsi-internals.md). There is no machine below it: no
+ * Darwin GSI: the kernel as a Linux process (doc/gsi/gsi-internals.md). There is no machine below it: no
  * interrupt controller, timer, page tables or caches of its own. Each of these is the host's (osfmk/gsi/).
  */
 

@@ -2,7 +2,7 @@
 """What a run's log says, part by part: which came up, which stopped and why, which were not asked for -- the first
 thing to look at after a run on a phone, and what to send back when one did not work.
 
-  tools/logcheck.py [LOG...]        the logs named; the newest of logs/ (./bench's) when none is
+  tools/logcheck.py [LOG...]        the logs named; the newest of logs/ (tools/bench's) when none is
   tools/logcheck.py --all LOG       every line each part said, not only the one that decides
   tools/logcheck.py --against OLD NEW   what changed from one run to the other: each part whose state is not the same,
                                     the kernel's start, panic and return; status 1 when something that was ok is not
@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# (part, its lines' prefix, what says it came up, what says it did not): each driver's own words (drivers/*/*.c)
+# (part, its lines' prefix, what says it came up, what says it did not): each driver's own words (bsd/dev/board/*/*.c)
 PARTS = [
     ('Identity (loader)', 'identity', [r'from the payload \('], [r"the payload's is not one"]),
     ('GPU', 'adreno', [r'A PICTURE DRAWN BY THE GPU IS ON THE PANEL', r'the GPU runs'],
@@ -147,7 +147,7 @@ def main(arguments=None):
         # the files that exist (a dangling logs/last.log from a fetch that failed must not crash the stat below), newest last
         found = sorted((p for p in (ROOT / 'logs').glob('*.log') if p.is_file()), key=lambda p: p.stat().st_mtime)
         if not found:
-            parser.error('no log named, and none in logs/ (./bench run leaves them there)')
+            parser.error('no log named, and none in logs/ (tools/bench run leaves them there)')
         logs = found[-1:]
     bad = False
     for log in logs:

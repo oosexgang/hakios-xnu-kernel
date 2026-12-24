@@ -1,27 +1,27 @@
 #!/usr/bin/env bash
-# Write drivers/net/wlfw_ath11k.h: ath11k's WLFW message descriptions (qmi.h's structures
+# Write bsd/dev/board/net/wlfw_ath11k.h: ath11k's WLFW message descriptions (qmi.h's structures
 # and defines, qmi.c's qmi_elem_info tables) and the WCN6750's copy-engine pipe/service
 # tables (hw.c's qca6390 ones, which core.c gives the WCN6750), taken out of ath11k's
-# sources. drivers/net/wlfw.c includes the result; without it step 15 of wifi_step=N says the
+# sources. bsd/dev/board/net/wlfw.c includes the result; without it step 15 of wifi_step=N says the
 # exchange is not built in. The output is ath11k's text (BSD-3-Clause-Clear) and is not
-# kept in the repository (gitignored), as workbench/qmi/extract.py does for the tests.
+# kept in the repository (gitignored), as tests/qmi/extract.py does for the tests.
 #
-# usage: tools/mk-wlfw.sh [ATH11K_DIR]   (default: where kernel/lx/build.sh fetch puts them)
+# usage: tools/mk-wlfw.sh [ATH11K_DIR]   (default: where makedefs/lx/build.sh fetch puts them)
 set -euo pipefail
 # GNU tools / python3 where the Mac setup put them, before the system's
 [ -d "$HOME/darwin_kernel/env/bin" ] && PATH=$HOME/darwin_kernel/env/bin:$PATH
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 ATH11K=${1:-}
 if [ -z "$ATH11K" ]; then
-	# shellcheck source=../kernel/env.sh
-	source "$ROOT/kernel/env.sh"
+	# shellcheck source=../makedefs/env.sh
+	source "$ROOT/makedefs/env.sh"
 	ATH11K=$XNUDEPS/build/ath11k/src/ath11k
 fi
 for f in qmi.c qmi.h hw.c core.c ce.h htc.h; do
-	[ -f "$ATH11K/$f" ] || { echo "mk-wlfw.sh: no ath11k sources at $ATH11K ($f missing; kernel/lx/build.sh fetch)" >&2; exit 1; }
+	[ -f "$ATH11K/$f" ] || { echo "mk-wlfw.sh: no ath11k sources at $ATH11K ($f missing; makedefs/lx/build.sh fetch)" >&2; exit 1; }
 done
 command -v python3 > /dev/null || { echo "mk-wlfw.sh: no python3" >&2; exit 1; }
-OUT=$ROOT/drivers/net/wlfw_ath11k.h
+OUT=$ROOT/bsd/dev/board/net/wlfw_ath11k.h
 trap 'rm -f "$OUT.new"' EXIT
 python3 - "$ATH11K" > "$OUT.new" <<'PY'
 import re, sys

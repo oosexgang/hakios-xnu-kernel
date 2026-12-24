@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the launcher (Documentation/gsi-internals.md). It makes the machine a kernel built for the GSI runs
+ * Darwin GSI: the launcher (doc/gsi/gsi-internals.md). It makes the machine a kernel built for the GSI runs
  * in, and starts the kernel on its own main thread:
  *  - the memory: a memfd, the machine's "physical" memory (GSI_FD_RAM in every process of the system);
  *  - the kernel's part of the address space, 0x10_0000_0000 to 0x60_0000_0000, reserved: the physical aperture
@@ -21,7 +21,7 @@
  * window server's frames shown from it as they are, stretched by the panel's plane; with the layer, where the GPU is
  * kgsl's, the same memory is one buffer of Android's (darwin-sfshow's) and a frame is shown as a part of it, the
  * composer stretching it; -S: none, every frame is copied. -I: which iPhone Darwin
- * runs as, a blob of arch/arm64/boot/mkidentity.py --blob (from the IPSW's device tree); identity=<16 hex digits> among
+ * runs as, a blob of boot/loader/mkidentity.py --blob (from the IPSW's device tree); identity=<16 hex digits> among
  * the boot-args keeps this unit's serial number and addresses, which otherwise come from this Android's serial number.
  * With a panel the phone's touch screen and keys are the machine's too (input.c), taken from Android; -n leaves them to
  * it.
@@ -29,7 +29,7 @@
  * -s: the program every process of the system starts as (gsi/stub; darwin-stub beside the launcher if not given).
  * -r: a disk image the kernel has in memory as /dev/md0, its first root (rd=md0 is added to the boot-args unless they
  * have an rd= of their own), as the Darwin loader leaves the RAM disk on a phone. -R: a second one, /dev/md1 (the image
- * that travels with the kernel: init, its jobs; init/stage0.c mounts it on /darwin). -d and -D: a file -- or a block
+ * that travels with the kernel: init, its jobs; userland/init/stage0.c mounts it on /darwin). -d and -D: a file -- or a block
  * device -- of this Linux the kernel has as /dev/gsi_NAME (bsd/dev/gsi/gsi_disk.c), read only (-d) or written too (-D).
  *
  * -g: the GPU's host (gsi/gpud; darwin-gpud beside the launcher if not given, where there is one), started before
@@ -918,7 +918,7 @@ main(int argc, char **argv)
 		memcpy(ba->commandLine + at, argv[i], n);
 		at += n;
 	}
-	/* the root is the RAM disk unless the boot-args say otherwise (arch/arm64/boot/src/run.c does the same) */
+	/* the root is the RAM disk unless the boot-args say otherwise (boot/loader/src/run.c does the same) */
 	if (machine.rd_size != 0 && !boot_arg_default(ba->commandLine, sizeof(ba->commandLine), &at, "rd=md0")) {
 		return 1;
 	}

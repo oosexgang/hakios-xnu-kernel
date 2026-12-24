@@ -172,7 +172,7 @@ static unsigned num_linked_fns;
  *
  * For the 14 kernels whose loops leave on a count or a sentinel read out of a
  * buffer, the pattern is not an input at all -- the loop never ends and the GPU
- * runs forever (graphics/arcturus/docs/air.md section 5, components/metal/tools/air/kstruct.py). Zeros are a
+ * runs forever (graphics/arcturus/docs/air.md section 5, userland/components/metal/tools/air/kstruct.py). Zeros are a
  * degenerate input but a *defined* one: a count of zero means the loop runs no
  * times, so the kernel reaches its end and the hardware answers. What that
  * proves is that the translated shader runs on the Adreno without hanging; it
@@ -237,7 +237,7 @@ pattern_byte(unsigned i)
  * It exists because the kernels that never finish do not need a whole buffer
  * chosen for them: they need a span table in one slot and a row index in
  * another, and the value their exit test compares against is a field or two
- * (components/metal/tools/air/kinput.py works out which, and prints these arguments). A file is
+ * (userland/components/metal/tools/air/kinput.py works out which, and prints these arguments). A file is
  * one fill for every buffer, so it cannot say "this slot and not that one".
  * Offsets are decimal so that a job line stays readable; init.c splits a line
  * on blanks and knows no variables, so each kernel has to be one line.
@@ -594,7 +594,7 @@ finalize_for_gallium(nir_shader *nir, struct pipe_screen *screen)
  * evidence that it ran and no evidence about atomicity: a sum written by
  * threads that never raced looks exactly like a sum written by threads that
  * did. The kernel that can tell them apart is written for the purpose rather
- * than Apple's -- components/metal/tools/air/atomiccheck.py, which makes each thread report the
+ * than Apple's -- userland/components/metal/tools/air/atomiccheck.py, which makes each thread report the
  * value its own fetch_add returned, so the sixteen of them must be 0..15 with
  * nothing repeated whatever order the threads ran in. Even that is only
  * evidence of atomicity where the threads really do run at once, which here
@@ -970,7 +970,7 @@ packed16_by_name(const char *want, const char **name)
  * distinct values over a 4x4 texture, every one exactly representable in binary32 and
  * every one a different answer -- so a comparison that read the wrong texel answers
  * differently, and a reference landing between two of them is exact on both sides.
- * components/metal/tools/air/sampcheck.py computes its expectations from this same expression.
+ * userland/components/metal/tools/air/sampcheck.py computes its expectations from this same expression.
  */
 static float
 depth_texel_value(unsigned x, unsigned y)
@@ -1210,7 +1210,7 @@ dispatch_kernel(struct pipe_screen *screen, const struct air_shader_info *info,
     * a patched word looked changed by the kernel. Keeping the fill is also the
     * only way to say which words a kernel touched when it touches them past
     * the sixteen the dump prints -- and that is exactly what a prediction out
-    * of components/metal/tools/air/kinput.py has to be compared against.
+    * of userland/components/metal/tools/air/kinput.py has to be compared against.
     */
    uint8_t *before[32] = { 0 };
    unsigned sizes[32] = { 0 };
@@ -1733,7 +1733,7 @@ main(int argc, char **argv)
     * device has no shell to set one with. iOS 16.5's own root carries no sh at
     * all -- /bin holds df and ps -- and the job list that runs this is read by
     * our init, which splits a line on blanks and has no notion of a variable
-    * (init/init.c, run_command). So a generated suite whose every
+    * (userland/init/init.c, run_command). So a generated suite whose every
     * module reads its own bytes could not be run on the phone until this
     * option existed: with it each module is one ordinary job line.
     */
@@ -2075,7 +2075,7 @@ main(int argc, char **argv)
       if (base != GLSL_TYPE_FLOAT && base != GLSL_TYPE_FLOAT16 &&
           base != GLSL_TYPE_DOUBLE) {
          /* unsigned, not signed: an LLVM integer carries no signedness, so
-          * both this and components/metal/tools/air/cpuref.py print the bits unsigned and the
+          * both this and userland/components/metal/tools/air/cpuref.py print the bits unsigned and the
           * two can be compared
           */
          rt_format = PIPE_FORMAT_R32G32B32A32_UINT;
@@ -2097,7 +2097,7 @@ main(int argc, char **argv)
           * double rounding. None of the pool's values does, but a future one
           * might, and that is a property of the harness and not of the GPU.
           */
-         /* As of now nothing reaches this branch: components/metal/tools/air/intrincheck.py packs
+         /* As of now nothing reaches this branch: userland/components/metal/tools/air/intrincheck.py packs
           * every float-ish result into a float4, so no generated shader declares
           * a half output. It is here because the target was one of the two things
           * missing and is the half that belongs on this side; the other half needs

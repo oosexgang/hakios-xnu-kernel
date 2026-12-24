@@ -10,14 +10,14 @@
 # and air2nir (the front end alone). Only air-*.patch and ir3-*.patch are applied: the front end, its ir3 entry
 # point and ir3's fixes, as in the cross build; freedreno-darwin.patch is the Darwin build's alone.
 #
-# XNUDEPS as kernel/env.sh sets it. Needs meson, ninja, bison, flex, python3 with venv, libdrm (freedreno's).
+# XNUDEPS as makedefs/env.sh sets it. Needs meson, ninja, bison, flex, python3 with venv, libdrm (freedreno's).
 set -euo pipefail
 VERSION=25.0.7
 SHA256=592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# shellcheck source=../../../scripts/compat.sh
-source "$HERE/../../../scripts/compat.sh"
-: "${XNUDEPS:?set XNUDEPS (source kernel/env.sh)}"
+# shellcheck source=../../../tools/compat.sh
+source "$HERE/../../../tools/compat.sh"
+: "${XNUDEPS:?set XNUDEPS (source makedefs/env.sh)}"
 B=$XNUDEPS/build/mesa-host
 SRC=$B/mesa-$VERSION
 mkdir -p "$B"

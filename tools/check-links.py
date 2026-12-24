@@ -2,7 +2,7 @@
 """Every relative link in the repository's Markdown points at something that is there, and every
 `path` in backticks that looks like a file of this repository exists. A file of ours is named by its path
 here, not by the one it gets in the kernel's tree (bsd/dev/board/thermal.c), which a reader could not open;
-a line that speaks of the tree may say both. And every #include by a relative path ("../../drivers/power/thermal_core.h")
+a line that speaks of the tree may say both. And every #include by a relative path ("../../bsd/dev/board/power/thermal_core.h")
 in a source that is built where it is kept, not in the kernel's tree, finds its file. Part of `make lint`.
 
 The first generation's documents (userland/) describe a workspace that is not this
@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import files  # noqa: E402  (the repository's files: git's list, or a release's)
 
 ROOT = Path(__file__).resolve().parents[1]
-LEGACY = ('userland/',)
+LEGACY = ('userland/README.md', 'userland/userland/', 'userland/tools/')
 
 
 def made_here():
@@ -34,7 +34,9 @@ def made(target, outputs):
     return any(fnmatch.fnmatchcase(target, p) or target.startswith(p + '/') for p in outputs)
 LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)\)')
 # a path in backticks: starts at one of the repository's top-level directories and names a file or a directory
-TOP = ('arch', 'gsi', 'devices', 'drivers', 'fs', 'include', 'init', 'lib', 'crypto', 'security', 'kernel', 'loader', 'darwin', 'workbench', 'tools', 'Documentation', 'components', 'docs')
+TOP = ('boot', 'gsi', 'devices', 'makedefs', 'SETUP', 'tests', 'tools', 'doc', 'userland', 'libsyscall', 'pexpert/boards', 'docs',
+       # (of the kernel's, the directories that have nothing of Apple's in them)
+       'bsd/dev/board/[a-z]+', 'bsd/sys/board', 'bsd/miscfs/apfs', 'bsd/miscfs/ramfs', 'osfmk/minicrypto', 'libkern/amfi')
 PATH = re.compile(r'`((?:' + '|'.join(TOP) + r')/[A-Za-z0-9_./-]+)`')
 
 
@@ -42,8 +44,8 @@ TREE_PATH = re.compile(r'`((?:bsd|osfmk|iokit|libkern|pexpert|config|EXTERNAL_HE
 
 
 def places():
-    """(a directory of this repository, where its files are in the kernel's tree): kernel/lib.sh's OVERLAY_PLACES"""
-    script = ROOT / 'kernel/lib.sh'
+    """(a directory of this repository, where its files are in the kernel's tree): makedefs/lib.sh's OVERLAY_PLACES"""
+    script = ROOT / 'makedefs/lib.sh'
     text = script.read_text() if script.is_file() else ''
     return re.findall(r'^\s*"([^":]+):([^"]+)"\s*$', text, re.M)
 
@@ -56,14 +58,22 @@ def ours(target, mapped):
     return None
 
 
+def same_path():
+    """The directories whose files have the kernel's tree's own paths: makedefs/lib.sh's OVERLAY_DIRS"""
+    script = ROOT / 'makedefs/lib.sh'
+    found = re.search(r'^OVERLAY_DIRS=\(([^)]*)\)', script.read_text(), re.M) if script.is_file() else None
+    return found.group(1).split() if found else []
+
+
 INCLUDE = re.compile(r'^\s*#\s*include\s+"(\.\.?/[^"]+)"')
 
 
 def includes(mapped):
     """The relative #includes that find nothing. A source with a place in the kernel's tree is compiled there, where the
     file may be Apple's, and the kernel's build says so; nothing here builds an Android program without the NDK"""
+    kernel = [repo + '/' for repo, _ in mapped] + [name + '/' for name in same_path()]
     for name in files.listed(['*.c', '*.h', '*.cpp', '*.hpp', '*.m', '*.mm', '*.S'], root=ROOT):
-        if name.startswith(LEGACY) or any(name.startswith(repo + '/') for repo, _ in mapped):
+        if name.startswith(LEGACY) or name.startswith(tuple(kernel)):
             continue
         for number, line in enumerate((ROOT / name).read_text(errors='replace').split('\n'), 1):
             found = INCLUDE.match(line)
@@ -83,7 +93,7 @@ def main():
         text = path.read_text()
         past = False
         for number, line in enumerate(text.split('\n'), 1):
-            # between these two marks a document names paths that are gone on purpose (Documentation/migrating.md)
+            # between these two marks a document names paths that are gone on purpose (doc/building/migrating.md)
             if '<!-- paths of the old layout -->' in line:
                 past = True
             elif '<!-- end -->' in line:
@@ -103,10 +113,10 @@ def main():
                     continue
                 # (from the repository's top, or from the document's own directory: graphics/arcturus/README.md names graphics/arcturus/'s
                 # files as graphics/arcturus/ itself does, tools/ and tests/ of its own)
-                # (or from the top of the component the document is in: components/metal/docs/air.md names tools/air/ as
-                # components/metal's scripts are run, from components/metal)
+                # (or from the top of the component the document is in: userland/components/metal/docs/air.md names tools/air/ as
+                # userland/components/metal's scripts are run, from userland/components/metal)
                 parts = Path(name).parts
-                component = ROOT / parts[0] / parts[1] if len(parts) > 2 and parts[0] == 'components' else None
+                component = ROOT / Path(*parts[:3]) if len(parts) > 3 and parts[:2] == ('userland', 'components') else None
                 if not (ROOT / target.rstrip('/.')).exists() and not (path.parent / target.rstrip('/.')).exists() and \
                         not (component and (component / target.rstrip('/.')).exists()) and not made(target, outputs):
                     problems.append(f'{name}:{number}: `{target}` is not in the repository')

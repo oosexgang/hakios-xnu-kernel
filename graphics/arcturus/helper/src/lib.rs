@@ -313,8 +313,8 @@ pub fn doctor_check(repo_root: &Path) -> Vec<(&'static str, bool)> {
         ("graphics/arcturus/runtime/ArcturusEngine.plist", "graphics/arcturus/runtime/ArcturusEngine.plist"),
         ("graphics/arcturus/runtime/plugin/plugin.h", "graphics/arcturus/runtime/plugin/plugin.h"),
         ("graphics/arcturus/src/compiler.cpp", "graphics/arcturus/src/compiler.cpp"),
-        ("darwin/userland/arcturus.sh", "darwin/userland/arcturus.sh"),
-        ("darwin/userland/inject_shader_hud.m", "darwin/userland/inject_shader_hud.m"),
+        ("userland/darwin/userland/arcturus.sh", "userland/darwin/userland/arcturus.sh"),
+        ("userland/darwin/userland/inject_shader_hud.m", "userland/darwin/userland/inject_shader_hud.m"),
     ];
     checks
         .into_iter()

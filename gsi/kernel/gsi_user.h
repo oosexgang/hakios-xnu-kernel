@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: what a process of the system and the kernel share (Documentation/gsi-internals.md). A process of the
+ * Darwin GSI: what a process of the system and the kernel share (doc/gsi/gsi-internals.md). A process of the
  * system is a Linux process that runs the stub (gsi/stub/stub.c) and the process's own code, nothing of the kernel's,
  * which is in the launcher's process alone (osfmk/gsi/gsi_user.c). They talk through pages of the memory file that
  * both map: the process's (struct gsi_uproc), which the stub's first thread -- its service thread -- serves, and one

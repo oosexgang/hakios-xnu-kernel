@@ -3,7 +3,7 @@
  * happens on its own comes as events (next_event(), event()). The kernel's requests (gsi_wifi.h) are answered with them: scans,
  * joins, the link's quality. A network's name is never said in the log, nor a passphrase.
  *
- * Nothing here is Linux's or Android's own, so that the build machine can try it: workbench/wifid_test.c plays both sides.
+ * Nothing here is Linux's or Android's own, so that the build machine can try it: tests/wifid_test.c plays both sides.
  */
 #include <ctype.h>
 #include <errno.h>
@@ -15,7 +15,7 @@
 
 #include "wifid.h"
 
-#define NOISE_FLOOR             (-95)   /* what is said where the radio does not tell its noise (as kernel/lx) */
+#define NOISE_FLOOR             (-95)   /* what is said where the radio does not tell its noise (as makedefs/lx) */
 #define SCAN_FRESH_S            60      /* access points the wpa_supplicant last heard longer ago are not passed on */
 #define HEARD_MOST              128     /* (as sta.c's list) */
 #ifndef CONTROL_WAIT_MS

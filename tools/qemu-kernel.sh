@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Boot a kernel of this repository in QEMU's virt machine, as a phone boots it: a real UEFI starts the
-# loader (arch/arm64/boot/loader.efi), which takes the kernel from a payload and gives it the emulator's board.
+# loader (boot/loader/loader.efi), which takes the kernel from a payload and gives it the emulator's board.
 # The machine has a display (ramfb) and a serial port; what the kernel says on either is kept.
 #
 #   tools/qemu-kernel.sh [options] KERNEL
@@ -18,12 +18,12 @@
 #     --log FILE        the serial log (default: qemu-kernel.log in the working directory)
 #     --boot-args ARGS  added to the kernel's boot arguments (-v, the verbose console on the screen, is
 #                       there unless --quiet)
-#     --defconfig NAME  the boot arguments of arch/arm64/configs/NAME_defconfig (tools/defconfig.py --list), before
+#     --defconfig NAME  the boot arguments of SETUP/configs/NAME_defconfig (tools/defconfig.py --list), before
 #                       --boot-args', which replace one of the same name
 #     --ramdisk FILE    a disk image the kernel gets as /dev/md0 (its root: --boot-args rd=md0)
-#     --identity FILE   which iPhone Darwin is told it is, carried in the payload as ./bench carries it
-#                       (BENCH_IDENTITY): an iPhone's DeviceTree.bin, or a blob arch/arm64/boot/mkidentity.py --blob
-#                       made; for a loader built without one (arch/arm64/boot/src/identity_given.c). Not for --image:
+#     --identity FILE   which iPhone Darwin is told it is, carried in the payload as tools/bench carries it
+#                       (BENCH_IDENTITY): an iPhone's DeviceTree.bin, or a blob boot/loader/mkidentity.py --blob
+#                       made; for a loader built without one (boot/loader/src/identity_given.c). Not for --image:
 #                       tools/image.py personalize gives an image one
 #     --audio FILE      a virtio sound device, whose output QEMU writes into FILE (a WAV file); the kernel
 #                       plays /dev/darwin-audio through it
@@ -46,7 +46,7 @@
 #                       virtio keyboard and tablet (the kernel's buttons and touch screen)
 #
 # Needs qemu-system-aarch64 and an aarch64 UEFI (Debian/Ubuntu: qemu-system-arm qemu-efi-aarch64).
-# The kernel: kernel/build.sh (with LLVM's tools or theos'); the loader: arch/arm64/boot/build.sh, made here if
+# The kernel: makedefs/build.sh (with LLVM's tools or theos'); the loader: boot/loader/build.sh, made here if
 # it is not there.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -62,11 +62,11 @@ absolute() {
 	[ -d "$dir" ] || { echo "$dir: no such directory" >&2; return 1; }
 	printf '%s/%s\n' "$(cd "$dir" && pwd -P)" "$(basename "$path")"
 }
-# the emulator, its processor, memory and firmware: build.config.qemu (QEMU_BUILD_CONFIG: another file of the top)
+# the emulator, its processor, memory and firmware: build.config.qemu (QEMU_BUILD_CONFIG: another file of SETUP/)
 DARWIN_TREE=$HERE
 export DARWIN_TREE
-# shellcheck source=../build.config.qemu
-source "$HERE/${QEMU_BUILD_CONFIG:-build.config.qemu}"
+# shellcheck source=../SETUP/build.config.qemu
+source "$HERE/SETUP/${QEMU_BUILD_CONFIG:-build.config.qemu}"
 until_text='Waiting on <dict|panic\(' seconds=300 screen='' log=$PWD/qemu-kernel.log args='' defconfig='' ramdisk='' cpus=1 verbose=-v extra=() typed='' after=5 forward='' then='' monitor='' qmp='' disk='' audio='' interactive='' display=none
 with_devices=1 image='' identity=''
 while [ $# -gt 0 ] && [ "${1#--}" != "$1" ]; do
@@ -121,14 +121,14 @@ for code in $QEMU_FIRMWARE $QEMU_FIRMWARE_PLACES; do
 	[ -f "$code" ] && firmware=$code && break
 done
 [ -n "$firmware" ] || die "no aarch64 UEFI firmware (apt: qemu-efi-aarch64)"
-[ -n "$image" ] || [ -f "$HERE/arch/arm64/boot/loader.efi" ] || "$HERE/arch/arm64/boot/build.sh" > /dev/null || die "the loader does not build"
-loader=$HERE/arch/arm64/boot/loader.efi
+[ -n "$image" ] || [ -f "$HERE/boot/loader/loader.efi" ] || "$HERE/boot/loader/build.sh" > /dev/null || die "the loader does not build"
+loader=$HERE/boot/loader/loader.efi
 
 W=$(mktemp -d)
 trap 'kill "${qemu:-}" 2> /dev/null; rm -rf "$W"' EXIT       # (no qemu yet when it stops before starting one)
 # a payload where the loader of the tree does not look (QEMU_PAYLOAD_BASE, build.config.qemu): a loader of its own for it
 if [ -z "$image" ] && [ "$(printf '%d' "$QEMU_PAYLOAD_BASE")" != "$(printf '%d' 0xF0000000)" ]; then
-	LOADER_OUT=$W LOADER_CFLAGS="${LOADER_CFLAGS:-} -DPAYLOAD_BASE=${QEMU_PAYLOAD_BASE}ULL" "$HERE/arch/arm64/boot/build.sh" > /dev/null ||
+	LOADER_OUT=$W LOADER_CFLAGS="${LOADER_CFLAGS:-} -DPAYLOAD_BASE=${QEMU_PAYLOAD_BASE}ULL" "$HERE/boot/loader/build.sh" > /dev/null ||
 		die "the loader for a payload at $QEMU_PAYLOAD_BASE does not build"
 	loader=$W/loader.efi
 fi
@@ -139,14 +139,14 @@ if [ -n "$image" ]; then
 		die "$image: not an image tools/image.py made"
 else
 	cp "$loader" "$W/esp/EFI/BOOT/BOOTAA64.EFI"
-	# (a device tree made into the blob the loader reads, as ./bench makes it; a blob as it is)
+	# (a device tree made into the blob the loader reads, as tools/bench makes it; a blob as it is)
 	if [ -n "$identity" ] && [ "$(head -c 4 "$identity")" != IDNT ]; then
-		python3 "$HERE/arch/arm64/boot/mkidentity.py" --blob "$W/identity.bin" "$identity" > /dev/null || die "no identity made of $identity"
+		python3 "$HERE/boot/loader/mkidentity.py" --blob "$W/identity.bin" "$identity" > /dev/null || die "no identity made of $identity"
 		identity=$W/identity.bin
 	fi
 	# the console on the screen too only for a picture of it: in QEMU each line scrolls the whole framebuffer
 	cmdline="$verbose cpus=$cpus${screen:+ console_screen=1}${with_devices:+ virtio_net=1 virtio_input=1}${disk:+ virtio_blk=1}${audio:+ virtio_sound=1}${defconfig:+ $defconfig} $args"
-	python3 "$HERE/arch/arm64/boot/mkpayload.py" -o "$W/payload.bin" kernel="$kernel" ${ramdisk:+ramdisk="$ramdisk"} \
+	python3 "$HERE/boot/loader/mkpayload.py" -o "$W/payload.bin" kernel="$kernel" ${ramdisk:+ramdisk="$ramdisk"} \
 		${identity:+identity="$identity"} "--cmdline=${cmdline# }" > /dev/null || die "no payload"
 fi
 cp "${firmware%CODE.fd}VARS.fd" "$W/vars.fd" 2> /dev/null || truncate -s 64M "$W/vars.fd"

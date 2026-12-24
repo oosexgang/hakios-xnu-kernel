@@ -8,7 +8,7 @@
                                    not refused: it is still the best there is in its language)
 
 A translation is a file NAME.zh.md beside its original. Its first lines say which, in the form the Chinese documents
-use (Documentation/README.md, 中文):
+use (doc/README.md, 中文):
 
   > 英文原文：[porting.md](porting.md)，译自提交 0c9a08e5。译文如与原文不一致，以原文为准。
 

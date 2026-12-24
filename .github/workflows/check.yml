@@ -1,13 +1,13 @@
 # Everything that can be checked without a phone, on every push and pull request:
 #   make check        lint, the board files and their generated table, the generated docs, the host
 #                     tests of the kernel's drivers (also under qemu-aarch64) and of the tools, and the loader
-#                     booted by a real UEFI in QEMU's virt machine (workbench/loader_boot_test.sh)
-#   kernel/verify.sh  Apple's pinned release + kernel/overlay + kernel/patches assemble, and exporting
+#                     booted by a real UEFI in QEMU's virt machine (tests/loader_boot_test.sh)
+#   makedefs/verify.sh  Apple's pinned release + the files of ours + makedefs/patches assemble, and exporting
 #                     the assembled tree gives back exactly what is committed
-#   kernel/syntax-check.sh
+#   makedefs/syntax-check.sh
 #                     the C files HackiOS adds to the kernel compile, for syntax, types and formats, with the
 #                     runner's clang against the assembled tree's headers
-# The kernel itself is not built or linked here: that needs the Darwin toolchain (Documentation/building.md).
+# The kernel itself is not built or linked here: that needs the Darwin toolchain (doc/building/building.md).
 name: check
 
 on:
@@ -41,6 +41,6 @@ jobs:
       - name: make check
         run: make check
       - name: The kernel sources assemble and export back unchanged
-        run: kernel/verify.sh
+        run: makedefs/verify.sh
       - name: The kernel files HackiOS adds compile (syntax, types and formats only)
-        run: kernel/syntax-check.sh
+        run: makedefs/syntax-check.sh

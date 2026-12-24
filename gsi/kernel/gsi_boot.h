@@ -1,6 +1,6 @@
 /*
  * Darwin GSI: what the launcher (gsi/host) hands the kernel, and the layout both of them keep to
- * (Documentation/gsi-internals.md). Included by the launcher too: plain C, no kernel headers.
+ * (doc/gsi/gsi-internals.md). Included by the launcher too: plain C, no kernel headers.
  */
 #ifndef _GSI_BOOT_H_
 #define _GSI_BOOT_H_

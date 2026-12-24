@@ -2,7 +2,7 @@
  * Darwin GSI: the satellite navigation receiver of the phone the kernel runs on, which Android drives, and what the
  * kernel and the receiver's host say to each other.
  *
- * Darwin's GNSS device (components/location/gnss_device.cpp, in gpsd) reads the kernel's sysctl kern.darwin.gnss
+ * Darwin's GNSS device (userland/components/location/gnss_device.cpp, in gpsd) reads the kernel's sysctl kern.darwin.gnss
  * (sys/board/loc.h's struct darwin_gnss_fix) once a second while a session runs, starts and stops the session with
  * kern.darwin.gnss_run, and gives the receiver what locationd knows (kern.darwin.gnss_inject). On a phone of its own
  * that is the modem's receiver (bsd/dev/board/mpss.c); here it is Android's, through its GNSS HAL -- the vendor's,

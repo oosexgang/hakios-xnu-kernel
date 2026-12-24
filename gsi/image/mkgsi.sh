@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Darwin GSI: a GSI that DSU installs (Documentation/gsi-internals.md, "The GSI"). Google's Android GSI with the machine
+# Darwin GSI: a GSI that DSU installs (doc/gsi/gsi-internals.md, "The GSI"). Google's Android GSI with the machine
 # added: init starts darwin-launcher (darwin.rc) and not Android's framework, whose zygote and boot animation are taken
 # out, and whose SurfaceFlinger is kept disabled: darwin-launcher starts it, for a layer that shows the machine's
 # display, only on a phone without a DRM device (gsi/host/display.c, gsi/daemons/sfshow).
@@ -15,7 +15,7 @@
 # blocks unshared, and at the end signed again -- a hashtree footer under AVB_KEY (a key made for the build if none is
 # given), with the build properties of Google's. First-stage init mounts a DSU's system through that footer's vbmeta
 # alone: without one, a phone whose dm-verity is on does not mount it at all, while an unlocked bootloader takes a key
-# it does not know (Documentation/gsi-internals.md, "The GSI"). Every file gets the owner, mode and SELinux label
+# it does not know (doc/gsi/gsi-internals.md, "The GSI"). Every file gets the owner, mode and SELinux label
 # Android's file_contexts would give it. The SELinux domain darwin is added to plat_sepolicy.cil, which init then
 # compiles with the vendor's policy at boot -- with secilc.c in place of Android's compiler (secilc.aosp now), so that
 # what a vendor's policy names and this system lacks does not stop the boot.
@@ -37,8 +37,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 die() { echo "mkgsi.sh: $*" >&2; exit 1; }
 [ $# -eq 3 ] || die "usage: mkgsi.sh BASE OUT DIR"
 BASE=$1 OUT=$2 DIR=$3
-# shellcheck source=../../scripts/compat.sh
-source "$HERE/../../scripts/compat.sh"
+# shellcheck source=../../tools/compat.sh
+source "$HERE/../../tools/compat.sh"
 # files.list: a line LIST[n], "FILE PATH MODE UID GID LABEL", for each file DIR has, and their names in FILES
 LIST=() FILES=() ABSENT=()
 while read -r layer f path mode uid gid lab need; do
@@ -190,7 +190,7 @@ fi
 
 # grown by what is added and 256 MB, in steps of 512 MB: a new build of the kernel or darwin-launcher leaves the image's
 # size, and where everything is in it, as they were -- what changed between two images is a few blocks
-# (Documentation/gsi-internals.md)
+# (doc/gsi/gsi-internals.md)
 bytes=0
 for f in "${FILES[@]}"; do bytes=$((bytes + $(size_of "$DIR/$f"))); done
 add=$(( (bytes / 1048576 + 256 + 511) / 512 * 512 ))

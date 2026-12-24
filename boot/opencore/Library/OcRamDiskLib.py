@@ -65,7 +65,7 @@ def build_launchd(hakios: Path, out: Path) -> Path:
         if done.returncode:
             raise RootError(f'launchd did not link:\n{done.stderr[-1500:]}')
         out.parent.mkdir(parents=True, exist_ok=True)
-        done = subprocess.run([python, str(hakios / 'kernel/host/llvm/place-kernel.py'), '--program', str(linked),
+        done = subprocess.run([python, str(hakios / 'makedefs/host/llvm/place-kernel.py'), '--program', str(linked),
                                str(out)], capture_output=True, text=True)
         if done.returncode or not out.is_file():
             raise RootError(f'launchd was not placed:\n{(done.stderr or done.stdout)[-1500:]}')

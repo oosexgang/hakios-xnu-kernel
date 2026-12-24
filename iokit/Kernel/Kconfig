@@ -1,0 +1,52 @@
+# The stand-ins for Apple's closed kernel extensions (iokit/Kernel/, iokit/Kernel/): not choices -- Darwin's programs
+# look for them whatever the phone -- but described, with what they follow.
+
+config IOKIT_FRAMEBUFFER
+	def_bool y
+	help
+	  IOMobileFramebuffer: the display, swaps, refreshes, scaling to the panel (MiniIOMobileFramebuffer.cpp).
+
+config IOKIT_SURFACE
+	def_bool y
+	help
+	  IOSurface (MiniIOSurface.cpp).
+
+config IOKIT_GPU
+	def_bool ADRENO_A6XX
+	help
+	  The GPU for user space, as Mesa's freedreno speaks to Linux's msm driver (BoardGPU.cpp): there when the GPU's
+	  driver is.
+
+config IOKIT_BLUETOOTH
+	def_bool BT_WCN_UART || BT_WCN6750
+	help
+	  The registry entry bluetoothd looks for (BoardBluetooth.cpp): there when the Bluetooth driver is.
+
+config IOKIT_KEYSTORE
+	def_bool y
+	help
+	  AppleKeyStore for a device without a passcode (MiniAppleKeyStore.cpp).
+
+config IOKIT_MEDIA
+	def_bool QCOM_UFS
+	help
+	  An IOMedia "disk0" the size of the port's partition, for Settings' capacity (BoardMedia.cpp, published by the
+	  storage's driver).
+
+config IOKIT_HID_RESOURCE
+	def_bool y
+	help
+	  IOHIDResource: the HID devices programs make through IOHIDUserDevice (bluetoothd's keyboards and game
+	  controllers), to /dev/darwin-hid for backboardd (MiniIOHIDResource.cpp, bsd/dev/board/input/hid.c).
+
+config IOKIT_REPORT
+	def_bool y
+	help
+	  IOReportHub: what libIOReport subscribes to the drivers' reports through, and reads them with -- powerd's,
+	  thermalmonitord's, wifid's, analyticsd's (MiniIOReport.cpp). The display reports its swaps there.
+
+config IOKIT_FAIRPLAY
+	def_bool y
+	help
+	  A service named as FairPlay's driver, with its user client, for adid: every selector logged once with the shape of
+	  its arguments and refused -- the instrument for reading what adid asks (MiniFairPlay.cpp).

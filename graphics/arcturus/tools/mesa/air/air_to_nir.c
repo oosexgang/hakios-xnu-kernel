@@ -1065,7 +1065,7 @@ air_load_ptr(struct air_ctx *c, struct air_ptr ptr, const struct air_type *type,
        * own interface with the runtime rather than something read out of
        * Apple's: component i sits at bit i*width, which is the word a memcpy
        * of the value would produce on this little-endian target. NOTHING HERE
-       * MEASURES THAT -- every harness in components/metal/tools/air supplies zero for every
+       * MEASURES THAT -- every harness in userland/components/metal/tools/air supplies zero for every
        * constant, so all components are zero whatever the packing, and the
        * first thing that would tell a wrong packing from a right one is a
        * pipeline that sets one of these two constants.
@@ -4029,7 +4029,7 @@ translate_cast(struct air_ctx *c, const struct air_inst *in)
     * components, and NIR has an operation for exactly one redistribution of
     * exactly one width: pack_32_2x16 and unpack_32_2x16. That is the whole of
     * what this corpus asks for, and the number is the reason this is two cases
-    * and not a general repacker -- `components/metal/tools/air/typecensus.py` over all 7 879 of
+    * and not a general repacker -- `userland/components/metal/tools/air/typecensus.py` over all 7 879 of
     * Resident Evil 4's modules, reading the types out of llvm-dis rather than
     * out of our own reader, finds 111 657 bitcasts of 14 distinct type pairs,
     * and the ONLY two that change shape are:
@@ -4060,7 +4060,7 @@ translate_cast(struct air_ctx *c, const struct air_inst *in)
     * `dst.x = src0.x; dst.y = src0.x >> 16` -- the same halves in the same
     * order. Getting that backwards would not crash and would not look wrong:
     * both halves are still finite halves, so the shader would draw with every
-    * pair of 16-bit values transposed. components/metal/tools/air/loweringcheck.py gives the
+    * pair of 16-bit values transposed. userland/components/metal/tools/air/loweringcheck.py gives the
     * two halves values that cannot be confused for each other (13 and 113, 1
     * and -2) and checks them twice -- against LLVM running the same module on
     * this processor, and against the four numbers written out in the case
@@ -7798,7 +7798,7 @@ air_null_texture_slot(struct air_ctx *c)
  * air_load_ptr's AIR_PTR_FUNCTION_CONSTANT case, which answers with
  * air_constant_value.bits and does not look at `supplied` -- and
  * air_module_function_constants registers every constant a module DECLARES
- * with bits = 0 and supplied = false, so in every harness in components/metal/tools/air this
+ * with bits = 0 and supplied = false, so in every harness in userland/components/metal/tools/air this
  * folds a shader on zeros that nobody set. That is not a new invention: the
  * unfolded shader took the same branch for the same reason, at run time, off
  * an immediate the same case produced. What changes is where the consequence

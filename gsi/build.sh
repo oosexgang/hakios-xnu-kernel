@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The GSI, a layer at a time (Documentation/gsi.md): iOS's user space on XNU as a Linux process, on the kernel and the
+# The GSI, a layer at a time (doc/gsi/gsi.md): iOS's user space on XNU as a Linux process, on the kernel and the
 # vendor partition any arm64 Android phone has, as a system image DSU installs.
 #
 #   gsi/build.sh list                 the layers, what each makes, what is there
@@ -23,10 +23,10 @@ set -euo pipefail
 GSI=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DARWIN_TREE=$(cd "$GSI/.." && pwd)
 export GSI DARWIN_TREE
-# shellcheck source=../scripts/compat.sh
-source "$DARWIN_TREE/scripts/compat.sh"
-# shellcheck source=../build.config.gsi
-source "$DARWIN_TREE/${GSI_BUILD_CONFIG:-build.config.gsi}"
+# shellcheck source=../tools/compat.sh
+source "$DARWIN_TREE/tools/compat.sh"
+# shellcheck source=../SETUP/build.config.gsi
+source "$DARWIN_TREE/SETUP/${GSI_BUILD_CONFIG:-build.config.gsi}"
 # shellcheck source=sdk.sh
 source "$GSI/sdk.sh"
 

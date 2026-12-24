@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The repository's files, as the checks go over them: what git tracks in a checkout -- and in a tree with no git, the
-one a release's tarball unpacks to, what the release listed (.tracked-files, which scripts/release.sh puts into the
+one a release's tarball unpacks to, what the release listed (.tracked-files, which tools/release.sh puts into the
 tarball), else what is on disk, without the directories git ignores for what the builds write.
 
   tools/files.py [-z] [--others] [PATTERN...]

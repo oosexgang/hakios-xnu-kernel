@@ -36,12 +36,12 @@ HOSTOUT   = out/host$(if $(SAN),-$(SAN))
 # the flags are settled when the rules are read.
 # the darwin tree (DARWIN_TREE=) and what its builds put beside it (XNUDEPS=: the cross compiler, the Mesa builds), named
 # before the fragments: compiler.mk reads the iOS Mesa build's -D set from $(XNUDEPS)/build/mesa at parse time, which
-# an unset one would turn into a silent empty set. As graphics/arcturus/ of a tree with kernel/env.sh, that tree, and XNUDEPS as
-# that file sets it (export it, or source kernel/env.sh first); as arcturus-engine/ of the older tree, that tree and its
+# an unset one would turn into a silent empty set. As graphics/arcturus/ of a tree with makedefs/env.sh, that tree, and XNUDEPS as
+# that file sets it (export it, or source makedefs/env.sh first); as arcturus-engine/ of the older tree, that tree and its
 # xnu-deps/; beside it, DARWIN_TREE= or the workspace of old
-DARWIN_TREE    ?= $(if $(wildcard ../../kernel/env.sh),../..,$(if $(wildcard ../kernel/env.sh),..,$(if $(wildcard ../../../kernel/env.sh),../../..,$(if $(wildcard ../xnu/apply.sh),..,../workspace))))
+DARWIN_TREE    ?= $(if $(wildcard ../../makedefs/env.sh),../..,$(if $(wildcard ../makedefs/env.sh),..,$(if $(wildcard ../../../makedefs/env.sh),../../..,$(if $(wildcard ../xnu/apply.sh),..,../workspace))))
 XNUDEPS   ?= $(abspath $(DARWIN_TREE))/xnu-deps
-# arm64 for iOS 16.5; arm64e for iOS 26 and 27, whose processes load no other (darwin/userland/arcturus.sh)
+# arm64 for iOS 16.5; arm64e for iOS 26 and 27, whose processes load no other (userland/darwin/userland/arcturus.sh)
 IOS_ARCH  ?= arm64
 -include tools/kernels.mk
 -include tools/compiler.mk
@@ -65,7 +65,7 @@ HOSTLIBS += $(RUST_LIB)
 IOS_RUST_TARGET = $(IOS_ARCH:arm64=aarch64)-apple-ios
 IOS_RUST_LIB = out/rust/$(IOS_RUST_TARGET)/release/libarcturus_core.a
 endif
-# the SDK: DARWIN_SDK (as kernel/build.sh takes it), or as darwin lays it out: theos, or on macOS xnu-deps/theos-mac
+# the SDK: DARWIN_SDK (as makedefs/build.sh takes it), or as darwin lays it out: theos, or on macOS xnu-deps/theos-mac
 SDK       ?= $(abspath $(firstword $(wildcard $(DARWIN_SDK) $(THEOS)/sdks/iPhoneOS16.5.sdk $(DARWIN_TREE)/xnu-deps/theos-mac/sdks/iPhoneOS16.5.sdk $(HOME)/theos/sdks/iPhoneOS16.5.sdk)))
 ifeq ($(shell uname),Darwin)
 # (IOS_ARCH as on Linux: arm64e for iOS 26 and 27, whose processes load nothing else)

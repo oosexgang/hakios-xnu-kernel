@@ -2,7 +2,7 @@
  * Darwin GSI: the sound of the phone the kernel runs on, which Android plays and records, and what the launcher,
  * the kernel and the sound's host say to each other.
  *
- * Darwin plays through its audio plug-in (components/audio/audio_plugin.c), which writes 48 kHz stereo to
+ * Darwin plays through its audio plug-in (userland/components/audio/audio_plugin.c), which writes 48 kHz stereo to
  * /dev/darwin-audio (bsd/dev/board/audio.c), and listens through it to /dev/darwin-mic. On a phone of its own a sink
  * of the board's plays what is written and the codec's driver fills the microphone (bsd/dev/board/sound.c, mic.c);
  * here both are Android's, and what plays and listens is darwin-audiod (gsi/daemons/audiod), a process of Android's that

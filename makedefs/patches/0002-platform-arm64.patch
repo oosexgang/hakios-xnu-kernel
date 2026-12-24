@@ -1,0 +1,3912 @@
+diff --git a/bsd/dev/arm/km.c b/bsd/dev/arm/km.c
+--- a/bsd/dev/arm/km.c
++++ b/bsd/dev/arm/km.c
+@@ -23,6 +23,7 @@
+ #include <dev/kmreg_com.h>
+ #include <pexpert/pexpert.h>
+ #include <console/serial_protos.h>
++#include <sys/board/loader.h>
+ 
+ extern int      hz;
+ 
+@@ -199,6 +200,15 @@ kmioctl(dev_t dev, u_long cmd, caddr_t data, int flag, proc_t p)
+ 		error = EINVAL;
+ 		break;
+ 
++	case TIOCSCTTY:
++		/*
++		 * The console is every daemon's standard error in this system. If
++		 * the first session leader to open it took it for its controlling
++		 * terminal, its exit would revoke the console for all the others.
++		 */
++		error = ENOTTY;
++		break;
++
+ 	/* Bodge in the CLOCAL flag as the km device is always local */
+ 	case TIOCSETA_32:
+ 	case TIOCSETAW_32:
+@@ -246,6 +256,7 @@ fallthrough:
+  *		assumptions here, this routine should be static (and
+  *		inlined, given there is only one call site).
+  */
++
+ int
+ kmputc(__unused dev_t dev, char c)
+ {
+@@ -357,6 +368,8 @@ kmoutput(struct tty * tp)
+ 		for (cp = buf; cp < &buf[cc]; cp++) {
+ 			/* output the buffer one charatcer at a time */
+ 			*cp = *cp & 0x7f;
++			/* What user space writes to /dev/console also goes to the loader's log. */
++			loader_log_putc((char)*cp);
+ 		}
+ 		if (cc > 1) {
+ 			console_write((char *)buf, cc);
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -75,8 +75,12 @@
+ #include <sys/kdebug.h>
+ 
+ #include <pexpert/pexpert.h>
++#if defined(__arm64__)
++#include <arm64/psci_smp.h>
++#endif
+ 
+ #include <console/serial_protos.h>
++#include <sys/board/loader.h>
+ 
+ #if CONFIG_TELEMETRY
+ #include <kern/telemetry.h>
+@@ -345,7 +349,10 @@ arm_auxkc_init(void *mh, void *base)
+  */
+ 
+ __startup_func
++/* Bring-up checkpoints, see osfmk/arm64/loader_return.c */
++
+ void
++
+ arm_init(
+ 	boot_args       *args)
+ {
+@@ -356,9 +363,12 @@ arm_init(
+ 	DTEntry chosen = NULL;
+ 	unsigned int dt_entry_size = 0;
+ 
++	loader_checkpoint(30);   /* darwin: reached arm_init (C) at all (ret from start.s worked) */
+ 	arm_slide_rebase_and_sign_image();
++	loader_checkpoint(31);   /* past slide/rebase/sign */
+ 
+ 	arm_static_if_init(args);
++	loader_checkpoint(32);   /* past static_if_init */
+ 
+ 	/* If kernel integrity is supported, use a constant copy of the boot args. */
+ 	const_boot_args = *args;
+@@ -368,7 +378,9 @@ arm_init(
+ 	reset_vector_vaddr = (vm_offset_t) &LowResetVectorBase;
+ #endif /* APPLEVIRTUALPLATFORM */
+ 
++	loader_checkpoint(4);   /* before cpu_data_init */
+ 	cpu_data_init(&BootCpuData);
++	loader_checkpoint(5);   /* past cpu_data_init */
+ #if defined(HAS_APPLE_PAC)
+ 	/* bootstrap cpu process dependent key for kernel has been loaded by start.s */
+ 	BootCpuData.rop_key = ml_default_rop_pid();
+@@ -376,6 +388,7 @@ arm_init(
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
+ 	PE_init_platform(FALSE, args); /* Get platform expert set up */
++	loader_checkpoint(6);   /* past PE_init_platform */
+ 
+ #if __arm64__
+ 	configure_timer_apple_regs();
+@@ -489,12 +502,16 @@ arm_init(
+ 	 * preemption level is not really meaningful for the bootstrap thread.
+ 	 */
+ 	thread->machine.preemption_count = 0;
++	loader_checkpoint(44);
+ 	cpu_bootstrap();
++	loader_checkpoint(13);
+ 
+ 	rtclock_early_init();
++	loader_checkpoint(14);
+ 
+ 	kernel_debug_string_early("kernel_startup_bootstrap");
+ 	kernel_startup_bootstrap();
++	loader_checkpoint(15);
+ 
+ 	/*
+ 	 * Initialize the timer callout world
+@@ -502,6 +519,7 @@ arm_init(
+ 	timer_call_init();
+ 
+ 	cpu_init();
++	loader_checkpoint(16);
+ 
+ 	processor_bootstrap();
+ 
+@@ -583,8 +601,11 @@ arm_init(
+ 
+ 	/* Setup debugging output. */
+ 	const unsigned int serial_exists = serial_init();
++	loader_checkpoint(18);
+ 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
++	loader_checkpoint(19);
+ 	kprintf("kprintf initialized\n");
++	loader_checkpoint(50);   /* darwin: past the first kprintf */
+ 
+ 	serialmode = 0;
+ 	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {
+@@ -614,6 +635,7 @@ arm_init(
+ 		}
+ 		serial_set_on_demand(on_demand);
+ 	}
++	loader_checkpoint(51);   /* darwin: past the serial boot-arg block */
+ 	if (kern_feature_override(KF_SERIAL_OVRD)) {
+ 		serialmode = 0;
+ 	}
+@@ -624,7 +646,9 @@ arm_init(
+ 		(void)switch_to_serial_console(); /* Switch into serial mode from video console */
+ 		disableConsoleOutput = FALSE;     /* Allow printfs to happen */
+ 	}
++	loader_checkpoint(52);   /* darwin: about to PE_create_console */
+ 	PE_create_console();
++	loader_checkpoint(20);
+ 
+ 	/* setup console output */
+ 	PE_init_printf(FALSE);
+@@ -687,6 +711,7 @@ arm_init(
+ 	 * against string vulnerabilities
+ 	 */
+ 	__stack_chk_guard &= ~(0xFFULL << 8);
++	loader_checkpoint(21);
+ 	machine_startup(args);
+ }
+ 
+@@ -696,6 +721,73 @@ arm_init(
+  *    Runs on S2R resume (all CPUs) and SMP boot (non-boot CPUs only).
+  */
+ 
++
++#if HAS_STD_PAC        /* darwin: pacib and the key registers do not exist on an ARMv8.2 core */
++/*
++ * darwin: the IB key a core really uses, before and after rewriting TTBR0 (which the hypervisor may
++ * trap): pacib of a fixed value is its fingerprint, the register read-back what the core claims. A
++ * leaf function, so that it signs no return address of its own across the write.
++ */
++struct pac_key_probe { uint64_t before, after, reg_before, reg_after, cpacr, ttbr; };
++static void __attribute__((noinline))
++pac_key_read(struct pac_key_probe *r)
++{
++	uint64_t v, ttbr;
++
++	__asm__ volatile ("mrs %0, cpacr_el1" : "=r" (r->cpacr));
++	v = 0xfffffff007004000ULL;
++	__asm__ volatile (".arch_extension pauth\n pacib %0, %1" : "+r" (v) : "r" (0x1234ULL));
++	r->before = v;
++	__asm__ volatile ("mrs %0, APIBKeyLo_EL1" : "=r" (r->reg_before));
++	__asm__ volatile ("mrs %0, ttbr0_el1\n msr ttbr0_el1, %0\n isb" : "=r" (ttbr) : : "memory");
++	r->ttbr = ttbr;
++	v = 0xfffffff007004000ULL;
++	__asm__ volatile ("pacib %0, %1" : "+r" (v) : "r" (0x1234ULL));
++	r->after = v;
++	__asm__ volatile ("mrs %0, APIBKeyLo_EL1" : "=r" (r->reg_after));
++}
++
++/* no printf: on a core whose CPACR is not what was written, varargs (SIMD registers) trap */
++static char *
++put_hex(char *o, uint64_t v)
++{
++	for (int i = 60; i >= 0; i -= 4) {
++		*o++ = "0123456789abcdef"[(v >> i) & 15];
++	}
++	*o++ = ' ';
++	return o;
++}
++
++void darwin_pac_key_report(const char *where);
++void
++darwin_pac_key_report(const char *where)
++{
++	struct pac_key_probe r;
++	char line[200], *o = line;
++	const char *prefix = "darwin: ib ";
++
++	pac_key_read(&r);
++	while (*prefix) {
++		*o++ = *prefix++;
++	}
++	while (*where && o < line + 40) {
++		*o++ = *where++;
++	}
++	*o++ = ' ';
++	*o++ = (char)('0' + cpu_number());
++	*o++ = ' ';
++	o = put_hex(o, r.before);
++	o = put_hex(o, r.after);
++	o = put_hex(o, r.reg_before);
++	o = put_hex(o, r.reg_after);
++	o = put_hex(o, r.cpacr);
++	o = put_hex(o, r.ttbr);
++	*o++ = '\n';
++	*o = 0;
++	loader_log_line(line);
++}
++#endif /* HAS_STD_PAC */
++
+ void
+ arm_init_cpu(
+ 	cpu_data_t      *cpu_data_ptr,
+@@ -719,6 +811,10 @@ arm_init_cpu(
+ 
+ 
+ 	machine_set_current_thread(cpu_data_ptr->cpu_active_thread);
++#if defined(GENERIC_PSCI_SMP)
++	/* darwin: tell the PSCI SMP bring-up this secondary core reached arm_init_cpu() */
++	psci_smp_cpu_reached(PSCI_SMP_CPU_IN_KERNEL);
++#endif
+ 
+ #if APPLE_ARM64_ARCH_FAMILY
+ 	configure_late_apple_regs(false);
+@@ -750,6 +846,7 @@ arm_init_cpu(
+ 
+ #if __arm64__
+ 	wfe_timeout_init();
++
+ 	pmap_clear_user_ttb();
+ 	flush_mmu_tlb();
+ #endif
+diff --git a/osfmk/arm/commpage/commpage.c b/osfmk/arm/commpage/commpage.c
+--- a/osfmk/arm/commpage/commpage.c
++++ b/osfmk/arm/commpage/commpage.c
+@@ -449,6 +449,22 @@ commpage_init_arm_optional_features_isar0(uint64_t *commpage_bits)
+ 	gARM_FEAT_AES = 1;
+ 	gARM_FEAT_SHA256 = 1;
+ 	bits |= kHasARMv8Crypto;
++#else
++	/*
++	 * A board configuration that does not say (this port's, for every phone it runs on): what the
++	 * processor says of itself. Qualcomm's cores and QEMU's all have the four; programs then use them.
++	 */
++	if ((isar0 & ID_AA64ISAR0_EL1_AES_MASK) >= ID_AA64ISAR0_EL1_AES_EN &&
++	    (isar0 & ID_AA64ISAR0_EL1_SHA1_MASK) >= ID_AA64ISAR0_EL1_SHA1_EN &&
++	    (isar0 & ID_AA64ISAR0_EL1_SHA2_MASK) >= ID_AA64ISAR0_EL1_SHA2_EN) {
++		gARM_FEAT_AES = 1;
++		gARM_FEAT_SHA1 = 1;
++		gARM_FEAT_SHA256 = 1;
++		gARM_FEAT_PMULL = (isar0 & ID_AA64ISAR0_EL1_AES_MASK) >= ID_AA64ISAR0_EL1_AES_PMULL_EN;
++		if (gARM_FEAT_PMULL) {
++			bits |= kHasARMv8Crypto;
++		}
++	}
+ #endif /* __ARM_V8_CRYPTO_EXTENSIONS__ */
+ 
+ 	*commpage_bits |= bits;
+@@ -462,7 +478,11 @@ commpage_init_arm_optional_features_isar1(uint64_t *commpage_bits)
+ {
+ 	uint64_t bits = 0;
+ 	uint64_t isar1 = __builtin_arm_rsr64("ID_AA64ISAR1_EL1");
++#if DARWIN_GSI
++	uint64_t sctlr = 0;     /* the GSI: Linux's SCTLR_EL1, which says EnRCTX only if it allows it at EL0 */
++#else
+ 	uint64_t sctlr = __builtin_arm_rsr64("SCTLR_EL1");
++#endif
+ 
+ 	if ((isar1 & ID_AA64ISAR1_EL1_SPECRES_MASK) >= ID_AA64ISAR1_EL1_SPECRES_EN &&
+ 	    sctlr & SCTLR_EnRCTX) {
+diff --git a/osfmk/arm/cpu_data.h b/osfmk/arm/cpu_data.h
+--- a/osfmk/arm/cpu_data.h
++++ b/osfmk/arm/cpu_data.h
+@@ -62,7 +62,12 @@ current_thread_fast(void)
+ 	 * and ignores the "attribute const", so do it the "dumb" way.
+ 	 */
+ 	unsigned long result;
++#if DARWIN_GSI
++	/* the GSI: TPIDR_EL0 is the thread's while it is in the kernel (doc/gsi/gsi-internals.md) */
++	__asm__ ("mrs %0, TPIDR_EL0" : "=r" (result));
++#else
+ 	__asm__ ("mrs %0, TPIDR_EL1" : "=r" (result));
++#endif
+ 	return __unsafe_forge_single(thread_t, result);
+ #else
+ 	// TPIDRPRW
+@@ -101,7 +106,11 @@ current_thread_volatile(void)
+ 	 */
+ #if defined(__arm64__)
+ 	unsigned long result;
++#if DARWIN_GSI
++	__asm__ volatile ("mrs %0, TPIDR_EL0" : "=r" (result));
++#else
+ 	__asm__ volatile ("mrs %0, TPIDR_EL1" : "=r" (result));
++#endif
+ 	return __unsafe_forge_single(thread_t, result);
+ #else
+ 	// TPIDRPRW
+@@ -115,6 +124,11 @@ static inline vm_offset_t
+ exception_stack_pointer(void)
+ {
+ 	vm_offset_t result = 0;
++#if DARWIN_GSI
++	/* the GSI: one stack pointer; the exception stack is the processor's, where it is (cpu_data) */
++	extern vm_offset_t gsi_exception_stack_pointer(void);
++	return gsi_exception_stack_pointer();
++#endif
+ 	__asm__ volatile (
+                  "msr		SPSel, #1  \n"
+                  "mov		%0, sp     \n"
+@@ -126,6 +140,18 @@ exception_stack_pointer(void)
+ 
+ #endif /* defined(__arm64__) */
+ 
++#if DARWIN_GSI
++/* the GSI: the machine's interrupt mask, timer and idle (osfmk/gsi/gsi_cpu.c) */
++extern uint64_t gsi_daif_read(void);    /* as MRS DAIF: DAIF_STANDARD_DISABLE when masked, DAIF_DEBUGF always */
++extern void gsi_daif_set(void);         /* as MSR DAIFSet, DAIFSC_STANDARD_DISABLE */
++extern void gsi_daif_clr(void);         /* as MSR DAIFClr, DAIFSC_STANDARD_DISABLE: and what is pending is taken */
++extern void gsi_daif_write(uint64_t daif);
++extern void gsi_cpu_idle(void);
++extern boolean_t gsi_timer_pending(void);
++extern boolean_t gsi_interrupt_pending(void);
++extern uint32_t gsi_cpu_phys_id(void);
++#endif
++
+ #define getCpuDatap()            current_thread()->machine.CpuDatap
+ #define current_cpu_datap()      getCpuDatap()
+ 
+diff --git a/osfmk/arm/cpu_data_internal.h b/osfmk/arm/cpu_data_internal.h
+--- a/osfmk/arm/cpu_data_internal.h
++++ b/osfmk/arm/cpu_data_internal.h
+@@ -295,6 +295,18 @@ typedef struct cpu_data {
+ 	uint64_t mte_rgsr_el1_seed;
+ #endif
+ 
++#if DARWIN_GSI
++	/* the GSI: the processor's interrupts, which the host's signals and futexes carry (osfmk/gsi/gsi_cpu.c) */
++	volatile uint32_t       gsi_pending;            /* raised and not yet taken (GSI_IRQ_*) */
++	volatile uint32_t       gsi_idle;               /* waiting in machine_idle(): to be woken by a futex, not a signal */
++	volatile int32_t        gsi_tid;                /* the Linux thread running on this processor now, and its process */
++	volatile int32_t        gsi_tgid;
++	volatile uint64_t       gsi_deadline;           /* the decrementer's: when the timer's interrupt is due (timebase) */
++	uint32_t                gsi_taking;             /* what the interrupt being taken is (GSI_IRQ_*) */
++	uint64_t                gsi_ttb;                /* TTBR0_EL1's: the processes' pmap set here (osfmk/gsi/gsi_mmu.c) */
++	volatile uint64_t       gsi_user;               /* while a thread is in user mode here: its stub's (tgid << 32 | tid), for the kick (osfmk/gsi/gsi_user.c) */
++#endif
++
+ } cpu_data_t;
+ 
+ extern  cpu_data_entry_t                CpuDataEntries[MAX_CPUS];
+diff --git a/osfmk/arm/machdep_call.c b/osfmk/arm/machdep_call.c
+--- a/osfmk/arm/machdep_call.c
++++ b/osfmk/arm/machdep_call.c
+@@ -45,6 +45,20 @@
+ 
+ extern kern_return_t kern_invalid(void);
+ 
++#if DARWIN_GSI
++/* the GSI: the user's TSD is the thread's, set in TPIDR_EL0 on the way back to the user (osfmk/gsi/gsi_thread.c) */
++uintptr_t
++get_tpidrro(void)
++{
++	return current_thread()->machine.cthread_self;
++}
++
++void
++set_tpidrro(uintptr_t uthread)
++{
++	current_thread()->machine.cthread_self = uthread;
++}
++#else
+ uintptr_t
+ get_tpidrro(void)
+ {
+@@ -58,6 +72,7 @@ set_tpidrro(uintptr_t uthread)
+ {
+ 	__asm__ volatile ("msr TPIDRRO_EL0, %0" : : "r" (uthread));
+ }
++#endif
+ 
+ kern_return_t
+ thread_set_cthread_self(vm_address_t self)
+diff --git a/osfmk/arm/machine_cpuid.c b/osfmk/arm/machine_cpuid.c
+--- a/osfmk/arm/machine_cpuid.c
++++ b/osfmk/arm/machine_cpuid.c
+@@ -43,6 +43,32 @@ machine_read_midr(void)
+ 	return (uint32_t)midr;
+ }
+ 
++#if DARWIN_GSI
++/*
++ * the GSI: the caches' geometry is EL1's to read. What the kernel uses of it is the line size (64 bytes on every
++ * core Darwin runs on: CTR_EL0, which EL0 reads, says the same); the rest is a plain two-level hierarchy.
++ */
++static uint64_t gsi_csselr;
++
++uint32_t
++machine_read_clidr(void)
++{
++	return 0x0A200023;      /* L1 separate, L2 unified; LoUIS 1, LoC 2, LoUU 1 */
++}
++
++uint32_t
++machine_read_ccsidr(void)
++{
++	/* 64-byte lines (LineSize 2), 4 ways, 256 sets for L1, 1024 for L2 */
++	return (gsi_csselr >> 1) == 0 ? (255u << 13) | (3u << 3) | 2 : (1023u << 13) | (7u << 3) | 2;
++}
++
++void
++machine_write_csselr(csselr_cache_level level, csselr_cache_type type)
++{
++	gsi_csselr = (uint64_t)level | (uint64_t)type;
++}
++#else
+ uint32_t
+ machine_read_clidr(void)
+ {
+@@ -69,6 +95,7 @@ machine_write_csselr(csselr_cache_level level, csselr_cache_type type)
+ 
+ 	__builtin_arm_isb(ISB_SY);
+ }
++#endif
+ 
+ void
+ machine_do_debugid(void)
+@@ -93,11 +120,17 @@ machine_arm_debug_info(void)
+ void
+ machine_do_mvfpid()
+ {
++	uint64_t pfr0;
++
+ 	cpuid_mvfp_info.neon = 1;
+ 	cpuid_mvfp_info.neon_hpfp = 1;
+-#if defined(__ARM_ARCH_8_2__)
+-	cpuid_mvfp_info.neon_fp16 = 1;
+-#endif /* defined(__ARM_ARCH_8_2__) */
++	/*
++	 * Half precision in AdvSIMD as the processor says it (ID_AA64PFR0_EL1.AdvSIMD, bits 23:20, is 1), not
++	 * as the kernel was compiled: a kernel built for ARMv8.0 runs on cores that have it, and
++	 * hw.optional.neon_fp16, read from the same register, must agree with this.
++	 */
++	__asm__ volatile ("mrs %0, ID_AA64PFR0_EL1" : "=r"(pfr0));
++	cpuid_mvfp_info.neon_fp16 = ((pfr0 >> 20) & 0xf) == 1;
+ }
+ 
+ arm_mvfp_info_t *
+diff --git a/osfmk/arm/machine_routines_common.c b/osfmk/arm/machine_routines_common.c
+--- a/osfmk/arm/machine_routines_common.c
++++ b/osfmk/arm/machine_routines_common.c
+@@ -1094,7 +1094,11 @@ ml_set_interrupts_enabled_with_debug(boolean_t enable, boolean_t __unused debug)
+ 
+ 	thread = current_thread();
+ 
++#if DARWIN_GSI
++	state = gsi_daif_read();
++#else
+ 	state = __builtin_arm_rsr("DAIF");
++#endif
+ 
+ 	if (__improbable(!(state & DAIF_DEBUGF))) {
+ 		panic("%s: debug exceptions enabled in kernel mode", __func__);
+@@ -1123,10 +1127,18 @@ ml_set_interrupts_enabled_with_debug(boolean_t enable, boolean_t __unused debug)
+ #endif
+ 			}
+ 		}
++#if DARWIN_GSI
++		gsi_daif_clr();
++#else
+ 		__builtin_arm_wsr("DAIFClr", DAIFSC_STANDARD_DISABLE);
++#endif
+ 	} else if (!enable && ((state & DAIF_STANDARD_DISABLE) != DAIF_STANDARD_DISABLE)) {
+ 		assert3u(state & DAIF_STANDARD_DISABLE, ==, 0);
++#if DARWIN_GSI
++		gsi_daif_set();
++#else
+ 		__builtin_arm_wsr("DAIFSet", DAIFSC_STANDARD_DISABLE);
++#endif
+ 
+ #if SCHED_HYGIENE_DEBUG
+ 		if (__probable(debug && static_if(sched_debug_interrupt_disable))) {
+diff --git a/osfmk/arm/model_dep.c b/osfmk/arm/model_dep.c
+--- a/osfmk/arm/model_dep.c
++++ b/osfmk/arm/model_dep.c
+@@ -86,6 +86,9 @@
+ #include <arm/cpu_data_internal.h>
+ #include <arm/cpu_internal.h>
+ #include <arm/misc_protos.h>
++#if defined(__arm64__)
++#include <arm64/psci_smp.h>
++#endif
+ #include <libkern/OSKextLibPrivate.h>
+ #include <vm/vm_kern.h>
+ #include <kern/kern_cdata.h>
+@@ -316,7 +319,9 @@ extern void panic_print_vnodes(void);
+ static void
+ panic_display_tpidrs(void)
+ {
+-#if defined(__arm64__)
++#if DARWIN_GSI
++	paniclog_append_noflush("TPIDR_EL0 (the thread) = 0x%016llx\n", __builtin_arm_rsr64("TPIDR_EL0"));
++#elif defined(__arm64__)
+ 	paniclog_append_noflush("TPIDRx_ELy = {1: 0x%016llx  0: 0x%016llx  0ro: 0x%016llx }\n",
+ 	    __builtin_arm_rsr64("TPIDR_EL1"), __builtin_arm_rsr64("TPIDR_EL0"),
+ 	    __builtin_arm_rsr64("TPIDRRO_EL0"));
+@@ -1368,6 +1373,13 @@ wait_while_mp_kdp_trap(bool check_SIGPdebug)
+ 			found_SIGPdebug = true;
+ 			break;
+ 		}
++#if defined(GENERIC_PSCI_SMP)
++		/*
++		 * The panic this processor is waiting out ends in a return to the boot loader:
++		 * its interrupts are off here, so this is where it is told (psci_smp.c).
++		 */
++		psci_smp_stop_here();
++#endif
+ 		__builtin_arm_wfe();
+ 	}
+ 	os_atomic_clear_exclusive();
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -93,6 +93,8 @@
+ 
+ #include <pexpert/device_tree.h>
+ 
++MARK_AS_PMAP_TEXT static void pmap_phys_write_disable(vm_address_t va);
++
+ #include <san/kasan.h>
+ #include <sys/cdefs.h>
+ 
+@@ -128,6 +130,11 @@ _Static_assert(ARM_PGBYTES == PMAP_ROOT_ALLOC_SIZE, "Unexpected L1 Size");
+ 
+ extern u_int32_t random(void); /* from <libkern/libkern.h> */
+ 
++/* darwin: a physical range of RAM outside the kernel's window that VM_WIMG_WCOMB maps as Normal
++ * non-cacheable (see wimg_to_pte); set by a driver before it maps its DMA memory there */
++extern pmap_paddr_t darwin_normal_nc_lo, darwin_normal_nc_hi;
++pmap_paddr_t darwin_normal_nc_lo, darwin_normal_nc_hi;
++
+ static bool alloc_asid(pmap_t pmap);
+ static void free_asid(pmap_t pmap);
+ static void flush_mmu_tlb_region_asid_async(vm_offset_t va, size_t length, pmap_t pmap, bool last_level_only, bool strong);
+@@ -671,9 +678,35 @@ pte_is_xs(const pt_attr_t *pt_attr, pt_entry_t pte)
+  *            in this value will automatically be incremented for each PTE
+  *            write.
+  */
++#if DARWIN_GSI
++/*
++ * the GSI: the kernel's descriptors are its host mappings, which follow every write of one at once
++ * (osfmk/gsi/gsi_mmu.c). A process's are made on its faults, and follow its TLB's invalidations.
++ */
++extern void gsi_kernel_pte(vm_map_address_t va, pt_entry_t pte, unsigned int count);
++
++extern void gsi_user_pte(pmap_t pmap, vm_map_address_t va, uint64_t old, uint64_t pte, unsigned int count);
++
++/* (old: what the descriptor was before; a process's text pages go by it, osfmk/gsi/gsi_user.c's gsi_text) */
++static inline void
++gsi_pte_written(pt_entry_t *ptep, pt_entry_t old, pt_entry_t pte, unsigned int count)
++{
++	pmap_t pmap = ptep_get_pmap(ptep);
++
++	if (pmap == kernel_pmap) {
++		gsi_kernel_pte(ptep_get_va(ptep), pte, count);
++	} else if (pmap != NULL) {
++		gsi_user_pte(pmap, ptep_get_va(ptep), old, pte, count);
++	}
++}
++#endif /* DARWIN_GSI */
++
+ static void
+ write_pte_fast(pt_entry_t *ptep, pt_entry_t pte)
+ {
++#if DARWIN_GSI
++	const pt_entry_t gsi_old = *ptep;
++#endif
+ 	/**
+ 	 * The PAGE_SHIFT (and in turn, the PAGE_RATIO) can be a variable on some
+ 	 * systems, which is why it's checked at runtime instead of compile time.
+@@ -706,6 +739,9 @@ write_pte_fast(pt_entry_t *ptep, pt_entry_t pte)
+ 		*ptep = pte;
+ 	}
+ 	__unreachable_ok_pop
++#if DARWIN_GSI
++	gsi_pte_written(ptep, gsi_old, pte, TEST_PAGE_RATIO_4 ? 4 : 1);
++#endif
+ }
+ 
+ /**
+@@ -1138,7 +1174,7 @@ PMAP_SUPPORT_PROTOTYPES(
+ 	int options,
+ 	void *arg), PHYS_ATTRIBUTE_CLEAR_INDEX);
+ 
+-#if __ARM_RANGE_TLBI__
++#if __ARM_RANGE_TLBI__ || DARWIN_GSI
+ PMAP_SUPPORT_PROTOTYPES(
+ 	vm_map_address_t,
+ 	phys_attribute_clear_range, (pmap_t pmap,
+@@ -1436,7 +1472,7 @@ const void * __ptrauth_ppl_handler const ppl_handler_table[PMAP_COUNT] = {
+ 	[PMAP_SIGN_USER_PTR] = pmap_sign_user_ptr_internal,
+ 	[PMAP_AUTH_USER_PTR] = pmap_auth_user_ptr_internal,
+ #endif /* HAS_APPLE_PAC */
+-#if __ARM_RANGE_TLBI__
++#if __ARM_RANGE_TLBI__ || DARWIN_GSI
+ 	[PHYS_ATTRIBUTE_CLEAR_RANGE_INDEX] = phys_attribute_clear_range_internal,
+ #endif /* __ARM_RANGE_TLBI__ */
+ #if __has_feature(ptrauth_calls) && (defined(XNU_TARGET_OS_OSX) || (DEVELOPMENT || DEBUG))
+@@ -2273,8 +2309,14 @@ pmap_bootstrap(
+ #endif /* HAS_APPLE_PAC */
+ 	kernel_pmap->tte = cpu_tte;
+ 	kernel_pmap->ttep = cpu_ttep;
++#if DARWIN_GSI
++	/* (gsi: the kernel's addresses are a Linux process's, in the low half) */
++	kernel_pmap->min = VM_MIN_KERNEL_ADDRESS;
++	kernel_pmap->max = VM_MAX_KERNEL_ADDRESS + 1;
++#else
+ 	kernel_pmap->min = UINT64_MAX - (1ULL << (64 - T1SZ_BOOT)) + 1;
+ 	kernel_pmap->max = UINTPTR_MAX;
++#endif
+ 	os_atomic_init(&kernel_pmap->ref_count, 1);
+ #if XNU_MONITOR
+ 	os_atomic_init(&kernel_pmap->nested_count, 0);
+@@ -3367,6 +3409,11 @@ pmap_destroy_internal(
+ 		}
+ 	}
+ #endif
++#if DARWIN_GSI
++	/* the GSI: the process of this address space ends (osfmk/gsi/gsi_user.c) */
++	extern void gsi_user_pmap_destroy(pmap_t pmap);
++	gsi_user_pmap_destroy(pmap);
++#endif /* DARWIN_GSI */
+ 	pmap_unmap_commpage(pmap);
+ 
+ 	pmap_simple_lock(&pmaps_lock);
+@@ -3869,6 +3916,15 @@ pmap_tte_remove(
+ 
+ 	*ttep = (tt_entry_t) 0;
+ 	FLUSH_PTE_STRONG();
++#if DARWIN_GSI
++	{
++		extern void gsi_user_tte_removed(pmap_t pmap, uint64_t base, uint64_t size, uint64_t va_start,
++		    uint64_t va_end, unsigned level, const uint64_t *table);
++		const uint64_t tsize = pt_attr_ln_size(pt_attr, level);
++		gsi_user_tte_removed(pmap, va_start & ~(tsize - 1), tsize, va_start, va_end, level,
++		    level == pt_attr_twig_level(pt_attr) ? (const uint64_t *)ttetokv(tte) : NULL);
++	}
++#endif /* DARWIN_GSI */
+ 	// If given a VA range, we're being asked to flush the TLB before the table in ttep is freed.
+ 	if (va_end > va_start) {
+ 		PMAP_UPDATE_TLBS(pmap, va_start, va_end, need_strong_sync, false);
+@@ -4952,8 +5008,8 @@ pmap_page_protect_options_with_flush_range(
+ 			}
+ #endif
+ 			if (remove && (options & PMAP_OPTIONS_COMPRESSOR)) {
+-				panic("pmap_page_protect: attempt to compress ppnum 0x%x owned by iommu %p, pve_p=%p",
+-				    ppnum, ptep_get_iommu(pte_p), pve_p);
++				panic("pmap_page_protect: attempt to compress ppnum 0x%x owned by iommu, pte_p=%p, pve_p=%p",
++				    ppnum, pte_p, pve_p);
+ 			}
+ 			goto protect_skip_pve_pass1;
+ 		}
+@@ -5922,6 +5978,11 @@ pmap_enter_pte(pmap_t pmap, pt_entry_t *pte_p, pt_entry_t *old_pte, pt_entry_t n
+ 		}
+ 	} else {
+ 		success = os_atomic_cmpxchgv(pte_p, *old_pte, new_pte, old_pte, acq_rel);
++#if DARWIN_GSI
++		if (success) {
++			gsi_pte_written(pte_p, *old_pte, new_pte, 1);
++		}
++#endif
+ 	}
+ 	__unreachable_ok_pop
+ 
+@@ -6028,7 +6089,11 @@ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_WCOMB:
+-		if (is_dram_addr(pa)) {
++		/* darwin: RAM outside the kernel's own window that a driver uses for DMA (such as Wi-Fi heap in
++		 * the loader's lowdma=) is RAM all the same, and must be Normal non-cacheable rather than
++		 * Device: the driver bzero()s and memcpy()s it, and DC ZVA or an unaligned access to Device
++		 * memory is an alignment fault (panic "Unaligned kernel data abort" in bzero). */
++		if (is_dram_addr(pa) || (pa >= darwin_normal_nc_lo && pa < darwin_normal_nc_hi)) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
+ 		} else {
+ #if HAS_FEAT_XS
+@@ -7034,6 +7099,117 @@ pmap_vtophys(
+ 	return pa;
+ }
+ 
++#if DARWIN_GSI
++/*
++ * the GSI's MMU (osfmk/gsi/gsi_mmu.c): the walk the hardware's would make for an access to va in pmap. The
++ * physical address it finds, and in *descp the leaf's descriptor (a page's or a block's: the same permission
++ * bits), for the host's mapping; 0 if there is no valid one. pmap_vtophys()'s walk, without its lock or its
++ * bounds: the caller is a fault's handler, which cannot wait, and which a flush of the TLB keeps in step with
++ * the tables (gsi_mmu.c).
++ */
++pmap_paddr_t
++pmap_gsi_walk(pmap_t pmap, vm_map_address_t va, uint64_t *descp)
++{
++	const pt_attr_t * const pt_attr = pmap_get_pt_attr(pmap);
++	tt_entry_t *ttp = pmap->tte;
++
++	for (unsigned int level = pt_attr_root_level(pt_attr); level <= pt_attr_leaf_level(pt_attr); level++) {
++		const tt_entry_t tte = os_atomic_load(&ttp[ttn_index(pt_attr, va, level)], relaxed);
++		const uint64_t valid_mask = pt_attr->pta_level_info[level].valid_mask;
++		const uint64_t offmask = pt_attr->pta_level_info[level].offmask;
++
++		if ((tte & valid_mask) != valid_mask) {
++			return 0;
++		}
++		if ((tte & pt_attr->pta_level_info[level].type_mask) == pt_attr->pta_level_info[level].type_block) {
++			*descp = tte;
++			return (tte & ARM_TTE_PA_MASK & ~offmask) | (va & offmask);
++		}
++		ttp = (tt_entry_t *)phystokv(tte & ARM_TTE_TABLE_MASK);
++	}
++	return 0;
++}
++
++/* the GSI (osfmk/gsi/gsi_user.c): the size of pmap's pages, which its process's mappings are made in */
++uint64_t
++pmap_gsi_page_size(pmap_t pmap)
++{
++	return pt_attr_page_size(pmap_get_pt_attr(pmap));
++}
++
++/* the GSI: pmap's process (reserved0), proc if it had none; the one it has, which the caller then uses */
++void *
++pmap_gsi_set_proc(pmap_t pmap, void *proc)
++{
++	void *had;
++
++	pmap_lock(pmap, PMAP_LOCK_EXCLUSIVE);
++	had = pmap->reserved0;
++	if (had == NULL) {
++		pmap->reserved0 = proc;
++		had = proc;
++	}
++	pmap_unlock(pmap, PMAP_LOCK_EXCLUSIVE);
++	return had;
++}
++
++/* (what the descriptor lets a process's own access do: the kernel's copy acts for the process) */
++static bool
++pmap_gsi_el0_allows(uint64_t desc, bool write)
++{
++	const uint64_t ap = desc & ARM_PTE_APMASK;
++
++	if (!(desc & ARM_PTE_AF)) {
++		return false;
++	}
++	return ap == ARM_PTE_AP(AP_RWRW) || (!write && ap == ARM_PTE_AP(AP_RORO));
++}
++
++/*
++ * the GSI's copyio (osfmk/gsi/gsi_copyio.c): the kernel's access to a process's memory, which is not mapped in
++ * the kernel's process. The page's address in the physical aperture if pmap's descriptor for va allows the
++ * access, as the process's own would be allowed; else 0, and the caller faults, as the access would have.
++ * The page stays pinned until pmap_gsi_unpin(): the pmap's lock is held shared and the page's pv head locked,
++ * so it is neither unmapped, made read-only nor freed while the copy is in flight -- what a processor's access
++ * has of a TLB shootdown, which waits for the accesses that hold the old translation.
++ */
++vm_map_address_t
++pmap_gsi_pin(pmap_t pmap, vm_map_address_t va, bool write, unsigned int *pinp)
++{
++	uint64_t desc = 0;
++	pmap_paddr_t pa;
++
++	pmap_lock(pmap, PMAP_LOCK_SHARED);
++	for (;;) {
++		pa = pmap_gsi_walk(pmap, va, &desc);
++		if (pa == 0 || !pmap_gsi_el0_allows(desc, write)) {
++			pmap_unlock(pmap, PMAP_LOCK_SHARED);
++			return 0;
++		}
++		if (!pa_valid(pa)) {
++			*pinp = 0;      /* (not a page of the VM's: nothing frees it) */
++			return phystokv(pa);
++		}
++		pvh_lock(pa_index(pa));
++		/* (again, under the pv head's lock: every change of a mapping of the page takes it) */
++		if (pmap_gsi_walk(pmap, va, &desc) == pa && pmap_gsi_el0_allows(desc, write)) {
++			*pinp = pa_index(pa) + 1;
++			return phystokv(pa);
++		}
++		pvh_unlock(pa_index(pa));
++	}
++}
++
++void
++pmap_gsi_unpin(pmap_t pmap, unsigned int pin)
++{
++	if (pin != 0) {
++		pvh_unlock(pin - 1);
++	}
++	pmap_unlock(pmap, PMAP_LOCK_SHARED);
++}
++#endif /* DARWIN_GSI */
++
+ /*
+  *	pmap_init_pte_page - Initialize a page table page.
+  */
+@@ -7235,7 +7411,8 @@ void
+ pmap_sync_page_attributes_phys(
+ 	ppnum_t pp)
+ {
+-	flush_dcache((vm_offset_t) (pp << PAGE_SHIFT), PAGE_SIZE, TRUE);
++	/* (darwin: the page number is 32 bits wide and memory goes on above 4 GB: widen before shifting) */
++	flush_dcache((vm_offset_t) pp << PAGE_SHIFT, PAGE_SIZE, TRUE);
+ }
+ 
+ #if CONFIG_COREDUMP
+@@ -7386,7 +7563,7 @@ phys_attribute_clear_internal(
+ 	phys_attribute_clear_with_flush_range(pn, bits, options, arg, NULL);
+ }
+ 
+-#if __ARM_RANGE_TLBI__
++#if __ARM_RANGE_TLBI__ || DARWIN_GSI
+ MARK_AS_PMAP_TEXT static vm_map_address_t
+ phys_attribute_clear_twig_internal(
+ 	pmap_t pmap,
+@@ -7712,6 +7889,10 @@ pmap_clear_refmod_options(
+  * If this function returns false, the operation is not supported and
+  * nothing has been modified in the pmap.
+  */
++#if DARWIN_GSI
++static TUNABLE(bool, gsi_refmod_range, "gsi_refmod_range", true);
++#endif /* DARWIN_GSI */
++
+ bool
+ pmap_clear_refmod_range_options(
+ 	pmap_t pmap __unused,
+@@ -7720,7 +7901,17 @@ pmap_clear_refmod_range_options(
+ 	unsigned int mask __unused,
+ 	unsigned int options __unused)
+ {
+-#if __ARM_RANGE_TLBI__
++#if DARWIN_GSI
++	/*
++	 * (gsi: no ranged TLBI, but a range's flush is one request to the process, where a flush a page is one
++	 * each: vm_object_deactivate_pages(), malloc giving back its free pages (MADV_FREE_REUSABLE), made one a 4 KB
++	 * page of them, some 2500 a second on the phone. Boot-arg gsi_refmod_range=0: a page at a time.)
++	 */
++	if (!gsi_refmod_range) {
++		return false;
++	}
++#endif /* DARWIN_GSI */
++#if __ARM_RANGE_TLBI__ || DARWIN_GSI
+ 	unsigned int    bits;
+ 	bits = pmap_clear_refmod_mask_to_modified_bits(mask);
+ 	phys_attribute_clear_range(pmap, start, end, bits, options);
+@@ -8351,6 +8542,10 @@ arm_force_fast_fault(
+  *		Clear pending force fault for all mappings for this page based on
+  *		the observed fault type, update ref/modify bits.
+  */
++#if DARWIN_GSI
++static TUNABLE(bool, gsi_cff_flush, "gsi_cff_flush", false);
++#endif
++
+ MARK_AS_PMAP_TEXT static boolean_t
+ arm_clear_fast_fault(
+ 	ppnum_t ppnum,
+@@ -8461,7 +8656,18 @@ arm_clear_fast_fault(
+ 
+ 		assert(spte != ARM_PTE_EMPTY);
+ 		if (spte != tmplate) {
+-			if ((spte & (~ARM_PTE_WRITEABLE)) != (tmplate & (~ARM_PTE_WRITEABLE))) {
++			if ((spte & (~ARM_PTE_WRITEABLE)) != (tmplate & (~ARM_PTE_WRITEABLE))
++#if DARWIN_GSI
++			    /*
++			     * (gsi: what is done here only gives access, the access flag or the write a mapping was
++			     * kept from; a process that still has the page without it faults again, and its fault,
++			     * the tables allowing it now, is a fill with them (osfmk/gsi/gsi_user.c's
++			     * gsi_user_fault()). A flush is a request to the process, and a nested pmap's to every
++			     * process: with boot-arg gsi_cff_flush=1 as on a processor.)
++			     */
++			    && gsi_cff_flush
++#endif
++			    ) {
+ #ifdef ARM_PTE_FF_MARKER
+ 				assert(!(spte & ARM_PTE_FF_MARKER));
+ 				tmplate |= ARM_PTE_FF_MARKER;
+@@ -8813,6 +9019,14 @@ pmap_map_globals(
+ {
+ 	pt_entry_t      *ptep, pte;
+ 
++#if DARWIN_GSI
++	/*
++	 * (gsi: the alias is for a debugger that reads the machine's memory at a fixed address, which there is
++	 * none of; and the alias's address is the image's, at the static region's start, LOW_GLOBAL_BASE_ADDRESS)
++	 */
++	return;
++#endif
++
+ 	ptep = pmap_pte(kernel_pmap, LOWGLOBAL_ALIAS);
+ 	assert(ptep != PT_ENTRY_NULL);
+ 	assert(*ptep == ARM_PTE_EMPTY);
+@@ -10530,6 +10744,12 @@ flush_mmu_tlb_region_asid_async(
+ 	bool last_level_only __unused,
+ 	bool strong __unused)
+ {
++#if DARWIN_GSI
++	/* the GSI: the kernel's mappings follow its tables at once; a process's are taken away in it (osfmk/gsi/gsi_user.c) */
++	extern void gsi_user_flush(pmap_t pmap, vm_map_address_t va, vm_map_size_t len);
++	gsi_user_flush(pmap, va, length);
++	return;
++#endif /* DARWIN_GSI */
+ 	unsigned long pmap_page_shift = pt_attr_leaf_shift(pmap_get_pt_attr(pmap));
+ 	const uint64_t pmap_page_size = 1ULL << pmap_page_shift;
+ 	size_t npages = length >> pmap_page_shift;
+@@ -10578,6 +10798,11 @@ flush_mmu_tlb_region_asid_async(
+ MARK_AS_PMAP_TEXT static void
+ flush_mmu_tlb_full_asid_async(pmap_t pmap)
+ {
++#if DARWIN_GSI
++	extern void gsi_user_flush(pmap_t pmap, vm_map_address_t va, vm_map_size_t len);
++	gsi_user_flush(pmap, 0, VM_MAX_ADDRESS);
++	return;
++#endif /* DARWIN_GSI */
+ 	flush_mmu_tlb_asid_async((uint64_t)(pmap->hw_asid) << TLBI_ASID_SHIFT, false);
+ }
+ 
+@@ -12243,7 +12468,8 @@ pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+ #if XNU_MONITOR
+ 	pmap_ppl_lockdown_pages(kva, size, PVH_FLAG_LOCKDOWN_CS, ppl_writable);
+ #else
+-	pmap_ppl_lockdown_pages(kva, size, 0, ppl_writable);
++	/* No PPL on this platform: nothing to lock down. */
++	(void)kva; (void)size; (void)ppl_writable;
+ #endif
+ }
+ 
+@@ -12253,7 +12479,8 @@ pmap_cs_unlockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+ #if XNU_MONITOR
+ 	pmap_ppl_unlockdown_pages(kva, size, PVH_FLAG_LOCKDOWN_CS, ppl_writable);
+ #else
+-	pmap_ppl_unlockdown_pages(kva, size, 0, ppl_writable);
++	/* No PPL on this platform: nothing to lock down. */
++	(void)kva; (void)size; (void)ppl_writable;
+ #endif
+ }
+ 
+diff --git a/osfmk/arm/pmap/pmap.h b/osfmk/arm/pmap/pmap.h
+--- a/osfmk/arm/pmap/pmap.h
++++ b/osfmk/arm/pmap/pmap.h
+@@ -116,7 +116,13 @@
+  */
+ #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 34)
+ #else /* defined(ARM_LARGE_MEMORY) */
+-#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 8)
++/*
++ * With 4K pages every GB of DRAM costs one L2 page in each of the two
++ * bootstrap mappings (start.s maps all of memSize). Apple sized this for a
++ * 2 GB device (8 pages); 20 pages cover 8 GB, enough for a boot image of
++ * several GB next to the kernel.
++ */
++#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 20)
+ #endif /* defined(ARM_LARGE_MEMORY) */
+ 
+ typedef uint64_t tt_entry_t; /* translation table entry type */
+@@ -231,7 +237,10 @@ typedef struct pmap_cpu_data pmap_cpu_data_t;
+ #include <sys/cdefs.h>
+ 
+ /* Base address for low globals. */
+-#if defined(ARM_LARGE_MEMORY)
++#if DARWIN_GSI
++/* (gsi: the static region's first page, gVirtBase; below it the physical aperture, osfmk/gsi/gsi_boot.h) */
++#define LOW_GLOBAL_BASE_ADDRESS 0x2000000000ULL
++#elif defined(ARM_LARGE_MEMORY)
+ #define LOW_GLOBAL_BASE_ADDRESS 0xfffffe0000000000ULL
+ #else /* defined(ARM_LARGE_MEMORY) */
+ #define LOW_GLOBAL_BASE_ADDRESS 0xfffffff000000000ULL
+diff --git a/osfmk/arm/pmap/pmap_data.h b/osfmk/arm/pmap/pmap_data.h
+--- a/osfmk/arm/pmap/pmap_data.h
++++ b/osfmk/arm/pmap/pmap_data.h
+@@ -285,6 +285,19 @@ __enum_closed_decl(pvh_type_t, uint8_t, {
+ #define PVH_HIGH_FLAGS (PVH_FLAG_CPU | PVH_FLAG_LOCK | PVH_FLAG_EXEC | PVH_FLAG_LOCKDOWN_MASK | \
+     PVH_FLAG_HASHED | PVH_FLAG_FLUSH_NEEDED | PVH_FLAG_RETIRED)
+ 
++/**
++ * The bits a pointer read back from the pv_head_table gets in place of the flags (which it loses): a kernel
++ * pointer's top bits, which the flags took over. (Darwin GSI: the kernel's addresses are low ones, osfmk/gsi/gsi_boot.h,
++ * whose top bits are 0.)
++ */
++#if DARWIN_GSI
++#define PVH_POINTER_HIGH_BITS 0ULL
++#define PVH_POINTER_SIGN_BIT 0ULL
++#else
++#define PVH_POINTER_HIGH_BITS PVH_HIGH_FLAGS
++#define PVH_POINTER_SIGN_BIT PVH_FLAG_IOMMU_TABLE
++#endif
++
+ #endif /* defined(__arm64__) */
+ 
+ /* Mask used to clear out the TYPE bits from a pv_head_table entry/pointer. */
+@@ -362,7 +375,7 @@ pvh_test_type(pv_entry_t **pvh, pvh_type_t type)
+ static inline pt_entry_t*
+ pvh_ptep(pv_entry_t **pvh)
+ {
+-	return (pt_entry_t *)(((*(vm_offset_t *)pvh) & PVH_LIST_MASK) | PVH_HIGH_FLAGS);
++	return (pt_entry_t *)(((*(vm_offset_t *)pvh) & PVH_LIST_MASK & ~PVH_HIGH_FLAGS) | PVH_POINTER_HIGH_BITS);
+ }
+ 
+ /**
+@@ -379,7 +392,7 @@ pvh_ptep(pv_entry_t **pvh)
+ static inline pv_entry_t*
+ pvh_pve_list(pv_entry_t **pvh)
+ {
+-	return (pv_entry_t *)(((*(vm_offset_t *)pvh) & PVH_LIST_MASK) | PVH_HIGH_FLAGS);
++	return (pv_entry_t *)(((*(vm_offset_t *)pvh) & PVH_LIST_MASK & ~PVH_HIGH_FLAGS) | PVH_POINTER_HIGH_BITS);
+ }
+ 
+ /**
+@@ -492,7 +505,7 @@ pvh_strip_ptep(const pt_entry_t *ptep)
+ {
+ #ifdef PVH_FLAG_IOMMU
+ 	const vm_offset_t pte_va = (vm_offset_t)ptep;
+-	return (const pt_entry_t*)((pte_va & ~PVH_FLAG_IOMMU) | PVH_FLAG_IOMMU_TABLE);
++	return (const pt_entry_t*)((pte_va & ~PVH_FLAG_IOMMU) | PVH_POINTER_SIGN_BIT);
+ #else /* PVH_FLAG_IOMMU */
+ 	return ptep;
+ #endif /* PVH_FLAG_IOMMU */
+@@ -930,7 +943,7 @@ typedef struct pt_desc {
+ static inline pt_desc_t*
+ pvh_ptd(pv_entry_t **pvh)
+ {
+-	return (pt_desc_t *)(((*(vm_offset_t *)pvh) & PVH_LIST_MASK) | PVH_HIGH_FLAGS);
++	return (pt_desc_t *)(((*(vm_offset_t *)pvh) & PVH_LIST_MASK & ~PVH_HIGH_FLAGS) | PVH_POINTER_HIGH_BITS);
+ }
+ 
+ /**
+diff --git a/osfmk/arm/preemption_disable.c b/osfmk/arm/preemption_disable.c
+--- a/osfmk/arm/preemption_disable.c
++++ b/osfmk/arm/preemption_disable.c
+@@ -69,13 +69,21 @@ kernel_preempt_check(void)
+ 	uint64_t state;
+ 
+ 	/* If interrupts are masked, we can't take an AST here */
++#if DARWIN_GSI
++	state = gsi_daif_read();
++#else
+ 	state = __builtin_arm_rsr64("DAIF");
++#endif
+ 	if (state & DAIF_IRQF) {
+ 		return;
+ 	}
+ 
+ 	/* disable interrupts (IRQ FIQ ASYNCF) */
++#if DARWIN_GSI
++	gsi_daif_set();
++#else
+ 	__builtin_arm_wsr64("DAIFSet", DAIFSC_STANDARD_DISABLE);
++#endif
+ 
+ 	/*
+ 	 * Reload cpu_pending_ast: a context switch would cause it to change.
+@@ -86,7 +94,11 @@ kernel_preempt_check(void)
+ 	}
+ 
+ 	/* restore the original interrupt mask */
++#if DARWIN_GSI
++	gsi_daif_write(state);
++#else
+ 	__builtin_arm_wsr64("DAIF", state);
++#endif
+ }
+ 
+ static inline void
+diff --git a/osfmk/arm/rtclock.c b/osfmk/arm/rtclock.c
+--- a/osfmk/arm/rtclock.c
++++ b/osfmk/arm/rtclock.c
+@@ -468,7 +468,12 @@ absolutetime_to_microtime(uint64_t       abstime,
+ 	*secs = t64 = abstime / rtclock_sec_divisor;
+ 	abstime -= (t64 * rtclock_sec_divisor);
+ 
+-	*microsecs = (uint32_t)(abstime / rtclock_usec_divisor);
++	/*
++	 * Not abstime / rtclock_usec_divisor: that divisor is the timebase's frequency over a million,
++	 * rounded down, which is exact for Apple's 24 MHz and not for a Qualcomm's 19.2 MHz or QEMU's
++	 * 62.5 MHz -- there the microseconds came to more than a second (up to 1008064 at 62.5 MHz).
++	 */
++	*microsecs = (uint32_t)((abstime * USEC_PER_SEC) / rtclock_sec_divisor);
+ }
+ 
+ void
+diff --git a/osfmk/arm/thread.h b/osfmk/arm/thread.h
+--- a/osfmk/arm/thread.h
++++ b/osfmk/arm/thread.h
+@@ -115,6 +115,11 @@ struct machine_thread {
+ 
+ 	uint32_t                  arm_machine_flags;       /* thread flags (arm64/machine_machdep.h) */
+ 	arm_context_t *           contextData;             /* allocated user context */
++#if DARWIN_GSI
++	uint32_t                  gsi_masked;              /* the GSI: the virtual PSTATE.{A,I,F}, interrupts masked (osfmk/gsi/gsi_cpu.c) */
++	struct gsi_host *         gsi_host;                /* the GSI: the Linux thread that is this thread (osfmk/gsi/gsi_thread.c) */
++	struct gsi_kthread *      gsi_user;                /* the GSI: its Linux thread in its process, for user mode (osfmk/gsi/gsi_user.c) */
++#endif
+ 	arm_saved_state_t *       XNU_PTRAUTH_SIGNED_PTR("machine_thread.upcb") upcb;   /* pointer to user GPR state */
+ 	arm_neon_saved_state_t *  XNU_PTRAUTH_SIGNED_PTR("machine_thread.uNeon") uNeon; /* pointer to user VFP state */
+ 	arm_saved_state_t *       kpcb;                    /* pointer to kernel GPR state */
+diff --git a/osfmk/arm64/Makefile b/osfmk/arm64/Makefile
+--- a/osfmk/arm64/Makefile
++++ b/osfmk/arm64/Makefile
+@@ -53,6 +53,7 @@ EXPORT_MD_LIST = \
+ 	machine_remote_time.h \
+ 	monotonic.h \
+ 	proc_reg.h \
++	psci_smp.h \
+ 	asm.h \
+ 	speculation.h \
+ 	static_if.h \
+diff --git a/osfmk/arm64/bzero.s b/osfmk/arm64/bzero.s
+--- a/osfmk/arm64/bzero.s
++++ b/osfmk/arm64/bzero.s
+@@ -76,6 +76,22 @@ L_bzeroLarge:
+     add     x4,      x3, #64  // end of first cacheline to zero
+     subs    x2,      x2, x4   // if the end of the buffer comes first, jump
+     b.ls    1f                //    directly to the cleanup pass.
++#if DARWIN_GSI
++//  (gsi: whatever machine this is, dc zva's block is its own -- DCZID_EL0, readable at EL0 -- and is 64
++//  bytes only on most. Another size, or dc zva prohibited (DZP, bit 4), and the cachelines are stored to.)
++    mrs     x5,      DCZID_EL0
++    and     x5,      x5, #0x1f
++    cmp     x5,      #4       // 2^4 words of 4 bytes: 64
++    b.eq    0f
++3:  stp     x1, x1, [x3]
++    stp     x1, x1, [x3, #16]
++    stp     x1, x1, [x3, #32]
++    stp     x1, x1, [x3, #48]
++    add     x3,      x3, #64
++    subs    x2,      x2, #64
++    b.hi    3b
++    b       1f
++#endif
+ 0:  dc      zva,     x3       // zero cacheline
+     add     x3,      x3, #64  // increment pointer
+     subs    x2,      x2, #64  // decrement length
+diff --git a/osfmk/arm64/copyio.c b/osfmk/arm64/copyio.c
+--- a/osfmk/arm64/copyio.c
++++ b/osfmk/arm64/copyio.c
+@@ -235,6 +235,15 @@ is_kernel_to_kernel_copy(pmap_t pmap)
+ static user_addr_t
+ copy_ensure_address_space_spec(vm_map_t map, const user_addr_t addr)
+ {
++#if defined(__BUILDING_XNU_LIB_GSI__)
++	/*
++	 * the GSI: the kernel's addresses are not the upper half's (doc/gsi/gsi-internals.md), so bit 55 does not
++	 * tell the two apart, and nothing speculates across them: a process's memory is not mapped in the kernel's
++	 * process at all (osfmk/gsi/gsi_copyio.c).
++	 */
++	(void)map;
++	return addr;
++#else
+ 	user_addr_t new_addr = 0;
+ 	user_addr_t kaddr = addr | BIT(55);
+ 	user_addr_t uaddr = addr & (~BIT(55));
+@@ -267,6 +276,7 @@ copy_ensure_address_space_spec(vm_map_t map, const user_addr_t addr)
+ 	}
+ 
+ 	return new_addr;
++#endif /* __BUILDING_XNU_LIB_GSI__ */
+ }
+ 
+ static int
+diff --git a/osfmk/arm64/corecrypto/arm64_isa_compatibility.h b/osfmk/arm64/corecrypto/arm64_isa_compatibility.h
+--- a/osfmk/arm64/corecrypto/arm64_isa_compatibility.h
++++ b/osfmk/arm64/corecrypto/arm64_isa_compatibility.h
+@@ -37,7 +37,7 @@
+ // #include <Availability.h>
+ #include <sys/cdefs.h>
+ 
+-#if defined(__clang__) && ((defined(__apple_build_version__) && __apple_build_version__ > 5010000))
++#if defined(__clang__) && (!defined(__apple_build_version__) || __apple_build_version__ > 5010000)
+ #define __USES_V_CRYPTO_INTRINSICS 1
+ #else
+ #define __USES_V_CRYPTO_INTRINSICS 0
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -368,9 +368,13 @@ cpu_sleep(void)
+ bool
+ cpu_interrupt_is_pending(void)
+ {
++#if DARWIN_GSI
++	return gsi_interrupt_pending();
++#else
+ 	uint64_t isr_value;
+ 	isr_value = __builtin_arm_rsr64("ISR_EL1");
+ 	return isr_value != 0;
++#endif
+ }
+ 
+ static bool
+@@ -414,7 +418,11 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
+ 		 * interrupts.
+ 		 */
+ 		irqc = nirqc = os_atomic_load(&cdp->cpu_stat.irq_ex_cnt_wake, relaxed);
++#if DARWIN_GSI
++		gsi_daif_clr();
++#else
+ 		__builtin_arm_wsr("DAIFClr", DAIFSC_STANDARD_DISABLE);
++#endif
+ 	}
+ 
+ 	while ((ipending = (cpu_interrupt_is_pending())) == false) {
+@@ -461,7 +469,11 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
+ 	}
+ 
+ 	if (unmask) {
++#if DARWIN_GSI
++		gsi_daif_set();
++#else
+ 		__builtin_arm_wsr64("DAIFSet", DAIFSC_STANDARD_DISABLE);
++#endif
+ 		/* Refetch SW interrupt counter with IRQs masked
+ 		 * It is important that this routine accurately flags
+ 		 * any observed interrupts via its return value,
+@@ -586,7 +598,12 @@ cpu_idle(void)
+ #endif /* CONFIG_CPU_COUNTERS */
+ 
+ 	if (wfi) {
+-#if !defined(APPLE_ARM64_ARCH_FAMILY)
++#if !defined(APPLE_ARM64_ARCH_FAMILY) && !defined(GENERIC_PSCI_SMP)
++		/*
++		 * (Not on the generic boards either. There a core keeps its cache while it waits,
++		 * and this would empty it by set and way every time: slow, wrong among several
++		 * processors, and under a hypervisor every one of those instructions is a trap.)
++		 */
+ 		platform_cache_idle_enter();
+ #endif
+ 
+diff --git a/osfmk/arm64/kpc.c b/osfmk/arm64/kpc.c
+--- a/osfmk/arm64/kpc.c
++++ b/osfmk/arm64/kpc.c
+@@ -1,180 +1,88 @@
+ /*
+- * Copyright (c) 2012-2023 Apple Inc. All rights reserved.
+- *
+- * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
+- *
+- * This file contains Original Code and/or Modifications of Original Code
+- * as defined in and that are subject to the Apple Public Source License
+- * Version 2.0 (the 'License'). You may not use this file except in
+- * compliance with the License. The rights granted to you under the License
+- * may not be used to create, or enable the creation or redistribution of,
+- * unlawful or unlicensed copies of an Apple operating system, or to
+- * circumvent, violate, or enable the circumvention or violation of, any
+- * terms of an Apple operating system software license agreement.
+- *
+- * Please obtain a copy of the License at
+- * http://www.opensource.apple.com/apsl/ and read it before using this file.
+- *
+- * The Original Code and all software distributed under the License are
+- * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
+- * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
+- * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
+- * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
+- * Please see the License for the specific language governing rights and
+- * limitations under the License.
+- *
+- * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
++ * Machine-dependent kpc (kernel performance counters) for non-Apple ARMv8
++ * cores. Apple does not publish its arm64 kpc.c. This version reports a PMU
++ * with no counters, so the kpc/kperf machinery stays linked but inert.
+  */
+-
+-#include <arm/cpu_data_internal.h>
+-#include <arm/cpu_internal.h>
+-#include <kern/cpu_number.h>
+ #include <kern/kpc.h>
+-#include <kern/thread.h>
+-#include <kern/processor.h>
+-#include <mach/mach_types.h>
+-#include <machine/machine_routines.h>
+-#include <kern/cpc.h>
+-#include <stdint.h>
++#include <kern/kern_types.h>
++#include <mach/kern_return.h>
+ #include <sys/errno.h>
+ 
+-// KPC's implementation is maintained for backwards-compatibility,
+-// but on ARM, its internals have been replaced by CPC.
+-
+-#if HAS_CPMU_PC_CAPTURE
+-int kpc_pc_capture = 1;
+-#else /* HAS_CPMU_PC_CAPTURE */
+ int kpc_pc_capture = 0;
+-#endif /* !HAS_CPMU_PC_CAPTURE */
+-
+-static uint64_t _kpc_read_pmesr(uint32_t counter);
+ 
+-#define KPC_ARM64_FIXED_COUNT        (2)
+-#define KPC_ARM64_CONFIGURABLE_COUNT (CPMU_PMC_COUNT - KPC_ARM64_FIXED_COUNT)
+-
+-#if CPMU_64BIT_PMCS
+-#define KPC_ARM64_COUNTER_WIDTH    (63)
+-#define KPC_ARM64_COUNTER_OVF_BIT  (63)
+-#else // CPMU_64BIT_PMCS
+-#define KPC_ARM64_COUNTER_WIDTH    (47)
+-#define KPC_ARM64_COUNTER_OVF_BIT  (47)
+-#endif // !CPMU_64BIT_PMCS
+-
+-/*
+- * Configuration registers that can be controlled by RAWPMU:
+- *
+- * All: PMCR2-4, OPMAT0-1, OPMSK0-1.
+- * Later: PM_MEMFLT_CTL23, PM_MEMFLT_CTL45, PMEFR2-9.
+- */
+-#if CPMU_EVENT_FILTERING
+-#define RAWPMU_CONFIG_COUNT 17
+-#else /* CPMU_EVENT_FILTERING */
+-#define RAWPMU_CONFIG_COUNT 7
+-#endif /* !CPMU_EVENT_FILTERING */
+-
+-#if CPMU_16BIT_EVENTS
+-#define PMESR_PMC_WIDTH UINT64_C(16)
+-#define PMESR_PMC_MASK  ((uint64_t)UINT16_MAX)
+-#else // CPMU_16BIT_EVENTS
+-#define PMESR_PMC_WIDTH UINT64_C(8)
+-#define PMESR_PMC_MASK  ((uint64_t)UINT8_MAX)
+-#endif // !CPMU_16BIT_EVENTS
+-
+-#define CFGWORD_EL0A32EN_MASK (0x10000)
+-#define CFGWORD_EL0A64EN_MASK (0x20000)
+-#define CFGWORD_EL1EN_MASK    (0x40000)
+-#define CFGWORD_EL3EN_MASK    (0x80000)
+-
+-kpc_config_t
+-kpc_config_arch_process(kpc_config_t config)
++void
++kpc_arch_init(void)
+ {
+-	if (cpc_is_secure()) {
+-		config &= ~CFGWORD_EL1EN_MASK;
+-	}
+-	return config;
+ }
+ 
+-cpc_event_flags_t
+-kpc_config_arch_flags(kpc_config_t config)
++uint32_t
++kpc_get_classes(void)
+ {
+-	// The low 16 bits of a configuration word selects the event.
+-	// Bits 16-19 are mapped to exception level filters.
+-
+-	cpc_event_flags_t flags = CPC_EF_NONE;
+-	// Assume no masks means all masks on.
+-	kpc_config_t all_on = CFGWORD_EL0A64EN_MASK | CFGWORD_EL0A32EN_MASK;
+-	if (!cpc_is_secure()) {
+-		all_on |= CFGWORD_EL1EN_MASK;
+-	}
+-	if ((config & (CFGWORD_EL0A64EN_MASK | CFGWORD_EL0A32EN_MASK |
+-	    CFGWORD_EL1EN_MASK)) == 0) {
+-		config |= all_on;
+-	}
+-	if (!(config & (CFGWORD_EL0A64EN_MASK | CFGWORD_EL0A32EN_MASK))) {
+-		flags |= CPC_EF_NO_USER;
+-	}
+-	if (!(config & CFGWORD_EL1EN_MASK)) {
+-		flags |= CPC_EF_NO_KERNEL;
+-	}
+-	return flags;
++	return 0;
+ }
+ 
+-#pragma mark - Non-CPC
+-
+-static uint32_t kpc_xread_sync;
+-static void
+-kpc_get_curcpu_counters_xcall(void *args)
++int
++kpc_get_pmu_version(void)
+ {
+-	struct kpc_get_counters_remote *handler = args;
+-
+-	assert(handler != NULL);
+-	assert(handler->buf != NULL);
++	return KPC_PMU_ERROR;
++}
+ 
+-	int offset = cpu_number() * handler->buf_stride;
+-	int r = kpc_get_curcpu_counters(handler->classes, NULL, &handler->buf[offset]);
++int
++kpc_set_sw_inc(uint32_t mask __unused)
++{
++	return ENOTSUP;
++}
+ 
+-	/* number of counters added by this CPU, needs to be atomic  */
+-	os_atomic_add(&(handler->nb_counters), r, relaxed);
++void
++kpc_idle(void)
++{
++}
+ 
+-	if (os_atomic_dec(&kpc_xread_sync, relaxed) == 0) {
+-		thread_wakeup((event_t) &kpc_xread_sync);
+-	}
++void
++kpc_idle_exit(void)
++{
+ }
+ 
+ int
+-kpc_get_all_cpus_counters(uint32_t classes, int *curcpu, uint64_t *buf)
++kpc_get_all_cpus_counters(uint32_t classes __unused, int *curcpu __unused, uint64_t *buf __unused)
+ {
+-	assert(buf != NULL);
++	return 0;
++}
+ 
+-	int enabled = ml_set_interrupts_enabled(FALSE);
++int
++kpc_get_fixed_counters(uint64_t *counterv __unused)
++{
++	return 0;
++}
+ 
+-	if (curcpu) {
+-		*curcpu = cpu_number();
+-	}
+-	struct kpc_get_counters_remote hdl = {
+-		.classes = classes,
+-		.nb_counters = 0,
+-		.buf = buf,
+-		.buf_stride = kpc_get_counter_count(classes)
+-	};
+-	cpu_broadcast_xcall(&kpc_xread_sync, TRUE, kpc_get_curcpu_counters_xcall, &hdl);
+-	int offset = hdl.nb_counters;
++int
++kpc_get_configurable_counters(uint64_t *counterv __unused, uint64_t pmc_mask __unused)
++{
++	return 0;
++}
+ 
+-	(void)ml_set_interrupts_enabled(enabled);
++boolean_t
++kpc_is_running_fixed(void)
++{
++	return FALSE;
++}
+ 
+-	return offset;
++boolean_t
++kpc_is_running_configurable(uint64_t pmc_mask __unused)
++{
++	return FALSE;
+ }
+ 
+ uint32_t
+ kpc_fixed_count(void)
+ {
+-	return KPC_ARM64_FIXED_COUNT;
++	return 0;
+ }
+ 
+ uint32_t
+ kpc_configurable_count(void)
+ {
+-	return KPC_ARM64_CONFIGURABLE_COUNT;
++	return 0;
+ }
+ 
+ uint32_t
+@@ -184,177 +92,61 @@ kpc_fixed_config_count(void)
+ }
+ 
+ uint32_t
+-kpc_configurable_config_count(uint64_t pmc_mask)
++kpc_configurable_config_count(uint64_t pmc_mask __unused)
+ {
+-	assert3u(kpc_popcount(pmc_mask), <=, kpc_configurable_count());
+-	return kpc_popcount(pmc_mask);
++	return 0;
+ }
+ 
+-int
+-kpc_get_fixed_config(kpc_config_t *configv __unused)
++uint32_t
++kpc_rawpmu_config_count(void)
+ {
+ 	return 0;
+ }
+ 
+-uint64_t
+-kpc_fixed_max(void)
++int
++kpc_get_fixed_config(kpc_config_t *configv __unused)
+ {
+-	return (1ULL << KPC_ARM64_COUNTER_WIDTH) - 1;
++	return 0;
+ }
+ 
+-uint64_t
+-kpc_configurable_max(void)
++int
++kpc_get_configurable_config(kpc_config_t *configv __unused, uint64_t pmc_mask __unused)
+ {
+-	return (1ULL << KPC_ARM64_COUNTER_WIDTH) - 1;
++	return 0;
+ }
+ 
+ int
+-kpc_get_configurable_config(kpc_config_t *configv, uint64_t pmc_mask)
++kpc_get_rawpmu_config(kpc_config_t *configv __unused)
+ {
+-	const uint32_t cfg_count = kpc_configurable_count();
+-	const uint32_t offset = kpc_fixed_count();
+-
+-	assert(configv != NULL);
+-
+-	for (uint32_t i = 0; i < cfg_count; ++i) {
+-		if ((1ULL << i) & pmc_mask) {
+-			*configv++ = _kpc_read_pmesr(i + offset);
+-		}
+-	}
+ 	return 0;
+ }
+ 
+-uint32_t
+-kpc_get_classes(void)
++uint64_t
++kpc_fixed_max(void)
+ {
+-	return KPC_CLASS_FIXED_MASK | KPC_CLASS_CONFIGURABLE_MASK |
+-	       KPC_CLASS_RAWPMU_MASK;
++	return 0;
+ }
+ 
+-int
+-kpc_get_pmu_version(void)
++uint64_t
++kpc_configurable_max(void)
+ {
+-	return KPC_PMU_ARM_APPLE;
++	return 0;
+ }
+ 
+-#pragma mark - Direct CPMU Access
+-
+-#define PMCR_PMC_8_9_OFFSET     (32)
+-#define PMCR_PMC_8_9_SHIFT(PMC) (((PMC) - 8) + PMCR_PMC_8_9_OFFSET)
+-#define PMCR_PMC_SHIFT(PMC)     (((PMC) <= 7) ? (PMC) : \
+-	                        PMCR_PMC_8_9_SHIFT(PMC))
+-
+-#define PMESR_SHIFT(PMC, OFF)     ((PMESR_PMC_WIDTH) * ((PMC) - (OFF)))
+-#define PMESR_EVT_MASK(PMC, OFF)  (PMESR_PMC_MASK << PMESR_SHIFT(PMC, OFF))
+-#define PMESR_EVT_CLEAR(PMC, OFF) (~PMESR_EVT_MASK(PMC, OFF))
+-
+-#define PMESR_EVT_DECODE(PMESR, PMC, OFF) \
+-	(((PMESR) >> PMESR_SHIFT(PMC, OFF)) & PMESR_PMC_MASK)
+-#define PMESR_EVT_ENCODE(EVT, PMC, OFF) \
+-	(((EVT) & PMESR_PMC_MASK) << PMESR_SHIFT(PMC, OFF))
+-
+-#define PMCR1_EL0_A32_OFFSET (0)
+-#define PMCR1_EL0_A64_OFFSET (8)
+-#define S3_1_C15_C1_0_A64_OFFSET (16)
+-#define PMCR1_EL3_A64_OFFSET (24)
+-
+-#define PMCR1_EL0_A32_SHIFT(PMC) (PMCR1_EL0_A32_OFFSET + PMCR_PMC_SHIFT(PMC))
+-#define PMCR1_EL0_A64_SHIFT(PMC) (PMCR1_EL0_A64_OFFSET + PMCR_PMC_SHIFT(PMC))
+-#define S3_1_C15_C1_0_A64_SHIFT(PMC) (S3_1_C15_C1_0_A64_OFFSET + PMCR_PMC_SHIFT(PMC))
+-#define PMCR1_EL3_A64_SHIFT(PMC) (PMCR1_EL0_A64_OFFSET + PMCR_PMC_SHIFT(PMC))
+-
+-#define PMCR1_EL0_A32_ENABLE_MASK(PMC) (UINT64_C(1) << PMCR1_EL0_A32_SHIFT(PMC))
+-#define PMCR1_EL0_A64_ENABLE_MASK(PMC) (UINT64_C(1) << PMCR1_EL0_A64_SHIFT(PMC))
+-#define S3_1_C15_C1_0_A64_ENABLE_MASK(PMC) (UINT64_C(1) << S3_1_C15_C1_0_A64_SHIFT(PMC))
+-
+-#define SREG_READ(SR)     ({ uint64_t VAL; \
+-	                     __asm__ volatile("mrs %0, " SR : "=r"(VAL)); \
+-	                     VAL; })
+-
+-/*
+- * Configuration registers that can be controlled by RAWPMU:
+- *
+- * All: PMCR2-4, OPMAT0-1, OPMSK0-1.
+- * Later: PM_MEMFLT_CTL23, PM_MEMFLT_CTL45, PMEFR2-9.
+- */
+-#if CPMU_EVENT_FILTERING
+-#define RAWPMU_CONFIG_COUNT 17
+-#else /* CPMU_EVENT_FILTERING */
+-#define RAWPMU_CONFIG_COUNT 7
+-#endif /* !CPMU_EVENT_FILTERING */
+-
+-uint32_t
+-kpc_rawpmu_config_count(void)
++int
++kpc_set_config_arch(struct kpc_config_remote *mp_config __unused)
+ {
+-	return RAWPMU_CONFIG_COUNT;
++	return ENOTSUP;
+ }
+ 
+ int
+-kpc_get_rawpmu_config(kpc_config_t *configv)
++kpc_set_period_arch(struct kpc_config_remote *mp_config __unused)
+ {
+-	configv[0] = SREG_READ("S3_1_C15_C2_0");
+-	configv[1] = SREG_READ("S3_1_C15_C3_0");
+-	configv[2] = SREG_READ("S3_1_C15_C4_0");
+-	configv[3] = SREG_READ("S3_1_C15_C7_0");
+-	configv[4] = SREG_READ("S3_1_C15_C8_0");
+-	configv[5] = SREG_READ("S3_1_C15_C9_0");
+-	configv[6] = SREG_READ("S3_1_C15_C10_0");
+-#if CPMU_EVENT_FILTERING
+-	configv[7] = SREG_READ("PM_MEMFLT_CTL23_EL1");
+-	configv[8] = SREG_READ("PM_MEMFLT_CTL45_EL1");
+-	/*
+-	 * Use coproc addresses for PMEFR{2,9} instead of register names due to rdar://152681387
+-	 */
+-	configv[9] = SREG_READ("S3_2_C15_C2_1");
+-	configv[10] = SREG_READ("S3_2_C15_C3_1");
+-	configv[11] = SREG_READ("S3_2_C15_C4_1");
+-	configv[12] = SREG_READ("S3_2_C15_C5_1");
+-	configv[13] = SREG_READ("S3_2_C15_C6_1");
+-	configv[14] = SREG_READ("S3_2_C15_C7_1");
+-	configv[15] = SREG_READ("S3_2_C15_C8_1");
+-	configv[16] = SREG_READ("S3_2_C15_C9_1");
+-#endif /* CPMU_EVENT_FILTERING */
+-	return 0;
++	return ENOTSUP;
+ }
+ 
+-static uint64_t
+-_kpc_read_pmesr(uint32_t counter)
++int
++kpc_set_running_arch(struct kpc_running_remote *mp_config __unused)
+ {
+-	uint64_t pmesr;
+-
+-	switch (counter) {
+-	case 2:
+-	case 3:
+-	case 4:
+-	case 5:
+-		pmesr = PMESR_EVT_DECODE(SREG_READ("S3_1_C15_C5_0"), counter, 2);
+-		break;
+-	case 6:
+-	case 7:
+-#if KPC_ARM64_CONFIGURABLE_COUNT > 6
+-	case 8:
+-	case 9:
+-#endif // KPC_ARM64_CONFIGURABLE_COUNT > 6
+-		pmesr = PMESR_EVT_DECODE(SREG_READ("S3_1_C15_C6_0"), counter, 6);
+-		break;
+-	default:
+-		pmesr = 0;
+-		break;
+-	}
+-
+-	kpc_config_t config = pmesr;
+-
+-	uint64_t pmcr1 = SREG_READ("S3_1_C15_C1_0");
+-
+-	if (pmcr1 & PMCR1_EL0_A32_ENABLE_MASK(counter)) {
+-		config |= CFGWORD_EL0A32EN_MASK;
+-	}
+-	if (pmcr1 & PMCR1_EL0_A64_ENABLE_MASK(counter)) {
+-		config |= CFGWORD_EL0A64EN_MASK;
+-	}
+-	if (pmcr1 & S3_1_C15_C1_0_A64_ENABLE_MASK(counter)) {
+-		config |= CFGWORD_EL1EN_MASK | CFGWORD_EL3EN_MASK;
+-	}
+-
+-	return config;
++	return ENOTSUP;
+ }
+diff --git a/osfmk/arm64/locore.s b/osfmk/arm64/locore.s
+--- a/osfmk/arm64/locore.s
++++ b/osfmk/arm64/locore.s
+@@ -980,6 +980,133 @@ el1_sp1_serror_vector_long:
+ .endmacro
+ 
+ el0_synchronous_vector_64_long:
++#if !__ARM_KERNEL_PROTECT__
++	/*
++	 * darwin: a program's own read of the timer, answered at 24 MHz.  The kernel keeps its absolute
++	 * time in 24 MHz ticks, 5/4 of the 19.2 MHz counter, because iOS is written for an iPhone's 24 MHz
++	 * (pexpert/arm/pe_identify_machine.c, osfmk/arm64/machine_routines.c); EL0's access to the counter
++	 * is taken away in CNTKCTL_EL1 then, and every mrs of CNTVCT_EL0, CNTPCT_EL0 or CNTFRQ_EL0 in
++	 * userspace -- mach_absolute_time() in libsyscall and the ~130 copies of it inlined across the
++	 * shared cache -- traps here.  The answer is the same one instruction the kernel's own reads use
++	 * (hw + hw / 4), so it agrees with the commpage's timebase offset and with the kernel to the tick;
++	 * CNTFRQ_EL0 says 24000000.  It is done before anything of the thread is saved: four registers on
++	 * the exception stack, the result into Rt (those four through their slots, the rest through a table
++	 * of moves), ELR past the instruction, eret.  Nothing else is touched: the process's PAC keys are
++	 * still the ones loaded (fleh_dispatch64 swaps them later), interrupts stay masked throughout.
++	 * Anything else, or with tb24=0 (the counter is EL0's own then and never traps), goes on as before.
++	 *
++	 * ESR: EC 0x18 (MSR/MRS trap), IL 1, Op0 3, Op1 3, CRn 14, CRm 0, a read; Op2 0 CNTFRQ, 1 CNTPCT,
++	 * 2 CNTVCT; Rt any.  0xfff1fc1f masks Rt and Op2 out.
++	 */
++	stp		x0, x1, [sp, #-32]!
++	stp		x2, x3, [sp, #16]
++	mrs		x0, ESR_EL1
++	movz	w1, #0xfc1f
++	movk	w1, #0xfff1, lsl #16
++	and		w1, w0, w1
++	movz	w2, #0xf801
++	movk	w2, #0x6230, lsl #16
++	cmp		w1, w2
++	b.ne	Ldarwin_tb_pass
++	ubfx	x1, x0, #17, #3						// Op2
++	cmp		x1, #2
++	b.hi	Ldarwin_tb_pass
++	movz	x2, #0x3600							// CNTFRQ_EL0: 24000000
++	movk	x2, #0x16e, lsl #16
++	cbz		x1, Ldarwin_tb_have
++	mrs		x2, CNTVCT_EL0						// the counter (CNTPCT too: the kernel's time is the virtual one)
++	add		x2, x2, x2, lsr #2					// at 24 MHz
++Ldarwin_tb_have:
++	ubfx	x1, x0, #5, #5						// Rt
++	cmp		x1, #31
++	b.eq	Ldarwin_tb_done						// xzr
++	cmp		x1, #3
++	b.hi	Ldarwin_tb_high
++	str		x2, [sp, x1, lsl #3]				// x0..x3: into its slot, restored below
++	b		Ldarwin_tb_done
++Ldarwin_tb_high:
++	adr		x3, Ldarwin_tb_moves
++	add		x3, x3, x1, lsl #3
++	br		x3
++Ldarwin_tb_moves:								// entry n (8 bytes) moves the answer into xn
++	mov		x0, x2
++	b		Ldarwin_tb_done
++	mov		x1, x2
++	b		Ldarwin_tb_done
++	mov		x2, x2
++	b		Ldarwin_tb_done
++	mov		x3, x2
++	b		Ldarwin_tb_done
++	mov		x4, x2
++	b		Ldarwin_tb_done
++	mov		x5, x2
++	b		Ldarwin_tb_done
++	mov		x6, x2
++	b		Ldarwin_tb_done
++	mov		x7, x2
++	b		Ldarwin_tb_done
++	mov		x8, x2
++	b		Ldarwin_tb_done
++	mov		x9, x2
++	b		Ldarwin_tb_done
++	mov		x10, x2
++	b		Ldarwin_tb_done
++	mov		x11, x2
++	b		Ldarwin_tb_done
++	mov		x12, x2
++	b		Ldarwin_tb_done
++	mov		x13, x2
++	b		Ldarwin_tb_done
++	mov		x14, x2
++	b		Ldarwin_tb_done
++	mov		x15, x2
++	b		Ldarwin_tb_done
++	mov		x16, x2
++	b		Ldarwin_tb_done
++	mov		x17, x2
++	b		Ldarwin_tb_done
++	mov		x18, x2
++	b		Ldarwin_tb_done
++	mov		x19, x2
++	b		Ldarwin_tb_done
++	mov		x20, x2
++	b		Ldarwin_tb_done
++	mov		x21, x2
++	b		Ldarwin_tb_done
++	mov		x22, x2
++	b		Ldarwin_tb_done
++	mov		x23, x2
++	b		Ldarwin_tb_done
++	mov		x24, x2
++	b		Ldarwin_tb_done
++	mov		x25, x2
++	b		Ldarwin_tb_done
++	mov		x26, x2
++	b		Ldarwin_tb_done
++	mov		x27, x2
++	b		Ldarwin_tb_done
++	mov		x28, x2
++	b		Ldarwin_tb_done
++	mov		x29, x2
++	b		Ldarwin_tb_done
++	mov		x30, x2
++	b		Ldarwin_tb_done
++Ldarwin_tb_done:
++	adrp	x3, EXT(darwin_tb_emulated)@page
++	add		x3, x3, EXT(darwin_tb_emulated)@pageoff
++	ldr		x1, [x3]
++	add		x1, x1, #1
++	str		x1, [x3]
++	mrs		x0, ELR_EL1
++	add		x0, x0, #4
++	msr		ELR_EL1, x0
++	ldp		x2, x3, [sp, #16]
++	ldp		x0, x1, [sp], #32
++	ERET_NO_STRAIGHT_LINE_SPECULATION
++Ldarwin_tb_pass:
++	ldp		x2, x3, [sp, #16]
++	ldp		x0, x1, [sp], #32
++#endif /* !__ARM_KERNEL_PROTECT__ */
+ 	EL0_64_VECTOR	sync
+ 	EL0_64_VECTOR_SWITCH_TO_KERN_STACK
+ 	adrp	x1, EXT(fleh_synchronous)@page			// Load address for fleh
+@@ -1061,15 +1188,48 @@ check_ktrr_sctlr_trap:
+ 	.text
+ 	.align 2
+ fleh_dispatch64:
+-#if HAS_APPLE_PAC
++#if HAS_APPLE_PAC && !HAS_STD_PAC
++	/*
++	 * Apple PAC: the kernel's IA key is always live for in-kernel pacia, so the handler
++	 * pointer can be signed here on entry.
++	 */
+ 	pacia	x1, sp
+ #endif
++	/*
++	 * darwin/HAS_STD_PAC: do NOT sign the handler here.  Standard PAC shares one set of key
++	 * registers between EL0 and EL1, so an exception from EL0 arrives with the process's keys
++	 * still loaded; signing x1 now would use the user IA key, but the braa below (after the
++	 * kernel keys are restored) authenticates with the kernel IA key -> FPAC.  The pacia is
++	 * deferred until just after the key reload, exactly as the xnu-8796 darwin tree did.
++	 */
+ 
+ 	/* Save arm_saved_state64 */
+ 	SPILL_REGISTERS KERNEL_MODE, options_register=x2
+ 
+ 	/* If exception is from userspace, zero unused registers */
+ 	and		x23, x23, #(PSR64_MODE_EL_MASK)
++#if HAS_STD_PAC
++	/*
++	 * Standard ARM has one set of pointer authentication key registers for EL0 and EL1, and an
++	 * exception taken from EL0 arrives with that process's keys in them (the return path below
++	 * put them there).  The kernel's own return addresses are signed with its keys, so they
++	 * have to be back before anything signed runs.  This is the first such point: the register
++	 * spill above only signs the thread state with the GA key, which is never swapped.
++	 */
++	cbnz	x23, 9f							// from EL1: the kernel's keys are in place
++	adrp	x24, EXT(pac_std_keys)@page
++	add		x24, x24, EXT(pac_std_keys)@pageoff
++	PAC_STD_LOAD_KEYS x24, x9, x10
++	isb	sy
++9:
++	/*
++	 * darwin: the kernel keys are now in place (either reloaded just above for an EL0-origin
++	 * exception, or already live for one from EL1), so sign the FLEH handler pointer with the
++	 * kernel IA key.  x1 still holds the plain handler (adrp/add in the vector); it is unchanged
++	 * by SPILL_REGISTERS and the key reload, and sp is the same value the braa below uses.
++	 */
++	pacia	x1, sp
++#endif /* HAS_STD_PAC */
+ 	cmp		x23, #(PSR64_MODE_EL0)
+ 	bne		1f
+ 
+@@ -1949,6 +2109,21 @@ Lskip_el0_eret_mapping:
+ #endif /* !__ARM_KERNEL_PROTECT__ */
+ 
+ Lexception_return_restore_registers:
++#if HAS_STD_PAC
++	/*
++	 * On the way out the keys have to be the process's, not the kernel's, by the time control
++	 * reaches EL0.  This is the last point that can program them; the eret at the end of the
++	 * path is a context synchronization event, so no isb is needed.  A return to EL1 (a kernel
++	 * thread, or a nested exception) keeps the kernel's keys, which are in place already.
++	 */
++	ldr		w9, [sp, SS64_CPSR]
++	tbnz	w9, PSR64_MODE_EL_SHIFT, 9f
++	mrs		x9, TPIDR_EL1						// the process whose keys these are
++	adrp	x10, EXT(pac_std_keys)@page
++	add		x10, x10, EXT(pac_std_keys)@pageoff
++	PAC_STD_LOAD_USER_KEYS x10, x9, x11, x12, x13, x14, x15, x2, x3
++9:
++#endif /* HAS_STD_PAC */
+ 	mov 	x0, sp								// x0 = &pcb
+ 	// Loads authed $x0->ss_64.pc into x1 and $x0->ss_64.cpsr into w2
+ 	AUTH_THREAD_STATE_IN_X0	x20, x21, x22, x23, x24, x25, el0_state_allowed=1
+diff --git a/osfmk/arm64/loose_ends.c b/osfmk/arm64/loose_ends.c
+--- a/osfmk/arm64/loose_ends.c
++++ b/osfmk/arm64/loose_ends.c
+@@ -271,6 +271,12 @@ bzero_phys_page(vm_offset_t buf)
+ {
+ 	assert((buf & PAGE_MASK) == 0);
+ 
++#if DARWIN_GSI
++	/* (gsi: dc zva's block is the machine's, not always 64 bytes: bzero() asks, bzero.s) */
++	bzero((void *)buf, PAGE_SIZE);
++	return;
++#endif
++
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wpass-failed"
+ 	/*
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -81,6 +81,8 @@
+ 
+ #include <libkern/OSAtomic.h>
+ #include <libkern/section_keywords.h>
++#include <sys/board/drivers.h>
++#include <sys/board/loader.h>
+ 
+ /**
+  * On supported hardware, debuggable builds make the HID bits read-only
+@@ -375,6 +377,12 @@ wfe_process_recommendation(void)
+ void
+ machine_idle(void)
+ {
++#if DARWIN_GSI
++	/* the GSI: a futex waits for the processor's next interrupt (osfmk/gsi/gsi_cpu.c), then it is taken */
++	gsi_cpu_idle();
++	gsi_daif_clr();
++	return;
++#endif
+ 	/* Interrupts are expected to be masked on entry or re-entry via
+ 	 * Idle_load_context()
+ 	 */
+@@ -399,6 +407,26 @@ OSSynchronizeIO(void)
+ 	__builtin_arm_dsb(DSB_SY);
+ }
+ 
++#if DARWIN_GSI
++/* the GSI: no system registers of EL1 (what they would say: Linux's, at EL0) */
++uint64_t
++get_aux_control(void)
++{
++	return 0;
++}
++
++uint64_t
++get_mmu_control(void)
++{
++	return SCTLR_M_ENABLED;
++}
++
++uint64_t
++get_tcr(void)
++{
++	return 0;
++}
++#else
+ uint64_t
+ get_aux_control(void)
+ {
+@@ -425,13 +453,18 @@ get_tcr(void)
+ 	MRS(value, "TCR_EL1");
+ 	return value;
+ }
++#endif
+ 
+ __mockable boolean_t
+ ml_get_interrupts_enabled(void)
+ {
+ 	uint64_t        value;
+ 
++#if DARWIN_GSI
++	value = gsi_daif_read();
++#else
+ 	MRS(value, "DAIF");
++#endif
+ 	if ((value & DAIF_STANDARD_DISABLE) == DAIF_STANDARD_DISABLE) {
+ 		return FALSE;
+ 	}
+@@ -443,7 +476,11 @@ get_mmu_ttb(void)
+ {
+ 	pmap_paddr_t    value;
+ 
++#if DARWIN_GSI
++	value = getCpuDatap()->gsi_ttb;
++#else
+ 	MRS(value, "TTBR0_EL1");
++#endif
+ 	return value;
+ }
+ 
+@@ -461,7 +498,9 @@ ml_feature_supported(uint64_t feature_bit)
+ {
+ 	uint64_t aidr_el1_value = 0;
+ 
++#if !DARWIN_GSI
+ 	MRS(aidr_el1_value, "AIDR_EL1");
++#endif
+ 
+ #ifdef APPLEAVALANCHE
+ #endif // APPLEAVALANCHE
+@@ -918,6 +957,14 @@ halt_all_cpus(boolean_t reboot)
+ 		printf("CPU halted\n");
+ 		PEHaltRestart(kPEHaltCPU);
+ 	}
++#if DARWIN_GSI
++	/* the GSI: the machine's end is the launcher's, with an exit status that says which (osfmk/gsi/gsi_rt.c) */
++	extern void gsi_power_off(bool reboot) __dead2;
++	gsi_power_off(reboot);
++#endif
++	/* No platform driver powers the machine off: hand control (and the log) back to the loader. */
++	darwin_drivers_stop();
++	loader_return();
+ 	while (1) {
+ 		;
+ 	}
+@@ -1140,6 +1187,59 @@ ml_read_chip_revision(unsigned int *rev __unused)
+ #endif
+ }
+ 
++/*
++ * The slower cores (an L2 access penalty, or the loader's "small-core"): each is made the SMT
++ * sibling ("secondary") of a faster core of its own, and the scheduler then treats it as XNU
++ * treats the second thread of a hyperthreaded core: a thread is put on it only when no faster
++ * core is idle or running something of lower priority; it looks for work only when none of
++ * them is idle; and what runs on it goes back to the run queue at every rescheduling, to be
++ * put on a faster core that has come free meanwhile. (XNU itself pairs such a core with the
++ * boot processor, which allows one of them; the phone has three: with cpus=8, cores 3, 2 and
++ * 1 go with 4, 5 and 6, so that 7, the boot core and the fastest, where real-time threads go
++ * first, stays alone: the scheduler idles a secondary while its primary runs a real-time
++ * thread.)
++ */
++static uint32_t small_cores_apart = 2;          /* boot-arg small_cores, read in ml_parse_cpu_topology() (before tunables are) */
++static int ml_slow_core_partner[MAX_CPUS];      /* by cpu_id: the faster core it is paired with, -1 if none */
++
++/*
++ * darwin/xnu-12377: the slow-core ("secondary") pairing is a big.LITTLE optimization that used
++ * struct processor's processor_primary field and processor_set_primary(), both removed by
++ * xnu-12377's scheduler refactor.  It is irrelevant on the homogeneous cores this port boots on
++ * (QEMU virt; ml_choose_slow_core_partners() would find no pairs anyway), so both are no-ops here.
++ * Reintroducing it means adapting to 12377's new scheduler topology (see docs/ARM64E.md M4).
++ */
++static void
++ml_choose_slow_core_partners(void)
++{
++	for (int i = 0; i < MAX_CPUS; i++) {
++		ml_slow_core_partner[i] = -1;
++	}
++}
++
++static void
++ml_pair_slow_processors(int cpu_id)
++{
++	(void)cpu_id;
++	(void)small_cores_apart;
++	(void)loader_log_line;
++}
++
++/* How long processor cpu_id has been idle since it started, in mach_absolute_time() units (board/bench.c's cpuload). */
++bool ml_cpu_idle_time(int cpu_id, uint64_t *idle);
++
++bool
++ml_cpu_idle_time(int cpu_id, uint64_t *idle)
++{
++	struct recount_usage usage = { 0 };
++
++	if (cpu_id < 0 || cpu_id >= MAX_CPUS || processor_array[cpu_id] == PROCESSOR_NULL) {
++		return false;
++	}
++	recount_processor_usage(&processor_array[cpu_id]->pr_recount, &usage, idle);
++	return true;
++}
++
+ void
+ ml_parse_cpu_topology(void)
+ {
+@@ -1153,6 +1253,7 @@ ml_parse_cpu_topology(void)
+ 	int64_t cluster_max_cpu_phys_id[MAX_CPU_CLUSTER_PHY_ID + 1];
+ 	const boolean_t cpus_boot_arg_present = PE_parse_boot_argn("cpus", &cpu_boot_arg, sizeof(cpu_boot_arg));
+ 	const boolean_t cpumask_boot_arg_present = PE_parse_boot_argn("cpumask", &cpumask_boot_arg, sizeof(cpumask_boot_arg));
++	PE_parse_boot_argn("small_cores", &small_cores_apart, sizeof(small_cores_apart));
+ 
+ 	// The cpus=N and cpumask=N boot args cannot be used simultaneously. Flag this
+ 	// so that we trigger a panic later in the boot process, once serial is enabled.
+@@ -1218,6 +1319,11 @@ ml_parse_cpu_topology(void)
+ 
+ 		cpu->phys_id = (uint32_t)ml_readprop(child, "reg", ML_READPROP_MANDATORY);
+ 
++		cpu->l2_access_penalty = (uint32_t)ml_readprop(child, "l2-access-penalty", 0);
++		if (cpu->l2_access_penalty == 0 && ml_readprop(child, "small-core", 0) != 0 && small_cores_apart) {
++			cpu->l2_access_penalty = 1;
++		}
++
+ 		cpu->l2_cache_size = (uint32_t)ml_readprop(child, "l2-cache-size", 0);
+ 		cpu->l2_cache_id = (uint32_t)ml_readprop(child, "l2-cache-id", 0);
+ 		cpu->l3_cache_size = (uint32_t)ml_readprop(child, "l3-cache-size", 0);
+@@ -1334,6 +1440,7 @@ ml_parse_cpu_topology(void)
+ 	cluster_offsets[0] = 0;
+ #endif
+ 	assert(topology_info.boot_cpu != NULL);
++	ml_choose_slow_core_partners();
+ 	ml_read_chip_revision(&topology_info.chip_revision);
+ 	ml_cluster_power_override(&topology_info.cluster_power_down);
+ 
+@@ -1344,6 +1451,7 @@ ml_parse_cpu_topology(void)
+ 	 * cores, this is done in start.s (start_cpu) using the per-cpu
+ 	 * data object.
+ 	 */
++#if !DARWIN_GSI /* the GSI: TPIDR_EL0 is the current thread's in the kernel; the user's CPU number is the commpage's */
+ 	ml_topology_cpu_t *boot_cpu = topology_info.boot_cpu;
+ 	uint64_t tpidr_el0 = ((boot_cpu->cpu_id << MACHDEP_TPIDR_CPUNUM_SHIFT) & MACHDEP_TPIDR_CPUNUM_MASK) | \
+ 	    ((boot_cpu->cluster_id << MACHDEP_TPIDR_CLUSTERID_SHIFT) & MACHDEP_TPIDR_CLUSTERID_MASK);
+@@ -1352,6 +1460,7 @@ ml_parse_cpu_topology(void)
+ 	__builtin_arm_wsr64("TPIDR_EL0", tpidr_el0);
+ 
+ 	__builtin_arm_wsr64("TPIDRRO_EL0", 0);
++#endif
+ }
+ 
+ const ml_topology_info_t *
+@@ -1414,7 +1523,7 @@ ml_get_boot_cluster_type(void)
+ int
+ ml_get_cpu_number(uint32_t phys_id)
+ {
+-	phys_id &= MPIDR_AFF1_MASK | MPIDR_AFF0_MASK;
++	phys_id &= MPIDR_AFF2_MASK | MPIDR_AFF1_MASK | MPIDR_AFF0_MASK;   /* (support Aff0, Aff1, and Aff2) */
+ 
+ 	for (unsigned i = 0; i < topology_info.num_cpus; i++) {
+ 		if (topology_info.cpus[i].phys_id == phys_id) {
+@@ -1445,7 +1554,12 @@ ml_get_cpu_number_local(void)
+ 	unsigned cpu_id;
+ 
+ 	/* We identify the CPU based on the constant bits of MPIDR_EL1. */
++#if DARWIN_GSI
++	/* the GSI: no MPIDR; the processor is the one the current thread holds */
++	mpidr_el1_value = gsi_cpu_phys_id();
++#else
+ 	MRS(mpidr_el1_value, "MPIDR_EL1");
++#endif
+ 	cpu_id = ml_get_cpu_number((uint32_t)mpidr_el1_value);
+ 
+ 	assert(cpu_id <= (unsigned int)ml_get_max_cpu_number());
+@@ -1460,7 +1574,11 @@ ml_get_cluster_number_local()
+ 	unsigned cluster_id;
+ 
+ 	/* We identify the cluster based on the constant bits of MPIDR_EL1. */
++#if DARWIN_GSI
++	mpidr_el1_value = gsi_cpu_phys_id();
++#else
+ 	MRS(mpidr_el1_value, "MPIDR_EL1");
++#endif
+ 	cluster_id = ml_get_cluster_number((uint32_t)mpidr_el1_value);
+ 
+ 	assert(cluster_id <= (unsigned int)ml_get_max_cluster_number());
+@@ -1705,6 +1823,12 @@ ml_processor_register(ml_processor_info_t *in_processor_info,
+ 
+ 	processor_t processor = PERCPU_GET_WITH_BASE(other_percpu_base(this_cpu_datap->cpu_number), processor);
+ 	*processor_out = processor;
++	/*
++	 * Cores with a non-zero L2 access penalty (or the loader's "small-core") are de-prioritized by
++	 * the scheduler, each paired with a faster core of its own rather than all with the boot
++	 * processor (ml_choose_slow_core_partners()).  A no-op on homogeneous cores (QEMU virt).
++	 */
++	ml_pair_slow_processors(this_cpu_datap->cpu_number);
+ 	if (!is_boot_cpu) {
+ 		smr_cpu_init(*processor_out);
+ 	}
+@@ -1955,7 +2079,14 @@ ml_static_protect(
+ 	vm_size_t size,
+ 	vm_prot_t new_prot __unused)
+ {
+-#if CONFIG_SPTM
++#if DARWIN_GSI
++	/* (gsi: the static region's TLB is the host's protection of it, osfmk/gsi/gsi_mmu.c) */
++	extern kern_return_t gsi_static_protect(vm_offset_t, vm_size_t, vm_prot_t);
++	if ((new_prot & VM_PROT_WRITE) && (new_prot & VM_PROT_EXECUTE)) {
++		panic("ml_static_protect(): WX request on %p", (void *) vaddr);
++	}
++	return gsi_static_protect(vaddr, size, new_prot);
++#elif CONFIG_SPTM
+ 	/**
+ 	 * Retype any frames that may be passed to the VM to XNU_DEFAULT.
+ 	 */
+@@ -2465,6 +2596,31 @@ ml_interrupt_prewarm(__unused uint64_t deadline)
+ #define KERNEL_CNTKCTL_EL1   "CNTKCTL_EL1"
+ #endif
+ 
++/*
++ * darwin: the timer at 24 MHz for iOS (pexpert/arm/pe_identify_machine.c says why).  The kernel's
++ * absolute time is 5/4 of the 19.2 MHz counter -- hw + hw / 4, which is floor(5 * hw / 4) exactly
++ * and is the same one instruction the EL0 vector answers a program's own mrs CNTVCT_EL0 with
++ * (osfmk/arm64/locore.s), so the kernel, the commpage's offsets and every reader in userspace agree
++ * to the tick.  darwin_tb_emulated counts those answers (approximately: no atomics in the vector).
++ */
++extern bool darwin_timebase_24;
++uint64_t darwin_tb_emulated;
++#if DARWIN_GSI
++/* (gsi: num/den of any host's counter, pexpert/arm/pe_identify_machine.c; the stub's answers the same) */
++extern uint64_t darwin_tb_num, darwin_tb_den;
++#endif
++
++static inline uint64_t
++darwin_timebase(uint64_t hw)
++{
++#if DARWIN_GSI
++	return __probable(darwin_timebase_24) ?
++	       (hw / darwin_tb_den) * darwin_tb_num + (hw % darwin_tb_den) * darwin_tb_num / darwin_tb_den : hw;
++#else
++	return __probable(darwin_timebase_24) ? hw + (hw >> 2) : hw;
++#endif
++}
++
+ /*
+  * Assumes fiq, irq disabled.
+  */
+@@ -2476,10 +2632,26 @@ ml_set_decrementer(uint32_t dec_value)
+ 	assert(ml_get_interrupts_enabled() == FALSE);
+ 	cdp->cpu_decrementer = dec_value;
+ 
++	/* darwin: the kernel's ticks are 24 MHz ones, the decrementer counts the 19.2 MHz crystal (rounded up: never early) */
++	if (darwin_timebase_24) {
++#if DARWIN_GSI
++		const uint64_t host = ((uint64_t)dec_value * darwin_tb_den + darwin_tb_num - 1) / darwin_tb_num;
++		dec_value = host > UINT32_MAX ? UINT32_MAX : (uint32_t)host;
++#else
++		dec_value = (uint32_t)(((uint64_t)dec_value * 4 + 4) / 5);
++#endif
++	}
++
+ 	if (cdp->cpu_set_decrementer_func) {
+ 		cdp->cpu_set_decrementer_func(dec_value);
+ 	} else {
++#if DARWIN_GSI
++		/* (gsi's timer, which a processor has from its start, as a core has its register: osfmk/gsi/gsi_cpu.c) */
++		extern void gsi_set_decrementer(uint32_t dec);
++		gsi_set_decrementer(dec_value);
++#else
+ 		__builtin_arm_wsr64(KERNEL_CNTV_TVAL_EL0, (uint64_t)dec_value);
++#endif
+ 	}
+ }
+ 
+@@ -2490,7 +2662,7 @@ ml_set_decrementer(uint32_t dec_value)
+ static inline uint64_t
+ speculative_timebase(void)
+ {
+-	return __builtin_arm_rsr64(KERNEL_CNTVCT_EL0);
++	return darwin_timebase(__builtin_arm_rsr64(KERNEL_CNTVCT_EL0));
+ }
+ 
+ /**
+@@ -2502,7 +2674,7 @@ static inline uint64_t
+ nonspeculative_timebase(void)
+ {
+ #if   __ARM_ARCH_8_6__
+-	return __builtin_arm_rsr64(KERNEL_CNTVCTSS_EL0);
++	return darwin_timebase(__builtin_arm_rsr64(KERNEL_CNTVCTSS_EL0));
+ #else
+ 	// ISB required by ARMV7C.b section B8.1.2 & ARMv8 section D6.1.2
+ 	// "Reads of CNT[PV]CT[_EL0] can occur speculatively and out of order relative
+@@ -2612,11 +2784,26 @@ ml_get_decrementer(void)
+ 	if (cdp->cpu_get_decrementer_func) {
+ 		dec = cdp->cpu_get_decrementer_func();
+ 	} else {
++#if DARWIN_GSI
++		extern uint32_t gsi_get_decrementer(void);
++		dec = gsi_get_decrementer();
++#else
+ 		uint64_t wide_val;
+ 
+ 		wide_val = __builtin_arm_rsr64(KERNEL_CNTV_TVAL_EL0);
+ 		dec = (uint32_t)wide_val;
+ 		assert(wide_val == (uint64_t)dec);
++#endif
++	}
++
++	/* darwin: back to the kernel's 24 MHz ticks (what is left; an expired, negative one as it is) */
++	if (darwin_timebase_24 && (int32_t)dec > 0) {
++#if DARWIN_GSI
++		const uint64_t k = (uint64_t)dec * darwin_tb_num / darwin_tb_den;
++		dec = k > INT32_MAX ? INT32_MAX : (uint32_t)k;
++#else
++		dec += dec / 4;
++#endif
+ 	}
+ 
+ 	return dec;
+@@ -2625,6 +2812,9 @@ ml_get_decrementer(void)
+ boolean_t
+ ml_get_timer_pending(void)
+ {
++#if DARWIN_GSI
++	return gsi_timer_pending();
++#endif
+ 	uint64_t cntv_ctl = __builtin_arm_rsr64(KERNEL_CNTV_CTL_EL0);
+ 	return ((cntv_ctl & CNTV_CTL_EL0_ISTATUS) != 0) ? TRUE : FALSE;
+ }
+@@ -2677,6 +2867,12 @@ _enable_timebase_event_stream(uint32_t bit_index)
+ 
+ 	uint64_t cntkctl = __builtin_arm_rsr64(KERNEL_CNTKCTL_EL1);
+ 
++	/*
++	 * darwin: the register comes from Linux, which left its own event-stream index and EL0's access
++	 * to the counter in it; OR-ing ours on top of that kept both.  Start from none of either.
++	 */
++	cntkctl &= ~(uint64_t)(CNTKCTL_EL1_EVENTI_MASK | CNTKCTL_EL1_PL0PCTEN | CNTKCTL_EL1_PL0VCTEN |
++	    CNTKCTL_EL1_PL0VTEN | CNTKCTL_EL1_PL0PTEN);
+ 	cntkctl |= (bit_index << CNTKCTL_EL1_EVENTI_SHIFT);
+ 	cntkctl |= CNTKCTL_EL1_EVNTEN;
+ 	cntkctl |= CNTKCTL_EL1_EVENTDIR; /* 1->0; why not? */
+@@ -2685,7 +2881,7 @@ _enable_timebase_event_stream(uint32_t bit_index)
+ 	 * If the SOC supports it (and it isn't broken), enable
+ 	 * EL0 access to the timebase registers.
+ 	 */
+-	if (user_timebase_type() != USER_TIMEBASE_NONE) {
++	if (user_timebase_type() != USER_TIMEBASE_NONE && !darwin_timebase_24) {
+ 		cntkctl |= (CNTKCTL_EL1_PL0PCTEN | CNTKCTL_EL1_PL0VCTEN);
+ 	}
+ 
+@@ -2708,11 +2904,19 @@ _enable_virtual_timer(void)
+ 	uint64_t cntvctl = CNTV_CTL_EL0_ENABLE; /* One wants to use 32 bits, but "mrs" prefers it this way */
+ 
+ 	__builtin_arm_wsr64(KERNEL_CNTV_CTL_EL0, cntvctl);
++#if defined(APPLE_ARM64_ARCH_FAMILY)
+ 	/* disable the physical timer as a precaution, as its registers reset to architecturally unknown values */
+ 	__builtin_arm_wsr64("CNTP_CTL_EL0", CNTP_CTL_EL0_IMASKED);
+ #if HAS_APPLE_GENERIC_TIMER
+ 	__builtin_arm_wsr64("S3_1_C15_C13_4", CNTP_CTL_EL0_IMASKED);
+ #endif
++#else
++	/*
++	 * When running at EL1 under a third-party hypervisor (e.g. Qualcomm's),
++	 * the EL1 physical timer registers are trapped and the access faults.
++	 * The guest only owns the virtual timer.
++	 */
++#endif
+ }
+ 
+ void
+@@ -2720,13 +2924,17 @@ fiq_context_init(boolean_t enable_fiq __unused)
+ {
+ 	/* Interrupts still disabled. */
+ 	assert(ml_get_interrupts_enabled() == FALSE);
++#if !DARWIN_GSI
+ 	_enable_virtual_timer();
++#endif
+ }
+ 
+ void
+ wfe_timeout_init(void)
+ {
++#if !DARWIN_GSI
+ 	_enable_timebase_event_stream(arm64_eventi);
++#endif
+ }
+ 
+ /**
+@@ -2762,6 +2970,9 @@ wfe_timeout_configure(void)
+ 		events_per_sec = USEC_PER_SEC;
+ 	}
+ 	ticks_per_sec = gPEClockFrequencyInfo.timebase_frequency_hz;
++	if (darwin_timebase_24) {
++		ticks_per_sec = gPEClockFrequencyInfo.dec_clock_rate_hz;   /* the event stream watches the counter's own bits */
++	}
+ 	ticks_per_event = ticks_per_sec / events_per_sec;
+ 
+ 	/* Bit index of next power of two greater than ticks_per_event */
+@@ -3394,6 +3605,17 @@ ml_unsafe_kernel_text_init(void)
+ 	    size == sizeof(int)) {
+ 		_unsafe_kernel_text_initialized = true;
+ 		_unsafe_kernel_text = (0 == *(const int *)value);
++	} else {
++		/*
++		 * darwin: the non-Apple bring-up board has no iBoot to write
++		 * "kernel-ctrr-to-be-enabled", and it performs no CTRR/AMCC kernel-text
++		 * lockdown (osfmk amcc_rorgn is disabled for this board).  Kernel text is
++		 * therefore genuinely unprotected, so mark the subsystem initialized and
++		 * report the text as unsafe, instead of leaving the flag false and tripping
++		 * the assert in ml_unsafe_kernel_text() during bsd_init.
++		 */
++		_unsafe_kernel_text_initialized = true;
++		_unsafe_kernel_text = true;
+ 	}
+ }
+ STARTUP(TUNABLES, STARTUP_RANK_FIRST, ml_unsafe_kernel_text_init);
+diff --git a/osfmk/arm64/machine_routines_asm.h b/osfmk/arm64/machine_routines_asm.h
+--- a/osfmk/arm64/machine_routines_asm.h
++++ b/osfmk/arm64/machine_routines_asm.h
+@@ -130,7 +130,7 @@
+  * diversifier (input): The diversifier constant to blend with \address.
+  */
+ .macro AUTDA_DIVERSIFIED value, address, diversifier
+-#if __has_feature(ptrauth_calls)
++#if __has_feature(ptrauth_calls) && !XNU_PTRAUTH_DATA_PTRS_PLAIN
+ 	/* Blend */
+ 	movk		\address, \diversifier, lsl #48
+ 	autda		\value, \address
+@@ -142,7 +142,12 @@
+ 	brk		#BRK_AUTDA_FAILURE
+ Lautda_ok_\@:
+ #endif /* !__ARM_ARCH_8_6__ */
+-#endif /* __has_feature(ptrauth_calls) */
++#endif /* __has_feature(ptrauth_calls) && !XNU_PTRAUTH_DATA_PTRS_PLAIN */
++	/*
++	 * darwin: when data pointers are left plain (XNU_PTRAUTH_DATA_PTRS_PLAIN), the field was
++	 * stored unsigned by the C side, so \value already holds the final pointer and no autda is
++	 * emitted.  \address is still clobbered as documented.
++	 */
+ .endmacro
+ 
+ /**
+diff --git a/osfmk/arm64/machine_routines_asm.s b/osfmk/arm64/machine_routines_asm.s
+--- a/osfmk/arm64/machine_routines_asm.s
++++ b/osfmk/arm64/machine_routines_asm.s
+@@ -93,6 +93,23 @@ Lcre_start_\@:
+ 
+ #if defined(HAS_APPLE_PAC)
+ 
++#if HAS_STD_PAC
++/*
++ * The kernel's five pointer authentication keys: APIAKey, APIBKey, APDAKey, APDBKey, APGAKey, 128
++ * bits each.  The boot loader fills this section before it starts the kernel (it has to: it signs
++ * the kernel image's pointers with the same keys), and PAC_INIT_KEY_STATE (pac_std_asm.h) loads
++ * them into the key registers on every CPU.  In a section of its own so that the loader finds it
++ * without symbols.
++ */
++	.section __DATA,__pac_keys
++	.align 4
++	.globl EXT(pac_std_keys)
++LEXT(pac_std_keys)
++	.space 16 * 5, 0
++
++	.text
++#endif /* HAS_STD_PAC */
++
+ 
+ .macro LOAD_CPU_JOP_KEY	dst, tmp
+ 	mrs		\tmp, TPIDR_EL1
+@@ -115,6 +132,20 @@ LEXT(ml_enable_user_jop_key)
+ 	cbnz		x0, .
+ 	LOAD_CPU_JOP_KEY x0, x1
+ 	ret
++#elif HAS_STD_PAC
++	/*
++	 * A caller (pmap_sign_user_ptr, pmap_auth_user_ptr) needs to sign or authenticate a user
++	 * pointer at EL1, which standard ARM can only do with the process's own A keys in the key
++	 * registers.  It runs with interrupts disabled and makes no indirect call in between, so
++	 * the user keys can stay there until ml_disable_user_jop_key() puts the kernel's back.
++	 * Nothing has to be handed back: the kernel's keys are in pac_std_keys.
++	 */
++	adrp	x8, EXT(pac_std_keys)@page
++	add	x8, x8, EXT(pac_std_keys)@pageoff
++	PAC_STD_LOAD_A_KEYS x8, x0, x1, x2, x3, x4, x5, x6
++	isb	sy
++	mov	x0, #0
++	ret
+ #endif /* HAS_PARAVIRTUALIZED_PAC */
+ 
+ /*
+@@ -131,6 +162,12 @@ LEXT(ml_disable_user_jop_key)
+ 	hvc		#0
+ 	cbnz		x0, .
+ 	ret
++#elif HAS_STD_PAC
++	adrp	x8, EXT(pac_std_keys)@page
++	add	x8, x8, EXT(pac_std_keys)@pageoff
++	PAC_STD_LOAD_KEYS x8, x0, x1
++	isb	sy
++	ret
+ #endif /* HAS_PARAVIRTUALIZED_PAC */
+ 
+ #endif /* defined(HAS_APPLE_PAC) */
+diff --git a/osfmk/arm64/pac_asm.h b/osfmk/arm64/pac_asm.h
+--- a/osfmk/arm64/pac_asm.h
++++ b/osfmk/arm64/pac_asm.h
+@@ -43,6 +43,15 @@
+ 
+ #if defined(HAS_APPLE_PAC)
+ 
++#if HAS_STD_PAC
++/*
++ * The architectural keys of a standard ARMv8.3 CPU: these are programmed and switched by the
++ * kernel itself, see pac_std_asm.h.  The macros that follow in this file describe Apple's
++ * implementation and are not used there.
++ */
++#include "pac_std_asm.h"
++#endif /* HAS_STD_PAC */
++
+ 
+ /* BEGIN IGNORE CODESTYLE */
+ 
+@@ -96,6 +105,7 @@
+  *   new_jop_key - process's jop_pid
+  *   tmp - scratch register
+  */
++#if !HAS_STD_PAC
+ .macro SET_JOP_KEY_REGISTERS	new_jop_key, tmp
+ #if HAS_PARAVIRTUALIZED_PAC
+ 	SAVE_SMCCC_CLOBBERED_REGISTERS
+@@ -160,6 +170,7 @@
+ 	cbnz		x0, .
+ #endif /* HAS_PARAVIRTUALIZED_PAC */
+ .endmacro
++#endif /* !HAS_STD_PAC */
+ 
+ /*
+  * For pacga diversification we always put the tag type in the
+diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
+--- a/osfmk/arm64/pcb.c
++++ b/osfmk/arm64/pcb.c
+@@ -364,6 +364,16 @@ machine_thread_switch_cpu_data(thread_t old, thread_t new)
+ static inline void
+ machine_switch_cpu_data(thread_t old, thread_t new)
+ {
++#if DARWIN_GSI
++	/*
++	 * (gsi: TPIDR_EL0 is the kernel's current thread, its threads' own, in the launcher's process; a
++	 * process's TPIDR_EL0 is its host thread's, set there, osfmk/gsi)
++	 */
++	machine_thread_switch_cpu_data(old, new);
++	/* (gsi: a thread of a process's off its processor, its trap not answered: its stub sleeps, osfmk/gsi/gsi_user.c) */
++	extern void gsi_user_off_cpu(thread_t old);
++	gsi_user_off_cpu(old);
++#else /* !DARWIN_GSI */
+ #if !__ARM_KERNEL_PROTECT__
+ 	/*
+ 	 * If the old thread was entitled for x18 preservation, save away
+@@ -423,6 +433,7 @@ machine_switch_cpu_data(thread_t old, thread_t new)
+ 	 */
+ 	new_tpidr |= new->machine.CpuDatap->cpu_tpidr_el0 & MACHDEP_TPIDR_CPU_DATA_MASK;
+ 	__builtin_arm_wsr64("TPIDR_EL0", new_tpidr);
++#endif /* !DARWIN_GSI */
+ }
+ 
+ /**
+@@ -756,6 +767,12 @@ machine_thread_destroy(thread_t thread)
+ {
+ 	arm_context_t *thread_user_ss;
+ 
++#if DARWIN_GSI
++	/* the GSI: its Linux thread in its process ends (osfmk/gsi/gsi_user.c) */
++	extern void gsi_user_thread_destroy(thread_t thread);
++	gsi_user_thread_destroy(thread);
++#endif /* DARWIN_GSI */
++
+ 	if (thread->machine.contextData) {
+ 		/* Disassociate the user save state from the thread before we free it. */
+ 		thread_user_ss = thread->machine.contextData;
+@@ -1006,7 +1023,11 @@ machine_stack_attach(thread_t thread,
+ 
+ 	machine_stack_attach_kprintf("kstackptr: %lx\n", (vm_address_t)kstackptr);
+ 
++#if DARWIN_GSI
++	current_el = 1;         /* (EL1's: CurrentEL is not EL0's to read, nor anything here to tell) */
++#else
+ 	current_el = (uint32_t) __builtin_arm_rsr64("CurrentEL");
++#endif
+ 	context = &((thread_kernel_state_t) thread->machine.kstackptr)->machine;
+ 	savestate = &context->ss;
+ 	savestate->fp = 0;
+@@ -1033,6 +1054,10 @@ machine_stack_attach(thread_t thread,
+ #endif /* defined(HAS_APPLE_PAC) */
+ 	neon_savestate = &context->ns;
+ 	neon_savestate->fpcr = FPCR_DEFAULT;
++#if DARWIN_GSI
++	/* (gsi: whichever Linux thread the stack is starts what runs on it afresh, osfmk/gsi/gsi_thread.c) */
++	context->gsi.fresh = 1;
++#endif
+ 	machine_stack_attach_kprintf("thread = %p pc = %llx, sp = %llx\n", thread, savestate->lr, savestate->sp);
+ }
+ 
+@@ -1159,6 +1184,13 @@ arm_debug_set32(arm_debug_state_t *debug_state)
+ 	arm_debug_state_t  *cpu_debug;
+ 	uint64_t           all_ctrls = 0;
+ 
++#if DARWIN_GSI
++	/* (gsi: the processor's debug registers are EL1's; a process's watchpoints would be its host thread's) */
++	extern bool gsi_has_debug_registers(void);
++	if (!gsi_has_debug_registers()) {
++		return;
++	}
++#endif
+ 	// Non-developers should never need to have hardware break/watchpoints
+ 	// set on their phones.
+ 	extern bool developer_mode_state(void);
+@@ -1366,6 +1398,13 @@ arm_debug_set64(arm_debug_state_t *debug_state)
+ 	arm_debug_state_t  *cpu_debug;
+ 	uint64_t           all_ctrls = 0;
+ 
++#if DARWIN_GSI
++	/* (gsi: the processor's debug registers are EL1's; a process's watchpoints would be its host thread's) */
++	extern bool gsi_has_debug_registers(void);
++	if (!gsi_has_debug_registers()) {
++		return;
++	}
++#endif
+ 	// Non-developers should never need to have hardware break/watchpoints
+ 	// set on their phones.
+ 	extern bool developer_mode_state(void);
+diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
+--- a/osfmk/arm64/proc_reg.h
++++ b/osfmk/arm64/proc_reg.h
+@@ -80,6 +80,19 @@
+ #include <pexpert/arm/board_config.h>
+ #endif
+ 
++/*
++ * darwin/HAS_STD_PAC: mirror libkern/os/base.h's XNU_PTRAUTH_DATA_PTRS_PLAIN here so the
++ * assembler sees it too.  machine_routines_asm.h includes this header but NOT base.h, and the
++ * data-pointer auth macros (AUTDA_DIVERSIFIED etc.) must be gated on the exact same condition
++ * the C field qualifiers (XNU_PTRAUTH_SIGNED_PTR) are, or asm will autda a field the C side
++ * stored plain -> FPAC.  On this arm64e tree data pointers are left unsigned (the plain Mach-O
++ * loader has no keys to sign chained data fixups with); only code pointers / return addresses
++ * and the pacga state hash are authenticated.
++ */
++#if defined(__arm64e__) && !defined(XNU_PTRAUTH_SIGNED_DATA_PTRS) && !defined(XNU_PTRAUTH_DATA_PTRS_PLAIN)
++#define XNU_PTRAUTH_DATA_PTRS_PLAIN 1
++#endif
++
+ #if !CONFIG_SPTM
+ /*
+  * Processor registers for ARM
+@@ -251,6 +264,12 @@
+ /* D-Cache. */
+ #define MMU_CLINE   6
+ 
++#elif defined (BCM2837) || defined (DARWIN_GSI)
++
++/* Generic ARMv8.2+/ARMv9 (Cortex-A, QEMU virt; the host's under the GSI): 64-byte cache lines. */
++#define MMU_I_CLINE 6
++#define MMU_CLINE   6
++
+ #else
+ #error processor not supported
+ #endif
+@@ -609,7 +628,21 @@
+ 
+ #define SCTLR_RESERVED     ((3ULL << 28) | (1ULL << 20))
+ #if defined(HAS_APPLE_PAC)
+-
++#if HAS_STD_PAC
++/*
++ * Standard ARMv8.3 SCTLR_EL1.  EnIA, EnIB, EnDA and EnDB enable the signing instructions that use
++ * the A and B keys for EL0 and EL1 alike (with a bit clear, the instruction executes as a NOP and
++ * authentication always passes, which is how the kernel boots before it has keys).  The positions
++ * are architectural (ARM DDI 0487): EnIA 31, EnIB 30, EnDA 27, EnDB 13.  Bits 29:28 are LSMAOE and
++ * nTLSMD (RES1, set by SCTLR_RESERVED) -- not PAC enables; the loader's pac_enable() must set the
++ * same four bits, or it signs with a data key the kernel never actually enabled.
++ */
++#define SCTLR_PACIA_ENABLED_SHIFT 31
++#define SCTLR_PACIA_ENABLED       (1ULL << SCTLR_PACIA_ENABLED_SHIFT)
++#define SCTLR_PACIB_ENABLED       (1ULL << 30)
++#define SCTLR_PACDA_ENABLED       (1ULL << 27)
++#define SCTLR_PACDB_ENABLED       (1ULL << 13)
++#else /* HAS_STD_PAC */
+ // 31    PACIA_ENABLED AddPACIA and AuthIA functions enabled
+ #define SCTLR_PACIA_ENABLED_SHIFT 31
+ #define SCTLR_PACIA_ENABLED       (1ULL << SCTLR_PACIA_ENABLED_SHIFT)
+@@ -620,6 +653,7 @@
+ #define SCTLR_PACDA_ENABLED       (1ULL << 27)
+ // 13    PACDB_ENABLED  AddPACDB and AuthDB functions enabled
+ #define SCTLR_PACDB_ENABLED       (1ULL << 13)
++#endif /* HAS_STD_PAC */
+ 
+ #define SCTLR_PAC_KEYS_ENABLED    (SCTLR_PACIA_ENABLED | SCTLR_PACIB_ENABLED | SCTLR_PACDA_ENABLED | SCTLR_PACDB_ENABLED)
+ #endif /* defined(HAS_APPLE_PAC) */
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -83,6 +83,8 @@
+ 
+ 
+ #include <arm64/platform_error_handler.h>
++#include <sys/board/loader.h>
++#include <arm64/a64emu.h>
+ 
+ #if KASAN_TBI
+ #include <san/kasan.h>
+@@ -804,6 +806,23 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
+ #endif
+ 	bool is_user = PSR64_IS_USER(get_saved_state_cpsr(state));
+ 
++	if (is_user && class != ESR_EC_SVC_64) {
++		/* darwin: the first user-mode faults, on one line each, before they become signals */
++		static uint32_t user_faults_said;
++		if (user_faults_said++ < 16) {
++			char line[200];
++			uint64_t ia = 0, ga = 0;
++#if HAS_STD_PAC        /* darwin: no key registers on an ARMv8.2 core */
++			__asm__ volatile ("mrs %0, APIAKeyLo_EL1" : "=r" (ia));
++			__asm__ volatile ("mrs %0, APGAKeyLo_EL1" : "=r" (ga));
++#endif
++			snprintf(line, sizeof(line), "darwin: user exception esr=0x%llx far=0x%lx pc=0x%llx lr=0x%llx sp=0x%llx ia key %s\n",
++			    esr, far, get_saved_state_pc(state), get_saved_state_lr(state), get_saved_state_sp(state), ia ? "set" : "zero");
++			loader_log_line(line);
++			(void)ga;
++		}
++	}
++
+ #if CONFIG_SPTM
+ 	// Lockdown should only be initiated for kernel exceptions
+ 	assert(!(is_user && did_initiate_panic_lockdown));
+@@ -1010,6 +1029,10 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
+ 			break;
+ 		}
+ #endif /* CONFIG_XNUPOST */
++		/* darwin: arm64e instructions this ARMv8.2 core lacks (osfmk/arm64/a64emu.c) */
++		if (is_user && darwin_a64emu(context)) {
++			break;
++		}
+ 		handle_uncategorized(&context->ss);
+ 		break;
+ 
+@@ -2497,7 +2520,10 @@ handle_kernel_tag_check_fault(arm_saved_state_t *state, uint64_t esr, vm_offset_
+ }
+ #endif /* HAS_MTE */
+ 
+-static void
++#if !defined(__BUILDING_XNU_LIB_GSI__) /* (gsi's copyio faults as this file's handler does: osfmk/gsi/gsi_copyio.c) */
++static
++#endif
++void
+ handle_kernel_guard_object_fault(vm_offset_t fault_addr, thread_t thread)
+ {
+ 	exception_info_t info = {
+@@ -2989,7 +3015,10 @@ handle_simd_trap(arm_saved_state_t *state, uint64_t esr)
+ 	uint32_t                   instr     = 0;
+ 
+ 	if (PSR64_IS_KERNEL(get_saved_state_cpsr(state))) {
+-		panic("ESR (0x%llx) for SIMD trap from userland, actually came from kernel?", esr);
++		uint64_t cpacr_now;
++		__asm__ volatile ("mrs %0, cpacr_el1" : "=r" (cpacr_now));
++		panic("ESR (0x%llx) for SIMD trap from userland, actually came from kernel? pc 0x%llx lr 0x%llx cpacr 0x%llx cpu %d",
++		    esr, get_saved_state_pc(state), get_saved_state_lr(state), cpacr_now, cpu_number());
+ 	}
+ 
+ 	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
+@@ -3242,6 +3271,15 @@ sleh_invalid_stack(arm_context_t *context, uint64_t esr __unused, vm_offset_t fa
+ 	thread_t thread = current_thread();
+ 	vm_offset_t kernel_stack_bottom, sp;
+ 
++	{
++		/* darwin: the panic text below gets cut short this early; the syndrome first, on one line */
++		char line[200];
++		snprintf(line, sizeof(line), "darwin: early exception esr=0x%llx far=0x%lx pc=0x%llx x20=0x%llx x21=0x%llx\n",
++		    esr, far, get_saved_state_pc(&context->ss), get_saved_state_reg(&context->ss, 20),
++		    get_saved_state_reg(&context->ss, 21));
++		loader_log_line(line);
++	}
++
+ 	sp = get_saved_state_sp(&context->ss);
+ 	vm_offset_t kstackptr = (vm_offset_t)thread->machine.kstackptr;
+ 	kernel_stack_bottom = round_page(kstackptr) - KERNEL_STACK_SIZE;
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -126,6 +126,27 @@ LEXT(LowResetVectorBase)
+ 	.globl EXT(reset_vector)
+ LEXT(reset_vector)
+ 	// Preserve x0 for start_first_cpu, if called
++#if defined(GENERIC_PSCI_SMP)
++	/*
++	 * A core that the firmware has just started for us (PSCI CPU_ON, see
++	 * psci_smp.c) has no vectors at all, and under a third-party hypervisor
++	 * even the OS lock write can trap: vectors first. Not the boot
++	 * processor's early ones, which hand the exception to the boot loader:
++	 * that is not for this core to do.
++	 */
++	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
++	adrp	x0, EXT(LowSecondaryExceptionVectorBase)@page
++	add		x0, x0, EXT(LowSecondaryExceptionVectorBase)@pageoff
++	msr		VBAR_EL1, x0
++	isb
++	// The MMU and the caches are off, says PSCI; of the rest of SCTLR it
++	// says nothing. Only the bits that must be set, until common_start.
++	MOV64	x0, 0x30D00800
++	msr		SCTLR_EL1, x0
++	isb
++	// Unlock the core for debugging
++	msr		OSLAR_EL1, xzr
++#else /* defined(GENERIC_PSCI_SMP) */
+ 	// Unlock the core for debugging
+ 	msr		OSLAR_EL1, xzr
+ 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
+@@ -136,6 +157,7 @@ LEXT(reset_vector)
+ 	add     x0, x0, EXT(LowExceptionVectorBase)@pageoff
+ 	msr     VBAR_EL1, x0
+ #endif
++#endif /* defined(GENERIC_PSCI_SMP) */
+ 
+ 
+ 
+@@ -143,8 +165,10 @@ LEXT(reset_vector)
+ 	adrp	x19, EXT(ResetHandlerData)@page			// Get address of the reset handler data
+ 	add		x19, x19, EXT(ResetHandlerData)@pageoff
+ 	mrs		x15, MPIDR_EL1						// Load MPIDR to get CPU number
+-#if HAS_CLUSTER
+-	and		x0, x15, #0xFFFF					// CPU number in Affinity0, cluster ID in Affinity1
++#if HAS_CLUSTER || defined(GENERIC_PSCI_SMP)
++	// (generic boards: some number their cores in Affinity1 and leave Affinity0 at zero;
++	// a cpu data's phys id is both fields, as the device tree's "reg" has them)
++	and		x0, x15, #0xFFFFFF					// CPU number in Affinity0, cluster ID in Affinity1 and 2
+ #else
+ 	and		x0, x15, #0xFF						// CPU number is in MPIDR Affinity Level 0
+ #endif
+@@ -243,40 +267,175 @@ LEXT(_start)
+ 	.global	EXT(LowExceptionVectorBase)
+ LEXT(LowExceptionVectorBase)
+ 	/* EL1 SP 0 */
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	/* EL1 SP1 */
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	/* EL0 64 */
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	/* EL0 32 */
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
+ 	.align	7
+-	b		.
++	b		Lloader_early_exception
++
++/*
++ * Early-boot exceptions used to spin here. When the XNU loader has patched
++ * the address of its return stub into the slot below, report the exception
++ * to it instead (see osfmk/arm64/loader_return.c):
++ *   x0/x1 = PA/length of the captured kernel log, x2 = 1 (early exception),
++ *   x3 = ESR, x4 = ELR, x5 = FAR, x6 = LR, x7 = SP
++ * This vector is only installed while VBAR holds a physical address, so
++ * PC-relative addressing yields physical addresses, MMU on (V=P) or off.
++ */
++	.align	3
++Lloader_early_exception:
++	mov		x6, lr
++	mov		x7, sp
++	mrs		x3, ESR_EL1
++	mrs		x4, ELR_EL1
++	mrs		x5, FAR_EL1
++	adrp	x0, EXT(loader_log)@page
++	add		x0, x0, EXT(loader_log)@pageoff
++	adrp	x1, EXT(loader_log_len)@page
++	add		x1, x1, EXT(loader_log_len)@pageoff
++	ldr		w1, [x1]
++	// Write the log back to RAM: cached copies are lost once the MMU is off
++	mov		x9, x0
++	add		x10, x0, x1
++1:
++	dc		cvac, x9
++	add		x9, x9, #64
++	cmp		x9, x10
++	b.lo	1b
++	dsb		sy
++	mov		x2, #1
++	mrs		x9, SCTLR_EL1
++	bic		x9, x9, #1
++	msr		SCTLR_EL1, x9
++	isb
++	adr		x9, Lloader_stub_slot
++	ldr		x9, [x9, #8]
++	cbz		x9, .
++	br		x9
++	.align	3
++	.globl EXT(loader_stub_slot)
++LEXT(loader_stub_slot)
++Lloader_stub_slot:
++	.ascii	"XNULDRST"				// magic the loader searches for
++	.quad	0						// PA of the loader's return stub
++	.quad	0						// checkpoint number to stop at (0 = none)
++	.quad	0						// (physical - virtual) offset of the static kernel image
++
++#if defined(GENERIC_PSCI_SMP)
++/*
++ * The same for a core other than the boot processor, from its first
++ * instruction (reset_vector) until common_start gives it the kernel's
++ * vectors. The boot loader is not this core's to return to; it leaves a note
++ * of what happened where the processor that is waiting for it looks
++ * (psci_smp_start_cpu()) and switches itself off again.
++ *
++ * VBAR holds a physical address here too, so the note is addressed
++ * physically; the store goes straight to memory when the MMU is still off,
++ * and is sent there when it is not.
++ */
++	.align	11
++	.globl EXT(LowSecondaryExceptionVectorBase)
++LEXT(LowSecondaryExceptionVectorBase)
++	/* EL1 SP 0 */
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	/* EL1 SP1 */
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	/* EL0 64 */
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	/* EL0 32 */
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++	.align	7
++	b		Lsecondary_early_exception
++
++	.align	3
++Lsecondary_early_exception:
++	// struct psci_smp_start_fault: { valid, MPIDR, ESR, ELR, FAR, LR, SP }
++	adrp	x9, EXT(psci_smp_start_fault)@page
++	add		x9, x9, EXT(psci_smp_start_fault)@pageoff
++	mrs		x10, MPIDR_EL1
++	str		x10, [x9, #8]
++	mrs		x10, ESR_EL1
++	str		x10, [x9, #16]
++	mrs		x10, ELR_EL1
++	str		x10, [x9, #24]
++	mrs		x10, FAR_EL1
++	str		x10, [x9, #32]
++	str		lr, [x9, #40]
++	mov		x10, sp
++	str		x10, [x9, #48]
++	mov		x10, #1
++	str		x10, [x9]
++	dc		cvac, x9
++	dsb		sy
++	// PSCI CPU_OFF, by the firmware's calling convention (psci_smp_hvc)
++	adrp	x9, EXT(psci_smp_hvc)@page
++	add		x9, x9, EXT(psci_smp_hvc)@pageoff
++	ldr		w9, [x9]
++	mov		x0, #0x0002
++	movk	x0, #0x8400, lsl #16
++	cbnz	w9, 1f
++	smc		#0
++	b		2f
++1:
++	hvc		#0
++2:
++	wfi											// it does not return; if it does, stay here
++	b		2b
++#endif /* defined(GENERIC_PSCI_SMP) */
+ 	.align 12, 0
+ 
+ #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR) || defined(KERNEL_INTEGRITY_PV_CTRR)
+@@ -463,22 +622,51 @@ start_cpu:
+  * Cold boot init routine.  Called from __start
+  *   x0 - Boot args
+  */
++/*
++ * LOADER_CHECKPOINT n
++ *   Bring-up aid: if the loader asked to stop at checkpoint n, return to it
++ *   right here (reason 2, code n). Usable while executing at physical
++ *   addresses, MMU off or on (V=P). Clobbers x0-x3, x9-x11.
++ */
++.macro LOADER_CHECKPOINT
++	adrp	x9, EXT(loader_stub_slot)@page
++	add		x9, x9, EXT(loader_stub_slot)@pageoff
++	ldr		x10, [x9, #16]
++	cmp		x10, #$0
++	b.ne	1f
++	mov		x0, #0
++	mov		x1, #0
++	mov		x2, #2
++	mov		x3, #$0
++	mrs		x11, SCTLR_EL1
++	bic		x11, x11, #1
++	msr		SCTLR_EL1, x11
++	isb
++	ldr		x9, [x9, #8]
++	br		x9
++1:
++.endmacro
++
+ 	.align 2
+ 	.globl EXT(start_first_cpu)
+ LEXT(start_first_cpu)
+ 
+-	// Unlock the core for debugging
+-	msr		OSLAR_EL1, xzr
+ 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
+ 
+ 	mov		x20, x0
+ 	mov		x21, #0
++	LOADER_CHECKPOINT 1
+ 
+-	// Set low reset vector before attempting any loads
++	// Set low reset vector before attempting anything that might trap
++	// (under a third-party hypervisor even the OS lock write below can).
+ 	adrp	x0, EXT(LowExceptionVectorBase)@page
+ 	add		x0, x0, EXT(LowExceptionVectorBase)@pageoff
+ 	MSR_VBAR_EL1_X0
+ 
++	// Unlock the core for debugging
++	msr		OSLAR_EL1, xzr
++	LOADER_CHECKPOINT 2
++
+ 
+ 	// Get the kernel memory parameters from the boot args
+ 	ldr		x22, [x20, BA_VIRT_BASE]			// Get the kernel virt base
+@@ -623,6 +811,7 @@ Lkernelcache_base_found:
+ 	/* Ensure TTEs are visible */
+ 	dsb		ish
+ 
++	LOADER_CHECKPOINT 3
+ 
+ 	b		common_start
+ 
+@@ -743,10 +932,11 @@ common_start:
+ 1:
+ 	MSR_VBAR_EL1_X0
+ 
+-#if HAS_APPLE_PAC
++#if HAS_APPLE_PAC && !HAS_STD_PAC
+ 	PAC_INIT_KEY_STATE tmp=x0, tmp2=x1
+-#endif /* HAS_APPLE_PAC */
++#endif /* HAS_APPLE_PAC && !HAS_STD_PAC */
+ 
++	LOADER_CHECKPOINT 7		// darwin: reached common_start, about to enable the MMU
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0
+@@ -757,6 +947,7 @@ common_start:
+ 	cmp		x0, x1
+ 	bne		.
+ #endif /* !VMAPPLE */
++	LOADER_CHECKPOINT 8		// darwin: MMU enabled and SCTLR read-back matched
+ 
+ #if (!CONFIG_KERNEL_INTEGRITY || (CONFIG_KERNEL_INTEGRITY && !defined(KERNEL_INTEGRITY_WT)))
+ 	/* Watchtower
+@@ -773,6 +964,40 @@ common_start:
+ 	// Clear thread pointer
+ 	msr		TPIDR_EL1, xzr						// Set thread register
+ 
++#if HAS_STD_PAC
++	/*
++	 * The kernel's pointer authentication keys, now that the MMU is on (the key block is
++	 * addressed by its virtual address) and SCTLR_EL1 has enabled the signing instructions, and
++	 * still before the first C function: the first signed pointer the kernel makes has to be
++	 * signed with these keys.  On a secondary CPU this loads the keys the boot CPU made.
++	 */
++	PAC_INIT_KEY_STATE tmp=x0, tmp2=x1
++#endif /* HAS_STD_PAC */
++#if HAS_STD_PAC        /* darwin: no key registers on an ARMv8.2 core */
++	// darwin DIAGNOSTIC (checkpoint 9): report the key registers the kernel actually loaded, as an
++	// "early exception" (reason 1): esr=0x9d9d elr=APIAKeyLo far=APIBKeyLo lr=TCR_EL1 sp=mem IB lo.
++	adrp	x9, EXT(loader_stub_slot)@page
++	add		x9, x9, EXT(loader_stub_slot)@pageoff
++	ldr		x10, [x9, #16]
++	cmp		x10, #9
++	b.ne	1f
++	mrs		x4, APIAKeyLo_EL1
++	mrs		x5, APIBKeyLo_EL1
++	mrs		x6, TCR_EL1
++	ldr		x7, [x2, #16]
++	mov		x0, #0
++	mov		x1, #0
++	mov		x2, #1
++	mov		x3, #0x9d9d
++	mrs		x11, SCTLR_EL1
++	bic		x11, x11, #1
++	msr		SCTLR_EL1, x11
++	isb
++	ldr		x9, [x9, #8]
++	br		x9
++1:
++#endif /* HAS_STD_PAC */
++
+ 
+ #if defined(APPLE_ARM64_ARCH_FAMILY)
+ 	mrs		x12, MDSCR_EL1
+@@ -785,6 +1010,7 @@ common_start:
+ 	mrs x12, MIDR_EL1
+ 
+ 	APPLY_TUNABLES x12, x13, x14
++	LOADER_CHECKPOINT 10		// darwin: past APPLY_TUNABLES
+ 
+ #if HAS_CLUSTER && !NO_CPU_OVRD
+ 	// Unmask external IRQs if we're restarting from non-retention WFI
+@@ -813,6 +1039,7 @@ common_start:
+ 	mov	lr, x21
+ #endif
+ 
++	LOADER_CHECKPOINT 11		// darwin: about to ret into arm_init()
+ 	// Return to arm_init()
+ 	ret
+ 
+diff --git a/osfmk/arm64/static_if.c b/osfmk/arm64/static_if.c
+--- a/osfmk/arm64/static_if.c
++++ b/osfmk/arm64/static_if.c
+@@ -78,6 +78,11 @@ ml_static_if_entry_patch(static_if_entry_t sie, int branch)
+ MARK_AS_FIXUP_TEXT void
+ ml_static_if_flush_icache(void)
+ {
++#if DARWIN_GSI
++	/* the GSI: each patch point's line was invalidated to the point of unification already (ic ivau, above) */
++	asm volatile ("dsb ish\n\tisb" ::: "memory");   /* (a newline: a ';' would begin a comment) */
++	return;
++#endif
+ 	asm volatile (""
+              "ic      ialluis"       "\n\t"
+              "dsb     sy"            "\n\t"
+diff --git a/osfmk/arm64/tlb.h b/osfmk/arm64/tlb.h
+--- a/osfmk/arm64/tlb.h
++++ b/osfmk/arm64/tlb.h
+@@ -28,12 +28,71 @@
+ 
+ #pragma once
+ 
++#include <sys/cdefs.h>
+ #include <arm64/proc_reg.h>
+ #include <machine/atomic.h>
+ 
+ #define tlbi_addr(x) ((((x) >> 12) & TLBI_ADDR_MASK) << TLBI_ADDR_SHIFT)
+ #define tlbi_asid(x) (((uintptr_t)(x) & TLBI_ASID_MASK) << TLBI_ASID_SHIFT)
+ 
++#if DARWIN_GSI
++/*
++ * the GSI: there is no TLB but the host's mappings of the pages (osfmk/gsi/gsi_mmu.c). The kernel's follow its
++ * tables at once; a process's are made on its faults, from its pmap's tables as they are then, and an
++ * invalidation takes them away from the process the ASID is, to be made again at the next access. Each is
++ * done when asked: the synchronization has nothing left to wait for. The operands are the instructions'
++ * ((ASID << 48) | VA >> 12).
++ */
++__BEGIN_DECLS
++extern void gsi_tlb_flush_all(void);
++extern void gsi_tlb_flush_asid(uint64_t asid);
++extern void gsi_tlb_flush_va(uint64_t asid, bool all_asids, uint64_t start_va, uint64_t end_va);
++__END_DECLS
++
++#define GSI_TLBI_VA(op)         (((op) & TLBI_ADDR_MASK) << 12)
++#define GSI_TLBI_ASID(op)       ((op) >> TLBI_ASID_SHIFT)
++
++static inline void sync_tlb_flush(void) { __builtin_arm_dsb(DSB_ISH); }
++static inline void sync_tlb_flush_local(void) { __builtin_arm_dsb(DSB_ISH); }
++static inline void arm64_sync_tlb(bool strong __unused) { }
++static inline void flush_mmu_tlb_async(void) { gsi_tlb_flush_all(); }
++static inline void flush_mmu_tlb(void) { gsi_tlb_flush_all(); }
++static inline void flush_core_tlb_async(void) { gsi_tlb_flush_all(); }
++static inline void flush_core_tlb(void) { gsi_tlb_flush_all(); }
++
++static inline void
++flush_mmu_tlb_allentries_async(uint64_t start, uint64_t end, uint64_t pmap_page_size __unused,
++    bool last_level_only __unused, bool strong __unused)
++{
++	gsi_tlb_flush_va(0, true, GSI_TLBI_VA(start), GSI_TLBI_VA(end));
++}
++
++static inline void
++flush_mmu_tlb_allentries(uint64_t start, uint64_t end, uint64_t pmap_page_size, bool last_level_only, bool strong)
++{
++	flush_mmu_tlb_allentries_async(start, end, pmap_page_size, last_level_only, strong);
++}
++
++static inline void
++flush_mmu_tlb_entries_async(uint64_t start, uint64_t end, uint64_t pmap_page_size __unused,
++    bool last_level_only __unused, bool strong __unused)
++{
++	gsi_tlb_flush_va(GSI_TLBI_ASID(start), false, GSI_TLBI_VA(start), GSI_TLBI_VA(end));
++}
++
++static inline void
++flush_mmu_tlb_entries(uint64_t start, uint64_t end, uint64_t pmap_page_size, bool last_level_only, bool strong)
++{
++	flush_mmu_tlb_entries_async(start, end, pmap_page_size, last_level_only, strong);
++}
++
++static inline void flush_mmu_tlb_asid_async(uint64_t val, bool strong __unused) { gsi_tlb_flush_asid(GSI_TLBI_ASID(val)); }
++static inline void flush_mmu_tlb_asid(uint64_t val, bool strong __unused) { gsi_tlb_flush_asid(GSI_TLBI_ASID(val)); }
++static inline void flush_core_tlb_asid_async(uint64_t val) { gsi_tlb_flush_asid(GSI_TLBI_ASID(val)); }
++static inline void flush_core_tlb_asid(uint64_t val) { gsi_tlb_flush_asid(GSI_TLBI_ASID(val)); }
++
++#else /* !DARWIN_GSI */
++
+ #if __ARM_KERNEL_PROTECT__
+ /*
+  * __ARM_KERNEL_PROTECT__ adds two complications to TLB management:
+@@ -474,3 +533,4 @@ flush_core_tlb_allrange(uint64_t val)
+ 
+ #endif // __ARM_RANGE_TLBI__
+ 
++#endif /* !DARWIN_GSI */
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -119,6 +119,12 @@ TUNABLE(bool, allow_printf_from_interrupts_disabled_context, "nointr_consio", fa
+ #define allow_printf_from_interrupts_disabled_context false
+ #endif
+ 
++/*
++ * console_screen=1: what goes to the serial console goes to the video console too (a verbose boot shows
++ * the whole log on the screen, not only what came before the serial port was taken; darwin)
++ */
++static TUNABLE(bool, console_on_screen_too, "console_screen", false);
++
+ SECURITY_READ_ONLY_EARLY(struct console_ops) cons_ops[] = {
+ 	{
+ 		.putc = serial_putc_options, .getc = _serial_getc,
+@@ -261,6 +267,10 @@ _cnputc(char c, bool poll)
+ 	}
+ 
+ 	cons_ops[idx].putc(c, poll);
++	/* darwin: the console on the screen as well as on the serial port (QEMU: a log to read, a screen to look at) */
++	if (idx == SERIAL_CONS_OPS && console_on_screen_too) {
++		vcputc_options(c, poll);
++	}
+ }
+ 
+ /**
+@@ -590,6 +600,23 @@ console_write(char *str, int size)
+ 	}
+ }
+ 
++#if DARWIN_GSI
++/* the GSI: what the ring still holds, out at once (the run's end: osfmk/gsi/gsi_rt.c's loader_return()) */
++void gsi_console_drain(void);
++void
++gsi_console_drain(void)
++{
++	while (console_ring.used > 0) {
++		const int before_wrap = (int)((console_ring.buffer + console_ring.len) - console_ring.read_ptr);
++		const int n = MIN(console_ring.used, before_wrap);
++
++		_cnputs(console_ring.read_ptr, n, true);
++		console_ring.read_ptr = console_ring.buffer + ((console_ring.read_ptr - console_ring.buffer + n) % console_ring.len);
++		console_ring.used -= n;
++	}
++}
++#endif /* DARWIN_GSI */
++
+ /**
+  * Output a character directly to the underlying console (either video or serial).
+  * This directly bypasses the console serial buffer (as provided by console_write())
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -109,6 +109,8 @@
+ #endif
+ 
+ #include "sys/msgbuf.h"
++#include <sys/board/display.h>
++#include <sys/board/loader.h>
+ 
+ /*
+  * Generic Console (Front-End)
+@@ -1293,6 +1295,15 @@ static int vc_rendered_char_size = 0;
+ #define REN_MAX_DEPTH   32
+ static unsigned char vc_rendered_char[ISO_CHAR_HEIGHT * ((REN_MAX_DEPTH / 8) * ISO_CHAR_WIDTH)];
+ 
++/*
++ * console_scale=2 draws the console's 8 x 16 font at 16 x 32 (on a 32-bit framebuffer): a phone's screen
++ * has the pixels of a large monitor in a hand's width. Every place that turns a character cell into pixels goes
++ * by VC_CHAR_WIDTH and VC_CHAR_HEIGHT.
++ */
++static unsigned int vc_text_scale = 1;
++#define VC_CHAR_WIDTH   (ISO_CHAR_WIDTH * vc_text_scale)
++#define VC_CHAR_HEIGHT  (ISO_CHAR_HEIGHT * vc_text_scale)
++
+ #if defined(XNU_TARGET_OS_OSX)
+ #define CONFIG_VC_PROGRESS_METER_SUPPORT        1
+ #endif /* XNU_TARGET_OS_OSX */
+@@ -1336,7 +1347,7 @@ vc_clear_screen(unsigned int xx, unsigned int yy, unsigned int scrreg_top,
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowscanbytes >> 2;
+ 	rowlongs = vinfo.v_rowbytes >> 2;
+ 
+@@ -1563,6 +1574,41 @@ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+ 	if (attrs_previous) {
+ 		theCharPrevious = NULL;
+ 	}
++	if (vc_text_scale > 1) {
++		/* each pixel of the font a vc_text_scale-pixel square (console_scale) */
++		where = (uint32_t*)(vinfo.v_baseaddr +
++		    (yy * VC_CHAR_HEIGHT * vinfo.v_rowbytes) +
++		    (xx * VC_CHAR_WIDTH * 4));
++		for (i = 0; i < ISO_CHAR_HEIGHT; i++) {
++			uint32_t row[ISO_CHAR_WIDTH], lastpixel = 0;
++			int x;
++			for (x = 0; x < ISO_CHAR_WIDTH; x++) {
++				uint32_t val = *theChar++, save = val;
++				if ((attrs & ATTR_BOLD) && lastpixel && !save) {
++					val = 0xFFFFFFFF;
++				}
++				if (attrs & ATTR_REVERSE) {
++					val = ~val;
++				}
++				if ((attrs & ATTR_UNDER) && i == ISO_CHAR_HEIGHT - 1) {
++					val = ~val;
++				}
++				row[x] = (vc_color_back & ~val) | (vc_color_fore & val);
++				lastpixel = save;
++			}
++			for (unsigned int dy = 0; dy < vc_text_scale; dy++) {
++				uint32_t *store = where;
++				for (x = 0; x < ISO_CHAR_WIDTH; x++) {
++					for (unsigned int dx = 0; dx < vc_text_scale; dx++) {
++						*store++ = row[x];
++					}
++				}
++				where = (uint32_t*)(((unsigned char*)where) + vinfo.v_rowbytes);
++			}
++		}
++		return;
++	}
++
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+ 	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+ 	    (xx * ISO_CHAR_WIDTH * 4));
+@@ -1708,9 +1754,9 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+ 	}
+ 
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx /** ISO_CHAR_WIDTH*/ * vinfo.v_depth));
+-	for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++	    (yy * VC_CHAR_HEIGHT * vinfo.v_rowbytes) +
++	    (xx /** ISO_CHAR_WIDTH*/ * vinfo.v_depth * vc_text_scale));
++	for (line = 0; line < (int)VC_CHAR_HEIGHT; line++) {
+ 		switch (vinfo.v_depth) {
+ 		case 8:
+ 			where[0] = ~where[0];
+@@ -1722,7 +1768,7 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+ 			}
+ 			break;
+ 		case 32:
+-			for (col = 0; col < 8; col++) {
++			for (col = 0; col < (int)VC_CHAR_WIDTH; col++) {
+ 				where[col] = ~where[col];
+ 			}
+ 			break;
+@@ -1740,7 +1786,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+ 
+@@ -1751,7 +1797,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 	i = (scrreg_bottom - scrreg_top) - num;
+ 
+ 	while (i-- > 0) {
+-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++		for (line = 0; line < VC_CHAR_HEIGHT; line++) {
+ 			/*
+ 			 * Only copy what is displayed
+ 			 */
+@@ -1774,7 +1820,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+ 
+@@ -1784,7 +1830,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+ 	i = (scrreg_bottom - scrreg_top) - num;
+ 
+ 	while (i-- > 0) {
+-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++		for (line = 0; line < VC_CHAR_HEIGHT; line++) {
+ 			/*
+ 			 * Only copy what is displayed
+ 			 */
+@@ -2779,11 +2825,57 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
+ 	simple_unlock(&vc_progress_lock);
+ }
+ 
++/*
++ * darwin: the boot screen's bar. When the loader shows a boot logo (Darwin OpenCore's Kernel > BootLogo) it gives the
++ * row under it, boot-arg darwin_bar_y, and the window server's shaders -- compiled on the first start, read from their
++ * cache after it -- move a bar there (DarwinGPU's kDarwinBootProgress, from darwin-metal): Darwin's cream on its dark
++ * khaki, two fifths of the screen wide. The window server's first frame ends it (kPEReleaseScreen): nothing of it is
++ * drawn after that. (macOS's progress meter, which this is in the place of, is compiled for macOS alone.)
++ */
++static uint32_t darwin_bar_y;
++static bool     darwin_bar_gone;
++static uint32_t darwin_bar_drawn = UINT32_MAX;
++
++void
++darwin_boot_progress(uint32_t done, uint32_t expected)
++{
++	uint32_t width, height, x0, fill;
++
++	if (darwin_bar_y == 0 || expected == 0 || darwin_bar_gone || vinfo.v_baseaddr == 0 || vinfo.v_depth != 32) {
++		return;
++	}
++	width = vinfo.v_width * 2 / 5;
++	height = vinfo.v_width / 135 > 2 ? vinfo.v_width / 135 : 2;
++	if (darwin_bar_y + height > vinfo.v_height) {
++		return;
++	}
++	x0 = (vinfo.v_width - width) / 2;
++	fill = done >= expected ? width : (uint32_t)((uint64_t)done * width / expected);
++	if (fill == darwin_bar_drawn) {
++		return;
++	}
++	darwin_bar_drawn = fill;
++	for (uint32_t y = 0; y < height; y++) {
++		uint32_t *row = (uint32_t *)(vinfo.v_baseaddr + (vm_offset_t)(darwin_bar_y + y) * vinfo.v_rowbytes) + x0;
++
++		for (uint32_t x = 0; x < width; x++) {
++			row[x] = x < fill ? 0x00ece8d2 : 0x002e311d;
++		}
++	}
++}
++
+ static void
+ vc_initialize(__unused struct vc_info * vinfo_p)
+ {
+-	vinfo.v_rows = vinfo.v_height / ISO_CHAR_HEIGHT;
+-	vinfo.v_columns = vinfo.v_width / ISO_CHAR_WIDTH;
++	unsigned int scale = 1;
++	/* console_scale=2, the font at twice its size; only the 32-bit painter draws it so */
++	if (!PE_parse_boot_argn("console_scale", &scale, sizeof(scale)) || scale != 2 ||
++	    (vinfo.v_depth != 32 && vinfo.v_depth != 30)) {
++		scale = 1;
++	}
++	vc_text_scale = scale;
++	vinfo.v_rows = vinfo.v_height / VC_CHAR_HEIGHT;
++	vinfo.v_columns = vinfo.v_width / VC_CHAR_WIDTH;
+ 	vinfo.v_rowscanbytes = ((vinfo.v_depth + 7) / 8) * vinfo.v_width;
+ 	vc_uiscale = vinfo.v_scale;
+ 	if (vc_uiscale > kMaxProgressData) {
+@@ -2791,6 +2883,9 @@ vc_initialize(__unused struct vc_info * vinfo_p)
+ 	} else if (!vc_uiscale) {
+ 		vc_uiscale = 1;
+ 	}
++	if (!PE_parse_boot_argn("darwin_bar_y", &darwin_bar_y, sizeof(darwin_bar_y)) || darwin_bar_y >= vinfo.v_height) {
++		darwin_bar_y = 0;
++	}
+ }
+ 
+ void
+@@ -2801,6 +2896,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 	boolean_t graphics_now;
+ 	uint32_t delay;
+ 
++	loader_checkpoint(56);   /* darwin: entered initialize_screen */
+ 	if (boot_vinfo) {
+ 		struct vc_info new_vinfo = vinfo;
+ 		boolean_t makeMapping = FALSE;
+@@ -2847,6 +2943,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ #ifndef __LP64__
+ 			new_vinfo.v_physaddr |= (((uint64_t) boot_vinfo->v_baseAddrHigh) << 32);
+ #endif
++			loader_checkpoint(57);   /* darwin: about to kprintf the framebuffer */
+ 			kprintf("initialize_screen: b=%08llX, w=%08X, h=%08X, r=%08X, d=%08X\n",                  /* (BRINGUP) */
+ 			    new_vinfo.v_physaddr, new_vinfo.v_width, new_vinfo.v_height, new_vinfo.v_rowbytes, new_vinfo.v_type);       /* (BRINGUP) */
+ 		}
+@@ -2860,8 +2957,12 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 			gc_acquired = TRUE;
+ 		} else {
+ 			if (makeMapping) {
+-#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
++#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(BCM2837) || defined(DARWIN_GSI)
+ 				/*
++				 * (Generic ARM boards too: scrolling reads the framebuffer
++				 * back, and as device memory that is one bus access per
++				 * word - seconds per line on a phone-sized screen.)
++				 *
+ 				 * Framebuffers would normally use VM_WIMG_RT, which
+ 				 * io_map doesn't support.  However this buffer is set up
+ 				 * by the bootloader and doesn't require D$ cleaning, so
+@@ -2877,7 +2978,9 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 				} else {
+ 					newMapSize = (unsigned int) round_page(new_vinfo.v_height * new_vinfo.v_rowbytes);                      /* Remember size */
+ 				}
++				loader_checkpoint(53);   /* darwin: about to map the framebuffer */
+ 				newVideoVirt = ml_io_map_unmappable((vm_map_offset_t)new_vinfo.v_physaddr, newMapSize, flags);   /* Allocate address space for framebuffer */
++				loader_checkpoint(54);   /* darwin: framebuffer mapped */
+ 			}
+ 			new_vinfo.v_baseaddr = newVideoVirt + boot_vinfo->v_offset;                     /* Set the new framebuffer address */
+ 		}
+@@ -2927,6 +3030,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 			gc_ops.show_cursor  = vc_reverse_cursor;
+ 			gc_ops.update_color = vc_update_color;
+ 			gc_initialize(&vinfo);
++			loader_checkpoint(55);   /* darwin: past gc_initialize */
+ 		}
+ 	}
+ 
+@@ -3004,6 +3108,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 		break;
+ 
+ 	case kPEReleaseScreen:
++		darwin_bar_gone = TRUE;         /* (the window server's first frame: the boot screen's bar is over) */
+ 		gc_acquired = FALSE;
+ 		gc_desire_text = FALSE;
+ 		gc_enable( FALSE );
+diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
+--- a/osfmk/prng/prng_random.c
++++ b/osfmk/prng/prng_random.c
+@@ -67,6 +67,18 @@ bootseed_init_bootloader(uint32_t request_size, uint8_t *dst)
+ 	uint32_t n;
+ 
+ 	n = PE_get_random_seed(dst, request_size);
++	/*
++	 * darwin: our loader hands over SHA512_DIGEST_LENGTH (64) bytes of the firmware's randomness, not
++	 * the 4 x 64 this kernel asks for on arm64. The rest repeats them, each copy marked with its offset:
++	 * the kernel's DRBG mixes all of it, and there is no more entropy than the 64 bytes either way --
++	 * what the kernel of Darwin 16.5 started from.
++	 */
++	if (n >= SEED_SIZE && n < request_size) {
++		for (uint32_t at = n; at < request_size; at++) {
++			dst[at] = dst[at % n] ^ (uint8_t)(at / n) ^ (uint8_t)(at >> 8);
++		}
++		n = request_size;
++	}
+ 	if (n < request_size) {
+ 		/*
+ 		 * Insufficient entropy is fatal.  We must fill the
+diff --git a/pexpert/arm/pe_fiq.c b/pexpert/arm/pe_fiq.c
+--- a/pexpert/arm/pe_fiq.c
++++ b/pexpert/arm/pe_fiq.c
+@@ -10,6 +10,9 @@
+ #include <machine/machine_routines.h>
+ #include <pexpert/device_tree.h>
+ #include <pexpert/arm64/board_config.h>
++#if defined(GENERIC_GIC_V3_IRQ)
++#include <sys/board/irq.h>
++#endif
+ 
+ 
+ #if HAS_GIC_V3
+@@ -169,6 +172,23 @@ pe_init_fiq()
+ 	__builtin_arm_wsr64("ICC_IGRPEN0_EL1", 1);
+ 	__builtin_arm_isb(ISB_SY);
+ }
++#elif DARWIN_GSI
++/* the GSI: the processor's interrupts are the host's signals and futexes (osfmk/gsi/gsi_cpu.c) */
++extern void gsi_irq_cpu_init(void);
++
++void
++pe_init_fiq()
++{
++	gsi_irq_cpu_init();
++}
++#elif defined(GENERIC_GIC_V3_IRQ)
++/* Generic boards: Group 1 IRQs through a GICv3, see osfmk/arm64/gic_v3_irq.c */
++
++void
++pe_init_fiq()
++{
++	gic_v3_irq_cpu_init();
++}
+ #else
+ void
+ pe_init_fiq()
+diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine.c
+--- a/pexpert/arm/pe_identify_machine.c
++++ b/pexpert/arm/pe_identify_machine.c
+@@ -26,6 +26,11 @@ static vm_offset_t gPESoCBasePhys;
+ static uint32_t pe_arm_init_timer(void *args);
+ 
+ 
++/* darwin: the kernel's absolute time is 5/4 of the 19.2 MHz counter (see pe_identify_machine) */
++bool darwin_timebase_24 = false;
++/* (gsi: of any host's counter, num/den of it, floor(counter * num / den): 5/4 for 19.2 MHz) */
++uint64_t darwin_tb_num = 1, darwin_tb_den = 1;
++
+ /*
+  * pe_identify_machine:
+  *
+@@ -146,6 +151,59 @@ pe_identify_machine(boot_args * bootArgs)
+ 		}
+ 	}
+ 
++	/*
++	 * darwin: the timer at 24 MHz for iOS.  Every iPhone's timebase runs at 24 MHz (mach_timebase_info
++	 * 125/3), and iOS 27 is written for that: AudioToolbox, CoreHaptics, the media stack and hundreds of
++	 * other places convert host ticks with a constant 24000000.0, 1/24e6 or "* 125 / 3" rather than
++	 * asking.  This board's generic timer counts the 19.2 MHz crystal (625/12), so all of those were
++	 * off: a haptic event 10 s of host time from the synthesizer's anchor was placed 2 s away from
++	 * where it belonged (seconds late in the runs), and the lock screen's taps were gone before they
++	 * played.  The kernel therefore keeps its absolute time in 24 MHz ticks -- 5/4 of the counter,
++	 * hw + hw / 4 exactly -- programs the decrementer back in the counter's own ticks, and takes EL0's
++	 * own reads of CNTVCT/CNTPCT/CNTFRQ away (CNTKCTL_EL1) to answer them the same way in the EL0
++	 * vector (osfmk/arm64/locore.s): some 50 ns a read, 30-60 thousand reads a second right after a
++	 * boot.  gPEClockFrequencyInfo then says 24 MHz to the whole kernel; dec_clock_rate_hz keeps the
++	 * counter's own rate.
++	 *
++	 * tb24=0: the timebase stays the counter's own 19.2 MHz (mach_timebase_info 625/12) and EL0 reads
++	 * the counter itself, as before; the default on a 19.2 MHz board, 1, gives iOS an iPhone's 24 MHz.
++	 */
++#if DARWIN_GSI
++	/*
++	 * the GSI: the same 24 MHz over any host's counter (19.2, 26, 25 MHz, the 1 GHz of ARMv8.6...), num/den of it
++	 * with the fraction reduced. A process's own reads of the counter, which Linux lets it make and the kernel
++	 * cannot take away, are made the stub's by osfmk/gsi/gsi_user.c (gsi_user_patch_text()), which answers them
++	 * with the same floor(counter * num / den) (arch/gsi/stub/stub.c).
++	 */
++	if (gPEClockFrequencyInfo.timebase_frequency_hz != 0 && gPEClockFrequencyInfo.timebase_frequency_hz != 24000000) {
++		uint32_t tb24 = 1;
++		uint64_t a = 24000000, b = gPEClockFrequencyInfo.timebase_frequency_hz;
++
++		(void)PE_parse_boot_argn("tb24", &tb24, sizeof(tb24));
++		while (b != 0) {
++			const uint64_t r = a % b;
++			a = b;
++			b = r;
++		}
++		if (tb24 != 0) {
++			darwin_tb_num = 24000000 / a;
++			darwin_tb_den = gPEClockFrequencyInfo.timebase_frequency_hz / a;
++			darwin_timebase_24 = true;
++			gPEClockFrequencyInfo.timebase_frequency_hz = 24000000;
++		}
++	}
++#else
++	if (gPEClockFrequencyInfo.timebase_frequency_hz == 19200000) {
++		uint32_t tb24 = 1;
++
++		(void)PE_parse_boot_argn("tb24", &tb24, sizeof(tb24));
++		if (tb24 != 0) {
++			darwin_timebase_24 = true;
++			gPEClockFrequencyInfo.timebase_frequency_hz = 24000000;
++		}
++	}
++#endif /* DARWIN_GSI */
++
+ 	/* Set the num / den pairs form the hz values. */
+ 	gPEClockFrequencyInfo.bus_clock_rate_num = gPEClockFrequencyInfo.bus_clock_rate_hz;
+ 	gPEClockFrequencyInfo.bus_clock_rate_den = 1;
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -21,6 +21,7 @@
+ #include <os/overflow.h>
+ 
+ #include <pexpert/arm64/board_config.h>
++#include <sys/board/loader.h>
+ 
+ #if CONFIG_SPTM
+ #include <arm64/sptm/sptm.h>
+@@ -170,7 +171,9 @@ check_for_panic_log(void)
+ 		return;
+ 	}
+ 
++	loader_checkpoint(60);   /* darwin: about to map the panic region */
+ 	gPanicBase = ml_io_map_wcomb(reg_prop[0], panic_region_length[0]);
++	loader_checkpoint(61);   /* darwin: panic region mapped */
+ 
+ 	/* Deduct the size of the panic header from the panic region size */
+ 	panic_text_len = panic_region_length[0] - sizeof(struct embedded_panic_header);
+@@ -193,6 +196,9 @@ check_for_panic_log(void)
+ 	panic_info = (struct embedded_panic_header *)gPanicBase;
+ 
+ 	/* Check if a shared memory console is running in the panic buffer */
++	uint32_t darwin_magic = panic_info->eph_magic;
++	loader_checkpoint(62);   /* darwin: read the panic region magic */
++	(void)darwin_magic;
+ 	if (panic_info->eph_magic == 'SHMC') {
+ 		panic_console_available = TRUE;
+ 		return;
+@@ -212,7 +218,15 @@ check_for_panic_log(void)
+ 
+ 	/* Clear panic region */
+ 	CleanPoC_DcacheRegion_Force(gPanicBase, gPanicSize);
+-	bzero((void *)gPanicBase, gPanicSize);
++	loader_checkpoint(63);   /* darwin: panic region cleaned to PoC */
++	/*
++	 * darwin: not bzero(): its DC ZVA faults on this mapping on Qualcomm/Gunyah (the hypervisor's stage 2
++	 * is presumably Device here), and plain stores do not.
++	 */
++	for (volatile uint64_t *p = (volatile uint64_t *)gPanicBase; p < (volatile uint64_t *)(gPanicBase + gPanicSize); p++) {
++		*p = 0;
++	}
++	loader_checkpoint(64);   /* darwin: panic region zeroed */
+ }
+ 
+ int
+diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
+--- a/pexpert/arm/pe_kprintf.c
++++ b/pexpert/arm/pe_kprintf.c
+@@ -12,6 +12,7 @@
+ #include <kern/simple_lock.h>
+ #include <os/log_private.h>
+ #include <libkern/section_keywords.h>
++#include <sys/board/loader.h>
+ 
+ /* Globals */
+ typedef void (*PE_kputc_t)(char);
+@@ -163,6 +164,7 @@ serial_putc_crlf(char c)
+ 	if (c == '\n') {
+ 		uart_putc('\r');
+ 	}
++	loader_log_putc(c);
+ 	uart_putc(c);
+ }
+ 
+diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -733,6 +733,72 @@ pl011_uart_setup(const DeviceTreeNode *const devicetree_node)
+ 
+ /*****************************************************************************/
+ 
++#if DARWIN_GSI
++
++/*
++ * Darwin GSI: the console is the launcher's descriptor GSI_FD_LOG, what Linux gives the kernel for its serial
++ * line (osfmk/gsi/gsi_console.c). Output goes out a line at a time; input is the launcher's standard input.
++ */
++extern void gsi_console_putc(uint8_t c);
++extern int gsi_console_getc(void);      /* -1: nothing waiting */
++
++static int gsi_console_pending = -1;
++
++static void
++gsi_console_init(void)
++{
++}
++
++static unsigned int
++gsi_console_transmit_ready(void)
++{
++	return 1;
++}
++
++static void
++gsi_console_transmit_data(uint8_t c)
++{
++	gsi_console_putc(c);
++}
++
++static unsigned int
++gsi_console_receive_ready(void)
++{
++	if (gsi_console_pending < 0) {
++		gsi_console_pending = gsi_console_getc();
++	}
++	return gsi_console_pending >= 0;
++}
++
++static uint8_t
++gsi_console_receive_data(void)
++{
++	int c = gsi_console_pending;
++
++	gsi_console_pending = -1;
++	return (uint8_t)c;
++}
++
++SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) gsi_console_serial_functions =
++{
++	.init = gsi_console_init,
++	.transmit_ready = gsi_console_transmit_ready,
++	.transmit_data = gsi_console_transmit_data,
++	.receive_ready = gsi_console_receive_ready,
++	.receive_data = gsi_console_receive_data,
++	.device = SERIAL_PL011_UART
++};
++
++static void
++gsi_console_setup(__unused const DeviceTreeNode *const devicetree_node)
++{
++	register_serial_functions(&gsi_console_serial_functions);
++}
++
++#endif /* DARWIN_GSI */
++
++/*****************************************************************************/
++
+ /**
+  * Output @str onto every registered serial interface by polling.
+  *
+@@ -809,6 +875,9 @@ static const struct {
+ #ifdef PL011_UART
+ 	{ .compatible = "arm,pl011", .setup = pl011_uart_setup },
+ #endif // PL011_UART
++#if DARWIN_GSI
++	{ .compatible = "darwin,gsi-console", .setup = gsi_console_setup },
++#endif
+ };
+ 
+ /**
+@@ -901,10 +970,15 @@ serial_init(void)
+ 
+ 	soc_base = pe_arm_get_soc_base_phys();
+ 
++#if DARWIN_GSI
++	/* (gsi: no SoC, no registers -- the console is a descriptor, and kprintf() and printf() go out on it) */
++	(void)soc_base;
++#else
+ 	if (soc_base == 0) {
+ 		uart_initted = true;
+ 		return 0;
+ 	}
++#endif /* DARWIN_GSI */
+ 
+ 	PE_parse_boot_argn("disable-uart-irq", &disable_uart_irq, sizeof(disable_uart_irq));
+ 
+diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_config.h
+--- a/pexpert/pexpert/arm64/board_config.h
++++ b/pexpert/pexpert/arm64/board_config.h
+@@ -304,6 +304,28 @@
+ 
+ 
+ 
++#ifdef ARM64_BOARD_CONFIG_BCM2837
++#include <pexpert/arm64/BCM2837.h>
++
++#define MAX_L2_CLINE                   6
++#define MAX_CPUS                       8 /* QEMU virt / standard ARMv9 bring-up */
++/* (two: a phone's efficiency and performance cores, "cluster-type" E and P in the loader's device tree -- what the Edge
++ * scheduler places threads by (BCM2837.h: __ARM_AMP__); one where every core is alike, QEMU's) */
++#define MAX_CPU_CLUSTERS               2
++
++#define CORE_NCTRS                     8 /* Placeholder; KPC is not enabled for this target */
++#endif  /* ARM64_BOARD_CONFIG_BCM2837 */
++
++#ifdef ARM64_BOARD_CONFIG_GSI
++#include <pexpert/arm64/GSI.h>
++
++#define MAX_L2_CLINE                   6
++#define MAX_CPUS                       16 /* the host's processors, as many as a phone has */
++#define MAX_CPU_CLUSTERS               4
++#define CORE_NCTRS                     8 /* no counters */
++#endif  /* ARM64_BOARD_CONFIG_GSI */
++
++
+ #ifdef ARM64_BOARD_CONFIG_VMAPPLE
+ #include <pexpert/arm64/VMAPPLE.h>
+ 
+diff --git a/pexpert/pexpert/arm64/boot.h b/pexpert/pexpert/arm64/boot.h
+--- a/pexpert/pexpert/arm64/boot.h
++++ b/pexpert/pexpert/arm64/boot.h
+@@ -15,6 +15,11 @@
+ #include <pexpert/arm/consistent_debug.h>
+ #include <pexpert/arm/protos.h>
+ 
++/*
++ * darwin: 1024, xnu-12377's own, as the loader (boot/loader/src/xnu.h) fills it in: the two must agree, or the
++ * kernel reads bootFlags and memSizeActual where the loader wrote none and sizes everything from garbage (thread_max < 0,
++ * sys_ulock.c assertion). 608 before, the older loader's layout: a run's arguments outgrew it.
++ */
+ #define BOOT_LINE_LENGTH 1024
+ 
+ /*

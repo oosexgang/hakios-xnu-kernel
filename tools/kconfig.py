@@ -13,7 +13,7 @@ that describe each choice, fragments that make one, a .config of the result, and
                                                  symbol, each under #ifndef, so that a test can set one first
   tools/kconfig.py savedefconfig [FRAGMENT...]   the configuration as a fragment: only what differs from the defaults
 
-A FRAGMENT is a file of CONFIG_NAME=y and "# CONFIG_NAME is not set" lines (arch/arm64/configs/kconfig/*.config), or
+A FRAGMENT is a file of CONFIG_NAME=y and "# CONFIG_NAME is not set" lines (SETUP/configs/kconfig/*.config), or
 the name of one there; several are read in order, the later winning. With none, KCONFIG_FRAGMENTS (build.config.arm64)
 names them; with that empty, every symbol has its default.
 
@@ -30,8 +30,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FRAGMENTS = ROOT / 'arch/arm64/configs/kconfig'
-TOP_KCONFIG = 'Kconfig'
+FRAGMENTS = ROOT / 'SETUP/configs/kconfig'
+TOP_KCONFIG = 'SETUP/Kconfig'
 
 
 class KconfigError(Exception):
@@ -400,10 +400,10 @@ def fragment_path(name, root=ROOT):
     path = Path(name)
     if path.is_file():
         return path
-    for candidate in (root / 'arch/arm64/configs/kconfig' / name, root / 'arch/arm64/configs/kconfig' / f'{name}.config'):
+    for candidate in (root / 'SETUP/configs/kconfig' / name, root / 'SETUP/configs/kconfig' / f'{name}.config'):
         if candidate.is_file():
             return candidate
-    raise KconfigError(f'no fragment {name} (arch/arm64/configs/kconfig/: {", ".join(sorted(p.stem for p in (root / "arch/arm64/configs/kconfig").glob("*.config")))})')
+    raise KconfigError(f'no fragment {name} (SETUP/configs/kconfig/: {", ".join(sorted(p.stem for p in (root / "SETUP/configs/kconfig").glob("*.config")))})')
 
 
 def configuration(kconfig, fragments, root=ROOT):
@@ -446,9 +446,9 @@ def header(kconfig, values, paths):
 
 def used_symbols(root=ROOT):
     """(name, file:line) of every CONFIG_NAME asked as the configuration is -- if (CONFIG_NAME), C's own if: XNU's own
-    options are #if's -- in the files of ours that read kconfig.h (drivers/, arch/arm64/kernel/)"""
+    options are #if's -- in the files of ours that read kconfig.h (bsd/dev/board/, osfmk/arm64/)"""
     found = []
-    for directory in ('drivers', 'arch/arm64/kernel'):
+    for directory in ('bsd/dev/board', 'osfmk/arm64'):
         for path in sorted((root / directory).rglob('*')):
             if path.suffix not in ('.c', '.cpp', '.h') or not path.is_file():
                 continue

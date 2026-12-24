@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the processes of the system (Documentation/gsi-internals.md, gsi_user.h). A process is a Linux process
+ * Darwin GSI: the processes of the system (doc/gsi/gsi-internals.md, gsi_user.h). A process is a Linux process
  * that runs the stub; a thread of it in user mode is a Linux thread of that process, and the same thread in the kernel
  * is its kernel stack's Linux thread in the launcher's process (gsi_thread.c), which waits while the other runs.
  *

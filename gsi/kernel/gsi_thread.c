@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the kernel's threads (Documentation/gsi-internals.md).
+ * Darwin GSI: the kernel's threads (doc/gsi/gsi-internals.md).
  *
  * A kernel stack is a Linux thread of the launcher's process, which runs on it whatever thread of the kernel's
  * has the stack. When the scheduler switches a processor from one thread to another (Switch_context()), the

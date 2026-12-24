@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Documentation/boot-args.md, written from the kernel's sources: every boot argument the kernel reads, where it is
+"""doc/boot/boot-args.md, written from the kernel's sources: every boot argument the kernel reads, where it is
 read, and what the comment beside it says.
 
   tools/bootargs.py              print the reference
-  tools/bootargs.py --write      write Documentation/boot-args.md
-  tools/bootargs.py --check      fail if Documentation/boot-args.md is not what the sources say (`make check`)
+  tools/bootargs.py --write      write doc/boot/boot-args.md
+  tools/bootargs.py --check      fail if doc/boot/boot-args.md is not what the sources say (`make check`)
 
-A boot argument is found by its read (PE_parse_boot_argn, PE_parse_boot_arg_str, TUNABLE, and drivers/board/option.h's darwin_boot_option) in
-kernel/overlay and in the lines kernel/patches add. Its description is the comment in the same file that
+A boot argument is found by its read (PE_parse_boot_argn, PE_parse_boot_arg_str, TUNABLE, and bsd/dev/board/core/option.h's darwin_boot_option) in
+the files of ours in it and in the lines makedefs/patches add. Its description is the comment in the same file that
 names it as `name=`: so an argument is documented by writing that comment, once, where the code is.
 """
 import re
@@ -15,21 +15,27 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OVERLAY = ROOT / 'kernel/overlay'
 
 
 def overlay_files():
-    """(file in the repository, its path in the kernel's tree) for every file the kernel's overlay adds: kernel/overlay,
-    and the directories of the top kernel/lib.sh's OVERLAY_PLACES maps into the tree (arch/arm64/kernel, crypto, fs/)"""
-    places = [(OVERLAY, '')]
-    for repo, tree in re.findall(r'^\s*"([^":]+):([^"]+)"\s*$', (ROOT / 'kernel/lib.sh').read_text(), re.M):
-        places.append((ROOT / repo, tree + '/'))
-    for base, prefix in places:
-        for path in sorted(base.rglob('*')):
-            if path.is_file() and not (prefix and path.name in ('README.md', 'Kconfig')):
-                yield path, prefix + str(path.relative_to(base))
-PATCHES = ROOT / 'kernel/patches'
-OUT = ROOT / 'Documentation/boot-args.md'
+    """(file in the repository, its path in the kernel's tree) for every file the kernel's overlay adds: the directories of
+    makedefs/lib.sh's OVERLAY_DIRS, whose files have the tree's own paths, and those of OVERLAY_PLACES, which are another's"""
+    script = (ROOT / 'makedefs/lib.sh').read_text()
+    places = [(repo + '/', tree + '/') for repo, tree in re.findall(r'^\s*"([^":]+):([^"]+)"\s*$', script, re.M)]
+    for top in [*re.search(r'^OVERLAY_DIRS=\(([^)]*)\)', script, re.M).group(1).split(), 'gsi']:
+        for path in sorted((ROOT / top).rglob('*')):
+            if not path.is_file() or path.name in ('README.md', 'Kconfig'):
+                continue
+            name = path.relative_to(ROOT).as_posix()
+            place = next(((repo, tree) for repo, tree in places if name.startswith(repo)), None)
+            if place:
+                yield path, place[1] + name[len(place[0]):]
+            elif top != 'gsi':
+                yield path, name
+
+
+PATCHES = ROOT / 'makedefs/patches'
+OUT = ROOT / 'doc/boot/boot-args.md'
 
 READ = re.compile(r'(?:PE_parse_boot_argn|PE_parse_boot_arg_str|PE_parse_boot_arg|darwin_boot_option|darwin_wifi_option|darwin_virtio_wanted)\(\s*"([A-Za-z0-9_]+)"|'
                   r'TUNABLE(?:_WRITEABLE|_DEV_WRITEABLE|_DT)?\([^;]*?"([A-Za-z0-9_]+)"')
@@ -128,26 +134,26 @@ def collect():
     return found
 
 
-D, K = 'drivers/', 'drivers/iokit/'
+D, K = 'bsd/dev/board/', 'iokit/Kernel/'
 AREAS = [
     ('Display, graphics and input', (K + 'MiniIOMobileFramebuffer', K + 'MiniIOSurface', K + 'BoardGPU', K + 'MiniIOHIDResource',
                                      D + 'gpu/', D + 'video/backlight', D + 'video/display_scan', D + 'input/',
-                                     D + 'sensors/', D + 'soc/fastrpc', D + 'board/drivers')),
-    ('Power, CPU and temperature', (D + 'cpufreq/', D + 'power/', D + 'board/bench', D + 'board/cputop', K + 'BoardBattery',
+                                     D + 'sensors/', D + 'soc/fastrpc', D + 'core/drivers')),
+    ('Power, CPU and temperature', (D + 'cpufreq/', D + 'power/', D + 'core/bench', D + 'core/cputop', K + 'BoardBattery',
                                     K + 'GenericARMPE', 'iokit/Kernel/IOPMrootDomain',
-                                    'arch/arm64/kernel/psci_smp')),
+                                    'osfmk/arm64/psci_smp')),
     ('Sound, camera, haptics, flashlight', (D + 'sound/', D + 'media/', D + 'soc/adsp', D + 'input/haptic', D + 'video/torch')),
     ('Wi-Fi, Bluetooth, the modem and network', (D + 'net/', D + 'bluetooth/', D + 'modem/', D + 'soc/qmi', K + 'BoardWLAN',
                                                  K + 'BoardBluetooth', K + 'MiniIONetworkStack',
-                                                 'kernel/overlay/bsd/kern/kern_minimac')),
+                                                 'bsd/kern/kern_minimac')),
     ('The Android GSI', ('gsi/',)),
-    ('Storage and file systems', (D + 'storage/', 'fs/', 'bsd/miscfs/', 'bsd/dev/memdev', 'bsd/vfs/', K + 'BoardMedia')),
+    ('Storage and file systems', (D + 'storage/', 'bsd/miscfs/', 'bsd/dev/memdev', 'bsd/vfs/', K + 'BoardMedia')),
 ]
 REST = 'Kernel core, processes and diagnostics'
 
 
 def area_of(file):
-    """The area whose prefix of the file's path is the longest: drivers/input/haptic.c is not drivers/input/'s"""
+    """The area whose prefix of the file's path is the longest: bsd/dev/board/input/haptic.c is not bsd/dev/board/input/'s"""
     fits = [(len(prefix), title) for title, prefixes in AREAS for prefix in prefixes if file.startswith(prefix)]
     return max(fits)[1] if fits else REST
 
@@ -161,12 +167,12 @@ def render(found):
     bare = sum(1 for names in found.values() for text in names.values() if not text)
     out = ['# Boot arguments',
            '',
-           '<!-- GENERATED by tools/bootargs.py from kernel/overlay and kernel/patches: do not edit. `make docs` rewrites it. -->',
+           '<!-- GENERATED by tools/bootargs.py from the kernel\'s sources and makedefs/patches: do not edit. `make docs` rewrites it. -->',
            '',
            f'Every boot argument the kernel reads: {total} of them, by the file that reads them. The text is the comment',
            'beside the code, so the file named in each heading has the full explanation: ours by its path in this repository,',
            'a file of Apple\'s (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in their release, where a patch of',
-           '`kernel/patches/` changes it.',
+           '`makedefs/patches/` changes it.',
            '',
            '- Pass them with `--boot-arg NAME=VALUE` to the boot tool, or in the loader\'s command line.',
            '- An argument that is not given leaves its feature off unless the text says otherwise: drivers of a phone\'s',

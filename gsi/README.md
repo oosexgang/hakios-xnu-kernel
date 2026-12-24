@@ -3,8 +3,8 @@
 The kernel of this repository compiled as a Linux program, and all that runs beside it on the Linux an Android phone
 already has. Nothing of it is in a phone's own kernel, and a phone's own kernel needs nothing of it.
 
-How to build an image: [Documentation/gsi.md](../Documentation/gsi.md). How it works, and what was measured on phones:
-[Documentation/gsi-internals.md](../Documentation/gsi-internals.md).
+How to build an image: [doc/gsi/gsi.md](../doc/gsi/gsi.md). How it works, and what was measured on phones:
+[doc/gsi/gsi-internals.md](../doc/gsi/gsi-internals.md).
 
 | Here | Where it runs, or goes | What |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ How to build an image: [Documentation/gsi.md](../Documentation/gsi.md). How it w
 | `image/` | the phone, at boot | What makes the image of the layers (`mkgsi.sh`, `mkroot.sh`), and what the image starts with (`darwin.rc`, `start.sh`) |
 | `spike/` | a phone, by hand | The first look: what a trap costs on a phone |
 
-`../kernel/lib.sh` (`OVERLAY_PLACES`) is what puts the kernel's four parts into its tree. Changes to Apple's files are in
-`../kernel/patches/`, each inside `#if DARWIN_GSI` or `__BUILDING_XNU_LIB_GSI__`. The tests are `../workbench/gsi_*`.
+`../makedefs/lib.sh` (`OVERLAY_PLACES`) is what puts the kernel's four parts into its tree. Changes to Apple's files are in
+`../makedefs/patches/`, each inside `#if DARWIN_GSI` or `__BUILDING_XNU_LIB_GSI__`. The tests are `../tests/gsi_*`.
 
 It comes from [hakios-gsi](https://github.com/oosexgang/hakios-gsi), by vcvkk ([NOTICE.md](../NOTICE.md)).

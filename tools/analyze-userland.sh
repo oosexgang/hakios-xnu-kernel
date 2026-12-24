@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # clang's static analyzer on the user space this repository has for Darwin: the libraries put into
-# Darwin's processes and the programs of the small image (userland/userland/src, darwin/userland), against
+# Darwin's processes and the programs of the small image (userland/userland/src, userland/darwin/userland), against
 # the SDK the builds use. What it finds is listed, file by file, for a person to judge -- the kernel's
-# side is kernel/syntax-check.sh --analyze.
+# side is makedefs/syntax-check.sh --analyze.
 #
 #   tools/analyze-userland.sh [--why] [FILE...]
 #
 #   --why       each finding with the path the analyzer took to it
-#   FILE...     files of userland/userland/src or darwin/userland (all of their .c and .m if none)
+#   FILE...     files of userland/userland/src or userland/darwin/userland (all of their .c and .m if none)
 #
 # DARWIN_SDK: the SDK (default: $THEOS/sdks/iPhoneOS16.5.sdk). Needs clang; nothing is built or linked.
 set -uo pipefail
@@ -20,14 +20,14 @@ if [ "${1:-}" = --why ]; then
 	shift
 fi
 if [ $# -eq 0 ]; then
-	mapfile -t files < <(cd "$HERE" && ls userland/userland/src/*.c userland/userland/src/*.m darwin/userland/*.c 2> /dev/null)
+	mapfile -t files < <(cd "$HERE" && ls userland/userland/src/*.c userland/userland/src/*.m userland/darwin/userland/*.c 2> /dev/null)
 else
 	files=("$@")
 fi
 found=0
 for f in "${files[@]}"; do
 	# (the same target as the builds; Objective-C without ARC, as the libraries are built)
-	out=$(cd "$HERE/$(dirname "$f")" && clang -target arm64-apple-ios16.5 -isysroot "$SDK" -I. -I"$HERE/build/boards" -I"$HERE/include/uapi" \
+	out=$(cd "$HERE/$(dirname "$f")" && clang -target arm64-apple-ios16.5 -isysroot "$SDK" -I. -I"$HERE/build/boards" \
 		-I"$HERE/userland/userland/src" --analyze -Xanalyzer -analyzer-output=text -w "$(basename "$f")" -o /dev/null 2>&1)
 	name=$(basename "$f")
 	findings=$(grep -E "^$name:[0-9]+:[0-9]+: warning" <<< "$out" | sort -u)

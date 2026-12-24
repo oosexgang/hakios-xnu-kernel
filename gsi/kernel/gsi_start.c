@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the kernel's start in a Linux process (Documentation/gsi-internals.md). The launcher has made the
+ * Darwin GSI: the kernel's start in a Linux process (doc/gsi/gsi-internals.md). The launcher has made the
  * memory (a memfd mapped twice: the static region at gVirtBase, all of it at the physical aperture), loaded the
  * image into it, written boot_args and the device tree after it as the Darwin loader does on a phone, and calls
  * gsi_start() on its main thread. What follows is arm_init()'s order (osfmk/arm/arm_init.c) without the

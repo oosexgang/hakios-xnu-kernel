@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the stub (Documentation/gsi-internals.md, osfmk/gsi/gsi_user.h). Every process of the system starts as
+ * Darwin GSI: the stub (doc/gsi/gsi-internals.md, osfmk/gsi/gsi_user.h). Every process of the system starts as
  * this program, from the kernel (osfmk/gsi/gsi_user.c: gsi_spawn()), and then runs the process's code -- nothing of it
  * is the stub's but its address space. Freestanding and static, at GSI_STUB_TEXT: no libc, no loader.
  *
@@ -859,7 +859,7 @@ stub_main(uint64_t *sp)
 
 	/*
 	 * Pointer authentication off, as on a core without it. The system's code is arm64e made for one (an ARMv8.2 core,
-	 * arch/arm64/tools/pacstrip.c): RETAB is RET in it, BRAA is BR, but PACIBSP, AUTIBSP and the rest of the hint
+	 * tools/arm64/pacstrip.c): RETAB is RET in it, BRAA is BR, but PACIBSP, AUTIBSP and the rest of the hint
 	 * space are left as they are, NOPs there. On a core with PAuth (ARMv8.3 and later: Snapdragon 8 Gen 1 and after)
 	 * Linux gives a process keys of its own and turns them on, so PACIBSP signed the return address and the RET it
 	 * was left with went to the signed one: dyld's first return in launchd, "esr 82000007 far 3e4a8100693c10".

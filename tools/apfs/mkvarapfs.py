@@ -2,14 +2,14 @@
 """mkvarapfs.py OUT [BLOCKS] [MKAPFS]: the empty data volume of iOS, as the blocks init writes the first time.
 
 An APFS container of BLOCKS blocks of 4096 (default 2097147: darwin from block 3145728 to its end, what the kernel gives
-out as /dev/rufs_darwin_var -- drivers/storage/ufs.c, UFS_VAR_FIRST) with one volume, "Data", case-sensitive as iOS's
+out as /dev/rufs_darwin_var -- bsd/dev/board/storage/ufs.c, UFS_VAR_FIRST) with one volume, "Data", case-sensitive as iOS's
 are, made by apfsprogs' mkapfs in a sparse file; what mkapfs wrote of it (the file's data, not its holes: 79 blocks for
 8 GiB) goes into OUT:
 
     "HKVAPFS1"  u32 version 1, u32 block size, u64 container blocks, u32 runs, u32 0, u64 FNV-1a of what follows
     runs:       u64 first block, u64 blocks; then every run's bytes, in order
 
-init/init.c (var_apfs=1) writes them into /dev/rufs_darwin_var when its block 0 is no container yet.
+userland/init/init.c (var_apfs=1) writes them into /dev/rufs_darwin_var when its block 0 is no container yet.
 """
 import os
 import struct

@@ -27,7 +27,7 @@
 #
 # The NDK and, for the four .dex, the SDK and a JDK, as gsi/sdk.sh finds them. What these share with the kernel is in
 # gsi/kernel (gsi_boot.h, gsi_user.h, a header a device), so neither the kernel's tree nor its library is needed.
-# Documentation/gsi-internals.md has the rest.
+# doc/gsi/gsi-internals.md has the rest.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../sdk.sh

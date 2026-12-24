@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""The boot arguments of a defconfig of arch/arm64/configs, as Android's kernels keep their configurations there.
+"""The boot arguments of a defconfig of SETUP/configs, as Android's kernels keep their configurations there.
 
-  tools/defconfig.py NAME        the arguments of arch/arm64/configs/NAME_defconfig (or of the file NAME), on one line
+  tools/defconfig.py NAME        the arguments of SETUP/configs/NAME_defconfig (or of the file NAME), on one line
   tools/defconfig.py --list      the defconfigs there are, each with its first line of description
 
 A defconfig is the boot arguments of one kind of run, one a line: NAME or NAME=VALUE, a comment after #. A line
-"include OTHER" takes OTHER_defconfig's first. A later argument of the same name replaces an earlier one, as ./bench
+"include OTHER" takes OTHER_defconfig's first. A later argument of the same name replaces an earlier one, as tools/bench
 does with a board's arguments (NAME=KEY=VALUE, as caenv=CA_X=1, is one of several of that NAME, one for each KEY).
-./bench reads one (BENCH_DEFCONFIG=NAME), and so does tools/qemu-kernel.sh (--defconfig NAME).
+tools/bench reads one (BENCH_DEFCONFIG=NAME), and so does tools/qemu-kernel.sh (--defconfig NAME).
 """
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIGS = ROOT / 'arch/arm64/configs'
+CONFIGS = ROOT / 'SETUP/configs'
 
 
 def path_of(name):

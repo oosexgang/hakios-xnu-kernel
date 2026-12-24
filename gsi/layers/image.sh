@@ -40,5 +40,5 @@ layer_build() {
 	fi
 	"$GSI/image/mkgsi.sh" "$GSI_BASE" "$image.new" "$machine" && mv -f "$image.new" "$image" || return 1
 	(cd "$D" && sha256sum darwin-gsi.img > darwin-gsi.img.sha256)
-	say "$image: DSU Sideloader or gsi_tool installs it, or $(dir_of host)/dsuput where gsid will not (Documentation/gsi.md)"
+	say "$image: DSU Sideloader or gsi_tool installs it, or $(dir_of host)/dsuput where gsid will not (doc/gsi/gsi.md)"
 }

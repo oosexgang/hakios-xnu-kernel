@@ -16,7 +16,7 @@ Apple accepts. Signing does not sign anybody in: the catalog is browsed without 
 
 ```
 App Store, Weather, store daemons (AMS)
-  |  libdarwin-mescal.dylib (components/apple-id/src/inject_mescal.m) replaces AMS's Mescal signing
+  |  libdarwin-mescal.dylib (userland/components/apple-id/src/inject_mescal.m) replaces AMS's Mescal signing
   v
 POST http://127.0.0.1:8099/sign      body: the bytes AMS wants signed
   v
@@ -55,7 +55,7 @@ On Linux:
   calls them by that path);
 - CMake, Ninja, curl, patch and `ldid`;
 - the iPhoneOS 16.5 SDK and cctools `ld64`, both from [theos](https://theos.dev) on Linux
-  (`$THEOS/sdks/iPhoneOS16.5.sdk`, `$THEOS/toolchain/linux/iphone/bin/ld`). `darwin/userland/env.sh`
+  (`$THEOS/sdks/iPhoneOS16.5.sdk`, `$THEOS/toolchain/linux/iphone/bin/ld`). `userland/darwin/userland/env.sh`
   uses the same two;
 - network access the first time, for the Go module, Unicorn and Apple's package.
 
@@ -108,7 +108,7 @@ example:
 
 ```sh
 SAPD_DIR="$SAPD_DIR" LAUNCHDAEMONS="$DARWIN_FW/jobs26" WORK="$DARWIN_FW/image-tree" \
-    python3 darwin/tools/mkimage26.py --prune --metal "$DARWIN_FW/system27.apfs"
+    python3 userland/darwin/tools/mkimage26.py --prune --metal "$DARWIN_FW/system27.apfs"
 ```
 
 Its output should include `mkimage26: sapd + SAP cache placed at /usr/local/sapd`. On the phone this
@@ -117,7 +117,7 @@ gives `/usr/local/sapd` and the four files in
 needs. If `SAPD_DIR` is set but has no `sapd-ios` or `sap-cache`, the tool prints `sapd left out` and
 builds the image without it. If `SAPD_DIR` is not set, it prints nothing about sapd.
 
-**RAM disk.** With `STOREFRONT=1`, `darwin/userland/root26-darwin.sh` adds the boot job `/usr/local/sapd
+**RAM disk.** With `STOREFRONT=1`, `userland/darwin/userland/root26-darwin.sh` adds the boot job `/usr/local/sapd
 >> /var/sapd.log &`. It also adds the signing library to a fixed list of processes: the App Store and
 its daemons, the media apps, Weather and WeatherKit's token service. The library hooks only the
 processes that have the AMS Mescal classes and does nothing in the others. The boot job runner is not a shell and always sets `HOME=/var/mobile`. sapd therefore sets its own `HOME` to
@@ -132,12 +132,12 @@ settings you already use:
 STOREFRONT=1 \
 STORE_PROCS="amsaccountsd AppStore accountsd jetpackassetd" \
 STORE_CONF='DARWIN_MAKE_TYPES=1;DARWIN_FAKE_MEDIA_TOKEN=1;DARWIN_NO_APPSSO=1;DARWIN_FIX_ICONS=1' \
-bash darwin/userland/root26-darwin.sh
+bash userland/darwin/userland/root26-darwin.sh
 ```
 
 | Variable for `root26-darwin.sh` | What it does |
 | --- | --- |
-| `STOREFRONT=1` | The signing library in the processes that sign, the store library (`components/apple-id/src/inject_store.c`) in `STORE_PROCS`, a stand-in for `fairplayd.H2` so that FairPlay calls fail fast instead of hanging, and sapd's boot job. |
+| `STOREFRONT=1` | The signing library in the processes that sign, the store library (`userland/components/apple-id/src/inject_store.c`) in `STORE_PROCS`, a stand-in for `fairplayd.H2` so that FairPlay calls fail fast instead of hanging, and sapd's boot job. |
 | `STORE_PROCS="…"` | The processes that get the store library. The default is `appstored amsaccountsd AppStore accountsd`. The Today feed also needs `jetpackassetd`, because that process fetches the packs that draw it. |
 | `STORE_CONF="K=V;…"` | The store library's switches. The script splits them at the semicolons and writes them one per line to `/var/darwin-store.conf`. |
 | `STORE_FROM_VAR=1` | The store library goes in `/var/darwin` instead of `/darwin/lib`, so you can replace it over SSH between two launches of the App Store. The code is the same either way. |
