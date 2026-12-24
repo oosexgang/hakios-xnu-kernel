@@ -515,8 +515,7 @@ HM_REFUSES_OUT_LOUD
 {
 	BOOL met = YES;
 
-	const BOOL trackCommitTime = hm_fps_on() || hm_timeline_on() || hm_touch_lat_on() || hm_canary_on();
-	_committedAt = trackCommitTime ? hm_now() : 0.0;
+	_committedAt = hm_now();        /* (the start a program reads: 0 is Metal's for a buffer the GPU has not begun) */
 	if (hm_canary_on()) {
 		/* (metal_canary: registers a draw's other words wrote that its static group holds -- appendGrouped's invariant, 0) */
 		/* (and kGmemVerifyStatics, on with the canary: draws whose static group held other words than their own) */

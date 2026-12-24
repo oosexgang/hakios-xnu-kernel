@@ -450,6 +450,18 @@ order(id<MTLDevice> device, id<MTLCommandQueue> queue)
 		check("a place whose command buffer is let go of holds nobody up", [after status] == MTLCommandBufferStatusCompleted);
 		[after release];
 	}
+
+	/* the times, on the clock CACurrentMediaTime reads */
+	@autoreleasepool {
+		const double before = (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+		id<MTLCommandBuffer> cb = [queue commandBuffer];
+
+		[cb commit];
+		[cb waitUntilCompleted];
+		const double now = (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+		check("a command buffer's GPU times lie between its commit and its end", [cb GPUStartTime] >= before && [cb GPUEndTime] >= [cb GPUStartTime] &&
+		    [cb GPUEndTime] <= now + 0.001);
+	}
 	[b release];
 }
 
