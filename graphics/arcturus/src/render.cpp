@@ -1542,7 +1542,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // (MTLCullMode Front/Back as CULL_FRONT/CULL_BACK) and its front face: FRONT_CW for Metal's Clockwise. Measured, not
     // reasoned: the negative y scale did suggest the opposite, and probe 9cu found every case inverted that way -- T1,
     // counter-clockwise in Metal's NDC, is removed by a back cull only with FRONT_CW set. The facing is judged before the
-    // y flip; half-pixel rectangular lines (0x2010); filled polygons in VPC and PC;
+    // y flip; half-pixel rectangular lines (0x2010); polygons filled or outlined in VPC and PC both;
     // PC_RASTER_CNTL and VPC_UNKNOWN_9107 0; point size 1 with turnip's limits; the draw's depth bias; the four shading-rate
     // registers 0 (has_legacy_pipeline_shading_rate); GRAS_SC_CNTL for sysmem (:3351-3380); PC_PRIMITIVE_CNTL_0 0 (the
     // first vertex provokes, no restart)
@@ -1550,8 +1550,9 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // (a clamped draw is cut at neither depth plane and held to GRAS_CL_Z_CLAMP's and RB_Z_CLAMP's range)
         reg(stream, REG_A6XX_GRAS_CL_CNTL, grasClCntl(true, true, draw.depthClamp, draw.depthClamp, draw.depthClamp));
         reg(stream, REG_A6XX_GRAS_SU_CNTL, grasSuCntl(draw.cullMode == 1, draw.cullMode == 2, draw.winding == 0, 2, RECTANGULAR, draw.bias.any()));
-        reg(stream, REG_A6XX_VPC_POLYGON_MODE, A6XX_VPC_POLYGON_MODE_MODE(POLYMODE6_TRIANGLES));
-        reg(stream, REG_A6XX_PC_POLYGON_MODE, A6XX_PC_POLYGON_MODE_MODE(POLYMODE6_TRIANGLES));
+        const a6xx_polygon_mode polygons = draw.outlined ? POLYMODE6_LINES : POLYMODE6_TRIANGLES;
+        reg(stream, REG_A6XX_VPC_POLYGON_MODE, A6XX_VPC_POLYGON_MODE_MODE(polygons));
+        reg(stream, REG_A6XX_PC_POLYGON_MODE, A6XX_PC_POLYGON_MODE_MODE(polygons));
         reg(stream, REG_A6XX_PC_RASTER_CNTL, 0);
         reg(stream, REG_A6XX_VPC_UNKNOWN_9107, 0);
         regs(stream, REG_A6XX_GRAS_SU_POINT_MINMAX, {grasSuPointMinmax(1, 0xffc0), grasSuPointSize(16)});

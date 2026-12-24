@@ -1812,6 +1812,7 @@ int drawCommon(arcturus_engine_cb* cb, arcturus_engine_program* p, const struct 
         if (pass->depth_state_set) d.depth = DepthState{pass->depth_compare, pass->depth_write != 0};
         d.bias = DepthBias{pass->depth_bias * (pass->depth_bias_step != 0 ? pass->depth_bias_step : 1), pass->depth_bias_slope, pass->depth_bias_clamp};
         d.depthClamp = pass->depth_clamp != 0;
+        d.outlined = pass->outlined != 0;
         d.cullMode = pass->cull_mode;
         d.winding = pass->winding;
         if (pass->stencil_state_set) {

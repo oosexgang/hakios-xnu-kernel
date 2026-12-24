@@ -600,9 +600,12 @@ struct DrawJob {
     void shade(uint32_t instances, const std::vector<uint32_t>& vertices, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex, uint32_t baseInstance);
     void setUp(uint32_t from, uint32_t to, uint32_t sides, uint32_t count, Piece* out) const;
     void clipped(Piece* out, const float* const p[3], const float* const dist[3], const float* const at[3], const float* flat, uint32_t primitive, bool line) const;
-    void triangle(Piece* out, const float w[3][4], const float* const at[3], const float* flat, uint32_t primitive, bool line) const;
+    // (LINE: half of a line's thin rectangle, which faces as FRONT says; a triangle's facing is its own)
+    void triangle(Piece* out, const float w[3][4], const float* const at[3], const float* flat, uint32_t primitive, bool line, bool front = true) const;
     float biasOf(const Tri& t) const;
     void line(Piece* out, const float* p, const float* q, const float* const at[2], uint32_t primitive) const;
+    void lineBetween(Piece* out, const float a[4], const float b[4], const float* const at[2], const float* flat, uint32_t primitive, bool front) const;
+    void outline(Piece* out, const float (*w)[4], const float* const* at, uint32_t count, const float* flat, uint32_t primitive) const;
     void point(Piece* out, const float* p, float size, const float* at, uint32_t primitive) const;
     void window(const float* p, float w[4]) const;
 };
@@ -889,7 +892,8 @@ void DrawJob::setUp(uint32_t from, uint32_t to, uint32_t sides, uint32_t count, 
         }
         float w[3][4];
         for (uint32_t k = 0; k < 3; k++) window(p[k], w[k]);
-        triangle(out, w, at, at[0], primitive, false);
+        if (d.outlined) outline(out, w, at, 3, at[0], primitive);
+        else triangle(out, w, at, at[0], primitive, false);
     }
 }
 
@@ -963,6 +967,7 @@ void DrawJob::clipped(Piece* out, const float* const p[3], const float* const di
         }
         from[i] = same;
     }
+    if (d.outlined) return outline(out, w, from, count, flat, primitive);
     for (uint32_t i = 1; i + 1 < count; i++) {
         float t[3][4];
         memcpy(t[0], w[0], sizeof t[0]), memcpy(t[1], w[i], sizeof t[1]), memcpy(t[2], w[i + 1], sizeof t[2]);
@@ -982,7 +987,36 @@ float DrawJob::biasOf(const Tri& t) const {
     return d.bias.clamp > 0 ? std::min(by, d.bias.clamp) : d.bias.clamp < 0 ? std::max(by, d.bias.clamp) : by;
 }
 
-void DrawJob::triangle(Piece* out, const float w[3][4], const float* const at[3], const float* flat, uint32_t primitive, bool line) const {
+// the edges of a polygon of COUNT corners, a triangle or what clipping left of one, each a line; the polygon's facing
+// and its depth bias are theirs
+void DrawJob::outline(Piece* out, const float (*w)[4], const float* const* at, uint32_t count, const float* flat, uint32_t primitive) const {
+    double area = 0, best = 0;
+    Tri t{};
+    for (uint32_t i = 1; i + 1 < count; i++) {
+        const double x1 = w[i][0] - w[0][0], y1 = w[i][1] - w[0][1], x2 = w[i + 1][0] - w[0][0], y2 = w[i + 1][1] - w[0][1], twice = x1 * y2 - y1 * x2;
+        area += twice;
+        if (std::fabs(twice) > std::fabs(best)) {
+            // (the plane of the depths, from the widest of its triangles)
+            best = twice;
+            t.l1x = float(y2 / twice), t.l1y = float(-x2 / twice), t.l2x = float(-y1 / twice), t.l2y = float(x1 / twice);
+            t.z[0] = w[0][2], t.z[1] = w[i][2], t.z[2] = w[i + 1][2];
+        }
+    }
+    if (!(area != 0) || best == 0) return;
+    const bool front = (area > 0) == (d.winding == 0);
+    if ((d.cullMode == 1 && front) || (d.cullMode == 2 && !front)) return;
+    const float by = d.bias.any() ? biasOf(t) : 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t j = (i + 1) % count;
+        float a[4], b[4];
+        memcpy(a, w[i], sizeof a), memcpy(b, w[j], sizeof b);
+        a[2] += by, b[2] += by;
+        const float* const ends[2] = {at[i], at[j]};
+        lineBetween(out, a, b, ends, flat, primitive, front);
+    }
+}
+
+void DrawJob::triangle(Piece* out, const float w[3][4], const float* const at[3], const float* flat, uint32_t primitive, bool line, bool facing) const {
     int64_t x[3], y[3];
     for (uint32_t k = 0; k < 3; k++) {
         if (!(std::fabs(w[k][0]) <= 2 * kGuard + 65536 && std::fabs(w[k][1]) <= 2 * kGuard + 65536)) return;
@@ -991,7 +1025,7 @@ void DrawJob::triangle(Piece* out, const float w[3][4], const float* const at[3]
     // (y runs down: a positive area is clockwise as the eye sees it)
     const int64_t area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
     if (area == 0) return;
-    const bool front = line || (area > 0) == (d.winding == 0);
+    const bool front = line ? facing : (area > 0) == (d.winding == 0);
     if (!line && ((d.cullMode == 1 && front) || (d.cullMode == 2 && !front))) return;
     Tri t;
     // the pixels whose centres the bounds can hold (a sample may lie half a pixel off its centre)
@@ -1028,16 +1062,20 @@ void DrawJob::triangle(Piece* out, const float w[3][4], const float* const at[3]
 void DrawJob::line(Piece* out, const float* p, const float* q, const float* const at[2], uint32_t primitive) const {
     float a[4], b[4];
     window(p, a), window(q, b);
+    lineBetween(out, a, b, at, at[0], primitive, true);
+}
+
+void DrawJob::lineBetween(Piece* out, const float a[4], const float b[4], const float* const at[2], const float* flat, uint32_t primitive, bool front) const {
     const bool flatter = std::fabs(b[0] - a[0]) >= std::fabs(b[1] - a[1]);
     const float ox = flatter ? 0.0f : 0.5f, oy = flatter ? 0.5f : 0.0f;
     const float c[4][4] = {{a[0] - ox, a[1] - oy, a[2], a[3]}, {b[0] - ox, b[1] - oy, b[2], b[3]}, {b[0] + ox, b[1] + oy, b[2], b[3]}, {a[0] + ox, a[1] + oy, a[2], a[3]}};
     float t[3][4];
     memcpy(t[0], c[0], 16), memcpy(t[1], c[1], 16), memcpy(t[2], c[2], 16);
     const float* const one[3] = {at[0], at[1], at[1]};
-    triangle(out, t, one, at[0], primitive, true);
+    triangle(out, t, one, flat, primitive, true, front);
     memcpy(t[1], c[2], 16), memcpy(t[2], c[3], 16);
     const float* const other[3] = {at[0], at[1], at[0]};
-    triangle(out, t, other, at[0], primitive, true);
+    triangle(out, t, other, flat, primitive, true, front);
 }
 
 void DrawJob::point(Piece* out, const float* p, float size, const float* at, uint32_t primitive) const {

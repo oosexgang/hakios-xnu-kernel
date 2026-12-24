@@ -5606,6 +5606,23 @@ TEST(a_draw_clamps_its_depth_when_asked) {
     }
 }
 
+// Metal's fill mode: the polygon mode of the primitive control and of the varyings' block, both, lines or triangles
+TEST(a_draw_outlines_its_triangles_when_asked) {
+    using namespace a6xx;
+    Rig r;
+    auto t = target(r);
+    RenderPass pass;
+    pass.color0 = t.get();
+    for (bool outlined : {true, false}) {
+        Draw d = wholeDraw();
+        d.outlined = outlined;
+        Encoded e(r, flatProgram(), pass, d);
+        CHECK(e.ok);
+        CHECK_EQ(e.reg(REG_A6XX_PC_POLYGON_MODE), outlined ? uint32_t(POLYMODE6_LINES) : uint32_t(POLYMODE6_TRIANGLES));
+        CHECK_EQ(e.reg(REG_A6XX_VPC_POLYGON_MODE), outlined ? uint32_t(POLYMODE6_LINES) : uint32_t(POLYMODE6_TRIANGLES));
+    }
+}
+
 // A slice as a render target (sokol's cubemaprt draws each face of a cube): RB_MRT_BASE the face's memory, slices
 // sliceBytes apart; face 0 is the control (the texture's own address), and a face past the six is refused.
 TEST(a_draw_into_a_cube_face_aims_at_that_face) {

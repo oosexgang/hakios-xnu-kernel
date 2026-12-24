@@ -437,7 +437,7 @@
 	[self setVertexSamplerState:sampler atIndex:samplerIndex];
 }
 
-/* --- rasterizer state: what step one fixes, said once when asked to change --- */
+/* --- rasterizer state: the pass struct's, which every draw after reads --- */
 
 /* Culling and the front face: the pass struct's CULL_MODE and WINDING, which every draw after reads (arcturus-engine's
  * GRAS_SU_CNTL; which winding FRONT_CW is was measured on the phone, probe 9cu) */
@@ -452,13 +452,10 @@
 	_pass.winding = (unsigned)winding;
 }
 
+/* a triangle filled, or its edges alone (a wireframe) */
 - (void)setTriangleFillMode:(MTLTriangleFillMode)fillMode
 {
-	if (fillMode != MTLTriangleFillModeFill) {
-		hm_print("refused: triangle fill mode %lu (1 lines); VPC/PC_POLYGON_MODE are fixed at triangles in step one; the next draw is failed\n",
-			 (unsigned long)fillMode);
-		snprintf(_refused, sizeof(_refused), "triangle fill mode %lu is not served", (unsigned long)fillMode);
-	}
+	_pass.outlined = fillMode == MTLTriangleFillModeLines;
 }
 
 /* whether what lies past the near and far planes is cut off (Clip, Metal's default) or drawn at their depth */

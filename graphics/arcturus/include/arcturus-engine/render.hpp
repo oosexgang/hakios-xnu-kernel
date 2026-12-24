@@ -375,6 +375,7 @@ struct Draw {
     // -setDepthClipMode: Clamp: what lies in front of the near plane or beyond the far one is drawn all the same, at the
     // depth of that plane, not cut off (a shadow's caster behind the light's near plane). The eye's own plane still cuts.
     bool depthClamp = false;
+    bool outlined = false;                       // -setTriangleFillMode: Lines: a triangle's edges, a pixel wide, and not its inside
     DepthState depth{};                          // -setDepthStencilState: (refused with a depth test and no depth attachment)
     StencilState stencil{};                      // ...its stencil half (refused enabled with no stencil attachment)
     // -setVisibilityResultMode:offset: over the pass's visibilityResultBuffer: VISIBILITY_MODE an MTLVisibilityResultMode

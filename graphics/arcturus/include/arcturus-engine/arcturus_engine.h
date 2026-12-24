@@ -508,6 +508,7 @@ struct arcturus_engine_render_pass {
 	 * the one it was asked in (0: one) */
 	float depth_bias, depth_bias_slope, depth_bias_clamp, depth_bias_step;
 	int depth_clamp;                          /* -setDepthClipMode:, each draw reads it: MTLDepthClipModeClip 0, Clamp 1 */
+	int outlined;                             /* -setTriangleFillMode:, each draw reads it: MTLTriangleFillModeFill 0, Lines 1 */
 };
 
 /* One draw: PROGRAM over VERTEX_COUNT vertices from VERTEX_START, PRIMITIVE an MTLPrimitiveType (Point 0, Line 1,

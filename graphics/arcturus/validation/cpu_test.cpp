@@ -682,6 +682,43 @@ TEST(processor_draws_points_lines_and_strips) {
     CHECK_EQ(painted(Primitive::kTriangleStrip, strip, {0, 1, ~0u, 2, 3, 4, 5}, false), W * H / 2);
 }
 
+TEST(processor_outlines_triangles_when_asked) {
+    Device d;
+    const uint32_t W = 32, H = 32;
+    auto drawn = [&](std::vector<Vertex> v, uint32_t cull, DepthBias bias, std::vector<float>* depths) {
+        Scene s(d, PixelFormat::kRGBA8Unorm, W, H, 1, PixelFormat::kDepth32Float);
+        for (Vertex& x : v) color(x, 1, 1, 1, 1);
+        s.draw.outlined = true;
+        s.draw.cullMode = cull;
+        s.draw.bias = bias;
+        s.draw.depth = DepthState{7, true};
+        Pipeline p;
+        s.add(p, v);
+        finished(s.cb);
+        if (depths != nullptr) *depths = s.pixels<float>(s.depth);
+        const auto out = s.pixels<uint8_t>();
+        std::vector<bool> on(W * H);
+        for (uint32_t i = 0; i < W * H; i++) on[i] = out[4 * i] != 0;
+        return on;
+    };
+    // clockwise, its two short sides through the pixels' middles
+    const std::vector<Vertex> v = {at(2.5f, 2.5f, W, H, 0.5f), at(26.5f, 2.5f, W, H, 0.5f), at(2.5f, 26.5f, W, H, 0.5f)};
+    std::vector<float> z;
+    const auto on = drawn(v, 0, {}, nullptr);
+    CHECK(on[2 * W + 10] && on[10 * W + 2] && on[14 * W + 14]);     // the three sides
+    CHECK(!on[6 * W + 6] && !on[10 * W + 10] && !on[20 * W + 20]);  // not the inside, nor beyond
+    uint32_t count = 0;
+    for (bool b : on) count += b;
+    CHECK(count >= 66 && count <= 75);
+    CHECK(drawn(v, 2, {}, nullptr) == on);                          // culled by the triangle's own facing
+    CHECK(drawn(v, 1, {}, nullptr) == std::vector<bool>(W * H));
+    drawn(v, 0, {64, 0, 0}, &z);
+    CHECK(z[2 * W + 10] == 0.5f + std::ldexp(64.0f, -24));          // and biased as the triangle is
+    // one that reaches behind the eye: the part before it, outlined, and nothing outside its two sides
+    const auto far = drawn({at(16, 2.5f, W, H, 0.5f), at(200, 400, W, H, 0.5f, -1), at(-200, 400, W, H, 0.5f, -1)}, 0, {}, nullptr);
+    CHECK(!far[20 * W + 16]);
+}
+
 TEST(processor_draws_instances_and_indirect) {
     Device d;
     const uint32_t W = 64, H = 8;
