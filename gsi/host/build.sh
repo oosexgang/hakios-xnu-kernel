@@ -38,7 +38,7 @@ GSI=$HERE/../kernel
 OUT=$(mkdir -p "${1:-$HERE/build}" && cd "${1:-$HERE/build}" && pwd)
 
 "$CC" --target=aarch64-linux-android29 -static -O2 -g -Wall -Wextra -Wno-unused-parameter -fno-stack-protector \
-	-I "$GSI" -DUMK_BUILT="$(date +%s)" -o "$OUT/darwin-launcher" \
+	-I "$GSI" -DLAUNCHER_BUILT="$(date +%s)" -o "$OUT/darwin-launcher" \
 	"$HERE/"{launcher,hosts,tree,image,fault,display,screen,input,clock,thermal,say}.c
 
 "$CC" --target=aarch64-linux-android29 -static -O2 -Wall -Wextra -o "$OUT/secilc" "$HERE/../image/secilc.c"
