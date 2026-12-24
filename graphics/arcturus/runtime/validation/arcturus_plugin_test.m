@@ -418,6 +418,46 @@ order(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	check("the shared event has the last value signalled", [event signaledValue] == 100);
 	[event release];
 
+	/* one command buffer that signals and then waits: the processor's turn in the middle of it */
+	event = [device newSharedEvent];
+	@autoreleasepool {
+		id<MTLSharedEvent> theirs = event;
+		id<MTLCommandBuffer> cb = [queue commandBuffer];
+		id<MTLBuffer> out = [device newBufferWithLength:4 options:0];
+		id<MTLBlitCommandEncoder> e = [cb blitCommandEncoder];
+		dispatch_semaphore_t done = dispatch_semaphore_create(0);
+		__block BOOL seen = NO;
+
+		[e fillBuffer:b range:NSMakeRange(0, 16) value:7];
+		[e endEncoding];
+		[cb encodeSignalEvent:event value:1];
+		[cb encodeWaitForEvent:event value:1];          /* (its own: no wait at all) */
+		[cb encodeWaitForEvent:event value:2];
+		e = [cb blitCommandEncoder];
+		[e copyFromBuffer:b sourceOffset:0 toBuffer:out destinationOffset:0 size:4];
+		[e endEncoding];
+		[cb encodeSignalEvent:event value:3];
+		[cb addCompletedHandler:^(id<MTLCommandBuffer> which) {
+			(void)which;
+			dispatch_semaphore_signal(done);
+		}];
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+			if ([theirs waitUntilSignaledValue:1 timeoutMS:5000]) {
+				seen = ((uint8_t *)[b contents])[0] == 7;
+				memset([b contents], 9, 16);
+			}
+			theirs.signaledValue = 2;       /* (come what may: the test goes on) */
+		});
+		[cb commit];
+		const BOOL ended = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0;
+		check("a command buffer's signal comes before a wait after it", ended && seen);
+		check("... and what follows the wait after the processor's part", ended && *(uint32_t *)[out contents] == 0x09090909u && [event signaledValue] == 3);
+		check("... and it completes once, whole", [cb status] == MTLCommandBufferStatusCompleted && [cb error] == nil && [cb GPUEndTime] >= [cb GPUStartTime]);
+		dispatch_release(done);
+		[out release];
+	}
+	[event release];
+
 	/* places kept with -enqueue: committed the other way round, by whoever has filled his first */
 	@autoreleasepool {
 		id<MTLCommandBuffer> cbs[4];

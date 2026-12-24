@@ -59,6 +59,18 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 	[self release];
 }
 
+/* a part before the last is done (struct hm_cb_part): its signals, which the wait after it may be for */
+static void
+hm_part_completed(arcturus_engine_cb *cb, void *context)
+{
+	ArcturusCommandBuffer *self = (ArcturusCommandBuffer *)context;
+
+	@autoreleasepool {
+		[self darwinPartCompleted:cb];
+	}
+	[self release];
+}
+
 static void
 hm_where(char *out, size_t size, uintptr_t address)
 {
@@ -119,6 +131,51 @@ hm_note_handler(const char *kind, id handler)
 		at += strlen(line + at);
 	}
 	hm_print("%s\n", line);
+}
+
+static void
+hm_signal(NSArray *signals)
+{
+	for (NSArray *sg in signals) {
+		[[sg objectAtIndex:0] darwinSignal:[[sg objectAtIndex:1] unsignedLongLongValue]];
+	}
+}
+
+/* an engine's command buffer of QUEUE's, with the settings this process draws by */
+static arcturus_engine_cb *
+hm_new_cb(ArcturusCommandQueue *queue)
+{
+	arcturus_engine_cb *cb = arcturus_engine_cb_new([queue darwinQueue]);
+
+	if (cb == NULL) {
+		return NULL;
+	}
+	arcturus_engine_cb_skip_refused(cb, !hm_strict());
+	arcturus_engine_cb_set_profile(cb, hm_fps_on());
+	arcturus_engine_cb_set_gmem(cb, hm_gmem_on() || hm_gmem_draws() != 0);
+	arcturus_engine_cb_set_gmem_min_draws(cb, hm_gmem_draws());
+	arcturus_engine_cb_set_gmem_max_tiles(cb, hm_gmem_max_tiles());
+	arcturus_engine_cb_set_gmem_binning(cb, hm_binning_on());
+	arcturus_engine_cb_set_null_fs_textures(cb, (hm_gmem_off() & 32) != 0);   /* 32: no texture reads, to time the shaders alone */
+	/*
+	 * The static groups (the core's appendGrouped: a draw's program-and-pass state set as one draw-state group,
+	 * kept per pass) are off: on the phone's command processor they lose draws that the GPU model draws the same
+	 * with them and without (render_test's static_groups_leave_each_draw_the_registers_it_has_without_them).
+	 * In WidgetRenderer RenderBox's large text -- the weather widget's temperature and the lines under it -- was
+	 * never drawn; in the window server the first application launched after a boot zoomed in as a white shape
+	 * from the screen's corner or with a vertex at its middle (every first launch; launches after it, and the first
+	 * after SpringBoard alone restarted, were whole). NoStatics (1 << 26) brought both back, every time.
+	 * Ruled out on the phone (01.12): a found group's words differing from the draw's own (0 in 41802, kGmemVerifyStatics
+	 * with the canary), registers in both a static group and another (0), the group set again before every draw
+	 * (1 << 28), every other group set again after one (1 << 29), a new copy at every switch (1 << 30), and any
+	 * one part of the static state kept out of it (arcturus-engine-statics-exclude: with every part out it draws, with
+	 * any part in it does not). /private/var/tmp/arcturus-engine-statics turns them on again, to go on looking.
+	 */
+	arcturus_engine_cb_set_gmem_off(cb, hm_gmem_off() | (hm_statics_on() ? 0u : 1u << 26) | (hm_canary_on() ? 1u << 27 : 0u));
+	arcturus_engine_cb_set_statics_exclude(cb, hm_statics_exclude());
+	arcturus_engine_cb_set_gmem_tuned(cb, (hm_gmem_off() & 8) == 0);   /* metal_gmem_off's 8: GMEM wherever a pass can have it */
+	arcturus_engine_cb_set_profile_draws(cb, hm_fps_draws());
+	return cb;
 }
 
 @implementation ArcturusCommandBuffer
@@ -241,36 +298,9 @@ HM_REFUSES_OUT_LOUD
 		return nil;
 	}
 	_queue = [queue retain];
-	_cb = arcturus_engine_cb_new([queue darwinQueue]);
+	_cb = hm_new_cb(queue);
 	if (hm_fps_on() || hm_timeline_on() || hm_touch_lat_on()) {
 		_createdAt = hm_now();
-	}
-	if (_cb != NULL) {
-		arcturus_engine_cb_skip_refused(_cb, !hm_strict());
-		arcturus_engine_cb_set_profile(_cb, hm_fps_on());
-		arcturus_engine_cb_set_gmem(_cb, hm_gmem_on() || hm_gmem_draws() != 0);
-		arcturus_engine_cb_set_gmem_min_draws(_cb, hm_gmem_draws());
-		arcturus_engine_cb_set_gmem_max_tiles(_cb, hm_gmem_max_tiles());
-		arcturus_engine_cb_set_gmem_binning(_cb, hm_binning_on());
-		arcturus_engine_cb_set_null_fs_textures(_cb, (hm_gmem_off() & 32) != 0);   /* 32: no texture reads, to time the shaders alone */
-		/*
-		 * The static groups (the core's appendGrouped: a draw's program-and-pass state set as one draw-state group,
-		 * kept per pass) are off: on the phone's command processor they lose draws that the GPU model draws the same
-		 * with them and without (render_test's static_groups_leave_each_draw_the_registers_it_has_without_them).
-		 * In WidgetRenderer RenderBox's large text -- the weather widget's temperature and the lines under it -- was
-		 * never drawn; in the window server the first application launched after a boot zoomed in as a white shape
-		 * from the screen's corner or with a vertex at its middle (every first launch; launches after it, and the first
-		 * after SpringBoard alone restarted, were whole). NoStatics (1 << 26) brought both back, every time.
-		 * Ruled out on the phone (01.12): a found group's words differing from the draw's own (0 in 41802, kGmemVerifyStatics
-		 * with the canary), registers in both a static group and another (0), the group set again before every draw
-		 * (1 << 28), every other group set again after one (1 << 29), a new copy at every switch (1 << 30), and any
-		 * one part of the static state kept out of it (arcturus-engine-statics-exclude: with every part out it draws, with
-		 * any part in it does not). /private/var/tmp/arcturus-engine-statics turns them on again, to go on looking.
-		 */
-		arcturus_engine_cb_set_gmem_off(_cb, hm_gmem_off() | (hm_statics_on() ? 0u : 1u << 26) | (hm_canary_on() ? 1u << 27 : 0u));
-		arcturus_engine_cb_set_statics_exclude(_cb, hm_statics_exclude());
-		arcturus_engine_cb_set_gmem_tuned(_cb, (hm_gmem_off() & 8) == 0);   /* metal_gmem_off's 8: GMEM wherever a pass can have it */
-		arcturus_engine_cb_set_profile_draws(_cb, hm_fps_draws());
 	}
 	_owesSlot = YES;
 	return self;
@@ -313,6 +343,12 @@ HM_REFUSES_OUT_LOUD
 	if (_cb != NULL) {
 		arcturus_engine_cb_free(_cb);   /* one in flight is waited for inside; one completed is not */
 	}
+	for (unsigned k = 0; k < _partCount; k++) {
+		arcturus_engine_cb_free(_parts[k].cb);
+		[_parts[k].waits release];
+		[_parts[k].signals release];
+	}
+	free(_parts);
 	for (unsigned k = 0; k < _canaryCount; k++) [_canary[k].buffer release];
 	free(_canary);
 	/* (its GPU work is over now: the arenas may be written again) */
@@ -345,6 +381,8 @@ HM_REFUSES_OUT_LOUD
 {
 	const MTLCommandBufferStatus status = (MTLCommandBufferStatus)arcturus_engine_cb_status(_cb);
 
+	/* (its parts end in their order: once the last has completed, whether one before it failed is known) */
+	if (status == MTLCommandBufferStatusCompleted && [self darwinFailedPart] != NULL) return MTLCommandBufferStatusError;
 	if (status >= MTLCommandBufferStatusCommitted) return status;
 	return _committed ? MTLCommandBufferStatusCommitted : _enqueued ? MTLCommandBufferStatusEnqueued : status;
 }
@@ -355,10 +393,11 @@ HM_REFUSES_OUT_LOUD
 - (NSError *)error
 {
 	NSString *why = nil;
-	BOOL failed = arcturus_engine_cb_status(_cb) == ARCTURUS_ENGINE_ERROR;
+	arcturus_engine_cb *part = [self darwinFailedPart];
+	BOOL failed = part != NULL || arcturus_engine_cb_status(_cb) == ARCTURUS_ENGINE_ERROR;
 
 	if (failed) {
-		why = [NSString stringWithUTF8String:arcturus_engine_cb_error(_cb)];
+		why = [NSString stringWithUTF8String:arcturus_engine_cb_error(part != NULL ? part : _cb)];
 	}
 	@synchronized (self) {
 		if (_error == nil && failed) {
@@ -381,7 +420,13 @@ HM_REFUSES_OUT_LOUD
  * there is no separate kernel scheduler clock to read on this port. */
 - (CFTimeInterval)GPUStartTime    { return _committedAt; }
 - (double)darwinCreatedAt         { return _createdAt; }
-- (CFTimeInterval)GPUEndTime      { return _committedAt + (double)arcturus_engine_cb_gpu_nanoseconds(_cb) / 1e9; }
+- (CFTimeInterval)GPUEndTime
+{
+	uint64_t ns = arcturus_engine_cb_gpu_nanoseconds(_cb);
+
+	for (unsigned k = 0; k < _partCount; k++) ns += arcturus_engine_cb_gpu_nanoseconds(_parts[k].cb);
+	return _committedAt + (double)ns / 1e9;
+}
 - (CFTimeInterval)kernelStartTime { return [self GPUStartTime]; }
 - (CFTimeInterval)kernelEndTime   { return [self GPUEndTime]; }
 
@@ -544,6 +589,7 @@ HM_REFUSES_OUT_LOUD
 		[t darwinTurnInto:_cb];
 	}
 	[self retain];
+	if (_partCount != 0) met = NO;          /* (a wait after a signal of its own: not met before that signal has come) */
 	for (NSArray *w in _waits) {
 		met = met && [[w objectAtIndex:0] darwinReached:[[w objectAtIndex:1] unsignedLongLongValue]];
 	}
@@ -560,6 +606,13 @@ HM_REFUSES_OUT_LOUD
 		const double heldAt = hm_now();
 		const BOOL ownWait = !met;
 		[_queue darwinDefer:^{
+			for (unsigned k = 0; k < _partCount; k++) {
+				for (NSArray *w in _parts[k].waits) {
+					[[w objectAtIndex:0] darwinWaitFor:[[w objectAtIndex:1] unsignedLongLongValue]];
+				}
+				[self retain];
+				arcturus_engine_cb_commit(_parts[k].cb, hm_part_completed, self);
+			}
 			for (NSArray *w in waits) {
 				[[w objectAtIndex:0] darwinWaitFor:[[w objectAtIndex:1] unsignedLongLongValue]];
 			}
@@ -757,6 +810,22 @@ HM_REFUSES_OUT_LOUD
 	});
 }
 
+/* the parts before the last that a wait after a signal cut this buffer into (-encodeWaitForEvent:value:) */
+- (void)darwinPartCompleted:(arcturus_engine_cb *)cb
+{
+	for (unsigned k = 0; k < _partCount; k++) {
+		if (_parts[k].cb == cb) hm_signal(_parts[k].signals);
+	}
+}
+
+- (arcturus_engine_cb *)darwinFailedPart
+{
+	for (unsigned k = 0; k < _partCount; k++) {
+		if (arcturus_engine_cb_status(_parts[k].cb) == ARCTURUS_ENGINE_ERROR) return _parts[k].cb;
+	}
+	return NULL;
+}
+
 - (void)darwinCompletedNow
 {
 	NSArray *completed;
@@ -780,9 +849,7 @@ HM_REFUSES_OUT_LOUD
 
 	[self error];   /* built now, on the completing thread, so that a handler reading -error gets the sentence */
 	/* the events this buffer signals, now that its work is done: before its handlers, which may read them */
-	for (NSArray *sg in _signals) {
-		[[sg objectAtIndex:0] darwinSignal:[[sg objectAtIndex:1] unsignedLongLongValue]];
-	}
+	hm_signal(_signals);
 	@synchronized (self) {
 		completed = _completed;
 		_completed = nil;
@@ -873,7 +940,9 @@ HM_REFUSES_OUT_LOUD
 }
 
 /* MTLEvent orders work across command buffers and queues (ArcturusEvent): a signal is applied when this buffer
- * completes, a wait holds the buffer back from the GPU until the value has come. An event of another kind -- another
+ * completes, a wait holds the buffer back from the GPU until the value has come. A wait encoded after a signal cuts the
+ * buffer in two at that point, each part a command buffer of the engine's: the signal must be seen before the value it
+ * is answered with can come (the processor's turn in the middle of a command buffer). An event of another kind -- another
  * device's, another process's handle -- has no value here to wait for, and fails the buffer by name. */
 - (void)encodeSignalEvent:(id)event value:(uint64_t)value
 {
@@ -892,6 +961,25 @@ HM_REFUSES_OUT_LOUD
 		hm_print("refused: a wait for a %s, not an event of this device; the command buffer is failed\n", class_getName(object_getClass(event)));
 		arcturus_engine_cb_refuse(_cb, "a wait for an event that is not this device's");
 		return;
+	}
+	for (NSArray *sg in _signals) {
+		/* (signalled by this buffer already, before this point: what follows runs after it as it is) */
+		if ([sg objectAtIndex:0] == event && [[sg objectAtIndex:1] unsignedLongLongValue] >= value) return;
+	}
+	if ([_signals count] != 0) {
+		struct hm_cb_part *parts = realloc(_parts, (_partCount + 1) * sizeof(*parts));
+		arcturus_engine_cb *next = parts != NULL ? hm_new_cb(_queue) : NULL;
+
+		if (parts != NULL) _parts = parts;
+		if (next == NULL) {
+			hm_print("refused: a wait for an event after a signal: no command buffer for what follows it; the command buffer is failed\n");
+			arcturus_engine_cb_refuse(_cb, "no memory for what follows a wait for an event");
+			return;
+		}
+		_parts[_partCount++] = (struct hm_cb_part){ .cb = _cb, .waits = _waits, .signals = _signals };
+		_cb = next;
+		_waits = nil;
+		_signals = nil;
 	}
 	if (_waits == nil) _waits = [[NSMutableArray alloc] init];
 	[_waits addObject:@[ event, @(value) ]];

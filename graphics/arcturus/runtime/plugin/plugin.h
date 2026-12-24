@@ -626,6 +626,12 @@ void hm_heap_part_end(struct hm_heap_part *part);
 - (void)darwinForget:(ArcturusCommandBuffer *)commandBuffer;
 @end
 
+/* a command buffer up to a wait that comes after a signal: the engine's own, what it waits for, what it signals */
+struct hm_cb_part {
+	arcturus_engine_cb *cb;
+	NSMutableArray *waits, *signals;
+};
+
 @interface ArcturusCommandBuffer : _MTLCommandBuffer {
 	ArcturusCommandQueue *_queue;
 	arcturus_engine_cb *_cb;
@@ -640,6 +646,8 @@ void hm_heap_part_end(struct hm_heap_part *part);
 	double _createdAt;                       /* ...and when it was made: metal_fps's encoding time */
 	NSUInteger _protectionOptions;
 	NSMutableArray *_signals, *_waits;       /* { ArcturusEvent, value }: applied at completion / met before the GPU sees it */
+	struct hm_cb_part *_parts;               /* ... the parts before _cb's, fixed once it is committed */
+	unsigned _partCount;
 	dispatch_semaphore_t _sent;              /* a held commit: signalled once it has reached the GPU */
 	NSMutableArray *_turned;                 /* ArcturusTexture: turned framebuffers drawn here, copied into their surfaces at commit */
 	NSMutableArray *_arenas;                 /* ArcturusBuffer: the arenas its encoders' small bytes are in (hm_arena_*) */
@@ -655,6 +663,8 @@ void hm_heap_part_end(struct hm_heap_part *part);
 - (void)addCompletedHandler:(MTLCommandBufferHandler)handler;
 - (void)darwinCompletedNow;
 - (void)darwinCommitNow;
+- (void)darwinPartCompleted:(arcturus_engine_cb *)cb;
+- (arcturus_engine_cb *)darwinFailedPart;
 - (BOOL *)darwinPlaceReady;
 - (instancetype)initWithDarwinQueue:(ArcturusCommandQueue *)queue;
 - (void)darwinCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index;
