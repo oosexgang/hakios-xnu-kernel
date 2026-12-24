@@ -915,6 +915,51 @@ TEST(processor_believes_no_jump_out_of_its_branch) {
     CHECK(!verify(twice.data(), twice.size(), &why));
 }
 
+// A program that is whole may still be another stage's: one that reads a varying where there is no triangle, or writes an output
+// a fragment stage has no room for, is refused where it is to run.
+TEST(processor_runs_no_program_as_another_stage) {
+    using namespace cpu;
+    auto runs = [](const std::vector<std::pair<Op, std::vector<uint32_t>>>& first, const std::vector<std::pair<Op, std::vector<uint32_t>>>& main) {
+        Asm a;
+        a.w.resize(kHeaderWords);
+        for (const auto& [o, v] : first) a.op(o, v);
+        a.begin();
+        for (const auto& [o, v] : main) a.op(o, v);
+        const std::vector<uint32_t>& w = a.done();
+        std::string why;
+        CHECK(verify(w.data(), w.size(), &why));
+        return runsAs(w.data());
+    };
+    constexpr uint32_t all = kRunsAsKernel | kRunsAsVertex | kRunsAsFragment;
+    CHECK_EQ(runs({{kConst, {0, 1}}}, {{kMov, {1, 0}}}), all);
+    CHECK_EQ(runs({}, {{kAttribute, {0, 0}}}), uint32_t(kRunsAsVertex));
+    CHECK_EQ(runs({}, {{kVarying, {0, 0, kFlat}}}), uint32_t(kRunsAsFragment));
+    CHECK_EQ(runs({}, {{kVaryingAt, {0, 0, kLinear, 0, 0}}}), uint32_t(kRunsAsFragment));
+    CHECK_EQ(runs({}, {{kTarget, {0, 0, 0}}}), uint32_t(kRunsAsFragment));
+    CHECK_EQ(runs({}, {{kOutput, {kOutSampleMask, 0}}}), uint32_t(kRunsAsVertex | kRunsAsFragment));
+    CHECK_EQ(runs({}, {{kOutput, {kMaxFragmentOutputs, 0}}}), uint32_t(kRunsAsVertex));
+    CHECK_EQ(runs({}, {{kAttribute, {0, 0}}, {kVarying, {0, 0, kFlat}}}), 0u);
+    for (const auto& [o, v] : std::vector<std::pair<Op, std::vector<uint32_t>>>{{kVarying, {0, 0, kFlat}}, {kAttribute, {0, 0}}, {kTarget, {0, 0, 0}}, {kOutput, {0, 0}}, {kBarrier, {}}}) {
+        CHECK_EQ(runs({{o, v}}, {}), 0u);
+    }
+    // a pipeline whose stages are the wrong way round, and one of them dispatched
+    Device d;
+    Pipeline p;
+    Scene s(d, PixelFormat::kRGBA8Unorm, 16, 16);
+    std::swap(p.p.vs.k, p.p.fs.k);
+    Bindings vs, fs;
+    auto v = d.buffer(nullptr, 3 * sizeof(Vertex));
+    vs.buffers.push_back(Binding{v.get(), 0});
+    s.draw.vertexCount = 3;
+    CHECK(!s.cb->draw(p.p, s.pass, s.draw, vs, fs));
+    CHECK(s.cb->error().find("cannot run as a vertex stage") != std::string::npos);
+    auto cb = d.queue->commandBuffer();
+    const uint32_t one[3] = {1, 1, 1};
+    p.p.vs.k.localSizeVariable = true;
+    CHECK(!cb->dispatch(p.p.vs.k, one, one, std::vector<Binding>{}));
+    CHECK(cb->error().find("cannot run as a kernel") != std::string::npos);
+}
+
 // The short ways (cpu.hpp) against the long one: layers, triangles, colours, pictures and blends at random, into each of the
 // formats, drawn twice; not a byte may differ.
 TEST(processor_takes_short_ways_to_the_same_bytes) {

@@ -42,7 +42,7 @@ typedef uint32_t Lanes[kLanes];
 constexpr uint32_t kTile = 64, kBlockW = 8, kBlockH = 4;
 constexpr uint32_t kSub = 256;                       // the steps of a pixel a position is snapped to
 constexpr float kGuard = 16384.0f;                   // a triangle reaching further than this from the window is clipped to it
-constexpr uint32_t kAttributeLanes = 4 * kMaxVertexAttributes, kFragmentOutputs = 40;
+constexpr uint32_t kAttributeLanes = 4 * kMaxVertexAttributes;
 constexpr uint32_t kVaryingWords = 4 * kMaxVaryings;
 
 using refusal::n;
@@ -86,6 +86,8 @@ struct Code {
     bool crosses = false;       // lanes that look at each other: a batch is one group's alone
     bool steady = false;        // worked out of constants, uniforms and varyings alone: where those do not change, nor does it
     std::vector<uint32_t> varyings;   // the words of a vertex it reads (kVarying), each once; filled for a steady one
+    uint32_t reach = 0;         // the words of a vertex it reads lie before this one
+    uint32_t as = 0;            // runsAs()
     const ProgramHeader& header() const { return headerOf(words.data()); }
     bool reads(System s) const { return systems >> s & 1; }
 };
@@ -96,12 +98,14 @@ std::shared_ptr<const Code> readCode(const Kernel& k) {
     c->words.assign(k.words, k.words + k.numWords);
     const uint32_t end = c->header().constantAt;
     c->steady = true;
+    c->as = runsAs(c->words.data());
     for (uint32_t at = kHeaderWords; at < end; at += c->words[at] >> 16) {
         const uint32_t op = c->words[at] & 0xffff;
         if (op == kSystem) c->systems |= uint64_t(1) << c->words[at + 2];
         if (op == kVaryingAt) c->moves = true;
         if (op >= kVoteAny && op <= kReduce) c->crosses = true;
         const bool plain = op <= kSext16 || op == kIf || op == kElse || op == kEndIf || op == kEnd || op == kLoadUboConst || op == kLoadUbo || op == kLoadConstData || op == kOutput;
+        if (op == kVarying || op == kVaryingAt) c->reach = std::max(c->reach, c->words[at + 2] + 1);
         if (op == kVarying) c->varyings.push_back(c->words[at + 2]);
         else if (!plain) c->steady = false;
     }
@@ -1904,7 +1908,7 @@ private:
     uint32_t cover_[4] = {};
     Batch batch_;
     alignas(64) uint32_t systems_[kSystemCount][kLanes];
-    alignas(64) uint32_t outputs_[kFragmentOutputs][kLanes];
+    alignas(64) uint32_t outputs_[kMaxFragmentOutputs][kLanes];
     alignas(64) uint32_t targets_[4 * kMaxColorOutputs][kLanes];
     alignas(64) float line_[2][kLanes] = {}, persp_[2][kLanes] = {}, w_[kLanes] = {}, dx_[4][kLanes] = {}, dy_[4][kLanes] = {};
 };
@@ -2008,7 +2012,15 @@ struct Recorder::State {
     } places[kMaxColorOutputs + 2] = {};
     std::unordered_multimap<const uint32_t*, std::shared_ptr<const Code>> codes;   // by where a program's words were: compared before one is believed
 
-    std::shared_ptr<const Code> codeOf(const Kernel& k, std::string* why) {
+    std::shared_ptr<const Code> codeOf(const Kernel& k, uint32_t as, std::string* why) {
+        std::shared_ptr<const Code> c = read(k, why);
+        if (c != nullptr && (c->as & as) == 0) {
+            refuse(why, std::string(nameOf(k)) + " is a program that cannot run as " + (as == kRunsAsKernel ? "a kernel" : as == kRunsAsVertex ? "a vertex stage" : "a fragment stage"));
+            return nullptr;
+        }
+        return c;
+    }
+    std::shared_ptr<const Code> read(const Kernel& k, std::string* why) {
         if (!isProgram(k)) {
             refuse(why, std::string(nameOf(k)) + " was compiled for a GPU: this device is the processor");
             return nullptr;
@@ -2176,7 +2188,7 @@ bool Recorder::dispatch(const Kernel& k, const uint32_t* groups, const Buffer* a
     const uint32_t shared = std::max(k.sharedSize, b.sharedBytes);
     if (shared > compute::kMaxSharedBytes) return refuse(why, name + " with " + n(shared) + " bytes of threadgroup memory: " + n(compute::kMaxSharedBytes) + " is the most");
     auto d = std::make_shared<Dispatch>();
-    if ((d->code = s_->codeOf(k, why)) == nullptr) return false;
+    if ((d->code = s_->codeOf(k, kRunsAsKernel, why)) == nullptr) return false;
     // what the caller binds, held as a GPU's descriptors are: a device buffer left out is refused where the kernel names it
     for (uint32_t i = 0; i < k.numSsbos && i < 32; i++) {
         if ((i >= b.buffers.size() || b.buffers[i].buffer == nullptr) && (k.ssboUndeclared >> i & 1) == 0) return refuse(why, name + ": no buffer bound at index " + n(i));
@@ -2199,7 +2211,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
     *opened = false;
     const Stage &vs = program.vs, &fs = program.fs;
     auto j = std::make_unique<DrawJob>();
-    if ((j->vs = s_->codeOf(vs.k, why)) == nullptr || (j->fs = s_->codeOf(fs.k, why)) == nullptr) return false;
+    if ((j->vs = s_->codeOf(vs.k, kRunsAsVertex, why)) == nullptr || (j->fs = s_->codeOf(fs.k, kRunsAsFragment, why)) == nullptr) return false;
     j->name = s_->keep(std::string(nameOf(vs.k)) + "+" + nameOf(fs.k));
     if (vs.writesLayer || vs.writesViewport) return refuse(why, std::string(nameOf(vs.k)) + " picks a layer or a viewport: one of each is served");
     if (d.depth.compare > 7) return refuse(why, "depth compare function " + n(d.depth.compare) + ": MTLCompareFunction runs Never 0 to Always 7");
@@ -2302,6 +2314,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
         if (!fs.inputs[i].bary || fs.inputs[i].slot < 32) continue;   // (VARYING_SLOT_VAR0)
         j->stride = std::max(j->stride, 4 * (fs.inputs[i].slot - 32u + 1));
     }
+    j->stride = std::max(j->stride, j->fs->reach);   // (what the stage says of itself and what its program does are read from one file)
     if (j->stride > kVaryingWords) return refuse(why, std::string(nameOf(fs.k)) + " reads more than " + n(kMaxVaryings) + " varyings");
     j->d = d;
     j->clips = vs.clipMask;

@@ -149,7 +149,7 @@ enum Interpolation : uint32_t { kPerspective, kLinear, kFlat };
 // a location), a fragment stage's colours (4 each), the second source, depth, stencil reference and sample mask
 constexpr uint32_t kOutPosition = 0, kOutPointSize = 4, kOutLayer = 5, kOutViewport = 6, kOutClip = 8, kOutVaryings = 16, kMaxVaryings = 32;
 constexpr uint32_t kOutColors = 0, kOutDualSource = 32, kOutDepth = 36, kOutStencil = 37, kOutSampleMask = 38;
-constexpr uint32_t kMaxOutputs = kOutVaryings + 4 * kMaxVaryings;
+constexpr uint32_t kMaxOutputs = kOutVaryings + 4 * kMaxVaryings, kMaxFragmentOutputs = 40;
 
 // whether K's words are a program of this kind (and not a GPU's machine code)
 bool isProgram(const Kernel& k);
@@ -157,6 +157,9 @@ inline const ProgramHeader& headerOf(const uint32_t* words) { return *reinterpre
 // every slot, jump and length of it inside its bounds: what the interpreter then takes as read. A program read back from a
 // file is held to it before it is believed.
 bool verify(const uint32_t* words, size_t count, std::string* why);
+// what a verified program may be run as, a bit each: it reads and writes nothing but what a batch of that kind has
+enum : uint32_t { kRunsAsKernel = 1, kRunsAsVertex = 2, kRunsAsFragment = 4 };
+uint32_t runsAs(const uint32_t* words);
 std::string listing(const uint32_t* words, size_t count);
 
 // --- running one --------------------------------------------------------------------------------------------------------------
@@ -208,7 +211,7 @@ struct alignas(64) Batch {
     uint32_t killed = 0;               // discarded so far
     const uint32_t (*system)[kLanes] = nullptr;       // kSystemCount of them
     const uint32_t (*attributes)[kLanes] = nullptr;   // 31 * 4
-    uint32_t (*outputs)[kLanes] = nullptr;            // kMaxOutputs (a vertex stage's) or 40
+    uint32_t (*outputs)[kLanes] = nullptr;            // kMaxOutputs (a vertex stage's) or kMaxFragmentOutputs
     VaryingSource quads[kQuads] = {};
     const float* bary1 = nullptr;      // at each lane, perspective-correct and then linear in the window
     const float* bary2 = nullptr;

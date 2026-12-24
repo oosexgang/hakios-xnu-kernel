@@ -366,6 +366,21 @@ bool verify(const uint32_t* w, size_t count, std::string* why) {
     return ended ? true : bad("no end");
 }
 
+uint32_t runsAs(const uint32_t* w) {
+    const ProgramHeader& h = headerOf(w);
+    uint32_t r = kRunsAsKernel | kRunsAsVertex | kRunsAsFragment;
+    for (uint32_t at = kHeaderWords; at < h.constantAt; at += w[at] >> 16) {
+        const uint32_t op = w[at] & 0xffff;
+        const bool given = op == kAttribute || op == kVarying || op == kVaryingAt || op == kTarget, waits = op == kBarrier;
+        // (the part run once for many batches is run before any of them has anything of its own)
+        if (at < h.mainAt && (given || waits || op == kOutput)) return 0;
+        if (op == kAttribute) r &= kRunsAsVertex;
+        else if (given) r &= kRunsAsFragment;
+        else if (op == kOutput) r &= w[at + 1] < kMaxFragmentOutputs ? kRunsAsVertex | kRunsAsFragment : kRunsAsVertex;
+    }
+    return r;
+}
+
 std::string listing(const uint32_t* w, size_t count) {
     std::string out, why;
     if (!verify(w, count, &why)) return why;
