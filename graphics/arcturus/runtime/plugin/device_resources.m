@@ -66,10 +66,6 @@ hm_refuse_sampler(NSString *why)
 	if (desc.compare_function > 7) {
 		return hm_refuse_sampler([NSString stringWithFormat:@"compare function %u: MTLCompareFunction is Never 0 to Always 7", desc.compare_function]);
 	}
-	if ([descriptor supportArgumentBuffers]) {
-		HM_ONCE("a sampler was asked for with supportArgumentBuffers; this plug-in has no argument buffers, and the sampler is "
-			"made for the encoder's -setSamplerState: alone\n");
-	}
 	sampler = arcturus_engine_sampler_new(_gpu, &desc);
 	if (sampler == NULL) {
 		/* the core's sentence names the mode it does not serve */

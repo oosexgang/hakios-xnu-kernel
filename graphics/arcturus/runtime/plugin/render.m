@@ -331,7 +331,7 @@
 	if (vertex) {
 		_vsTexDirty = YES;
 	}
-	[(ArcturusTexture *)texture darwinRefreshShadow];
+	hm_shadow_bound(texture, (id<MTLCommandBuffer>)_commandBuffer);
 	if (texture != nil && index + 1 > *highest) {
 		*highest = (unsigned)index + 1;
 	}

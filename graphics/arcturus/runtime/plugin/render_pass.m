@@ -341,6 +341,18 @@ hm_shadow_target(id t, id<MTLCommandBuffer> cb)
 	}
 }
 
+/* a texture bound to a stage, which may write it when it was made for that: as a target then (a turned one is not: what
+ * a stage reads of it is what was drawn). Else the copy alone, as the surface is now. */
+void
+hm_shadow_bound(id t, id<MTLCommandBuffer> cb)
+{
+	if ([(ArcturusTexture *)t darwinIsShadow] && ([(id<MTLTexture>)t usage] & MTLTextureUsageShaderWrite) != 0) {
+		hm_shadow_target(t, cb);
+	} else {
+		[(ArcturusTexture *)t darwinRefreshShadow];
+	}
+}
+
 /*
  * Each colour attachment, and each resolveTexture a multisample one is resolved into at -endEncoding: that is written
  * as much as an attachment is, and a resolve into a surface of rows the GPU cannot take where they lie went into the

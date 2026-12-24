@@ -166,15 +166,7 @@
 	_textures[index] = texture;
 	/* a surface read through a copy: the copy as the surface is now, and what a kernel writes back into the surface
 	 * once the command buffer is done */
-	[(ArcturusTexture *)texture darwinRefreshShadow];
-	if ([(ArcturusTexture *)texture darwinIsShadow] && ([(ArcturusTexture *)texture usage] & MTLTextureUsageShaderWrite) != 0) {
-		ArcturusTexture *written = [(ArcturusTexture *)texture retain];
-		[_commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> cb) {
-			(void)cb;
-			[written darwinWriteBackShadow];
-			[written release];
-		}];
-	}
+	hm_shadow_bound(texture, (id<MTLCommandBuffer>)_commandBuffer);
 	if (texture != nil && index + 1 > _highestTexture) {
 		_highestTexture = (unsigned)index + 1;
 	}
