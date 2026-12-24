@@ -165,14 +165,41 @@ keep(void)
 	}
 }
 
+/* the clock was set: kept where it is plausible, else put back; what is put back comes here again, as EXPECTED */
+static void
+look(int *put_back, long *expected)
+{
+	const long now = (long)time(NULL);
+	char at[32], to[32];
+
+	if (now >= floor_time) {
+		wall_less_boot = now - boot_seconds();
+		if (*expected == 0 || now < *expected - 2 || now > *expected + 2) {
+			say("umk: clock: set to %s UTC\n", utc(now, at));
+		}
+		*expected = 0;
+		keep();
+	} else if (*put_back < 8) {
+		++*put_back;
+		*expected = boot_seconds() + wall_less_boot;
+		struct timespec ts = { .tv_sec = *expected, .tv_nsec = 0 };
+		int r = clock_settime(CLOCK_REALTIME, &ts);
+		say("umk: clock: set to %s UTC by another program, not plausible: %s %s UTC\n", utc(now, at),
+		    r == 0 ? "put back to" : "could not put back", utc(*expected, to));
+	} else {
+		say("umk: clock: set to %s UTC, not plausible: left (put back %d times)\n", utc(now, at), *put_back);
+	}
+}
+
 static void *
 keeper(void *arg)
 {
-	int put_back = 0;
+	int put_back = 0, set = 0;
 	long expected = 0;      /* what this set the clock to itself: (no line about it) */
 
 	(void)arg;
 	for (;;) {
+		/* (the timer first, then the look at the clock: a time set between the two would be nobody's to notice) */
 		int fd = timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC);
 		if (fd < 0) {
 			say("umk: clock: timerfd: %s\n", strerror(errno));
@@ -183,6 +210,9 @@ keeper(void *arg)
 			say("umk: clock: timerfd: %s\n", strerror(errno));
 			close(fd);
 			return NULL;
+		}
+		if (set) {
+			look(&put_back, &expected);
 		}
 		for (;;) {
 			uint64_t ticks;
@@ -197,26 +227,7 @@ keeper(void *arg)
 			break;  /* ECANCELED: the clock was set; the timer is made again */
 		}
 		close(fd);
-		long now = (long)time(NULL);
-		char at[32], to[32];
-		if (now >= floor_time) {
-			wall_less_boot = now - boot_seconds();
-			if (expected == 0 || now < expected - 2 || now > expected + 2) {
-				say("umk: clock: set to %s UTC\n", utc(now, at));
-			}
-			expected = 0;
-			keep();
-		} else if (put_back < 8) {
-			put_back++;
-			expected = boot_seconds() + wall_less_boot;
-			struct timespec ts = { .tv_sec = expected, .tv_nsec = 0 };
-			int r = clock_settime(CLOCK_REALTIME, &ts);
-			say("umk: clock: set to %s UTC by another program, not plausible: %s %s UTC\n", utc(now, at),
-			    r == 0 ? "put back to" : "could not put back", utc(expected, to));
-		} else {
-			say("umk: clock: set to %s UTC, not plausible: left (put back %d times)\n", utc(now, at),
-			    put_back);
-		}
+		set = 1;
 	}
 }
 
