@@ -17,6 +17,7 @@
 #include "../src/layout.hpp"
 #include "../src/link.hpp"
 #include "../src/pvrtc.hpp"
+#include "../src/rows.hpp"
 #include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/metallib.hpp"
 #include "arcturus-engine/pm4.hpp"
@@ -321,6 +322,31 @@ TEST(rust_links_two_stages_as_cpp_does) {
     }
     CHECK_EQ(wrong, 0u);
     for (uint32_t why = 0; why < 9; why++) CHECK(seen[why] > 100);   // (each answer, more than now and then)
+}
+
+TEST(rust_cuts_rows_as_cpp_does) {
+    std::mt19937 random(10);
+    uint32_t wrong = 0, together = 0, wide = 0;
+    for (int round = 0; round < 20000; round++) {
+        render::Rows r;
+        r.bytes = 1u << random() % 5;
+        r.width = 1 + random() % (random() % 4 == 0 ? 70000 : 300);
+        r.height = 1 + random() % (random() % 9 == 0 ? 40000 : 12);
+        const uint64_t step = random() % 3 == 0 ? 1 : random() % 2 ? r.bytes : 64, row = r.width * r.bytes;
+        auto pitch = [&] { return (row + random() % 5 * step + step - 1) / step * step; };
+        r.fromPitch = pitch(), r.toPitch = pitch();
+        r.from = 0x123400000ull + random() % 99 * step, r.to = 0x987600000ull + random() % 99 * step;
+        rows::Cut a = rows::cutCpp(r), b = rows::cutRust(r);
+        for (;;) {
+            rows::Piece p{}, q{};
+            const bool more = rows::nextCpp(&a, &p);
+            wrong += rows::nextRust(&b, &q) != more || memcmp(&p, &q, sizeof p) != 0 || memcmp(&a, &b, sizeof a) != 0;
+            if (!more || wrong != 0) break;
+            together += p.h > 1, wide += p.w + std::max(p.fromX, p.toX) == rows::kSide;
+        }
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(together > 1000 && wide > 1000);
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

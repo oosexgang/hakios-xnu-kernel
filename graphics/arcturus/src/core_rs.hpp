@@ -15,6 +15,10 @@ struct MsmSubmitBo;
 struct StageOutput;   // (render.hpp)
 struct StageInput;
 struct Linkage;
+namespace rows {
+struct Cut;           // (rows.hpp)
+struct Piece;
+}  // namespace rows
 }  // namespace arcturus::engine
 
 extern "C" {
@@ -101,6 +105,11 @@ bool arcturus_rs_layout_reach(uint64_t rows, uint64_t row, uint64_t bytes_per_ro
 
 // the link in OUT and 0 in refused[0], or link.hpp's LinkRefusal in REFUSED and OUT as it was
 void arcturus_rs_link(const arcturus_rs_stages* stages, arcturus::engine::Linkage* out, uint32_t refused[3]);
+
+// rows.hpp's, one for one
+void arcturus_rs_rows_cut(uint64_t from, uint64_t to, uint64_t from_pitch, uint64_t to_pitch, uint64_t width, uint32_t height, uint32_t bytes,
+                          arcturus::engine::rows::Cut* out);
+bool arcturus_rs_rows_next(arcturus::engine::rows::Cut* cut, arcturus::engine::rows::Piece* out);
 
 }  // extern "C"
 

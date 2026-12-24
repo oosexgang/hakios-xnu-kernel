@@ -14,6 +14,7 @@
 #include "command_render.hpp"
 #include "packets.hpp"
 #include "refusal.hpp"
+#include "rows.hpp"
 
 namespace arcturus::engine::render {
 
@@ -734,58 +735,36 @@ RawFormat rawOf(uint32_t bytes) {
 }  // namespace
 
 void encodeRows(pm4::Stream& stream, const Rows* copies, size_t count, uint64_t table, uint8_t* tableCpu, const Options& o) {
-    constexpr uint32_t kSide = 0x4000;   // the widest and the highest piece: GRAS_2D_*'s 14-bit coordinates, and the size turnip keeps x + width under
+    // the pass is as high as its highest rectangle
     uint32_t height = 1;
-    // (rows apart by what both pitch registers can say go down together; others one at a time, as turnip's
-    // copy_buffer_to_image and copy_image_to_buffer take a buffer whose rows are not 64-aligned)
-    // -- and rows that, counted from the 64 bytes below their start, would reach past their own stride
-    auto strides = [](uint64_t at, uint64_t pitch, uint64_t row) { return pitch % 64 == 0 && pitch < 0x200000 && (at & 63) + row <= pitch; };
-    auto together = [&](const Rows& r) { return r.height > 1 && strides(r.from, r.fromPitch, r.width * r.bytes) && strides(r.to, r.toPitch, r.width * r.bytes); };
     for (size_t i = 0; i < count; i++) {
-        if (together(copies[i])) height = std::max(height, std::min(copies[i].height, kSide));
+        const rows::Cut c = rows::cut(copies[i]);
+        height = std::max(height, std::min(c.height, c.down));
     }
     tableStart(tableCpu);
-    passStart(stream, kSide, height, table, o);
+    passStart(stream, rows::kSide, height, table, o);
     uint32_t bytes = 0;   // the texel the registers are set for
     RawFormat raw{};
-    auto piece = [&](uint64_t from, uint64_t to, uint32_t w, uint32_t h, uint64_t fromPitch, uint64_t toPitch) {
-        const uint32_t sx = uint32_t(from & 63) / bytes, dx = uint32_t(to & 63) / bytes;
-        const uint64_t sbase = from & ~uint64_t(63), dbase = to & ~uint64_t(63);
-        // one row's pitch is the row rounded up to 64 bytes (never stepped past, but it still says how wide a row is)
-        const uint32_t spitch = h > 1 ? uint32_t(fromPitch) : ((sx + w) * bytes + 63) & ~63u;
-        const uint32_t dpitch = h > 1 ? uint32_t(toPitch) : ((dx + w) * bytes + 63) & ~63u;
-        regs(stream, REG_A6XX_GRAS_2D_SRC_TL_X, {gras2dSrc(sx), gras2dSrc(sx + w - 1), gras2dSrc(0), gras2dSrc(h - 1), regXY(dx, 0), regXY(dx + w - 1, h - 1)});
-        regs(stream, REG_A6XX_SP_PS_2D_SRC_INFO, {sp2dSrcInfo(raw.fmt, WZYX, false, false), sp2dSrcSize(sx + w, h), uint32_t(sbase),
-                                                  uint32_t(sbase >> 32), sp2dSrcPitch(spitch)});
-        regs(stream, REG_A6XX_SP_PS_2D_SRC_FLAGS, {0, 0, 0});
-        regs(stream, REG_A6XX_RB_2D_DST_INFO, {rb2dDstInfo(raw.fmt, TILE6_LINEAR, WZYX, false), uint32_t(dbase), uint32_t(dbase >> 32), A6XX_RB_2D_DST_PITCH(dpitch)});
-        regs(stream, REG_A6XX_RB_2D_DST_FLAGS, {0, 0, 0});
-        command1(stream, CP_BLIT, cpBlit0(BLIT_OP_SCALE));
-    };
     for (size_t i = 0; i < count; i++) {
-        Rows r = copies[i];
-        // (an address or a stride that is no whole number of texels: the same bytes, one a texel)
-        if ((r.from | r.to | (r.height > 1 ? r.fromPitch | r.toPitch : 0)) % r.bytes != 0) r.width *= r.bytes, r.bytes = 1;
-        if (r.bytes != bytes) {
-            bytes = r.bytes;
-            raw = rawOf(bytes);
-            const uint32_t blit = rb2dBlitCntlCopy(raw.fmt, raw.ifmt);
-            reg(stream, REG_A6XX_RB_2D_UNKNOWN_8C01, 0);
-            reg(stream, REG_A6XX_RB_2D_BLIT_CNTL, blit);
-            reg(stream, REG_A6XX_GRAS_2D_BLIT_CNTL, blit);
-            reg(stream, REG_A6XX_SP_2D_DST_FORMAT, sp2dDstFormat(raw.fmt, false, raw.uint, false));
-        }
-        const uint32_t down = together(r) ? kSide : 1;
-        for (uint32_t y = 0; y < r.height; y += down) {
-            const uint32_t h = std::min(r.height - y, down);
-            uint64_t from = r.from + y * r.fromPitch, to = r.to + y * r.toPitch;
-            for (uint64_t left = r.width; left != 0;) {
-                const uint32_t w = uint32_t(std::min<uint64_t>(left, kSide - uint32_t(std::max(from & 63, to & 63)) / bytes));
-                piece(from, to, w, h, r.fromPitch, r.toPitch);
-                from += uint64_t(w) * bytes;
-                to += uint64_t(w) * bytes;
-                left -= w;
+        rows::Cut c = rows::cut(copies[i]);
+        for (rows::Piece p; rows::next(&c, &p);) {
+            if (p.bytes != bytes) {
+                bytes = p.bytes;
+                raw = rawOf(bytes);
+                const uint32_t blit = rb2dBlitCntlCopy(raw.fmt, raw.ifmt);
+                reg(stream, REG_A6XX_RB_2D_UNKNOWN_8C01, 0);
+                reg(stream, REG_A6XX_RB_2D_BLIT_CNTL, blit);
+                reg(stream, REG_A6XX_GRAS_2D_BLIT_CNTL, blit);
+                reg(stream, REG_A6XX_SP_2D_DST_FORMAT, sp2dDstFormat(raw.fmt, false, raw.uint, false));
             }
+            regs(stream, REG_A6XX_GRAS_2D_SRC_TL_X, {gras2dSrc(p.fromX), gras2dSrc(p.fromX + p.w - 1), gras2dSrc(0), gras2dSrc(p.h - 1), regXY(p.toX, 0),
+                                                    regXY(p.toX + p.w - 1, p.h - 1)});
+            regs(stream, REG_A6XX_SP_PS_2D_SRC_INFO, {sp2dSrcInfo(raw.fmt, WZYX, false, false), sp2dSrcSize(p.fromX + p.w, p.h), uint32_t(p.from),
+                                                      uint32_t(p.from >> 32), sp2dSrcPitch(p.fromPitch)});
+            regs(stream, REG_A6XX_SP_PS_2D_SRC_FLAGS, {0, 0, 0});
+            regs(stream, REG_A6XX_RB_2D_DST_INFO, {rb2dDstInfo(raw.fmt, TILE6_LINEAR, WZYX, false), uint32_t(p.to), uint32_t(p.to >> 32), A6XX_RB_2D_DST_PITCH(p.toPitch)});
+            regs(stream, REG_A6XX_RB_2D_DST_FLAGS, {0, 0, 0});
+            command1(stream, CP_BLIT, cpBlit0(BLIT_OP_SCALE));
         }
     }
     eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, table + kTableClearFlushAt, kClearFlushValue, false);

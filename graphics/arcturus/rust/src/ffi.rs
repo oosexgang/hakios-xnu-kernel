@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{gpu_lists, layout, link, metallib, pm4, pvrtc, tiles};
+use crate::{gpu_lists, layout, link, metallib, pm4, pvrtc, rows, tiles};
 use core::ffi::c_char;
 use core::slice;
 
@@ -307,6 +307,29 @@ pub unsafe extern "C" fn arcturus_rs_link(stages: *const RsStages, out: *mut lin
     unsafe { refused.write(numbers) };
 }
 
+/// [`rows::Rows::cut`] in `out`, of `height` rows of `width` texels of `bytes` each.
+///
+/// # Safety
+/// `out` is a cut's place, and nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_rows_cut(from: u64, to: u64, from_pitch: u64, to_pitch: u64, width: u64, height: u32, bytes: u32, out: *mut rows::Cut) {
+    let cut = rows::Rows { from, to, from_pitch, to_pitch, width, height, bytes }.cut();
+    // SAFETY: the caller's word.
+    unsafe { out.write(cut) }
+}
+
+/// The next rectangle of `cut` in `out`; false, and `out` as it was, where nothing is left.
+///
+/// # Safety
+/// `cut` is one [`arcturus_rs_rows_cut`] gave, `out` a rectangle, and neither anybody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_rows_next(cut: *mut rows::Cut, out: *mut rows::Piece) -> bool {
+    // SAFETY: the caller's word, here and below.
+    let Some(piece) = (unsafe { (*cut).next() }) else { return false };
+    unsafe { out.write(piece) };
+    true
+}
+
 #[cfg(test)]
 mod tests {
     /// (src/core_rs.hpp has the same sizes as static_asserts)
@@ -319,6 +342,7 @@ mod tests {
         assert_eq!(size_of::<crate::tiles::Plan>(), 152);
         assert_eq!((size_of::<crate::link::Input>(), size_of::<crate::link::Output>(), size_of::<crate::link::Linkage>()), (8, 4, 228));
         assert_eq!(size_of::<super::RsStages>(), 48);
+        assert_eq!((size_of::<crate::rows::Cut>(), size_of::<crate::rows::Piece>()), (64, 48));
         assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));
         assert_eq!(core::mem::offset_of!(super::RsFunction, air), 32);
         assert_eq!(core::mem::offset_of!(super::RsFunction, kind), 40);

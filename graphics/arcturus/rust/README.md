@@ -11,6 +11,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/pvrtc.rs` | `src/pvrtc.cpp` | PVRTC textures decoded, to the bit what an Apple GPU reads (`make compare-pvrtc RUST=1` on a Mac) |
 | `src/layout.rs` | `src/layout.cpp` | Where a texture's bytes lie: pitches, levels, depth and stencil planes; and how much of a program's memory a copy reaches |
 | `src/link.rs` | `src/link.cpp` | What a vertex stage writes joined to what a fragment stage reads: registers, locations, interpolation |
+| `src/rows.rs` | `src/rows.cpp` | Rows of bytes cut into the rectangles the 2D engine copies |
 | `src/tiles.rs` | part of `src/render_gmem.cpp` | How a pass's bins lie in the memory inside the GPU, and that memory given again among what was drawn into |
 | `src/ffi.rs` | | What C++ calls, declared in `../src/core_rs.hpp`; the C++ interfaces over it are in `../src/core_rs.cpp` |
 

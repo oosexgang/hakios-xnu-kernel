@@ -15,6 +15,7 @@
 #include "layout.hpp"
 #include "link.hpp"
 #include "pvrtc.hpp"
+#include "rows.hpp"
 
 namespace arcturus::engine {
 
@@ -166,6 +167,19 @@ bool reachRust(uint64_t rows, uint64_t row, uint64_t bytesPerRow, uint64_t image
 }
 
 }  // namespace layout
+
+namespace rows {
+
+static_assert(sizeof(Cut) == 64 && offsetof(Cut, height) == 48 && sizeof(Piece) == 48 && offsetof(Piece, fromX) == 16 && kSide == 0x4000, "rust/src/rows.rs");
+
+Cut cutRust(const render::Rows& r) {
+    Cut c;
+    arcturus_rs_rows_cut(r.from, r.to, r.fromPitch, r.toPitch, r.width, r.height, r.bytes, &c);
+    return c;
+}
+bool nextRust(Cut* cut, Piece* out) { return arcturus_rs_rows_next(cut, out); }
+
+}  // namespace rows
 
 void pvrtc::decodeRust(const uint8_t* data, uint32_t w, uint32_t h, uint32_t bpp, uint8_t* rgba) {
     (void)arcturus_rs_pvrtc_decode(data, arcturus_rs_pvrtc_blocks_reached(w, h, bpp), w, h, bpp, rgba, size_t(w) * h);
