@@ -11,6 +11,7 @@
 #include <mutex>
 
 #include "arcturus-engine/cpu.hpp"
+#include "half.hpp"
 
 namespace arcturus::engine::cpu {
 
@@ -32,30 +33,6 @@ inline float floatOf(uint32_t u) {
 }
 constexpr uint32_t kOne = 0x3f800000u;
 
-inline float halfToFloat(uint16_t h) {
-#if defined(__aarch64__) || defined(__arm64__)
-    __fp16 f;
-    memcpy(&f, &h, 2);
-    return f;
-#else
-    const uint32_t sign = (h & 0x8000u) << 16, e = (h >> 10) & 31, m = h & 0x3ffu;
-    if (e == 31) return floatOf(sign | 0x7f800000u | m << 13);
-    if (e != 0) return floatOf(sign | (e + 112) << 23 | m << 13);
-    const float f = float(m) * 5.9604644775390625e-8f;
-    return sign ? -f : f;
-#endif
-}
-inline uint16_t floatToHalf(float f) {
-#if defined(__aarch64__) || defined(__arm64__)
-    const __fp16 h = __fp16(f);
-    uint16_t u;
-    memcpy(&u, &h, 2);
-    return u;
-#else
-    return uint16_t(render::halfBitsOf(f));
-#endif
-}
-
 // the unsigned small floats of RG11B10Float: 5 bits of exponent and MANTISSA of fraction
 float smallToFloat(uint32_t v, uint32_t mantissa) {
     const uint32_t e = v >> mantissa, m = v & ((1u << mantissa) - 1);
@@ -67,7 +44,7 @@ uint32_t floatToSmall(float f, uint32_t mantissa) {
     if (f != f) return (31u << mantissa) | 1;
     if (!(f > 0.0f)) return 0;
     // through the half, whose exponent is the same, its fraction rounded to the shorter one; past the largest: the largest
-    const uint32_t h = floatToHalf(f), drop = 10 - mantissa;
+    const uint32_t h = half::ofFloat(f), drop = 10 - mantissa;
     if (h >= 0x7c00u) return f == INFINITY ? 31u << mantissa : (31u << mantissa) - 1;
     const uint32_t r = (h + (1u << (drop - 1)) - (((h >> drop) & 1) ^ 1)) >> drop;
     return std::min(r, (31u << mantissa) - 1);
@@ -205,7 +182,7 @@ void decodeChannels(Kind kind, const uint8_t* data, const uint64_t* at, uint32_t
         case kSint: LANES d[i] = uint32_t(int32_t(S(r[i]))); break;
         default:
             if constexpr (sizeof(T) == 2) {
-                LANES f[i] = halfToFloat(uint16_t(r[i]));
+                LANES f[i] = half::toFloat(r[i]);
             } else {
                 LANES d[i] = uint32_t(r[i]);
             }
@@ -270,7 +247,7 @@ void encodeChannels(Kind kind, uint8_t* data, const uint64_t* at, uint32_t mask,
         case kSint: LANES r[i] = T(std::max(std::min(int32_t(s[i]), int32_t(kMax >> 1)), int32_t(~(kMax >> 1)))); break;
         default:
             if constexpr (sizeof(T) == 2) {
-                LANES r[i] = floatToHalf(f[i]);
+                LANES r[i] = half::ofFloat(f[i]);
             } else {
                 LANES r[i] = T(s[i]);
             }
@@ -331,14 +308,14 @@ void loadHalves(const uint8_t* at, uint64_t pitch, uint32_t out[4][kLanes]) {
     }
     for (uint32_t c = 0; c < 4; c++) {
         f32* __restrict f = reinterpret_cast<f32*>(out[c]);
-        LANES f[i] = halfToFloat(raw[c][i]);
+        LANES f[i] = half::toFloat(raw[c][i]);
     }
 }
 void storeHalves(uint8_t* at, uint64_t pitch, const uint32_t in[4][kLanes]) {
     uint16_t raw[4][kLanes];
     for (uint32_t c = 0; c < 4; c++) {
         const f32* __restrict f = reinterpret_cast<const f32*>(in[c]);
-        LANES raw[c][i] = floatToHalf(f[i]);
+        LANES raw[c][i] = half::ofFloat(f[i]);
     }
     for (uint32_t y = 0; y < 4; y++) {
         for (uint32_t x = 0; x < 8; x++) {
@@ -913,14 +890,14 @@ bool sampleBytes(const TextureView& t, const SamplerDesc& s, const Coordinates& 
         for (uint32_t k = 0; k < 4; k++) {
             f32* __restrict o = reinterpret_cast<f32*>(out[k]);
             if (whole) {
-                LANES o[i] = halfToFloat(raw[0][k][i]);
+                LANES o[i] = half::toFloat(raw[0][k][i]);
                 continue;
             }
             LANES {
-                float v = halfToFloat(raw[0][k][i]) * w00[i];
-                v = __builtin_fmaf(halfToFloat(raw[1][k][i]), w10[i], v);
-                v = __builtin_fmaf(halfToFloat(raw[2][k][i]), w01[i], v);
-                v = __builtin_fmaf(halfToFloat(raw[3][k][i]), w11[i], v);
+                float v = half::toFloat(raw[0][k][i]) * w00[i];
+                v = __builtin_fmaf(half::toFloat(raw[1][k][i]), w10[i], v);
+                v = __builtin_fmaf(half::toFloat(raw[2][k][i]), w01[i], v);
+                v = __builtin_fmaf(half::toFloat(raw[3][k][i]), w11[i], v);
                 o[i] = v;
             }
         }
@@ -1041,11 +1018,11 @@ void sample(const TextureView& t, const SamplerDesc& given, const TexCall& call,
         memcpy(chroma.swizzle, plain, 4);
         uint32_t c[4][kLanes];
         TexCall second = call;
-        uint32_t half[2][kLanes];
+        uint32_t halved[2][kLanes];
         if (!s.normalizedCoordinates) {
             const f32 *x = reinterpret_cast<const f32*>(call.x), *y = reinterpret_cast<const f32*>(call.y);
-            LANES half[0][i] = bitsOf(x[i] * 0.5f), half[1][i] = y ? bitsOf(y[i] * 0.5f) : 0;
-            second.x = half[0], second.y = half[1];
+            LANES halved[0][i] = bitsOf(x[i] * 0.5f), halved[1][i] = y ? bitsOf(y[i] * 0.5f) : 0;
+            second.x = halved[0], second.y = halved[1];
         }
         sample(luma, s, call, mask, out);
         sample(chroma, s, second, mask, c);

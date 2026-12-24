@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "arcturus-engine/cpu.hpp"
+#include "half.hpp"
 
 namespace arcturus::engine::cpu {
 
@@ -95,31 +96,6 @@ inline int32_t toInt(float x) {
 inline uint32_t toUint(float x) {
     const float c = __builtin_fminf(__builtin_fmaxf(x, 0.0f), 4294967040.0f);
     return x >= 4294967296.0f ? UINT32_MAX : uint32_t(c);
-}
-
-inline uint32_t toHalf(float f) {
-#if defined(__aarch64__) || defined(__arm64__)
-    const __fp16 h = __fp16(f);
-    uint16_t u;
-    memcpy(&u, &h, 2);
-    return u;
-#else
-    return render::halfBitsOf(f);
-#endif
-}
-inline float fromHalf(uint32_t h) {
-#if defined(__aarch64__) || defined(__arm64__)
-    const uint16_t u = uint16_t(h);
-    __fp16 f;
-    memcpy(&f, &u, 2);
-    return f;
-#else
-    const uint32_t sign = (h & 0x8000u) << 16, e = (h >> 10) & 31, m = h & 0x3ffu;
-    if (e == 31) return floatOf(sign | 0x7f800000u | m << 13);
-    if (e != 0) return floatOf(sign | (e + 112) << 23 | m << 13);
-    const float f = float(m) * 5.9604644775390625e-8f;
-    return sign ? -f : f;
-#endif
 }
 
 inline uint32_t loadAt(const uint8_t* p, uint32_t width) {
@@ -576,8 +552,8 @@ bool run(Batch& b) {
         case kF2u: { uint32_t* __restrict d = D(1); const f32* a = (const f32*)D(2); LANES d[i] = toUint(a[i]); break; }
         case kI2f: { f32* __restrict d = (f32*)D(1); const i32* a = (const i32*)D(2); LANES d[i] = float(a[i]); break; }
         case kU2f: { f32* __restrict d = (f32*)D(1); const uint32_t* a = D(2); LANES d[i] = float(a[i]); break; }
-        case kF2h: { uint32_t* __restrict d = D(1); const f32* a = (const f32*)D(2); LANES d[i] = toHalf(a[i]); break; }
-        case kH2f: { f32* __restrict d = (f32*)D(1); const uint32_t* a = D(2); LANES d[i] = fromHalf(a[i]); break; }
+        case kF2h: { uint32_t* __restrict d = D(1); const f32* a = (const f32*)D(2); LANES d[i] = half::ofFloat(a[i]); break; }
+        case kH2f: { f32* __restrict d = (f32*)D(1); const uint32_t* a = D(2); LANES d[i] = half::toFloat(a[i]); break; }
         UU(kSext8, uint32_t(int32_t(int8_t(a[i]))))
         UU(kSext16, uint32_t(int32_t(int16_t(a[i]))))
 

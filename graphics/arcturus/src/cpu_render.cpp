@@ -24,6 +24,7 @@
 
 #include "arcturus-engine/compute.hpp"
 #include "arcturus-engine/cpu.hpp"
+#include "half.hpp"
 #include "refusal.hpp"
 #include "render_shared.hpp"
 #if defined(__ARM_NEON)
@@ -515,12 +516,6 @@ bool describe(VertexFormat f, Fetch* out) {
     default: return false;
     }
 }
-float halfValue(uint16_t h) {
-    __fp16 f;
-    memcpy(&f, &h, 2);
-    return f;
-}
-
 void fetchAttribute(const Fetch& f, const uint32_t* element, uint32_t count, uint32_t (*out)[kLanes]) {
     const bool whole = f.number == Number::kUint || f.number == Number::kSint;
     const uint32_t width = f.bits / 8u, bytes = width * f.channels;
@@ -541,7 +536,7 @@ void fetchAttribute(const Fetch& f, const uint32_t* element, uint32_t count, uin
             case Number::kSint: v = uint32_t(s); break;
             case Number::kUnorm: v = bitsOf(float(v) / float((1u << f.bits) - 1)); break;
             case Number::kSnorm: v = bitsOf(std::max(float(s) / float((1u << (f.bits - 1)) - 1), -1.0f)); break;
-            case Number::kFloat: if (f.bits == 16) v = bitsOf(halfValue(uint16_t(v))); break;
+            case Number::kFloat: if (f.bits == 16) v = bitsOf(half::toFloat(v)); break;
             }
             out[f.bgra && c < 3 ? 2 - c : c][i] = v;
         }
