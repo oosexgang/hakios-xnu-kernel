@@ -265,15 +265,12 @@ hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
 		return hm_refuse_texture([NSString stringWithFormat:@"compression type %ld; this GPU's linear layout is not compressed "
 							    "(lossless, 0, is what every texture here is)", (long)[descriptor compressionType]]);
 	}
+	/* (its own channels: the format's order is the core's to know) */
 	swizzle = [descriptor swizzle];
-	if (swizzle.red != MTLTextureSwizzleRed || swizzle.green != MTLTextureSwizzleGreen || swizzle.blue != MTLTextureSwizzleBlue ||
-	    swizzle.alpha != MTLTextureSwizzleAlpha) {
-		return hm_refuse_texture([NSString stringWithFormat:@"a swizzle of (%u %u %u %u); only the identity (red 2, green 3, blue 4, "
-							    "alpha 5) is served: the descriptor's own swizzle field carries the format's channel "
-							    "order", swizzle.red, swizzle.green, swizzle.blue, swizzle.alpha]);
-	}
+	const BOOL swizzled = swizzle.red != MTLTextureSwizzleRed || swizzle.green != MTLTextureSwizzleGreen || swizzle.blue != MTLTextureSwizzleBlue ||
+			      swizzle.alpha != MTLTextureSwizzleAlpha;
 	/* (a memoryless texture of one 1D or 2D slice: its memory from hm_memoryless_take, and back there at its dealloc) */
-	const BOOL memoryless = [descriptor storageMode] == MTLStorageModeMemoryless && !hm_compress(descriptor, usage) &&
+	const BOOL memoryless = [descriptor storageMode] == MTLStorageModeMemoryless && !swizzled && !hm_compress(descriptor, usage) &&
 				([descriptor textureType] == MTLTextureType2D || [descriptor textureType] == MTLTextureType1D);
 	/* (metal_ubwc_rt=1 with metal_fps: a large render target left linear says what of it hm_compress turned down, the first 12) */
 	static unsigned linearSaid;
@@ -306,6 +303,10 @@ hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
 							   faces ? (unsigned)[descriptor width] : type == MTLTextureType1DArray ? 1 : (unsigned)[descriptor height],
 							   (unsigned)layers, (unsigned)[descriptor mipmapLevelCount], (unsigned)usage);
 	} else if ([descriptor textureType] == MTLTextureType3D) {
+		if ([descriptor mipmapLevelCount] != 1) {
+			HM_ONCE("a 3D texture of %lu levels was asked for; it is given its first, the one the core lays out\n",
+				(unsigned long)[descriptor mipmapLevelCount]);
+		}
 		texture = arcturus_engine_texture_new_3d(_gpu, (unsigned)[descriptor pixelFormat], (unsigned)[descriptor width], (unsigned)[descriptor height],
 						      (unsigned)[descriptor depth], (unsigned)usage);
 	} else if (hm_compress(descriptor, usage)) {
@@ -348,10 +349,22 @@ hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
 							    (unsigned long)[descriptor height], (unsigned long)[descriptor pixelFormat],
 							    (unsigned long)usage, arcturus_engine_error()]);
 	}
+	if (swizzled) {
+		/* the same memory, sampled through the channels asked for; drawn into and copied as it lies */
+		arcturus_engine_texture *through = arcturus_engine_texture_new_swizzled(texture, swizzle.red, swizzle.green, swizzle.blue, swizzle.alpha);
+
+		arcturus_engine_texture_free(texture);
+		if (through == NULL) {
+			return hm_refuse_texture([NSString stringWithFormat:@"a swizzle of (%u %u %u %u): %s", swizzle.red, swizzle.green, swizzle.blue,
+							    swizzle.alpha, arcturus_engine_error()]);
+		}
+		texture = through;
+	}
 	/* (private and memoryless memory is the GPU's alone: what a pass in tiles leaves undefined there is not loaded again) */
 	arcturus_engine_texture_set_gpu_only(texture, [descriptor storageMode] == MTLStorageModePrivate || memoryless);
 	ArcturusTexture *made = [[ArcturusTexture alloc] initWithDarwinDevice:self texture:texture descriptor:descriptor usage:usage];
 	if (memoryless && made != nil) [made darwinKeepMemoryAs:shape];
+	if (swizzled) [made darwinSetSwizzle:swizzle];
 	if (made != nil && [descriptor textureType] == MTLTextureType2DMultisample && hm_target_samples([descriptor sampleCount]) != [descriptor sampleCount]) {
 		[made darwinAskedSamples:[descriptor sampleCount]];
 	}

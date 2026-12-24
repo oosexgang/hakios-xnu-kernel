@@ -159,7 +159,7 @@ HM_REFUSES_OUT_LOUD
 - (id)parentTexture                 { return _parent; }
 - (NSUInteger)parentRelativeLevel   { return _parentLevel; }
 - (NSUInteger)parentRelativeSlice   { return _parentSlice; }
-- (id)rootResource                  { return self; }
+- (id)rootResource                  { return _parent != nil ? [_parent rootResource] : self; }
 - (id)buffer                        { return nil; }   /* not a view of an MTLBuffer either: the memory is the texture's own */
 - (NSUInteger)bufferOffset          { return 0; }
 - (NSUInteger)bufferBytesPerRow     { return (NSUInteger)arcturus_engine_texture_bytes_per_row(_texture); }   /* the GPU's pitch */
@@ -170,8 +170,9 @@ HM_REFUSES_OUT_LOUD
  * layout. The copy is made again whenever the surface's seed has moved, which IOSurface does on every unlock after a
  * write, at the moment the texture is bound for a draw -- so a draw sees the surface as it was when the draw was encoded,
  * which is what a sample of a surface another program is still writing could show anyway. */
-- (BOOL)darwinIsShadow { return _shadow; }
-- (BOOL)darwinIsTurned { return _turnedSurface != NULL; }
+/* (a view's are its parent's: what is drawn through it has the same way to go) */
+- (BOOL)darwinIsShadow { return _parent != nil ? [_parent darwinIsShadow] : _shadow; }
+- (BOOL)darwinIsTurned { return _parent != nil ? [_parent darwinIsTurned] : _turnedSurface != NULL; }
 
 - (void)darwinSetTurned:(arcturus_engine_texture *)surface rotation:(unsigned)rotation
 {
@@ -182,6 +183,10 @@ HM_REFUSES_OUT_LOUD
 /* the framebuffer as drawn, turned into the surface the display scans out */
 - (void)darwinTurnInto:(arcturus_engine_cb *)cb
 {
+	if (_parent != nil) {
+		[_parent darwinTurnInto:cb];
+		return;
+	}
 	if (_turnedSurface != NULL && arcturus_engine_cb_blit_rotated(cb, _texture, _turnedSurface, _turn) != 0) {
 		HM_ONCE("refused: a turned framebuffer's copy into its surface: %s\n", arcturus_engine_error());
 	}
@@ -388,20 +393,26 @@ HM_REFUSES_OUT_LOUD
  * keeps the parent alive. A view that reinterprets the format or picks out levels needs a descriptor of its own, which
  * arcturus-engine does not make yet; LOUD because of what a quiet nil did in the earlier plug-in: CoreAnimation's
  * update_image stored it, unchecked, over a texture it already had, and images composited as nothing. */
+/* the texture's slices, as Metal counts a view's: an array's layers, a cube's six faces (an array of cubes' too), one of
+ * anything else, a 3D texture's planes among it */
+- (NSUInteger)darwinSlices
+{
+	return [self textureType] == MTLTextureType3D ? 1 : arcturus_engine_texture_slices(_texture);
+}
+
 - (id)darwinViewWithPixelFormat:(MTLPixelFormat)pixelFormat textureType:(MTLTextureType)type levels:(NSRange)levels
 			 slices:(NSRange)slices asked:(SEL)cmd
 {
 	ArcturusTexture *view;
 	arcturus_engine_texture *own = NULL;
-	/* the texture's slices, as Metal counts a view's: a 2D array's layers, a cube's six faces, one for the rest */
-	const NSUInteger allSlices = [self textureType] == MTLTextureType2DArray || [self textureType] == MTLTextureType1DArray ? [self arrayLength] :
-				     [self textureType] == MTLTextureTypeCubeArray ? 6 * [self arrayLength] : [self textureType] == MTLTextureTypeCube ? 6 : 1;
+	/* (a Depth16Unorm texture is a Depth32Float one that answers so, and so is a view of it: hm_depth16) */
+	const BOOL depth16 = pixelFormat == MTLPixelFormatDepth16Unorm && _askedFormat == MTLPixelFormatDepth16Unorm;
 
 	/* the whole texture as it is shares its handle; anything else (a level, a slice, another format of the same size a
 	 * pixel -- MPS takes each level of a pyramid so) is the core's own view of the same memory */
 	if (pixelFormat != [self pixelFormat] || type != [self textureType] || levels.location != 0 ||
-	    levels.length != [self mipmapLevelCount] || slices.location != 0 || slices.length != allSlices) {
-		own = arcturus_engine_texture_new_view(_texture, (unsigned)pixelFormat, (unsigned)type, (unsigned)levels.location, (unsigned)levels.length,
+	    levels.length != [self mipmapLevelCount] || slices.location != 0 || slices.length != [self darwinSlices]) {
+		own = arcturus_engine_texture_new_view(_texture, (unsigned)(depth16 ? MTLPixelFormatDepth32Float : pixelFormat), (unsigned)type, (unsigned)levels.location, (unsigned)levels.length,
 						    (unsigned)slices.location, (unsigned)slices.length);
 		if (own == NULL) {
 			hm_print("refused: -[%s %s] format %lu type %lu levels %lu+%lu slices %lu+%lu of a texture of format %lu type %lu "
@@ -429,6 +440,14 @@ HM_REFUSES_OUT_LOUD
 	view->_memoryless = _memoryless;
 	view->_allowGPUOptimizedContents = _allowGPUOptimizedContents;
 	view->_uniqueIdentifier = hm_next_resource_id();
+	view->_swizzled = _swizzled;           /* (the core's view keeps it) */
+	view->_swizzle = _swizzle;
+	view->_askedFormat = depth16 ? pixelFormat : 0;
+	view->_askedSamples = _askedSamples;
+	if (own == NULL) {
+		view->_ycbcr = _ycbcr;
+		view->_ycbcrFormat = _ycbcrFormat;
+	}
 	if (_iosurface != NULL) {
 		view->_iosurface = (IOSurfaceRef)CFRetain(_iosurface);
 		view->_iosurfacePlane = _iosurfacePlane;
@@ -439,7 +458,7 @@ HM_REFUSES_OUT_LOUD
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat
 {
 	return [self darwinViewWithPixelFormat:pixelFormat textureType:[self textureType]
-					levels:NSMakeRange(0, [self mipmapLevelCount]) slices:NSMakeRange(0, 1) asked:_cmd];
+					levels:NSMakeRange(0, [self mipmapLevelCount]) slices:NSMakeRange(0, [self darwinSlices]) asked:_cmd];
 }
 
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat textureType:(MTLTextureType)type levels:(NSRange)levels slices:(NSRange)slices
@@ -468,9 +487,18 @@ HM_REFUSES_OUT_LOUD
 	if (view->_ownsView) arcturus_engine_texture_free(view->_texture);
 	view->_texture = swizzled;
 	view->_ownsView = YES;
-	view->_swizzled = YES;
-	view->_swizzle = swizzle;
+	[view darwinSetSwizzle:swizzle];
 	return view;
+}
+
+/* the texture reads through SWIZZLE, over what it read through before: a component naming red names what red was */
+- (void)darwinSetSwizzle:(MTLTextureSwizzleChannels)swizzle
+{
+	const MTLTextureSwizzleChannels under = [self swizzle];
+	const MTLTextureSwizzle was[6] = { MTLTextureSwizzleZero, MTLTextureSwizzleOne, under.red, under.green, under.blue, under.alpha };
+
+	_swizzled = YES;
+	_swizzle = MTLTextureSwizzleChannelsMake(was[swizzle.red], was[swizzle.green], was[swizzle.blue], was[swizzle.alpha]);
 }
 
 /* --- <MTLTexture>: the bytes --- */
@@ -492,6 +520,10 @@ HM_REFUSES_OUT_LOUD
 	}
 	if (bytes == NULL) {
 		hm_print("refused: %s with no bytes; nothing is copied\n", what);
+		return NO;
+	}
+	if (_askedFormat == MTLPixelFormatDepth16Unorm) {
+		hm_print("refused: %s of a Depth16Unorm texture, which is kept as Depth32Float: its rows are not the caller's; nothing is copied\n", what);
 		return NO;
 	}
 	return YES;
@@ -585,7 +617,10 @@ HM_REFUSES_OUT_LOUD
 - (NSInteger)compressionFeedback          { return 0; }
 - (BOOL)isDrawable                        { return NO; }   /* no CAMetalLayer hands these out */
 - (unsigned)swizzleKey                    { return 0; }    /* the identity swizzle's key */
-- (NSUInteger)numFaces                    { return 1; }    /* a cube has six; this is not one */
+- (NSUInteger)numFaces
+{
+	return [self textureType] == MTLTextureTypeCube || [self textureType] == MTLTextureTypeCubeArray ? 6 : 1;
+}
 - (NSUInteger)rotation                    { return 0; }
 - (uint64_t)uniqueIdentifier              { return _uniqueIdentifier; }
 - (uint64_t)gpuHandle                     { return _uniqueIdentifier; }

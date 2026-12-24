@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: MIT
  */
 #import <Foundation/Foundation.h>
+#import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -251,6 +252,87 @@ slices(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	[b release];
 }
 
+/* views, and textures over a surface */
+static void
+views(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	const MTLTextureUsage usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+	id<MTLTexture> array = texture(device, MTLTextureType2DArray, MTLPixelFormatRGBA8Unorm, 8, 1, 3, 2, usage);
+	id<MTLTexture> cube = texture(device, MTLTextureTypeCube, MTLPixelFormatRGBA8Unorm, 8, 1, 1, 1, usage);
+	id<MTLTexture> srgb = [array newTextureViewWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB];
+	id<MTLTexture> faces = [cube newTextureViewWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB];
+
+	check("a view in another format has every layer and level of an array", srgb != nil && [srgb arrayLength] == 3 && [srgb mipmapLevelCount] == 2 &&
+	    [srgb pixelFormat] == MTLPixelFormatRGBA8Unorm_sRGB && [srgb parentTexture] == array);
+	check("... and every face of a cube", faces != nil && [faces textureType] == MTLTextureTypeCube);
+
+	const MTLTextureSwizzleChannels bgr1 = { MTLTextureSwizzleBlue, MTLTextureSwizzleGreen, MTLTextureSwizzleRed, MTLTextureSwizzleOne };
+	id<MTLTexture> turned = [array newTextureViewWithPixelFormat:MTLPixelFormatRGBA8Unorm textureType:MTLTextureType2DArray levels:NSMakeRange(0, 2)
+							     slices:NSMakeRange(0, 3) swizzle:bgr1];
+	id<MTLTexture> layer = [turned newTextureViewWithPixelFormat:MTLPixelFormatRGBA8Unorm textureType:MTLTextureType2D levels:NSMakeRange(1, 1)
+							      slices:NSMakeRange(2, 1)];
+	check("a view of a swizzled view is swizzled as it is", layer != nil && [layer swizzle].red == MTLTextureSwizzleBlue &&
+	    [layer swizzle].alpha == MTLTextureSwizzleOne);
+	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:8 height:8 mipmapped:NO];
+	d.swizzle = bgr1;
+	id<MTLTexture> made = [device newTextureWithDescriptor:d];
+	check("a texture is made with the swizzle its descriptor has", made != nil && [made swizzle].red == MTLTextureSwizzleBlue);
+
+	d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth16Unorm width:8 height:8 mipmapped:NO];
+	d.usage = usage;
+	d.storageMode = MTLStorageModePrivate;
+	id<MTLTexture> depth = [device newTextureWithDescriptor:d], depthView = [depth newTextureViewWithPixelFormat:MTLPixelFormatDepth16Unorm];
+	check("a view of a Depth16Unorm texture is one", [depth pixelFormat] == MTLPixelFormatDepth16Unorm && [depthView pixelFormat] == MTLPixelFormatDepth16Unorm);
+
+	/* a surface whose rows the GPU cannot take where they lie, drawn into through a copy, and through a view of the copy */
+	NSDictionary *shape = @{ (id)kIOSurfaceWidth: @20, (id)kIOSurfaceHeight: @8, (id)kIOSurfaceBytesPerElement: @4, (id)kIOSurfaceBytesPerRow: @80,
+		(id)kIOSurfacePixelFormat: @((uint32_t)'BGRA') };
+	IOSurfaceRef surface = IOSurfaceCreate((CFDictionaryRef)shape);
+	d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:20 height:8 mipmapped:NO];
+	d.usage = usage;
+	id<MTLTexture> over = [device newTextureWithDescriptor:d iosurface:surface plane:0];
+	id<MTLTexture> through = [over newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+	for (id<MTLTexture> t in @[ over, through ]) {
+		const double green = t == over ? 1 : 0;
+		const MTLCommandBufferStatus status = run(queue, ^(id<MTLCommandBuffer> cb) {
+			MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+
+			pass.colorAttachments[0].texture = t;
+			pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+			pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+			pass.colorAttachments[0].clearColor = MTLClearColorMake(1, green, 0, 1);
+			[[cb renderCommandEncoderWithDescriptor:pass] endEncoding];
+		});
+		IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL);
+		const uint32_t last = ((const uint32_t *)((const uint8_t *)IOSurfaceGetBaseAddress(surface) + 7 * IOSurfaceGetBytesPerRow(surface)))[19];
+		IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+		check(t == over ? "a surface of rows 80 bytes apart is drawn into" : "... and through a view of its texture",
+		    status == MTLCommandBufferStatusCompleted && last == (t == over ? 0xffffff00u : 0xffff0000u));
+	}
+	d.width = 24;
+	check("a texture wider than its surface is refused", [device newTextureWithDescriptor:d iosurface:surface plane:0] == nil);
+	d.width = 20;
+	d.height = 9;
+	check("... and one higher", [device newTextureWithDescriptor:d iosurface:surface plane:0] == nil);
+	NSArray *planes = @[ @{ (id)kIOSurfacePlaneWidth: @32, (id)kIOSurfacePlaneHeight: @16, (id)kIOSurfacePlaneBytesPerElement: @1, (id)kIOSurfacePlaneBytesPerRow: @64,
+				(id)kIOSurfacePlaneOffset: @0, (id)kIOSurfacePlaneSize: @1024 },
+			     @{ (id)kIOSurfacePlaneWidth: @16, (id)kIOSurfacePlaneHeight: @8, (id)kIOSurfacePlaneBytesPerElement: @2, (id)kIOSurfacePlaneBytesPerRow: @64,
+				(id)kIOSurfacePlaneOffset: @1024, (id)kIOSurfacePlaneSize: @512 } ];
+	IOSurfaceRef video = IOSurfaceCreate((CFDictionaryRef)@{ (id)kIOSurfaceWidth: @32, (id)kIOSurfaceHeight: @16, (id)kIOSurfacePixelFormat: @((uint32_t)'420f'),
+		(id)kIOSurfacePlaneInfo: planes, (id)kIOSurfaceAllocSize: @1536 });
+	d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(MTLPixelFormat)500 width:32 height:16 mipmapped:NO];
+	id<MTLTexture> picture = [device newTextureWithDescriptor:d iosurface:video plane:0];
+	d.height = 64;
+	check("a video frame is a texture of its size, and not of a larger one", picture != nil &&
+	    [device newTextureWithDescriptor:d iosurface:video plane:0] == nil);
+
+	for (id object in @[ array, cube, srgb, faces, turned, layer, made, depth, depthView, over, through, picture ]) {
+		[object release];
+	}
+	CFRelease(surface);
+	CFRelease(video);
+}
+
 /* what orders command buffers: they run as they were committed, and an event is signalled when its turn comes */
 static void
 order(id<MTLDevice> device, id<MTLCommandQueue> queue)
@@ -299,6 +381,7 @@ main(void)
 		buffers(device, queue);
 		pictures(device, queue);
 		slices(device, queue);
+		views(device, queue);
 		order(device, queue);
 		[queue release];
 		[device release];

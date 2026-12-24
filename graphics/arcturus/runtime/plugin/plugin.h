@@ -349,6 +349,8 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (arcturus_engine_texture *)darwinTexture;
 - (void)darwinSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane;
 - (void)darwinShadow:(IOSurfaceRef)surface;
+- (NSUInteger)darwinSlices;
+- (void)darwinSetSwizzle:(MTLTextureSwizzleChannels)swizzle;
 - (BOOL)darwinIsShadow;
 - (BOOL)darwinIsTurned;
 - (void)darwinTurnInto:(arcturus_engine_cb *)cb;
