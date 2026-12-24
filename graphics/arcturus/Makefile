@@ -62,7 +62,7 @@ IOS_CXX   ?= $(XNUDEPS)/host/bin/xnu-clang++ -arch $(IOS_ARCH) -isysroot $(SDK) 
 IOS_AR    ?= llvm-ar --format=darwin rcs
 endif
 
-CORE      = src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.cpp src/render.cpp src/render_pass.cpp src/render_gmem.cpp src/command_render.cpp src/link.cpp src/compiler.cpp src/metallib.cpp src/c_api.cpp \
+CORE      = src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.cpp src/render.cpp src/render_pass.cpp src/render_gmem.cpp src/command_render.cpp src/link.cpp src/compiler.cpp src/shader_cache.cpp src/metallib.cpp src/c_api.cpp \
 	    src/compile_adreno.cpp src/cpu_compile.cpp src/cpu_exec.cpp src/cpu_texture.cpp src/cpu_device.cpp src/cpu_render.cpp
 INTERNAL  = $(wildcard src/*.hpp)
 HOST      = $(CORE) src/fake_gpu.cpp
@@ -131,7 +131,7 @@ IOS_LIBS     += $(ARCTURUS_ENGINE_IOS_MESA_LIBS)
 # command buffers', the device's and the library reader's, and an edit of a pass's bookkeeping in command.hpp emptied
 # the window server's cache as a compiler change would: 361 stages compiled again on the next boot)
 IOS_CACHE_HEADERS := $(filter-out %/command.hpp %/gpu.hpp %/pm4.hpp %/fake_gpu.hpp %/metallib.hpp,$(wildcard include/arcturus-engine/*.hpp))
-IOS_CACHE_BUILD := $(shell cat src/compiler.cpp src/compile.hpp src/compile_adreno.cpp src/cpu_compile.cpp $(IOS_CACHE_HEADERS) $(wildcard $(filter %.a,$(ARCTURUS_ENGINE_IOS_MESA_LIBS))) 2>/dev/null \
+IOS_CACHE_BUILD := $(shell cat src/compiler.cpp src/shader_cache.cpp src/compile.hpp src/compile_adreno.cpp src/cpu_compile.cpp $(IOS_CACHE_HEADERS) $(wildcard $(filter %.a,$(ARCTURUS_ENGINE_IOS_MESA_LIBS))) 2>/dev/null \
 	| (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-24)
 ifneq ($(strip $(IOS_CACHE_BUILD)),)
 IOS_CXXFLAGS += -DARCTURUS_ENGINE_CACHE_BUILD='"$(IOS_CACHE_BUILD)"'

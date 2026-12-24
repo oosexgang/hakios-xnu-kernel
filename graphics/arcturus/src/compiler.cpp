@@ -20,6 +20,7 @@
 #include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/target.hpp"
 #ifdef ARCTURUS_ENGINE_MESA
+#include "shader_cache.hpp"
 #include "compile.hpp"
 #include "nir_builder.h"
 #endif
@@ -831,44 +832,7 @@ std::unique_ptr<CompiledStage> compileStageOnce(const void* bitcode, size_t size
 // IBO_BASE, the known buffer) and of this build (the layout of Stage is written as it lies in memory); what comes
 // back is the CompiledStage as it was, its Kernel's pointers set to its own vectors again.
 namespace {
-struct CacheWriter {
-    std::string out;
-    void raw(const void* p, size_t n) { out.append(static_cast<const char*>(p), n); }
-    void u32(uint32_t v) { raw(&v, 4); }
-    void str(const std::string& v) { u32(uint32_t(v.size())); raw(v.data(), v.size()); }
-};
-struct CacheReader {
-    const uint8_t* p;
-    const uint8_t* end;
-    bool ok = true;
-    bool raw(void* dst, size_t n) {
-        if (!ok || size_t(end - p) < n) return ok = false;
-        memcpy(dst, p, n);
-        p += n;
-        return true;
-    }
-    uint32_t u32() { uint32_t v = 0; raw(&v, 4); return v; }
-    // a count of things that take at least LEAST bytes each in what follows: 0, and the file refused, when what is left
-    // cannot hold that many (a count is believed only after this: the file may be anyone's, and a vector resized to
-    // four billion words is the process gone)
-    uint32_t count(size_t least) {
-        const uint32_t n = u32();
-        if (!ok || uint64_t(n) * least > uint64_t(end - p)) {
-            ok = false;
-            return 0;
-        }
-        return n;
-    }
-    std::string str() {
-        uint32_t n = u32();
-        if (!ok || size_t(end - p) < n) { ok = false; return {}; }
-        std::string v(reinterpret_cast<const char*>(p), n);
-        p += n;
-        return v;
-    }
-};
-constexpr uint32_t kCacheMagic = 0x53434d48;   // "HMCS"
-// What the compiler is, for the cache's key: the Makefile's hash of this file, the driver's headers and the Mesa
+// What the compiler is, for the cache's key: the Makefile's hash of this file and shader_cache.cpp, the driver's headers and the Mesa
 // archives linked in (ARCTURUS_ENGINE_CACHE_BUILD), so that a stage compiled before stays good across a rebuild of the
 // library that changed nothing of the compiler -- with __DATE__ and __TIME__ every rebuild of the plug-in (any file
 // of the core recompiles them all) emptied a cache that var_store had kept across boots, and the window server paid
@@ -970,113 +934,8 @@ std::string stageCacheWritable(const std::string& name) {
     return std::string(dir) + name;
 }
 
-void stageCacheSave(const std::string& path, const CompiledStage& s) {
-    CacheWriter w;
-    w.u32(kCacheMagic);
-    w.raw(&s.stage, sizeof(s.stage));
-    w.u32(uint32_t(s.words.size()));
-    w.raw(s.words.data(), s.words.size() * 4);
-    w.u32(uint32_t(s.immediates.size()));
-    w.raw(s.immediates.data(), s.immediates.size() * 4);
-    w.u32(uint32_t(s.resources.size()));
-    for (const Resource& r : s.resources) {
-        w.u32(uint32_t(r.kind));
-        w.u32(r.index);
-        w.u32(r.sizeBytes);
-        const uint8_t flags[8] = {r.read, r.write, r.irWrite, r.textureDim, r.textureArray, r.element, r.nullTexture, r.inlineSampler};
-        w.raw(flags, sizeof(flags));
-        w.str(r.typeName);
-        w.u32(r.argbufSet);
-        w.u32(r.argbufOffset);
-    }
-    w.u32(uint32_t(s.varyingNames.size()));
-    for (const std::string& v : s.varyingNames) w.str(v);
-    w.u32(uint32_t(s.inlineSamplers.size()));
-    for (const auto& is : s.inlineSamplers) {
-        w.u32(is.first);
-        w.raw(&is.second, sizeof(is.second));
-    }
-    w.u32(s.iboBase);
-    w.u32(s.writesMemory ? 1 : 0);
-    w.str(s.name);
-    w.str(s.listing);
-    // (a name of this thread's own: two threads may compile the same stage at once, and each renames whole files)
-    const std::string tmp = path + "." + std::to_string(std::hash<std::thread::id>()(std::this_thread::get_id())) + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (f == nullptr) return;
-    const bool written = fwrite(w.out.data(), 1, w.out.size(), f) == w.out.size();
-    fclose(f);
-    if (!written || rename(tmp.c_str(), path.c_str()) != 0) remove(tmp.c_str());
-}
-
-// whether a stage read back holds to what compileStage's own fills refuse past (fillKernel, fillStage) and to what
-// the draw then indexes by its counts: a file that does not is compiled again, not believed
-bool stageWithinLimits(const CompiledStage& c) {
-    const Stage& s = c.stage;
-    const Kernel& k = s.k;
-    const uint64_t bytes = 4ull * c.words.size();
-    return s.kind <= kStageFragment && s.numInputs <= kMaxStageInputs && s.numOutputs <= kMaxStageOutputs &&
-           s.numColorOutputs <= kMaxColorOutputs && s.numSamplerPrefetch <= kMaxSamplerPrefetch && k.numUboRanges <= kMaxUboRanges &&
-           k.numTextureSlots <= kMaxTextureSlots && k.numBufs <= kMaxBufs && 128ull * k.instrlen <= bytes &&
-           k.constantDataOffset % 4 == 0 && uint64_t(k.constantDataOffset) + k.constantDataSize <= bytes;
-}
-
-// TRUSTED: a read-only seed of the system image's. A file of the writable cache is taken only when it is this user's or
-// root's and no one else may write it: the directory is the process's own, but one made by an older build was open to all.
-std::unique_ptr<CompiledStage> stageCacheLoad(const std::string& path, bool trusted) {
-    FILE* f = fopen(path.c_str(), "rb");
-    if (f == nullptr) return nullptr;
-    struct stat st;
-    if (!trusted && (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || (st.st_uid != geteuid() && st.st_uid != 0) ||
-                     (st.st_mode & (S_IWGRP | S_IWOTH)) != 0)) {
-        fclose(f);
-        return nullptr;
-    }
-    std::string data;
-    char chunk[65536];
-    for (size_t n; (n = fread(chunk, 1, sizeof(chunk), f)) > 0;) data.append(chunk, n);
-    fclose(f);
-    CacheReader r{reinterpret_cast<const uint8_t*>(data.data()), reinterpret_cast<const uint8_t*>(data.data()) + data.size()};
-    auto s = std::make_unique<CompiledStage>();
-    if (r.u32() != kCacheMagic || !r.raw(&s->stage, sizeof(s->stage))) return nullptr;
-    s->words.resize(r.count(4));
-    r.raw(s->words.data(), s->words.size() * 4);
-    s->immediates.resize(r.count(4));
-    r.raw(s->immediates.data(), s->immediates.size() * 4);
-    s->resources.resize(r.count(4 * 3 + 8 + 4 + 4 * 2));   // (kind, index, size, the flags, the type's name, the set and offset)
-    for (Resource& res : s->resources) {
-        res.kind = Resource::Kind(r.u32());
-        res.index = r.u32();
-        res.sizeBytes = r.u32();
-        uint8_t flags[8] = {};
-        r.raw(flags, sizeof(flags));
-        res.read = flags[0], res.write = flags[1], res.irWrite = flags[2], res.textureDim = flags[3];
-        res.textureArray = flags[4], res.element = flags[5], res.nullTexture = flags[6], res.inlineSampler = flags[7];
-        res.typeName = r.str();
-        res.argbufSet = r.u32();
-        res.argbufOffset = r.u32();
-    }
-    s->varyingNames.resize(r.count(4));
-    for (std::string& v : s->varyingNames) v = r.str();
-    s->inlineSamplers.resize(r.count(4 + sizeof(Sampler)));
-    for (auto& is : s->inlineSamplers) {
-        is.first = r.u32();
-        r.raw(&is.second, sizeof(is.second));
-    }
-    s->iboBase = r.u32();
-    s->writesMemory = r.u32() != 0;
-    s->name = r.str();
-    s->listing = r.str();
-    if (!r.ok || r.p != r.end) return nullptr;
-    s->stage.k.words = s->words.data();
-    s->stage.k.numWords = uint32_t(s->words.size());
-    s->stage.k.immediates = s->immediates.empty() ? nullptr : s->immediates.data();
-    s->stage.k.numImmediates = uint32_t(s->immediates.size());
-    s->stage.k.name = s->name.c_str();
-    s->stage.k.source = "";
-    if (!stageWithinLimits(*s)) return nullptr;
-    return s;
-}
+void stageCacheSave(const std::string& path, const CompiledStage& s) { cacheFileWrite(path, cacheBytes(s)); }
+std::unique_ptr<CompiledStage> stageCacheLoad(const std::string& path, bool trusted) { return stageOfCache(cacheFileRead(path, trusted)); }
 }  // namespace
 
 std::string stageCacheFileName(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase, const KnownBuffer* known,
@@ -1179,12 +1038,7 @@ unsigned stageCachePrune() {
 
 std::unique_ptr<CompiledStage> cloneStage(const CompiledStage& src) {
     auto s = std::make_unique<CompiledStage>(src);
-    s->stage.k.words = s->words.data();
-    s->stage.k.numWords = uint32_t(s->words.size());
-    s->stage.k.immediates = s->immediates.empty() ? nullptr : s->immediates.data();
-    s->stage.k.numImmediates = uint32_t(s->immediates.size());
-    s->stage.k.name = s->name.c_str();
-    s->stage.k.source = "";
+    ownKernel(*s);
     return s;
 }
 
@@ -1356,8 +1210,6 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
 }
 
 namespace {
-constexpr uint32_t kKernelCacheMagic = 0x4b434d48;   // "HMCK"
-
 // Deterministic .kernel cache filename keyed on compiler build, kernel ABI layout, AIR bitcode, constants, and stageIn.
 std::string kernelCacheName(const void* bitcode, size_t size, const FunctionConstants& constants, const KernelStageInput* stageIn) {
     uint64_t h[2] = {0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
@@ -1395,127 +1247,14 @@ std::string kernelCacheName(const void* bitcode, size_t size, const FunctionCons
     return name;
 }
 
-// Clone a CompiledKernel and rebind internal Kernel pointers to the clone's vectors.
 std::unique_ptr<CompiledKernel> cloneKernel(const CompiledKernel& src) {
     auto k = std::make_unique<CompiledKernel>(src);
-    k->kernel.words = k->words.data();
-    k->kernel.numWords = uint32_t(k->words.size());
-    k->kernel.immediates = k->immediates.empty() ? nullptr : k->immediates.data();
-    k->kernel.numImmediates = uint32_t(k->immediates.size());
-    k->kernel.name = k->name.c_str();
-    k->kernel.source = "";
+    ownKernel(*k);
     return k;
 }
 
-// Validate cached kernel bounds before trusting deserialized register/table counts.
-bool kernelWithinLimits(const CompiledKernel& c) {
-    const Kernel& k = c.kernel;
-    const uint64_t bytes = 4ull * c.words.size();
-    return k.numUboRanges <= kMaxUboRanges && k.numTextureSlots <= kMaxTextureSlots && k.numBufs <= kMaxBufs &&
-           128ull * k.instrlen <= bytes && k.constantDataOffset % 4 == 0 && uint64_t(k.constantDataOffset) + k.constantDataSize <= bytes;
-}
-
-// Atomically serialize a compiled compute kernel to disk for cross-boot reuse.
-void kernelCacheSave(const std::string& path, const CompiledKernel& k) {
-    if (path.empty()) return;
-    CacheWriter w;
-    w.u32(kKernelCacheMagic);
-    w.raw(&k.kernel, sizeof(k.kernel));
-    w.u32(uint32_t(k.words.size()));
-    w.raw(k.words.data(), k.words.size() * 4);
-    w.u32(uint32_t(k.immediates.size()));
-    w.raw(k.immediates.data(), k.immediates.size() * 4);
-    w.u32(uint32_t(k.resources.size()));
-    for (const Resource& r : k.resources) {
-        w.u32(uint32_t(r.kind));
-        w.u32(r.index);
-        w.u32(r.sizeBytes);
-        const uint8_t flags[8] = {r.read, r.write, r.irWrite, r.textureDim, r.textureArray, r.element, r.nullTexture, r.inlineSampler};
-        w.raw(flags, sizeof(flags));
-        w.str(r.typeName);
-        w.u32(r.argbufSet);
-        w.u32(r.argbufOffset);
-    }
-    w.u32(uint32_t(k.inlineSamplers.size()));
-    for (const auto& is : k.inlineSamplers) {
-        w.u32(is.first);
-        w.raw(&is.second, sizeof(is.second));
-    }
-    w.u32(k.threadgroupBytes);
-    w.u32(k.hasThreadgroupArg ? 1 : 0);
-    w.u32(k.threadgroupArgBase);
-    w.u32(k.numThreadgroupArgs);
-    w.u32(k.threadgroupBasesUbo);
-    w.u32(uint32_t(k.runtimeAddressBindings.size()));
-    if (!k.runtimeAddressBindings.empty()) w.raw(k.runtimeAddressBindings.data(), k.runtimeAddressBindings.size() * 4);
-    w.str(k.name);
-    w.str(k.listing);
-    const std::string tmp = path + "." + std::to_string(std::hash<std::thread::id>()(std::this_thread::get_id())) + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (f == nullptr) return;
-    const bool written = fwrite(w.out.data(), 1, w.out.size(), f) == w.out.size();
-    fclose(f);
-    if (!written || rename(tmp.c_str(), path.c_str()) != 0) remove(tmp.c_str());
-}
-
-// Deserialize and bounds-check a cached compute kernel from writable cache or read-only seed.
-std::unique_ptr<CompiledKernel> kernelCacheLoad(const std::string& path, bool trusted) {
-    FILE* f = fopen(path.c_str(), "rb");
-    if (f == nullptr) return nullptr;
-    struct stat st;
-    if (!trusted && (fstat(fileno(f), &st) != 0 || !S_ISREG(st.st_mode) || (st.st_uid != geteuid() && st.st_uid != 0) ||
-                     (st.st_mode & (S_IWGRP | S_IWOTH)) != 0)) {
-        fclose(f);
-        return nullptr;
-    }
-    std::string data;
-    char chunk[65536];
-    for (size_t n; (n = fread(chunk, 1, sizeof(chunk), f)) > 0;) data.append(chunk, n);
-    fclose(f);
-    CacheReader r{reinterpret_cast<const uint8_t*>(data.data()), reinterpret_cast<const uint8_t*>(data.data()) + data.size()};
-    auto k = std::make_unique<CompiledKernel>();
-    if (r.u32() != kKernelCacheMagic || !r.raw(&k->kernel, sizeof(k->kernel))) return nullptr;
-    k->words.resize(r.count(4));
-    r.raw(k->words.data(), k->words.size() * 4);
-    k->immediates.resize(r.count(4));
-    r.raw(k->immediates.data(), k->immediates.size() * 4);
-    k->resources.resize(r.count(4 * 3 + 8 + 4 + 4 * 2));
-    for (Resource& res : k->resources) {
-        res.kind = Resource::Kind(r.u32());
-        res.index = r.u32();
-        res.sizeBytes = r.u32();
-        uint8_t flags[8] = {};
-        r.raw(flags, sizeof(flags));
-        res.read = flags[0], res.write = flags[1], res.irWrite = flags[2], res.textureDim = flags[3];
-        res.textureArray = flags[4], res.element = flags[5], res.nullTexture = flags[6], res.inlineSampler = flags[7];
-        res.typeName = r.str();
-        res.argbufSet = r.u32();
-        res.argbufOffset = r.u32();
-    }
-    k->inlineSamplers.resize(r.count(4 + sizeof(Sampler)));
-    for (auto& is : k->inlineSamplers) {
-        is.first = r.u32();
-        r.raw(&is.second, sizeof(is.second));
-    }
-    k->threadgroupBytes = r.u32();
-    k->hasThreadgroupArg = r.u32() != 0;
-    k->threadgroupArgBase = r.u32();
-    k->numThreadgroupArgs = r.u32();
-    k->threadgroupBasesUbo = r.u32();
-    k->runtimeAddressBindings.resize(r.count(4));
-    if (!k->runtimeAddressBindings.empty()) r.raw(k->runtimeAddressBindings.data(), k->runtimeAddressBindings.size() * 4);
-    k->name = r.str();
-    k->listing = r.str();
-    if (!r.ok || r.p != r.end) return nullptr;
-    k->kernel.words = k->words.data();
-    k->kernel.numWords = uint32_t(k->words.size());
-    k->kernel.immediates = k->immediates.empty() ? nullptr : k->immediates.data();
-    k->kernel.numImmediates = uint32_t(k->immediates.size());
-    k->kernel.name = k->name.c_str();
-    k->kernel.source = "";
-    if (!kernelWithinLimits(*k)) return nullptr;
-    return k;
-}
+void kernelCacheSave(const std::string& path, const CompiledKernel& k) { cacheFileWrite(path, cacheBytes(k)); }
+std::unique_ptr<CompiledKernel> kernelCacheLoad(const std::string& path, bool trusted) { return kernelOfCache(cacheFileRead(path, trusted)); }
 
 struct KernelMemCache {
     std::mutex mu;
