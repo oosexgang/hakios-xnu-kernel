@@ -249,7 +249,54 @@ class Layers(unittest.TestCase):
         said = self.build('check', 'gpu', ok=False, GSI_GPU='gpud')
         for what in ('REIMS=DIR', 'MACOS_SDK=DIR'):
             self.assertIn(what, said)
-        self.assertIn('GSI_GPU to be none or gpud', self.build('check', 'gpu', ok=False, GSI_GPU='yes'))
+        self.assertIn('GSI_GPU to be none, arcturus or gpud', self.build('check', 'gpu', ok=False, GSI_GPU='yes'))
+        said = self.build('check', 'gpu', ok=False, GSI_GPU='arcturus')
+        self.assertIn("Android's NDK", said)
+        self.assertIn('meson', said)
+        self.assertNotIn('REIMS', said, 'the way through kgsl is this tree\'s own')
+
+    def test_gpud_without_reims_vgpu(self):
+        """what gpud is built of without REIMS has nothing of reims-vgpu's, and with it reims.cpp too"""
+        ndk = self.tmp / 'ndk'
+        b = ndk / 'toolchains/llvm/prebuilt' / (os.uname().sysname.lower() + '-x86_64') / 'bin'
+        b.mkdir(parents=True)
+        for name in ('clang', 'clang++', 'llvm-strip'):
+            (b / name).write_text(f'#!/bin/sh\necho {name} "$@"\n')
+            (b / name).chmod(0o755)
+        said = self.run_(bash(), GSI / 'gpud/build.sh', self.tmp / 'gpud', ANDROID_NDK=str(ndk))
+        sources = {Path(p) for p in re.findall(r'\S+\.cpp', said)}
+        self.assertEqual({p.name for p in sources}, {'gpud.cpp', 'kgsl.cpp', 'kbase.cpp', 'gles.cpp'})
+        for p in [*sources, GSI / 'gpud/gpud.h']:
+            self.assertNotRegex(p.read_text(), r'#include .*(reims|Rgfx)|\brvg_|\brgfx[A-Z]', p.name)
+        reims = self.tmp / 'reims'
+        self.assertIn('no ' + str(reims), self.run_(bash(), GSI / 'gpud/build.sh', self.tmp / 'gpud', ok=False,
+                                                    ANDROID_NDK=str(ndk), REIMS=str(reims)))
+        lib, rt = reims / 'target/aarch64-linux-android/release', b.parent / 'lib/clang/18/lib/linux'
+        for d, f in ((lib, 'libreims_vgpu_c.a'), (rt, 'libclang_rt.builtins-aarch64-android.a')):
+            d.mkdir(parents=True)
+            (d / f).write_text('')
+        said = self.run_(bash(), GSI / 'gpud/build.sh', self.tmp / 'gpud', ANDROID_NDK=str(ndk), REIMS=str(reims))
+        for what in ('-DDARWIN_GPUD_REIMS=1', '/reims.cpp', 'libreims_vgpu_c.a', 'libclang_rt.builtins'):
+            self.assertIn(what, said)
+
+    def test_the_engine_alone_in_the_small_image(self):
+        """mkroot.sh with ARCTURUS and no plug-in of reims-vgpu's: the bundle within the bundle, as the kernel names it"""
+        tree, plugin, mkapfs = self.tmp / 'tree', self.tmp / 'engine', self.bin / 'mkapfs'
+        for d in ('lib', 'etc', 'fw'):
+            (tree / d).mkdir(parents=True)
+        (tree / 'etc/inject.conf').write_text('/darwin/lib/x.dylib SpringBoard\n')
+        (tree / 'etc/var.skel').write_text('')
+        plugin.write_text('engine')
+        # (an empty volume's first block is all mkvarapfs.py asks of it)
+        mkapfs.write_text(f'#!{sys.executable}\nimport sys\nf = open(sys.argv[-1], "r+b")\nf.write(b"NXSB" * 1024)\n')
+        mkapfs.chmod(0o755)
+        out = self.tmp / 'root.apfs'
+        said = self.run_(bash(), GSI / 'image/mkroot.sh', tree, '-', out, ARCTURUS=str(plugin), VAR_MB='64', SHARE='1')
+        self.assertIn('lib/DarwinMetal.bundle/ArcturusEngine.bundle', said)
+        self.assertNotIn('on the processors', said)
+        named = (ROOT / 'drivers/iokit/MiniIOAccelerator.cpp').read_text()
+        self.assertIn('"DarwinMetal.bundle/ArcturusEngine"', named)
+        self.assertTrue(out.exists())
 
     def test_a_sparse_base_is_refused(self):
         p = self.tmp / 'sparse.img'

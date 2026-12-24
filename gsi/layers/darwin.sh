@@ -67,7 +67,7 @@ layer_build() {
 	# (the plug-ins of the layer under this one, where it made them)
 	gpu=$(dir_of gpu)
 	if [ "$GSI_GPU" != none ]; then
-		plugin=$gpu/reims-graphics
+		[ ! -f "$gpu/reims-graphics" ] || plugin=$gpu/reims-graphics
 		if [ -f "$gpu/arcturus-engine/ArcturusEngine" ]; then
 			export ARCTURUS=$gpu/arcturus-engine/ArcturusEngine
 		fi

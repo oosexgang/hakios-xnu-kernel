@@ -11,7 +11,7 @@
 #   base      0  Google's Android GSI, given (GSI_BASE=system.img): init, the HALs' side, adb
 #   kernel    1  XNU as a Linux program: kernel.gsi
 #   host      2  what runs it on Android and gives it the phone's hardware: darwin-launcher, darwin-stub, a daemon a device
-#   gpu       3  Metal on the phone's GPU: darwin-gpud (GSI_GPU=gpud; none: CoreAnimation on the processors)
+#   gpu       3  Metal on the phone's GPU: darwin-gpud (GSI_GPU=arcturus, or gpud; none: the processors draw)
 #   darwin    4  iOS's images, out of the IPSW you have: the RAM disk, the system, our small image, which iPhone it is
 #   image     5  all of it into Google's image, signed: 5-image/darwin-gsi.img
 #

@@ -27,7 +27,7 @@ of this tree on a phone yet.
 | 0 base | `GSI_BASE=system.img`: `aosp_arm64`, unpacked, of the phone's vendor's Android release or a newer one | nothing: it is Google's | |
 | 1 kernel | the assembled tree (`kernel/assemble.sh`), what `kernel/build.sh` needs ([building.md](building.md)) | `kernel/build.sh`, `gsi/host/link.sh` | `/system/darwin/` |
 | 2 host | Android's NDK; its SDK (a platform and build-tools) and a JDK | `gsi/host/build.sh` | `/system/darwin/`, `/system/bin/`, `/system/framework/` |
-| 3 gpu | `GSI_GPU=gpud`, a built `reims-vgpu` (`REIMS`), a macOS SDK (`MACOS_SDK`) | `gsi/gpud/build.sh`, `bundle.sh`, `turnip.sh` | `/system/bin/`, and the plug-in into layer 4's small image |
+| 3 gpu | `GSI_GPU=arcturus`: the NDK, `meson`, `ninja`, `bison`, `flex`. `GSI_GPU=gpud`: a built `reims-vgpu` (`REIMS`), a macOS SDK (`MACOS_SDK`) | `gsi/gpud/build.sh`, `darwin/userland/arcturus.sh`; `bundle.sh`, `turnip.sh` | `/system/bin/`, and the plug-in into layer 4's small image |
 | 4 darwin | the IPSW you have, unpacked (`darwin/tools/unpack.sh`), `ldid`, `mkapfs` | the phones' own scripts in `darwin/`, then `gsi/image/mkroot.sh` | `/system/darwin/` |
 | 5 image | `debugfs`, `resize2fs`, `e2fsck`, `avbtool`, `openssl` | `gsi/image/mkgsi.sh` | `build/gsi/5-image/` |
 
@@ -100,9 +100,16 @@ they are.
 ## The GPU
 
 By default (`GSI_GPU=none`) the image has no GPU's host, and CoreAnimation draws on the processors: it needs nothing that
-is not in this repository, and it is slow. `GSI_GPU=gpud` builds `darwin-gpud` over `reims-vgpu`, a project of its own
-whose checkout has to be given. `GSI_ARCTURUS=1` adds this tree's Metal engine for the Adreno it is written for, the A635
-family (Snapdragon 778G and 7c+ Gen 3).
+is not in this repository, and it is slow.
+
+`GSI_GPU=arcturus` is Metal on the Adreno this tree's own engine is written for, the A635 family (Snapdragon 778G and
+7c+ Gen 3), and needs no other project's code but Mesa's shader compiler, which its script gets. On a phone with another
+GPU such an image gives CoreAnimation the phone's OpenGL ES, and applications no Metal. The first start compiles the
+shaders the system draws with, which takes minutes (576 s of CoreAnimation's on redwood); they are kept in the data volume,
+and `ARCTURUS_SEED=DIR` puts the ones of an earlier run of the same build into the image (`gsi/image/cache-pull.sh`).
+
+`GSI_GPU=gpud` is Metal on any phone whose Vulkan is good enough: `darwin-gpud` over `reims-vgpu`, a project of its own
+whose checkout has to be given. `GSI_ARCTURUS=1` adds the engine to it.
 
 ## What is not in it
 

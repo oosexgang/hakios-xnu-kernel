@@ -14,8 +14,8 @@ tags yet, so the current work is one section.
   phone already has: a system image DSU installs, the phone's own boot image and vendor partition untouched, the hardware
   driven through Android's HALs. It comes from hakios-gsi (vcvkk). `gsi/build.sh` makes it in six layers (Google's
   image, the kernel, Android's side, the GPU, iOS out of your IPSW, the image), says beforehand what each still needs, and
-  takes any layer from another build. The kernel was built and linked for it from this tree; **a whole image from this tree
-  has not been built or booted yet**. All of it is in `gsi/`, under names of its own: in hakios-gsi they begin with `um`,
+  takes any layer from another build. A whole image has been built from this tree, on a Mac, and `gsi/build.sh verify` reads
+  one back and compares it with what went in; **no phone has booted one yet**. All of it is in `gsi/`, under names of its own: in hakios-gsi they begin with `um`,
   and boot arguments, `/dev` names and images of the one are not the other's. ([gsi.md](Documentation/gsi.md), [gsi-internals.md](Documentation/gsi-internals.md))
 
 - **The GSI's drivers, tried without a phone.** Disks, touch, sound, sensors, cameras, positions and Wi-Fi of the kernel that
@@ -32,8 +32,11 @@ tags yet, so the current work is one section.
   draw with more vertices than it had written, and the server read on into another program's memory or ended, and all graphics
   with it. Sizes are measured first now. On an Adreno, the frame after a hang of the GPU was thrown away with the hung ones; a
   Mali that failed the test at the start kept 192 MB for good; every restart of the window server left its frames' buffers
-  behind. The phone's clock, once a year ahead, can be set right again. **Not built with Android's NDK here and not seen on a
-  phone yet.** ([gsi-internals.md](Documentation/gsi-internals.md))
+  behind. The phone's clock, once a year ahead, can be set right again. **Not seen on a phone yet.** ([gsi-internals.md](Documentation/gsi-internals.md))
+
+- **Metal in the GSI out of this repository alone.** `GSI_GPU=arcturus` gives the image Arcturus Engine on the Adreno A635
+  family (Snapdragon 778G, 7c+ Gen 3) through the phone's own kgsl; until now the GPU's server could not be built without
+  `reims-vgpu`, another project. That is still the way for other phones. **Built, not seen on a phone yet.** ([gsi.md](Documentation/gsi.md))
 
 - **The GSI's Android side, gone through part by part.** The launcher did not even build since a header had moved. A phone whose
   processor limit cannot be set lost its thermal protection at the first look, one with cores switched off by the vendor's

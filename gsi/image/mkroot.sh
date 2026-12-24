@@ -7,7 +7,8 @@
 #
 # TREE: the small image's tree as darwin/userland/root26-darwin.sh leaves it ($IOS/root26-darwin-tree; BOARD= SHARE=1 for a
 # GSI: no phone's firmware in it, the GSI's hardware is Android's). PLUGIN: bundle.sh's reims-graphics; -: none, for an
-# image without a GPU (files.list's darwin-gpud left out), whose CoreAnimation draws on the processors.
+# image whose darwin-gpud was built without reims-vgpu, or one without a GPU (files.list's darwin-gpud left out), whose
+# CoreAnimation draws on the processors.
 #
 # ARCTURUS=FILE: Arcturus Engine's plug-in too (darwin/userland/arcturus.sh), for the phone's Adreno through kgsl
 # (osfmk/gsi/gsi_gpu.h, GSI_GPU_KIND_KGSL): a bundle within reims-vgpu's, lib/DarwinMetal.bundle/ArcturusEngine.bundle,
@@ -67,8 +68,7 @@ if [ "$PLUGIN" != - ]; then
 	cp "$PLUGIN" "$B/reims-graphics"
 	chmod 0755 "$B/reims-graphics"
 	cp "$HERE/../gpud/DarwinMetal.plist" "$B/Info.plist"
-else
-	[ -z "${ARCTURUS:-}" ] || die "ARCTURUS is darwin-gpud's GPU too: PLUGIN with it"
+elif [ -z "${ARCTURUS:-}" ]; then
 	echo "mkroot.sh: no Metal plug-in: CoreAnimation on the processors"
 fi
 if [ -n "${ARCTURUS:-}" ]; then

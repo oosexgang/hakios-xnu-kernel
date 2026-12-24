@@ -213,7 +213,8 @@ fi
 # through kgsl (gsi/gpud/kgsl.cpp, bsd/dev/gsi/gsi_kgsl.c), Metal's plug-in then Arcturus Engine's and the shaders
 # compiled in the processes that draw -- those the small image carries compiled (mkroot.sh's ARCTURUS_SEED) not
 # compiled again. Where kgsl has not the chip, or the GPU does not answer gpud's test, reims-vgpu's device as above, by
-# itself. On redwood (a Snapdragon 778G), against reims-vgpu's: 24 frames a second while the home screen pages against
+# itself -- or, from a gpud built without it (GSI_GPU=arcturus), the phone's OpenGL ES for CoreAnimation alone, here and
+# wherever this file says reims-vgpu's. On redwood (a Snapdragon 778G), against reims-vgpu's: 24 frames a second while the home screen pages against
 # 18, gpud's 2 % of a processor against 161 %, the lock screen 60 s after the start against 81. $LOG/noarcturus there
 # (adb shell touch /data/local/tmp/darwin/noarcturus): reims-vgpu's always. Two runs with it in a row that ended in
 # under 5 minutes, not by the system's own restart or power-off, and the next ones are reims-vgpu's until
@@ -233,16 +234,16 @@ gpu_mode() {
 	arcturus=1
 	arc_args=
 	unset DARWIN_GPU DARWIN_ARCTURUS_MARK DARWIN_KGSL_UNCOHERENT
-	# ($H/arcturus: the image has Arcturus Engine's plug-in, GSI_ARCTURUS=1; without it Metal would find none for kgsl's GPU)
+	# ($H/arcturus: the image has Arcturus Engine's plug-in, GSI_GPU=arcturus or GSI_ARCTURUS=1; without it Metal would find none for kgsl's GPU)
 	if [ -e $LOG/noarcturus ] || [ -n "$nogpu" ] || [ ! -e $H/arcturus ]; then
 		arcturus=0
 	elif [ "$(cat $ARC_FAILS 2> /dev/null || echo 0)" -ge 2 ]; then
 		arcturus=0
-		echo "start.sh: Arcturus Engine's last runs failed ($ARC_FAILS): reims-vgpu's device" >> $LOG/start.log
+		echo "start.sh: Arcturus Engine's last runs failed ($ARC_FAILS): reims-vgpu's device, or OpenGL ES" >> $LOG/start.log
 	elif [ -e $ARC_HANGS ]; then
 		arcturus=0
 		echo "start.sh: the GPU hung under Arcturus Engine on an experimental chip ($ARC_HANGS: $(cat $ARC_HANGS)):" \
-		    "reims-vgpu's device" >> $LOG/start.log
+		    "reims-vgpu's device, or OpenGL ES" >> $LOG/start.log
 	fi
 	if [ $arcturus = 1 ]; then
 		export DARWIN_GPU=arcturus DARWIN_ARCTURUS_MARK=$ARC_HANGS

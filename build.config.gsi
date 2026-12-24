@@ -20,8 +20,9 @@ export GSI_KERNEL_MAKE="RC_ProjectName=xnu_libraries XNU_LibAllFiles=1 XNU_LibFl
 # (gsi/sdk.sh: ANDROID_NDK, ANDROID_HOME, ~/Android/Sdk, ~/Library/Android/sdk)
 export ANDROID_NDK=${ANDROID_NDK:-}
 
-# layer 3, which an image can be without: none (CoreAnimation draws on the processors), or gpud (Metal on the phone's
-# GPU: darwin-gpud over reims-vgpu, whose checkout is REIMS, with MACOS_SDK for its plug-in; MESA_SRC adds Mesa's Turnip,
+# layer 3, which an image can be without: none (CoreAnimation draws on the processors), arcturus (Metal on the Adreno this
+# tree's own engine knows, the A635 family, out of this repository alone), or gpud (Metal on any phone's GPU: darwin-gpud
+# over reims-vgpu, whose checkout is REIMS, with MACOS_SDK for its plug-in; MESA_SRC adds Mesa's Turnip,
 # and ARCTURUS=1 this tree's own engine for the Adreno it knows)
 export GSI_GPU=${GSI_GPU:-none}
 export REIMS=${REIMS:-} MACOS_SDK=${MACOS_SDK:-} MESA_SRC=${MESA_SRC:-}
