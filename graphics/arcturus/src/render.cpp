@@ -1548,7 +1548,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // reasoned: the negative y scale did suggest the opposite, and probe 9cu found every case inverted that way -- T1,
     // counter-clockwise in Metal's NDC, is removed by a back cull only with FRONT_CW set. The facing is judged before the
     // y flip; half-pixel rectangular lines (0x2010); polygons filled or outlined in VPC and PC both;
-    // PC_RASTER_CNTL and VPC_UNKNOWN_9107 0; point size 1 with turnip's limits; the draw's depth bias; the four shading-rate
+    // PC_RASTER_CNTL and VPC_UNKNOWN_9107 0, or their discard bits for a pipeline that rasterizes nothing; point size 1 with turnip's limits; the draw's depth bias; the four shading-rate
     // registers 0 (has_legacy_pipeline_shading_rate); GRAS_SC_CNTL for sysmem (:3351-3380); PC_PRIMITIVE_CNTL_0 0 (the
     // first vertex provokes, no restart)
     if (o.rast) {
@@ -1558,8 +1558,8 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         const a6xx_polygon_mode polygons = draw.outlined ? POLYMODE6_LINES : POLYMODE6_TRIANGLES;
         reg(stream, REG_A6XX_VPC_POLYGON_MODE, A6XX_VPC_POLYGON_MODE_MODE(polygons));
         reg(stream, REG_A6XX_PC_POLYGON_MODE, A6XX_PC_POLYGON_MODE_MODE(polygons));
-        reg(stream, REG_A6XX_PC_RASTER_CNTL, 0);
-        reg(stream, REG_A6XX_VPC_UNKNOWN_9107, 0);
+        reg(stream, REG_A6XX_PC_RASTER_CNTL, program.rasterizes ? 0u : A6XX_PC_RASTER_CNTL_DISCARD);
+        reg(stream, REG_A6XX_VPC_UNKNOWN_9107, program.rasterizes ? 0u : A6XX_VPC_UNKNOWN_9107_RASTER_DISCARD);
         regs(stream, REG_A6XX_GRAS_SU_POINT_MINMAX, {grasSuPointMinmax(1, 0xffc0), grasSuPointSize(16)});
         // (the slope's scale, the constant in steps of GRAS_SU_DEPTH_BUFFER_INFO's format, the bound: tu6_emit_depth_bias)
         const DepthBias bias = draw.bias.any() ? draw.bias : DepthBias{};

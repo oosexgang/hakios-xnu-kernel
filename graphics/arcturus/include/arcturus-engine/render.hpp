@@ -253,6 +253,8 @@ struct Program {
     // the alpha of [[color(0)]] says, whether or not there is an attachment 0; and every float colour is written with an
     // alpha of 1 (which the coverage does not see). A colour of integers has no such alpha, and is drawn as it is.
     bool alphaToCoverage = false, alphaToOne = false;
+    // MTLRenderPipelineDescriptor.rasterizationEnabled: false for a pipeline drawn for what its vertex stage stores
+    bool rasterizes = true;
     // whether each stage stores to or does atomics on its device buffers (bit 0 the VS, bit 1 the FS), as the compiler
     // found in the NIR: a stage that only reads them may be replayed tile by tile (gmemDrawOk). A program not made by
     // linkProgram says all: unknown is taken as writing.

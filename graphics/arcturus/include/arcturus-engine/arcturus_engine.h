@@ -433,6 +433,9 @@ int arcturus_engine_program_set_samples(arcturus_engine_program *program, unsign
 /* MTLRenderPipelineDescriptor.alphaToCoverageEnabled and alphaToOneEnabled (both 0 until this is called): the alpha of
  * [[color(0)]] says how many of a pixel's samples are drawn, and every float colour is then written with an alpha of 1 */
 void arcturus_engine_program_set_alpha(arcturus_engine_program *program, int to_coverage, int to_one);
+/* MTLRenderPipelineDescriptor.rasterizationEnabled (1 until this is called): 0, and a draw runs its vertex function, for
+ * what it stores in device buffers, and draws nothing */
+void arcturus_engine_program_set_rasterizes(arcturus_engine_program *program, int rasterizes);
 /* the blending of colour attachment INDEX (0 to 7; 0 is arcturus_engine_program_set_blend): -1 past 7 */
 int arcturus_engine_program_set_blend_at(arcturus_engine_program *program, unsigned index, int enabled, unsigned rgb_op, unsigned alpha_op,
     unsigned src_rgb, unsigned dst_rgb, unsigned src_alpha, unsigned dst_alpha, unsigned write_mask);

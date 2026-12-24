@@ -1621,6 +1621,7 @@ void arcturus_engine_program_set_alpha(arcturus_engine_program* p, int toCoverag
     p->program->program.alphaToCoverage = toCoverage != 0;
     p->program->program.alphaToOne = toOne != 0;
 }
+void arcturus_engine_program_set_rasterizes(arcturus_engine_program* p, int rasterizes) { p->program->program.rasterizes = rasterizes != 0; }
 int arcturus_engine_program_set_samples(arcturus_engine_program* p, unsigned samples) {
     if (samples != 1 && samples != 2 && samples != 4) {
         failed("rasterSampleCount " + std::to_string(samples) + ": 1, 2 or 4 are served");

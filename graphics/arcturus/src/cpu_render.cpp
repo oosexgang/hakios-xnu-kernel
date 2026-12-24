@@ -584,6 +584,7 @@ struct DrawJob {
     uint32_t stride = 0;           // the words of a vertex's varyings kept: as far as the fragment stage reads
     uint8_t clips = 0;             // the clip distances the vertex stage writes
     bool pointSize = false, dual = false, writesDepth = false, writesMask = false, early = false, fetchesTarget = false, perSample = false;
+    bool rasterizes = true;       // false: the vertices are shaded, for what they store, and that is all
     bool toCoverage = false;      // the alpha of colour 0 says how many of a pixel's samples are drawn
     uint32_t toOne = 0;           // the colours written with an alpha of 1, a bit each
     uint32_t sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;   // the scissor and the viewport, inside the window
@@ -755,6 +756,11 @@ bool DrawJob::geometry() {
         vertexCount = uint32_t(vertices.size());
     }
     if (uint64_t(vertexCount) * instances > (1u << 28)) return false;
+
+    if (!rasterizes) {
+        shade(instances, vertices, first, vertexCount, indexed ? baseVertex : first, baseInstance);
+        return false;
+    }
 
     // the primitives: the provoking vertex first, the strip's odd triangles turned back round
     const uint32_t sides = d.primitive == Primitive::kPoint ? 1 : d.primitive == Primitive::kLine || d.primitive == Primitive::kLineStrip ? 2 : 3;
@@ -2409,6 +2415,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
         const uint32_t slot = fs.outputs[k].slot;
         if (slot >= kFragResultData0 && slot < kFragResultData0 + kMaxColorOutputs && fs.outputs[k].pad != 0) integers |= 1u << (slot - kFragResultData0);
     }
+    j->rasterizes = program.rasterizes;
     j->toCoverage = program.alphaToCoverage && fs.colorRegid[0] != a6xx::kRegidNone && (integers & 1) == 0;
     j->toOne = program.alphaToOne ? j->written & ~integers : 0;
     // tested before the stage runs when that cannot be told from after: or when the stage asks for it

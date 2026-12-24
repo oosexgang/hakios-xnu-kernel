@@ -372,9 +372,6 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 	}
 	/* the vertex descriptor is not judged here: it is handed to arcturus-engine after the compile (hm_set_vertex_descriptor),
 	 * which knows which attributes the vertex function reads and refuses an unserved one at the draw, by name */
-	if (![d isRasterizationEnabled]) {
-		return @"rasterizationEnabled is NO; a pipeline that rasterizes nothing has nothing to draw here (no stream-out)";
-	}
 	/* (the input primitive topology is asked for a layered pass alone; what a draw draws, it says itself) */
 	if ([d maxVertexAmplificationCount] > 1) {
 		return [NSString stringWithFormat:@"maxVertexAmplificationCount %lu; profile 0 amplifies nothing (1)", (unsigned long)[d maxVertexAmplificationCount]];
@@ -486,6 +483,7 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 							       format, fc, arcturus_engine_error()]];
 		}
 	}
+	arcturus_engine_program_set_rasterizes(program, [descriptor isRasterizationEnabled]);
 	arcturus_engine_program_set_alpha(program, [descriptor isAlphaToCoverageEnabled], [descriptor isAlphaToOneEnabled]);
 	arcturus_engine_program_set_samples(program, (unsigned)hm_target_samples([descriptor rasterSampleCount]));   /* 1, 2 or 4: judged above */
 	if (!hm_set_vertex_descriptor(program, [descriptor vertexDescriptor])) {

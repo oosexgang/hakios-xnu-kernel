@@ -665,6 +665,37 @@ TEST(processor_takes_alpha_as_coverage) {
     }
 }
 
+// rasterizationEnabled NO: every vertex is shaded, for what its stage stores, and no pixel is drawn
+TEST(processor_shades_vertices_of_a_draw_that_rasterizes_nothing) {
+    using namespace cpu;
+    Device d;
+    const uint32_t W = 16, H = 16;
+    Scene s(d, PixelFormat::kRGBA8Unorm, W, H);
+    auto stored = d.buffer(nullptr, 64);
+    memset(stored->contents(), 0, 64);
+    Pipeline p;
+    // (the attribute's fifth word, kept at four times the vertex's number)
+    p.vsCode.w.pop_back();   // (its end)
+    p.vsCode.op(kSystem, {8, kSysVertexId}), p.vsCode.op(kIshlI, {8, 8, 2}), p.vsCode.op(kStoreSsbo, {0, 8, 0, 4, 4});
+    p.vsCode.flags |= kHasStores;
+    const auto& w = p.vsCode.done();
+    p.p.vs.k.words = w.data(), p.p.vs.k.numWords = uint32_t(w.size()), p.p.vs.k.numSsbos = 1;
+    p.p.rasterizes = false;
+    std::vector<Vertex> v = {at(0, 0, W, H), at(32, 0, W, H), at(0, 32, W, H), at(1, 1, W, H)};   // (one more than a triangle)
+    for (uint32_t i = 0; i < 4; i++) color(v[i], float(i + 1), 1, 1, 1);
+    auto vertices = d.buffer(v.data(), v.size() * sizeof(Vertex));
+    Bindings vs, fs;
+    vs.buffers = {Binding{stored.get(), 0}, Binding{vertices.get(), 0}};
+    for (VertexAttribute& a : p.p.vertexDescriptor.attributes) a.bufferIndex = 1;
+    p.p.vertexDescriptor.layouts[1] = p.p.vertexDescriptor.layouts[0];
+    s.draw.vertexCount = 4;
+    CHECK(s.cb->draw(p.p, s.pass, s.draw, vs, fs));
+    finished(s.cb);
+    const float* f = static_cast<const float*>(stored->contents());
+    for (uint32_t i = 0; i < 4; i++) CHECK_EQ(f[i], float(i + 1));
+    for (uint8_t b : s.pixels<uint8_t>()) CHECK_EQ(b, 0);
+}
+
 TEST(processor_culls_by_winding) {
     Device d;
     const uint32_t W = 32, H = 32;

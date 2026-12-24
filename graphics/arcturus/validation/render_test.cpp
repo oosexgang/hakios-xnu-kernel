@@ -3071,6 +3071,20 @@ TEST(the_words_of_a_draw_counted) {
     std::printf("\n");
 }
 
+TEST(a_draw_that_rasterizes_nothing_says_so) {
+    using namespace a6xx;
+    Rig r;
+    auto t = target(r);
+    RenderPass pass;
+    pass.color0 = t.get();
+    Program p = flatProgram();
+    CHECK_EQ(Encoded(r, p, pass, wholeDraw()).reg(REG_A6XX_PC_RASTER_CNTL), 0u);
+    p.rasterizes = false;
+    Encoded e(r, p, pass, wholeDraw());
+    CHECK_EQ(e.reg(REG_A6XX_PC_RASTER_CNTL), 4u);
+    CHECK_EQ(e.reg(REG_A6XX_VPC_UNKNOWN_9107), 1u);
+}
+
 TEST(a_draw_refuses_a_blend_it_cannot_serve) {
     Rig r;
     auto t = target(r);
