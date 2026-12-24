@@ -6,7 +6,7 @@ the phone already has. [gsi-internals.md](gsi-internals.md) says how that works 
 
 Where it stands: the parts come from [hakios-gsi](https://github.com/oosexgang/hakios-gsi), where such images ran on
 phones. A whole image has been built from this tree, on a Mac, of iOS 27.2 (24B119) and Google's Android 17 QPR2
-(CP4A.261205.010), without the GPU layer, and `gsi/build.sh verify` finds in it what went in. Nobody has booted an image
+(CP4A.261205.010), without a GPU layer and with `GSI_GPU=arcturus`, and `gsi/build.sh verify` finds in both what went in. Nobody has booted an image
 of this tree on a phone yet.
 
 ## The layers
