@@ -599,6 +599,9 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
     if (srcLevel >= src.levels() || dstLevel >= dst.levels()) {
         return refuse(why, "a copy from mip level " + n(srcLevel) + " of " + n(src.levels()) + " into level " + n(dstLevel) + " of " + n(dst.levels()));
     }
+    if (s.slice >= src.slices() || d.slice >= dst.slices()) {
+        return refuse(why, "a copy from slice " + n(s.slice) + " of " + n(src.slices()) + " into slice " + n(d.slice) + " of " + n(dst.slices()));
+    }
     const TextureLevel SL = src.level(srcLevel), DL = dst.level(dstLevel);
     auto inside = [](const BlitRect& r, const TextureLevel& l) { return r.w != 0 && r.h != 0 && uint64_t(r.x) + r.w <= l.width && uint64_t(r.y) + r.h <= l.height; };
     if (!inside(s, SL) || !inside(d, DL)) {
@@ -629,7 +632,7 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
     if (linear && scaled && sf.element != kElemFloat) {
         return refuse(why, std::string("a linear scale of ") + sf.name + ": an integer format is not filtered");
     }
-    if (&src == &dst && srcLevel == dstLevel && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
+    if (&src == &dst && srcLevel == dstLevel && s.slice == d.slice && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
         return refuse(why, "a copy within one level whose two rectangles overlap: the engine reads and writes the same memory in no order");
     }
     // The formats the engine is given: the texture's own, or -- for a copy of a format whose intermediate is not worked
@@ -670,7 +673,7 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
     // the source rectangle then the destination one: six consecutive registers (BR inclusive in both)
     regs(stream, REG_A6XX_GRAS_2D_SRC_TL_X, {gras2dSrc(s.x), gras2dSrc(s.x + s.w - 1), gras2dSrc(s.y), gras2dSrc(s.y + s.h - 1), regXY(d.x, d.y),
                                             regXY(d.x + d.w - 1, d.y + d.h - 1)});
-    const uint64_t from = src.levelAddress(srcLevel), to = dst.levelAddress(dstLevel);
+    const uint64_t from = src.levelAddress(srcLevel) + s.slice * src.sliceBytes(), to = dst.levelAddress(dstLevel) + d.slice * dst.sliceBytes();
     const a3xx_msaa_samples srcSamples = src.samples() == 4 ? MSAA_FOUR : src.samples() == 2 ? MSAA_TWO : MSAA_ONE;
     const uint32_t srcInfo = sp2dSrcInfo(srcFmt, srcSwap, srgb, linear && scaled) | A6XX_SP_PS_2D_SRC_INFO_SAMPLES(srcSamples) |
                              (srcSamples != MSAA_ONE && sf.element == kElemFloat ? A6XX_SP_PS_2D_SRC_INFO_SAMPLES_AVERAGE : 0u);

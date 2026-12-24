@@ -1014,10 +1014,10 @@ int arcturus_engine_cb_fill(arcturus_engine_cb* cb, arcturus_engine_buffer* b, u
     return 0;
 }
 
-int arcturus_engine_cb_blit(arcturus_engine_cb* cb, arcturus_engine_texture* from, unsigned fromLevel, unsigned sx, unsigned sy, unsigned sw, unsigned sh,
-                         arcturus_engine_texture* to, unsigned toLevel, unsigned dx, unsigned dy, unsigned dw, unsigned dh, int linear) {
+static int blitRects(arcturus_engine_cb* cb, arcturus_engine_texture* from, unsigned fromLevel, render::BlitRect s, arcturus_engine_texture* to, unsigned toLevel,
+                     render::BlitRect d, bool linear) {
     syncAll(cb);
-    if (!cb->cb->blit(*from->texture, fromLevel, render::BlitRect{sx, sy, sw, sh}, *to->texture, toLevel, render::BlitRect{dx, dy, dw, dh}, linear != 0)) {
+    if (!cb->cb->blit(*from->texture, fromLevel, s, *to->texture, toLevel, d, linear)) {
         failed(cb->cb->error().empty() ? cb->cb->lastSkipped() : cb->cb->error());
         return -1;
     }
@@ -1025,6 +1025,18 @@ int arcturus_engine_cb_blit(arcturus_engine_cb* cb, arcturus_engine_texture* fro
     cb->cb->keepAlive(to->texture);
     return 0;
 }
+
+int arcturus_engine_cb_blit(arcturus_engine_cb* cb, arcturus_engine_texture* from, unsigned fromLevel, unsigned sx, unsigned sy, unsigned sw, unsigned sh,
+                         arcturus_engine_texture* to, unsigned toLevel, unsigned dx, unsigned dy, unsigned dw, unsigned dh, int linear) {
+    return blitRects(cb, from, fromLevel, render::BlitRect{sx, sy, sw, sh}, to, toLevel, render::BlitRect{dx, dy, dw, dh}, linear != 0);
+}
+
+int arcturus_engine_cb_copy_slice(arcturus_engine_cb* cb, arcturus_engine_texture* from, unsigned fromSlice, unsigned fromLevel, unsigned sx, unsigned sy,
+                               unsigned w, unsigned h, arcturus_engine_texture* to, unsigned toSlice, unsigned toLevel, unsigned dx, unsigned dy) {
+    return blitRects(cb, from, fromLevel, render::BlitRect{sx, sy, w, h, fromSlice}, to, toLevel, render::BlitRect{dx, dy, w, h, toSlice}, false);
+}
+
+unsigned arcturus_engine_texture_slices(arcturus_engine_texture* t) { return t->texture->slices(); }
 
 int arcturus_engine_cb_blit_rotated(arcturus_engine_cb* cb, arcturus_engine_texture* from, arcturus_engine_texture* to, unsigned rotation) {
     syncAll(cb);

@@ -583,6 +583,11 @@ int arcturus_engine_cb_fill(arcturus_engine_cb *cb, arcturus_engine_buffer *buff
 int arcturus_engine_cb_blit(arcturus_engine_cb *cb, arcturus_engine_texture *from, unsigned from_level, unsigned sx, unsigned sy,
     unsigned sw, unsigned sh, arcturus_engine_texture *to, unsigned to_level, unsigned dx, unsigned dy, unsigned dw,
     unsigned dh, int linear);
+/* the same, texel for texel, out of FROM's slice FROM_SLICE into TO's slice TO_SLICE: an array's layer, a cube's face or a
+ * 3D texture's plane, 0 of anything else */
+int arcturus_engine_cb_copy_slice(arcturus_engine_cb *cb, arcturus_engine_texture *from, unsigned from_slice, unsigned from_level, unsigned sx,
+    unsigned sy, unsigned w, unsigned h, arcturus_engine_texture *to, unsigned to_slice, unsigned to_level, unsigned dx, unsigned dy);
+unsigned arcturus_engine_texture_slices(arcturus_engine_texture *texture);   /* how many of them */
 /* FROM's level 0 into TO's level 0 turned by the 2D engine (a6xx_rotation ROTATION: 1 and 3 quarter turns, which take
  * a TO of FROM's sides swapped, 2 a half turn, 4 and 5 the flips): one pixel format, copied pixel for pixel. A
  * framebuffer CoreAnimation renders landscape over the portrait display surface goes into it so. -1 with the reason. */

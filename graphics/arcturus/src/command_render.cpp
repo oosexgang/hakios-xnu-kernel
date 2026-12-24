@@ -1193,7 +1193,7 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
     // A copy of a level onto itself. Metal leaves it to the GPU, and an Apple GPU does it -- VectorKit (MapKit's snapshot
     // service) copies its glyph textures onto themselves, in place and shifted by part of their width. The rectangle onto
     // itself is nothing to do; overlapping ones go through a texture of their own, so the result is that of a memmove.
-    if (&src == &dst && srcLevel == dstLevel && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
+    if (&src == &dst && srcLevel == dstLevel && s.slice == d.slice && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
         const TextureLevel L = src.level(srcLevel);
         if (uint64_t(s.x) + s.w > L.width || uint64_t(s.y) + s.h > L.height || uint64_t(d.x) + d.w > L.width || uint64_t(d.y) + d.h > L.height) {
             return fail("a copy within one level whose rectangles fall outside it");
@@ -1245,31 +1245,13 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
 }
 
 bool CommandBuffer::generateMipmaps(const Texture& t, const render::Options& options) {
-    // an array's or a cube's levels are every layer's: level by level, slice by slice, each (level, slice) the one-level
-    // 2D view of it -- the blit addresses a level of slice 0 only
-    const bool layered = t.type() == TextureType::k2DArray || t.type() == TextureType::kCube || t.type() == TextureType::kCubeArray;
-    if (layered && t.depth() > 1 && t.levels() > 1) {
-        std::shared_ptr<Texture> self = Texture::byResourceId(t.resourceId());
-        if (self == nullptr) return fail("generateMipmaps of a texture the registry does not know");
-        for (uint32_t z = 0; z < t.depth(); z++) {
-            for (uint32_t l = 1; l < t.levels(); l++) {
-                std::string why;
-                std::shared_ptr<Texture> a = Texture::view(self, t.format(), TextureType::k2D, l - 1, 1, z, 1, &why);
-                std::shared_ptr<Texture> b = a != nullptr ? Texture::view(self, t.format(), TextureType::k2D, l, 1, z, 1, &why) : nullptr;
-                if (b == nullptr) return fail("generateMipmaps of slice " + std::to_string(z) + ": " + why);
-                keepAlive(a);
-                keepAlive(b);
-                if (!blit(*a, 0, render::BlitRect{0, 0, a->width(), a->height()}, *b, 0, render::BlitRect{0, 0, b->width(), b->height()}, true, options)) {
-                    return false;
-                }
+    // an array's or a cube's levels are every layer's
+    for (uint32_t z = 0; z < t.slices(); z++) {
+        for (uint32_t l = 1; l < t.levels(); l++) {
+            const TextureLevel a = t.level(l - 1), b = t.level(l);
+            if (!blit(t, l - 1, render::BlitRect{0, 0, a.width, a.height, z}, t, l, render::BlitRect{0, 0, b.width, b.height, z}, true, options)) {
+                return false;
             }
-        }
-        return true;
-    }
-    for (uint32_t l = 1; l < t.levels(); l++) {
-        const TextureLevel a = t.level(l - 1), b = t.level(l);
-        if (!blit(t, l - 1, render::BlitRect{0, 0, a.width, a.height}, t, l, render::BlitRect{0, 0, b.width, b.height}, true, options)) {
-            return false;
         }
     }
     return true;

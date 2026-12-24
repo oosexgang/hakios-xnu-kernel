@@ -2050,6 +2050,9 @@ bool blitOf(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Tex
     if (srcLevel >= src.levels() || dstLevel >= dst.levels()) {
         return refuse(why, "a copy from mip level " + n(srcLevel) + " of " + n(src.levels()) + " into level " + n(dstLevel) + " of " + n(dst.levels()));
     }
+    if (s.slice >= src.slices() || d.slice >= dst.slices()) {
+        return refuse(why, "a copy from slice " + n(s.slice) + " of " + n(src.slices()) + " into slice " + n(d.slice) + " of " + n(dst.slices()));
+    }
     const TextureLevel SL = src.level(srcLevel), DL = dst.level(dstLevel);
     auto inside = [](const render::BlitRect& r, const TextureLevel& l) { return r.w != 0 && r.h != 0 && uint64_t(r.x) + r.w <= l.width && uint64_t(r.y) + r.h <= l.height; };
     if (!inside(s, SL) || !inside(d, DL)) {
@@ -2066,8 +2069,8 @@ bool blitOf(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Tex
     if ((scaled || rotation != 0) && (sf.blockW > 1 || sf.blockH > 1)) return refuse(why, std::string("a scaled or turned copy of ") + sf.name + ": its blocks are copied whole");
     if (((linear && scaled) || src.samples() != 1) && !formatServed(src.format())) return refuse(why, std::string("a filtered copy of ") + sf.name + ": the processor has no decoder for it");
     if (src.contents() == nullptr || dst.contents() == nullptr) return refuse(why, "a copy of a texture whose memory is mapped nowhere in this process");
-    out->src = targetOf(src, srcLevel, 0);
-    out->dst = targetOf(dst, dstLevel, 0);
+    out->src = targetOf(src, srcLevel, s.slice);
+    out->dst = targetOf(dst, dstLevel, d.slice);
     out->s = s, out->d = d;
     out->samples = src.samples();
     out->average = sf.element == kElemFloat && !sf.depth;

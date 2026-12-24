@@ -5889,6 +5889,56 @@ TEST(generate_mipmaps_of_a_cube_makes_each_faces_own_levels) {
     CHECK_EQ(r.fake->stats().faults, 0u);
 }
 
+TEST(a_copy_names_the_slices_it_goes_between) {
+    Rig r;
+    std::string why;
+    // a rectangle of layer 2 level 1 of an array into a 3D texture's plane 3, that plane into a cube's face 5, and that
+    // face shifted within itself: what lies in the slices beside them stays
+    const auto make = [&](TextureType type, uint32_t depth, uint32_t levels) {
+        TextureDesc t;
+        t.type = type;
+        t.format = PixelFormat::kRGBA8Unorm;
+        t.width = t.height = 16 * levels;
+        t.depth = depth;
+        t.mipLevels = levels;
+        t.usage = kTextureUsageRead | kTextureUsageRenderTarget;
+        return Texture::make(*r.gpu, t, &why);
+    };
+    auto array = make(TextureType::k2DArray, 4, 2), planes = make(TextureType::k3D, 5, 1), cube = make(TextureType::kCube, 6, 1);
+    CHECK(array != nullptr && planes != nullptr && cube != nullptr);
+    if (array == nullptr || planes == nullptr || cube == nullptr) return;
+    CHECK_EQ(array->slices(), 4u);
+    std::vector<uint32_t> in(16 * 16), out(16 * 16);
+    for (uint32_t i = 0; i < 256; i++) in[i] = 0x01000000u + i;
+    CHECK(array->replaceSlices(1, 0, 0, 2, 16, 16, 1, in.data(), 64, 1024, &why));
+    auto cb = r.queue->commandBuffer();
+    using R = render::BlitRect;
+    CHECK(cb->blit(*array, 1, R{4, 5, 8, 7, 2}, *planes, 0, R{1, 2, 8, 7, 3}, false));
+    CHECK(cb->blit(*planes, 0, R{0, 0, 16, 16, 3}, *cube, 0, R{0, 0, 16, 16, 5}, false));
+    CHECK(cb->blit(*cube, 0, R{1, 2, 8, 7, 5}, *cube, 0, R{2, 3, 8, 7, 5}, false));
+    CHECK(cb->blit(*cube, 0, R{0, 0, 16, 16, 5}, *cube, 0, R{0, 0, 16, 16, 1}, false));   // (one rectangle in two faces: a copy)
+    cb->commit();
+    cb->waitUntilCompleted();
+    CHECK(cb->status() == CommandBuffer::kCompleted);
+    for (uint32_t face = 0; face < 6; face++) {
+        CHECK(cube->readSlices(0, 0, 0, face, 16, 16, 1, out.data(), 64, 1024, &why));
+        uint32_t wrong = 0;
+        for (uint32_t y = 0; y < 16; y++) {
+            for (uint32_t x = 0; x < 16; x++) {
+                const bool second = x >= 2 && x < 10 && y >= 3 && y < 10, first = x >= 1 && x < 9 && y >= 2 && y < 9;
+                uint32_t want = second ? in[(y - 3 + 5) * 16 + x - 2 + 4] : first ? in[(y - 2 + 5) * 16 + x - 1 + 4] : 0;
+                if (face != 1 && face != 5) want = 0;
+                wrong += out[y * 16 + x] != want;
+            }
+        }
+        CHECK_EQ(wrong, 0u);
+    }
+    // past the last of them
+    auto bad = r.queue->commandBuffer();
+    CHECK(!bad->blit(*cube, 0, R{0, 0, 16, 16, 6}, *cube, 0, R{0, 0, 16, 16, 0}, false));
+    CHECK(bad->error().find("a copy from slice 6 of 6 into slice 0 of 6") != std::string::npos);
+}
+
 // RGB10A2Unorm, Resident Evil 4's main colour target: FMT 10_10_10_2_UNORM to the TP and 10_10_10_2_UNORM_DEST to the
 // RB (fd6_format_table.c's colour column) -- a draw into it names the second in RB_MRT_BUF_INFO, and a 2D copy reads
 // the first and writes the second, giving the words back as they were. The twin: RGBA8, whose two columns are one.

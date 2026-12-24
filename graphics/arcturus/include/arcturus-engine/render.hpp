@@ -670,9 +670,11 @@ void encodeEnd(pm4::Stream& stream, const RenderPass& pass, uint64_t table, cons
 bool encodeClear(pm4::Stream& stream, const RenderPass& pass, uint64_t table, uint8_t* tableCpu, std::string* why,
                  const Options& options = Options{});
 
-// A rectangle of a texture's level: X, Y its top left, W x H its size in pixels
+// A rectangle of a texture's level: X, Y its top left, W x H its size in pixels; SLICE the array's layer, the cube's face
+// or the 3D texture's plane it lies in (Texture::slices of them)
 struct BlitRect {
     uint32_t x = 0, y = 0, w = 0, h = 0;
+    uint32_t slice = 0;
 };
 
 // The 2D engine's copy, a pass of its own: rectangle S of SRC's mip level SL into rectangle D of DST's level DL, the two

@@ -357,6 +357,7 @@ public:
     // 4096-aligned); an array's or cube's layer, which holds every level of it (fdl6's layer_first: the 2D chain of its
     // levels, 4096-aligned) -- a view keeps its parent's; 0 for any other type
     uint64_t sliceBytes() const;
+    uint32_t slices() const { return sliceBytes() != 0 ? depth() : 1; }   // how many of them: layers, faces or planes; 1 of anything else
 
     // the descriptor a sam/isaml reads this texture through: TYPE 2D, PITCHALIGN log2(cpp), MIPLVLS 0, SAMPLES one,
     // DEPTH 1, ARRAY_PITCH the layer's bytes, the format's swap and swizzle (fd6_view.c:232-250)
