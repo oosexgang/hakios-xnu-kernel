@@ -1198,7 +1198,7 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
         if (uint64_t(s.x) + s.w > L.width || uint64_t(s.y) + s.h > L.height || uint64_t(d.x) + d.w > L.width || uint64_t(d.y) + d.h > L.height) {
             return fail("a copy within one level whose rectangles fall outside it");
         }
-        if (s.x == d.x && s.y == d.y && s.w == d.w && s.h == d.h) {
+        if (s.x == d.x && s.y == d.y && s.w == d.w && s.h == d.h && options.rotate2d == 0) {
             return true;
         }
         TextureDesc between;
@@ -1210,7 +1210,9 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
             return fail("no texture to copy an overlapping rectangle through: " + why);
         }
         keep(t->buffer());
-        return blit(src, srcLevel, s, *t, 0, render::BlitRect{0, 0, s.w, s.h}, false, options) &&
+        render::Options asItIs = options;      // (turned once, on its way back)
+        asItIs.rotate2d = 0;
+        return blit(src, srcLevel, s, *t, 0, render::BlitRect{0, 0, s.w, s.h}, false, asItIs) &&
                blit(*t, 0, render::BlitRect{0, 0, s.w, s.h}, dst, dstLevel, d, linear, options);
     }
     if (recorder_ != nullptr) {

@@ -710,11 +710,27 @@ TEST(processor_copies_textures) {
     for (uint32_t y = 0; y < 9; y++) {
         for (uint32_t x = 0; x < 10; x++) CHECK_EQ(out[(6 + y) * W + 5 + x], in[(2 + 8 - y) * W + W - 1 - (1 + x)]);
     }
+    // turned where it lies, whole and a part of it: as turned into another
+    auto e = d.texture(PixelFormat::kBGRA8Unorm, W, W), f = d.texture(PixelFormat::kBGRA8Unorm, W, W);
+    std::vector<uint32_t> square(W * W), there(W * W), here(W * W);
+    for (uint32_t& x : square) x = uint32_t(rng());
+    for (const render::BlitRect& part : {render::BlitRect{0, 0, W, W}, {3, 4, 20, 20}}) {
+        for (const uint8_t rotation : {uint8_t(1), uint8_t(2), uint8_t(4)}) {
+            CHECK(e->replace(0, 0, W, W, square.data(), 4 * W, &why) && f->replace(0, 0, W, W, square.data(), 4 * W, &why));
+            cb = d.queue->commandBuffer();
+            turn.rotate2d = rotation;
+            CHECK(cb->blit(*e, 0, part, *f, 0, part, false, turn));
+            CHECK(cb->blit(*e, 0, part, *e, 0, part, false, turn));
+            finished(cb);
+            CHECK(e->read(0, 0, W, W, here.data(), 4 * W, &why) && f->read(0, 0, W, W, there.data(), 4 * W, &why));
+            CHECK(here == there && here != square);
+        }
+    }
     // a ramp halved is the mean of each four, and doubled stays between its neighbours
     auto ramp = d.texture(PixelFormat::kRGBA32Float, 16, 16), half = d.texture(PixelFormat::kRGBA32Float, 8, 8);
-    std::vector<float> f(16 * 16 * 4), g(8 * 8 * 4);
-    for (uint32_t i = 0; i < 256; i++) f[4 * i] = float(i % 16), f[4 * i + 1] = float(i / 16), f[4 * i + 3] = 1;
-    CHECK(ramp->replace(0, 0, 16, 16, f.data(), 256, &why));
+    std::vector<float> slope(16 * 16 * 4), g(8 * 8 * 4);
+    for (uint32_t i = 0; i < 256; i++) slope[4 * i] = float(i % 16), slope[4 * i + 1] = float(i / 16), slope[4 * i + 3] = 1;
+    CHECK(ramp->replace(0, 0, 16, 16, slope.data(), 256, &why));
     cb = d.queue->commandBuffer();
     CHECK(cb->blit(*ramp, 0, render::BlitRect{0, 0, 16, 16}, *half, 0, render::BlitRect{0, 0, 8, 8}, true));
     finished(cb);
