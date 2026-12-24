@@ -59,9 +59,11 @@ struct Raw {
     int submit(const std::vector<uint32_t>& words, const std::vector<BoUse>& uses = {}) {
         memcpy(bo->cpu(), words.data(), 4 * words.size());
         uint32_t fence = 0;
+        rig.fake->takeUnnamedBuffers(true);   // (its words are what is looked at, not what is kept for them)
         int e = rig.gpu->submit(0, *bo, 0, uint32_t(words.size()), uses, &fence);
-        if (e != 0) return e;
-        return rig.gpu->wait(0, fence, 1000000000);
+        if (e == 0) e = rig.gpu->wait(0, fence, 1000000000);
+        rig.fake->takeUnnamedBuffers(false);
+        return e;
     }
     Rig& rig;
     std::unique_ptr<Bo> bo;

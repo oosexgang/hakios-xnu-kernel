@@ -1320,6 +1320,12 @@ bool CommandBuffer::append(CommandBuffer& other) {
     }
     kept_.insert(kept_.end(), other.kept_.begin(), other.kept_.end());
     keptAny_.insert(keptAny_.end(), other.keptAny_.begin(), other.keptAny_.end());
+    // (its tables and uploads are this one's to give back; what OTHER records from here on names its own anew)
+    slabs_.insert(slabs_.end(), other.slabs_.begin(), other.slabs_.end());
+    other.slabs_.clear();
+    other.slab_.reset();
+    other.groupSlab_.reset();
+    other.uploaded_.clear();
     other.clearCaches();
     other.uses_.clear();
     other.kept_.clear();

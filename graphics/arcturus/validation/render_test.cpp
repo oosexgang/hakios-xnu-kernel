@@ -148,9 +148,11 @@ struct Raw {
         CHECK(4 * words.size() <= bo->size());
         memcpy(bo->cpu(), words.data(), 4 * words.size());
         uint32_t fence = 0;
+        rig.fake->takeUnnamedBuffers(true);   // (its words are what is looked at, not what is kept for them)
         int e = rig.gpu->submit(0, *bo, 0, uint32_t(words.size()), {}, &fence);
-        if (e != 0) return e;
-        return rig.gpu->wait(0, fence, 1000000000);
+        if (e == 0) e = rig.gpu->wait(0, fence, 1000000000);
+        rig.fake->takeUnnamedBuffers(false);
+        return e;
     }
     Rig& rig;
     std::unique_ptr<Bo> bo;
@@ -5694,6 +5696,20 @@ TEST(append_runs_another_command_buffers_work_after_this_ones) {
         CHECK_EQ(s.faults, 0u);
         CHECK_EQ(s.draws - before, 2u);
         CHECK_EQ(s.lastDraw.numIndices, aFirst ? 6u : 3u);
+    }
+    // one whose work was taken may record more, for itself: its programs and tables named again
+    {
+        auto parent = r.queue->commandBuffer(), a = r.queue->commandBuffer();
+        CHECK(a->draw(p, pass, wholeDraw(3), Bindings{}, Bindings{}));
+        CHECK(parent->append(*a));
+        CHECK(a->draw(p, pass, wholeDraw(6), Bindings{}, Bindings{}));
+        for (const auto& cb : {parent, a}) {
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+        }
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        if (r.fake->stats().faults != 0) std::printf("       %s\n", r.fake->stats().lastFault.c_str());
     }
     auto parent = r.queue->commandBuffer();
     auto bad = r.queue->commandBuffer();

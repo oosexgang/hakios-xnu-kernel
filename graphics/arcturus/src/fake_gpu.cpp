@@ -261,6 +261,10 @@ std::vector<uint8_t> FakeGpu::memory(uint64_t iova, uint64_t length) {
 uint8_t* FakeGpu::at(uint64_t iova, uint64_t length) {
     for (auto& [handle, b] : buffers_) {
         if (iova >= b.iova && length <= b.bytes.size() && iova - b.iova <= b.bytes.size() - length) {
+            if (running_ != nullptr && !takesUnnamed_ && !std::binary_search(running_->named.begin(), running_->named.end(), handle)) {
+                fault(text("the submission reads or writes %#llx, in a buffer it does not name", iova, 0));
+                return nullptr;
+            }
             return b.bytes.data() + (iova - b.iova);
         }
     }
@@ -2756,6 +2760,10 @@ void FakeGpu::hung() {
 }
 
 void FakeGpu::run(const Job& job) {
+    struct Running {
+        const Job*& at;
+        ~Running() { at = nullptr; }
+    } running{running_ = &job};
     stats_.submits++;
     // a submission starts with nothing loaded and no pass begun: the hardware keeps no state across them that this models
     // (the registers it does keep, regs_, stay)
@@ -2941,7 +2949,9 @@ int FakeGpu::call(uint32_t request, void* data, size_t size) {
         for (uint32_t i = 0; i < s->nr_bos; i++) {
             if (buffers_.count(bos[i].handle) == 0) return ENOENT;   // a buffer the GPU would not know: refused
         }
-        Job job{0, {}};
+        Job job{0, {}, {}};
+        for (uint32_t i = 0; i < s->nr_bos; i++) job.named.push_back(bos[i].handle);
+        std::sort(job.named.begin(), job.named.end());
         for (uint32_t i = 0; i < s->nr_cmds; i++) {
             const MsmSubmitCmd* cmd = &cmds[i];
             if (cmd->submit_idx >= s->nr_bos || cmd->type != kSubmitCmdBuf || cmd->size % 4 != 0) return EINVAL;

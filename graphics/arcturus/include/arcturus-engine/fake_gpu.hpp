@@ -204,6 +204,9 @@ public:
     // the next N buffers the driver asks for hold 0xcd in every byte, as a kernel's recycled memory may, rather than the
     // zeros a fresh allocation has: what a test of the driver's own clearing needs
     void dirtyNextBuffers(uint32_t n);
+    // A submission names every buffer it reads or writes: the kernel keeps those until the GPU is done, and only those,
+    // so an address in another is a fault here. ON: not looked at, for a test that submits words of its own.
+    void takeUnnamedBuffers(bool on) { takesUnnamed_ = on; }
     void pause();
     void resume();
     // what each binning pass leaves in every pipe's VSC_STATE (a bit for each bin a primitive reaches; nothing is
@@ -236,7 +239,10 @@ private:
     struct Job {
         uint32_t fence;
         std::vector<std::pair<uint64_t, uint32_t>> ibs;   // the submission's command buffers, (address, words), run in order
+        std::vector<uint32_t> named;   // the handles of the buffers it says it uses, in order
     };
+    const Job* running_ = nullptr;     // the one being run
+    bool takesUnnamed_ = false;
     // what a dispatch has loaded so far, for CP_EXEC_CS to be checked against
     struct CsState {
         bool programLoaded = false;
