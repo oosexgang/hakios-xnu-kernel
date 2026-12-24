@@ -282,6 +282,7 @@ static arcturus_engine_device* deviceOn(std::unique_ptr<Transport> t) {
 // (the first start: CoreAnimation's warm-up is 200 and more). The kernel draws it only while the boot logo is up.
 namespace {
 constexpr uint32_t kBootProgress = 0x7a;
+std::mutex gBootLock;                 // stages are compiled on several threads, and the device may be closed meanwhile
 Transport* gBootTransport;
 std::atomic<uint32_t> gBootDone;
 uint32_t gBootExpected = 200;
@@ -300,8 +301,9 @@ uint32_t stagesCached() {
 }
 
 void bootTick() {
-    Transport* t = gBootTransport;
     const uint32_t done = ++gBootDone;
+    std::lock_guard<std::mutex> g(gBootLock);
+    Transport* t = gBootTransport;
     if (t == nullptr) return;
     if (done > 2 * gBootExpected) {
         gBootTransport = nullptr;       // (long past the first frame: the kernel no longer draws it)
@@ -315,11 +317,17 @@ void bootTick() {
 
 void bootProgressFrom(Transport& t) {
     const char* name = getprogname();
-    if (name == nullptr || strcmp(name, "backboardd") != 0 || gBootTransport != nullptr) return;
+    if (name == nullptr || strcmp(name, "backboardd") != 0) return;
+    std::lock_guard<std::mutex> g(gBootLock);
+    if (gBootTransport != nullptr) return;
     const uint32_t cached = stagesCached();
     gBootExpected = cached == 0 ? 200 : cached < 40 ? 40 : cached > 400 ? 400 : cached;
     gBootTransport = &t;
     stageLookedUp = bootTick;
+}
+void bootProgressEnds(const Transport& t) {
+    std::lock_guard<std::mutex> g(gBootLock);
+    if (gBootTransport == &t) gBootTransport = nullptr;
 }
 }  // namespace
 #endif
@@ -410,7 +418,12 @@ unsigned arcturus_engine_processor_load(unsigned* jobs, unsigned long long* us) 
 }
 bool arcturus_engine_on_processor(arcturus_engine_device* d) { return d->gpu->isProcessor(); }
 
-void arcturus_engine_close(arcturus_engine_device* d) { delete d; }
+void arcturus_engine_close(arcturus_engine_device* d) {
+#if defined(__APPLE__) && (TARGET_OS_IPHONE || defined(ARCTURUS_ENGINE_IOKIT))
+    if (d != nullptr) bootProgressEnds(d->gpu->transport());
+#endif
+    delete d;
+}
 
 uint64_t arcturus_engine_gpu_id(arcturus_engine_device* d) { return d->gpu->chipId(); }
 
