@@ -27,6 +27,7 @@
 
 #include <condition_variable>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 
@@ -1171,8 +1172,10 @@ struct Client {
 	int pid;
 	char name[64];
 	Context *context;               /* one a client: the library opens a client for each */
+	/* a call at a time: the context's thread has one job, and a close waits for the call before it */
+	std::mutex calls;
 };
-std::map<uint64_t, Client *> clients;
+std::map<uint64_t, std::shared_ptr<Client>> clients;    /* (mu) */
 
 void
 destroy(Client *cl, int fd, bool in_task)
@@ -1301,7 +1304,7 @@ channel_main(void *arg)
 				out.ret = kUnsupported;
 				break;
 			}
-			Client *cl = new Client();
+			auto cl = std::make_shared<Client>();
 			cl->id = m.client;
 			cl->pid = m.pid;
 			const size_t len = m.bytes < 63 ? m.bytes : 63;
@@ -1312,7 +1315,7 @@ channel_main(void *arg)
 			break;
 		}
 		case UMG_CLOSE: {
-			Client *cl = nullptr;
+			std::shared_ptr<Client> cl;
 			{
 				std::lock_guard<std::mutex> g(mu);
 				auto it = clients.find(m.client);
@@ -1322,14 +1325,15 @@ channel_main(void *arg)
 				}
 			}
 			if (cl != nullptr) {
-				destroy(cl, fd, true);
-				delete cl;
+				/* (a call that has it already finds its context gone, and lets go of it last) */
+				std::lock_guard<std::mutex> g(cl->calls);
+				destroy(cl.get(), fd, true);
 			}
 			out.ret = kSuccess;
 			break;
 		}
 		case UMG_CALL: {
-			Client *cl = nullptr;
+			std::shared_ptr<Client> cl;
 			{
 				std::lock_guard<std::mutex> g(mu);
 				auto it = clients.find(m.client);
@@ -1341,9 +1345,10 @@ channel_main(void *arg)
 				out.ret = kNotOpen;
 				break;
 			}
+			std::lock_guard<std::mutex> one(cl->calls);
 			switch (m.selector) {
 			case UMG_GLES_CREATE:
-				out.ret = create(cl, fd, m, out);
+				out.ret = create(cl.get(), fd, m, out);
 				break;
 			case UMG_GLES_RUN: {
 				Context *c = cl->context;
@@ -1362,7 +1367,7 @@ channel_main(void *arg)
 				break;
 			}
 			case UMG_GLES_DESTROY:
-				destroy(cl, fd, true);
+				destroy(cl.get(), fd, true);
 				out.ret = kSuccess;
 				break;
 			case UMG_GLES_SURFACE: {
