@@ -3865,6 +3865,14 @@ TEST(a_draw_tests_and_writes_depth_through_its_attachment) {
     CHECK_EQ(off.reg(REG_A6XX_RB_DEPTH_CNTL), 7u << 2);
     CHECK_EQ(off.reg(REG_A6XX_GRAS_SU_DEPTH_CNTL), 0u);
     CHECK_EQ(off.reg(REG_A6XX_RB_DEPTH_PLANE_CNTL), uint32_t(A6XX_LATE_Z));
+    // a stage that may discard writes its depth after it has run, unless it is declared [[early_fragment_tests]]
+    Program kills = flatProgram();
+    kills.fs.hasKill = 1;
+    CHECK_EQ(Encoded(r, kills, pass, dr).reg(REG_A6XX_RB_DEPTH_PLANE_CNTL), uint32_t(A6XX_LATE_Z));
+    kills.fs.earlyTests = 1;
+    Encoded early(r, kills, pass, dr);
+    CHECK_EQ(early.reg(REG_A6XX_RB_DEPTH_PLANE_CNTL), uint32_t(A6XX_EARLY_Z));
+    CHECK_EQ(early.reg(REG_A6XX_GRAS_SU_DEPTH_PLANE_CNTL), uint32_t(A6XX_EARLY_Z));
     // a pass that only clears the depth (the colour loads): a pass of its own
     RenderPass depthOnly = pass;
     depthOnly.load = LoadAction::kLoad;

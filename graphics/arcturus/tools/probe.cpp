@@ -367,7 +367,7 @@ static bool compareStage(const Stage& a, const Stage& b) {
            a.sampleMaskRegid == b.sampleMaskRegid && a.stencilRefRegid == b.stencilRefRegid && a.writesPos == b.writesPos &&
            a.writesSmask == b.writesSmask && a.writesStencilref == b.writesStencilref && a.dualSrcBlend == b.dualSrcBlend && a.hasKill == b.hasKill &&
            a.perSamp == b.perSamp && a.readsPrimid == b.readsPrimid && a.fbRead == b.fbRead && a.needPixlod == b.needPixlod &&
-           a.needFullQuad == b.needFullQuad && a.numSamplerPrefetch == b.numSamplerPrefetch;
+           a.needFullQuad == b.needFullQuad && a.numSamplerPrefetch == b.numSamplerPrefetch && a.earlyTests == b.earlyTests;
 }
 
 static const char* dimName(uint8_t dim) {

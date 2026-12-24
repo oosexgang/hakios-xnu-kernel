@@ -1605,7 +1605,9 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // and the Z mode (tu6_build_depth_plane_z_mode, tu_cmd_buffer.cc:5538-5583: LATE_Z with the test off or a kill
         // that writes depth, EARLY_Z otherwise); with no depth attachment r3d's zeros and EARLY_Z, as measured
         const bool stencilWrites = st.enabled && (st.front.writeMask != 0 || st.back.writeMask != 0);
-        const a6xx_ztest_mode zmode = pass.depth == nullptr ? A6XX_EARLY_Z
+        // (a stage declared [[early_fragment_tests]] is tested first whatever it does: a fragment it discards has written
+        // its depth -- "User defined early tests take precedence above all else")
+        const a6xx_ztest_mode zmode = pass.depth == nullptr || fs.earlyTests != 0 ? A6XX_EARLY_Z
                                       : (!depthTest && !st.enabled) || (fs.hasKill && (draw.depth.write || stencilWrites)) || fs.depthRegid != kRegidNone
                                           ? A6XX_LATE_Z
                                           : A6XX_EARLY_Z;

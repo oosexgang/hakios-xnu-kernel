@@ -516,6 +516,7 @@ std::shared_ptr<CompiledStage> compareStageWithFixture(const char* name, const S
         }
     }
     CHECK_EQ(a.prefetchEndOfQuad, b.prefetchEndOfQuad);
+    CHECK_EQ(a.earlyTests, b.earlyTests);
     // the pads a fixture writes as zeros
     for (uint32_t i = 0; i < 3; i++) CHECK_EQ(a.pad0[i], 0u);
     for (uint32_t i = 0; i < 3; i++) CHECK_EQ(a.pad1[i], 0u);

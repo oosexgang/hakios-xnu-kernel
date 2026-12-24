@@ -12,7 +12,7 @@
 namespace arcturus::engine {
 namespace {
 
-constexpr uint32_t kStageMagic = 0x32434d48;    // "HMC2"
+constexpr uint32_t kStageMagic = 0x33434d48;    // "HMC3"
 constexpr uint32_t kKernelMagic = 0x324b4d48;   // "HMK2"
 constexpr size_t kSumBytes = 8;                 // the file's end: the sum of all before it
 

@@ -125,6 +125,7 @@ struct Stage {
     SamplerPrefetch prefetch[kMaxSamplerPrefetch];
     uint8_t prefetchEndOfQuad;          // SP_FS_PREFETCH_CNTL.ENDOFQUAD: the prefetch is the last use of helper invocations
     uint8_t pad3[3];
+    uint32_t earlyTests = 0;            // [[early_fragment_tests]]: the depth and stencil tests, and their writes, before the stage whatever it does
 };
 
 // --- the link of a VS with an FS, as ir3_link_shaders computes it (ir3_shader.h) -----------------------------------------

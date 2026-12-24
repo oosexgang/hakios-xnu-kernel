@@ -1597,6 +1597,7 @@ class Processor final : public Backend {
             s.writesPos = f.depth, s.writesSmask = f.sampleMask, s.writesStencilref = f.stencil, s.dualSrcBlend = f.dualSource;
             s.hasKill = (flags & kHasKill) != 0, s.perSamp = (flags & kPerSample) != 0, s.fbRead = (flags & kReadsTarget) != 0;
             s.readsPrimid = f.primitiveId;
+            s.earlyTests = (flags & kEarlyTests) != 0;
         }
         return !full || refuse(why, std::string(t.name()) + " has more inputs or outputs than a Stage holds");
     }

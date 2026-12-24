@@ -756,6 +756,7 @@ bool fillTables(Translation& t, const Made& m, const OutputClasses& oc, Stage& s
                                         uint8_t(p.bindless ? 1 : 0)};
     }
     s.prefetchEndOfQuad = v->prefetch_end_of_quad;
+    s.earlyTests = v->type == MESA_SHADER_FRAGMENT && v->fs.early_fragment_tests;
     return true;
 }
 
