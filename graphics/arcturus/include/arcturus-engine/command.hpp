@@ -137,6 +137,7 @@ public:
 private:
     bool blitInto(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
                   const render::Options& options);
+    bool rows(const std::vector<render::Rows>& copies, uint32_t width, uint32_t height);   // a pass of the 2D engine's
 public:
     // -generateMipmapsForTexture:: every level past 0 made from the one above it, halved with linear filtering, in order
     bool generateMipmaps(const Texture& texture, const render::Options& options = render::Options{});

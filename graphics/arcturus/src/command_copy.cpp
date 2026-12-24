@@ -141,6 +141,26 @@ bool CommandBuffer::blit(const Texture& src, uint32_t srcLevel, render::BlitRect
     return blitInto(src, srcLevel, s, dst, dstLevel, d, linear, options);
 }
 
+namespace {
+// where the texel, or the block, at (X, Y) of a level's slice lies
+uint64_t texelAt(const Texture& t, uint32_t level, uint32_t x, uint32_t y, uint32_t slice) {
+    const FormatInfo& f = t.info();
+    return t.levelAddress(level) + slice * t.sliceBytes() + y / f.blockH * t.level(level).pitch + uint64_t(x / f.blockW) * f.bytesPerPixel;
+}
+}  // namespace
+
+bool CommandBuffer::rows(const std::vector<render::Rows>& copies, uint32_t width, uint32_t height) {
+    std::string why;
+    Piece table;
+    if (!piece(render::kTableBytes, &table, &why)) return fail("no memory for the copy's table: " + why);
+    pm4::Stream added;
+    render::encodeRows(added, copies.data(), copies.size(), table.gpuAddress(), table.contents());
+    stampStart(kPassCopy, width, height);
+    appendStream(stream_, added);
+    stampEnd();
+    return true;
+}
+
 bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
                              const render::Options& options) {
     if (status_ > kEnqueued) {
@@ -173,8 +193,32 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
         return blit(src, srcLevel, s, *t, 0, render::BlitRect{0, 0, s.w, s.h}, false, asItIs) &&
                blit(*t, 0, render::BlitRect{0, 0, s.w, s.h}, dst, dstLevel, d, linear, options);
     }
+    const FormatInfo& sf = src.info();
+    if (sf.blockW > 1 && (!src.holdsRegion(srcLevel, s.x, s.y, s.slice, s.w, s.h, 1, ~0u, 0, &why) ||
+                          !dst.holdsRegion(dstLevel, d.x, d.y, d.slice, d.w, d.h, 1, ~0u, 0, &why))) {
+        return refuseWork(std::string("a copy of ") + sf.name + ": " + why);
+    }
     if (recorder_ != nullptr) {
         if (!recorder_->blit(src, srcLevel, s, dst, dstLevel, d, linear, options.rotate2d, &why)) return refuseWork(why);
+        counts_.copies++;
+        use(*src.buffer(), false);
+        use(*dst.buffer(), true);
+        keep(src.buffer());
+        keep(dst.buffer());
+        return true;
+    }
+    // a block format's texels are no pixels the 2D engine reads or writes: its blocks are, as rows of them
+    if (sf.blockW > 1 && sf.fmt6 == dst.info().fmt6) {
+        if (s.w != d.w || s.h != d.h || options.rotate2d != 0) return refuseWork(std::string("a scaled or turned copy of ") + sf.name + ": its blocks are copied whole");
+        render::Rows r;
+        r.from = texelAt(src, srcLevel, s.x, s.y, s.slice);
+        r.to = texelAt(dst, dstLevel, d.x, d.y, d.slice);
+        r.fromPitch = src.level(srcLevel).pitch;
+        r.toPitch = dst.level(dstLevel).pitch;
+        r.width = blocksAcross(sf, s.w);
+        r.height = blocksDown(sf, s.h);
+        r.bytes = sf.bytesPerPixel;
+        if (!rows({r}, d.w, d.h)) return false;
         counts_.copies++;
         use(*src.buffer(), false);
         use(*dst.buffer(), true);
@@ -221,15 +265,15 @@ bool CommandBuffer::copyRows(const RowsCopy& c, bool intoTexture) {
         between.format = t.format();
         between.width = r.w;
         between.height = r.h;
-        std::shared_ptr<Texture> rows = Texture::make(queue_.gpu(), between, &why);
-        if (rows == nullptr) return fail(what + "no texture to copy through: " + why);
-        keep(rows->buffer());
+        std::shared_ptr<Texture> linear = Texture::make(queue_.gpu(), between, &why);
+        if (linear == nullptr) return fail(what + "no texture to copy through: " + why);
+        keep(linear->buffer());
         const render::BlitRect all{0, 0, r.w, r.h};
         RowsCopy through = c;
-        through.texture = rows.get();
+        through.texture = linear.get();
         through.level = 0;
         through.at = all;
-        return intoTexture ? copyRows(through, true) && blit(*rows, 0, all, t, c.level, r, false) : blit(t, c.level, r, *rows, 0, all, false) && copyRows(through, false);
+        return intoTexture ? copyRows(through, true) && blit(*linear, 0, all, t, c.level, r, false) : blit(t, c.level, r, *linear, 0, all, false) && copyRows(through, false);
     }
     const uint32_t down = blocksDown(f, r.h);
     const uint64_t across = blocksAcross(f, r.w), image = (down - 1) * c.bytesPerRow + across * f.bytesPerPixel, length = c.buffer->length();
@@ -241,10 +285,10 @@ bool CommandBuffer::copyRows(const RowsCopy& c, bool intoTexture) {
                           std::to_string(length) + "-byte buffer");
     }
     const uint64_t pitch = t.level(c.level).pitch;
-    const uint64_t texels = t.levelAddress(c.level) + r.slice * t.sliceBytes() + r.y / f.blockH * pitch + uint64_t(r.x / f.blockW) * f.bytesPerPixel;
-    std::vector<render::Rows> rows(c.depth);
+    const uint64_t texels = texelAt(t, c.level, r.x, r.y, r.slice);
+    std::vector<render::Rows> copies(c.depth);
     for (uint32_t z = 0; z < c.depth; z++) {
-        render::Rows& s = rows[z];
+        render::Rows& s = copies[z];
         s.from = c.buffer->gpuAddress() + c.offset + z * c.bytesPerImage;
         s.to = texels + z * t.sliceBytes();
         s.fromPitch = c.bytesPerRow;
@@ -256,15 +300,9 @@ bool CommandBuffer::copyRows(const RowsCopy& c, bool intoTexture) {
     }
     if (recorder_ != nullptr) {
         if (c.buffer->contents() == nullptr || t.contents() == nullptr) return refuseWork(what + "one of them is mapped nowhere in this process");
-        recorder_->copyRows(intoTexture ? *c.buffer : *t.buffer(), intoTexture ? *t.buffer() : *c.buffer, std::move(rows));
-    } else {
-        Piece table;
-        if (!piece(render::kTableBytes, &table, &why)) return fail("no memory for the copy's table: " + why);
-        pm4::Stream added;
-        render::encodeRows(added, rows.data(), rows.size(), table.gpuAddress(), table.contents());
-        stampStart(kPassCopy, r.w, r.h);
-        appendStream(stream_, added);
-        stampEnd();
+        recorder_->copyRows(intoTexture ? *c.buffer : *t.buffer(), intoTexture ? *t.buffer() : *c.buffer, std::move(copies));
+    } else if (!rows(copies, r.w, r.h)) {
+        return false;
     }
     counts_.copies++;
     use(*c.buffer, !intoTexture);

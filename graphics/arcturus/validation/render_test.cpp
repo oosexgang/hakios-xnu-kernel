@@ -6028,6 +6028,35 @@ TEST(rows_go_between_a_buffer_and_a_texture_at_any_stride) {
     }
 }
 
+TEST(a_block_formats_texture_is_copied_block_by_block) {
+    Rig r;
+    std::string why;
+    TextureDesc desc;
+    desc.format = PixelFormat::kASTC_6x6_LDR;
+    desc.width = desc.height = 32;   // (6 blocks a side, the last of them 2 texels wide)
+    desc.usage = kTextureUsageRead;
+    auto a = Texture::make(*r.gpu, desc, &why), b = Texture::make(*r.gpu, desc, &why);
+    CHECK(a != nullptr && b != nullptr);
+    if (a == nullptr || b == nullptr) return;
+    std::vector<uint8_t> in(6 * 6 * 16), out(6 * 6 * 16);
+    for (size_t i = 0; i < in.size(); i++) in[i] = uint8_t(1 + i * 7 % 200);
+    CHECK(a->replace(0, 0, 0, 32, 32, in.data(), 96, &why));
+    auto cb = r.queue->commandBuffer();
+    using R = render::BlitRect;
+    CHECK(cb->blit(*a, 0, R{6, 12, 26, 12}, *b, 0, R{6, 0, 26, 12}, false));
+    cb->commit();
+    cb->waitUntilCompleted();
+    CHECK(cb->status() == CommandBuffer::kCompleted);
+    CHECK(b->read(0, 0, 0, 32, 32, out.data(), 96, &why));
+    uint32_t wrong = 0;
+    for (uint32_t i = 0; i < 6 * 6 * 16; i++) wrong += out[i] != (i / 96 < 2 && i % 96 >= 16 ? in[i + 2 * 96] : 0);
+    CHECK_EQ(wrong, 0u);
+    // blocks whole, or none
+    auto bad = r.queue->commandBuffer();
+    CHECK(!bad->blit(*a, 0, R{3, 0, 6, 6}, *b, 0, R{0, 0, 6, 6}, false));
+    CHECK(bad->error().find("whole 6 x 6 blocks") != std::string::npos);
+}
+
 // RGB10A2Unorm, Resident Evil 4's main colour target: FMT 10_10_10_2_UNORM to the TP and 10_10_10_2_UNORM_DEST to the
 // RB (fd6_format_table.c's colour column) -- a draw into it names the second in RB_MRT_BUF_INFO, and a 2D copy reads
 // the first and writes the second, giving the words back as they were. The twin: RGBA8, whose two columns are one.
