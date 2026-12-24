@@ -820,12 +820,6 @@ std::unique_ptr<CompiledStage> compileStageOnce(const void* bitcode, size_t size
                                                 const KnownBuffer* known, uint32_t fbSamples);
 }  // namespace
 
-// A stage compiled as turnip compiles it, unless that spills: ir3's preamble pass hoists what is uniform into a
-// prologue run once a draw, and the registers the prologue holds count against every fiber of the stage.
-// CoreAnimation's uber shader (fixed_frag_lph_cpf: uniform branches over 102 samples) came out so at the 48 full
-// registers the ISA addresses and still spilled to private memory -- 512 bytes a fiber, 144 reloads; without the
-// preamble the same function needs 21 registers and spills nothing. A stage that spills is compiled again without
-// it, and that one is taken when it spills less.
 // Stages compiled before, kept on disk (ARCTURUS_ENGINE_CACHE=DIR): a CoreAnimation uber shader variant takes up to a
 // second to compile, and the window server draws nothing while one does -- 66 of them in a minute of use on the
 // phone, every time the process starts. A stage is filed under a hash of what made it (the bitcode, the constants,
@@ -870,6 +864,44 @@ static uint32_t stageCacheGeneration() {
     return g;
 }
 
+// A file's name in the cache: a hash of all that its words depend on. What a stage and a kernel both depend on -- the
+// compiler, who runs the words, the function, the functions linked with it and its constants -- is mixed in one place.
+struct CacheName {
+    uint64_t h[2] = {0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
+    void mix(const void* p, size_t n) {
+        for (size_t i = 0; i < n; i++) {
+            const uint8_t b = static_cast<const uint8_t*>(p)[i];
+            h[0] = (h[0] ^ b) * 0x100000001b3ull;
+            h[1] = (h[1] ^ b) * 0x1000193ull + (h[1] >> 29);
+        }
+    }
+    void function(const void* bitcode, size_t size, const FunctionConstants& constants) {
+        const Target who = target();
+        mix(kCacheBuild, strlen(kCacheBuild));
+        mix(&who, sizeof(who));
+        // (each with its length, so that no two sets of them are one run of bytes)
+        const uint64_t lengths[3] = {size, tLinked.size(), constants.size()};
+        mix(lengths, sizeof(lengths));
+        mix(bitcode, size);
+        for (const LinkedFunction& l : tLinked) {
+            const uint64_t of[2] = {l.name.size(), l.bitcode.size()};
+            mix(of, sizeof(of));
+            mix(l.name.data(), l.name.size());
+            mix(l.bitcode.data(), l.bitcode.size());
+        }
+        for (const FunctionConstant& c : constants) {
+            mix(&c.index, sizeof(c.index));
+            mix(&c.bits, sizeof(c.bits));
+            mix(c.more, sizeof(c.more));
+        }
+    }
+    std::string file(const char* suffix) const {
+        char name[80];
+        snprintf(name, sizeof(name), "/%08x-%016llx%016llx%s", stageCacheGeneration(), (unsigned long long)h[0], (unsigned long long)h[1], suffix);
+        return name;
+    }
+};
+
 // The file name of a stage in the cache (no directory), "" when no cache is configured: the writable directory
 // ARCTURUS_ENGINE_CACHE, and the read-only ones ARCTURUS_ENGINE_CACHE_SEED (':' between them) -- stages compiled on an
 // earlier boot and put into the system image, looked in after the writable one and never written.
@@ -878,34 +910,16 @@ std::string stageCacheName(const void* bitcode, size_t size, const FunctionConst
     const char* dir = getenv("ARCTURUS_ENGINE_CACHE");
     const char* seed = getenv("ARCTURUS_ENGINE_CACHE_SEED");
     if ((dir == nullptr || dir[0] == 0) && (seed == nullptr || seed[0] == 0)) return {};
-    uint64_t h[2] = {0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
-    auto mix = [&](const void* p, size_t n) {
-        for (size_t i = 0; i < n; i++) {
-            const uint8_t b = static_cast<const uint8_t*>(p)[i];
-            h[0] = (h[0] ^ b) * 0x100000001b3ull;
-            h[1] = (h[1] ^ b) * 0x1000193ull + (h[1] >> 29);
-        }
-    };
+    CacheName name;
+    auto mix = [&](const void* p, size_t n) { name.mix(p, n); };
     const uint32_t layout[3] = {uint32_t(sizeof(Stage)), uint32_t(sizeof(Kernel)), iboBase};
-    mix(kCacheBuild, strlen(kCacheBuild));
     mix(layout, sizeof(layout));
-    const Target who = target();
-    mix(&who, sizeof(who));
-    mix(bitcode, size);
+    name.function(bitcode, size, constants);
     // (a multisample target's fetch is another stage; a single-sample one's name is as it always was)
     if (fbSamples > 1) {
         static const char tag[] = "fbSamples";
         mix(tag, sizeof(tag));
         mix(&fbSamples, sizeof(fbSamples));
-    }
-    for (const LinkedFunction& l : tLinked) {
-        mix(l.name.data(), l.name.size() + 1);
-        mix(l.bitcode.data(), l.bitcode.size());
-    }
-    for (const FunctionConstant& c : constants) {
-        mix(&c.index, sizeof(c.index));
-        mix(&c.bits, sizeof(c.bits));
-        mix(c.more, sizeof(c.more));
     }
     if (known != nullptr) {
         mix(&known->binding, sizeof(known->binding));
@@ -922,9 +936,7 @@ std::string stageCacheName(const void* bitcode, size_t size, const FunctionConst
             }
         }
     }
-    char name[80];
-    snprintf(name, sizeof(name), "/%08x-%016llx%016llx.stage", stageCacheGeneration(), (unsigned long long)h[0], (unsigned long long)h[1]);
-    return name;
+    return name.file(".stage");
 }
 
 // the writable cache's path for NAME, "" when there is none
@@ -1150,6 +1162,12 @@ std::unique_ptr<CompiledStage> compileStageCached(const void* bitcode, size_t si
     return compileStageCachedInto(bitcode, size, constants, iboBase, known, fbSamples, nullptr);
 }
 
+// A stage compiled as turnip compiles it, unless that spills: ir3's preamble pass hoists what is uniform into a
+// prologue run once a draw, and the registers the prologue holds count against every fiber of the stage.
+// CoreAnimation's uber shader (fixed_frag_lph_cpf: uniform branches over 102 samples) came out so at the 48 full
+// registers the ISA addresses and still spilled to private memory -- 512 bytes a fiber, 144 reloads; without the
+// preamble the same function needs 21 registers and spills nothing. A stage that spills is compiled again without
+// it, and that one is taken when it spills less.
 std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
                                            const KnownBuffer* known, uint32_t fbSamples) {
     if (backend()->options(why) == nullptr) return nullptr;
@@ -1212,25 +1230,11 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
 namespace {
 // Deterministic .kernel cache filename keyed on compiler build, kernel ABI layout, AIR bitcode, constants, and stageIn.
 std::string kernelCacheName(const void* bitcode, size_t size, const FunctionConstants& constants, const KernelStageInput* stageIn) {
-    uint64_t h[2] = {0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
-    auto mix = [&](const void* p, size_t n) {
-        for (size_t i = 0; i < n; i++) {
-            const uint8_t b = static_cast<const uint8_t*>(p)[i];
-            h[0] = (h[0] ^ b) * 0x100000001b3ull;
-            h[1] = (h[1] ^ b) * 0x1000193ull + (h[1] >> 29);
-        }
-    };
+    CacheName name;
+    auto mix = [&](const void* p, size_t n) { name.mix(p, n); };
     const uint32_t layout[2] = {uint32_t(sizeof(CompiledKernel)), uint32_t(sizeof(Kernel))};
-    mix(kCacheBuild, strlen(kCacheBuild));
     mix(layout, sizeof(layout));
-    const Target who = target();
-    mix(&who, sizeof(who));
-    mix(bitcode, size);
-    for (const FunctionConstant& c : constants) {
-        mix(&c.index, sizeof(c.index));
-        mix(&c.bits, sizeof(c.bits));
-        mix(c.more, sizeof(c.more));
-    }
+    name.function(bitcode, size, constants);
     if (stageIn != nullptr) {
         static const char tag[] = "stageIn";
         mix(tag, sizeof(tag));
@@ -1242,9 +1246,7 @@ std::string kernelCacheName(const void* bitcode, size_t size, const FunctionCons
         mix(&nl, sizeof(nl));
         if (!stageIn->layouts.empty()) mix(stageIn->layouts.data(), stageIn->layouts.size() * sizeof(KernelStageInput::Layout));
     }
-    char name[80];
-    snprintf(name, sizeof(name), "/%08x-%016llx%016llx.kernel", stageCacheGeneration(), (unsigned long long)h[0], (unsigned long long)h[1]);
-    return name;
+    return name.file(".kernel");
 }
 
 std::unique_ptr<CompiledKernel> cloneKernel(const CompiledKernel& src) {
