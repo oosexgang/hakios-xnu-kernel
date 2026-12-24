@@ -29,7 +29,7 @@ Header decode(uint32_t word) {
     return h;
 }
 
-std::vector<std::pair<uint32_t, uint32_t>> ibRuns(const std::vector<uint32_t>& words, uint32_t max) {
+std::vector<std::pair<uint32_t, uint32_t>> ibRunsCpp(const std::vector<uint32_t>& words, uint32_t max) {
     std::vector<std::pair<uint32_t, uint32_t>> runs;
     uint32_t start = 0;
     for (size_t i = 0; i < words.size();) {

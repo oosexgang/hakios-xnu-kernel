@@ -1,0 +1,160 @@
+// The parts of the core that are in Rust (rust/), held to the C++ they came from: the same bytes to both, and the same
+// answer from both, the refusals' words with them. Nothing in a build without RUST=1.
+//
+//   ARCTURUS_ENGINE_METALLIBS=LIST  a file with a path on each line: those libraries too, whole (none is in the repository)
+#ifdef ARCTURUS_ENGINE_RUST
+
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <random>
+
+#include "../src/core_rs.hpp"
+#include "arcturus-engine/metallib.hpp"
+#include "arcturus-engine/pm4.hpp"
+#include "test.hpp"
+
+using namespace arcturus::engine;
+
+namespace {
+void put(std::vector<uint8_t>& v, size_t at, uint64_t x, int bytes) {
+    for (int i = 0; i < bytes; i++) v[at + size_t(i)] = uint8_t(x >> 8 * i);
+}
+
+// a library of COUNT functions, a module apiece, some in LLVM's wrapper; with FAT, inside a universal file
+std::vector<uint8_t> library(uint32_t count, bool fat) {
+    std::vector<uint8_t> list(4), modules;
+    put(list, 0, count, 4);
+    for (uint32_t i = 0; i < count; i++) {
+        std::vector<uint8_t> module(20 + i % 13, uint8_t(i));
+        if (i % 2 == 0) put(module, 0, 0x0B17C0DE, 4), put(module, 8, 16, 4), put(module, 12, 4, 4);
+        std::vector<uint8_t> e(4);
+        auto tag = [&](const char* name, std::vector<uint8_t> value) {
+            e.insert(e.end(), name, name + 4);
+            e.push_back(uint8_t(value.size())), e.push_back(uint8_t(value.size() >> 8));
+            e.insert(e.end(), value.begin(), value.end());
+        };
+        const std::string name = "function_" + std::to_string(i);
+        tag("NAME", std::vector<uint8_t>(name.c_str(), name.c_str() + name.size() + 1));
+        tag("TYPE", {uint8_t(i % 7)});
+        if (i % 3 != 0) tag("VERS", {2, 0, 8, 0, 4, 0, uint8_t(i), 0});
+        std::vector<uint8_t> place(24), size(8);
+        put(place, 16, modules.size(), 8), put(size, 0, module.size(), 8);
+        tag("OFFT", place), tag("MDSZ", size);
+        e.insert(e.end(), {'E', 'N', 'D', 'T'});
+        put(e, 0, e.size(), 4);
+        list.insert(list.end(), e.begin(), e.end());
+        modules.insert(modules.end(), module.begin(), module.end());
+    }
+    std::vector<uint8_t> f(0x58);
+    memcpy(f.data(), "MTLB", 4);
+    put(f, 4, 0x00028001, 4);
+    put(f, 0x18, f.size(), 8), put(f, 0x20, list.size() - 4, 8);
+    put(f, 0x48, f.size() + list.size(), 8), put(f, 0x50, modules.size(), 8);
+    f.insert(f.end(), list.begin(), list.end());
+    f.insert(f.end(), modules.begin(), modules.end());
+    if (!fat) return f;
+    std::vector<uint8_t> u(28);
+    const uint32_t head[] = {0xcafebabe, 1, 0x01000017, 0, 28, uint32_t(f.size()), 0};
+    for (size_t i = 0; i < 7; i++) put(u, 4 * i, __builtin_bswap32(head[i]), 4);
+    u.insert(u.end(), f.begin(), f.end());
+    return u;
+}
+
+// what both readers make of DATA; the number of functions, or -1 where both refused it
+int both(const uint8_t* data, size_t size) {
+    MetalLibrary cpp, rust;
+    const bool good = cpp.parseCpp(data, size);
+    CHECK_EQ(rust.parseRust(data, size), good);
+    CHECK(cpp.why() == rust.why());
+    CHECK_EQ(cpp.functions().size(), rust.functions().size());
+    if (!good || cpp.functions().size() != rust.functions().size()) return -1;
+    CHECK(cpp.version(0) == rust.version(0) && cpp.version(1) == rust.version(1));
+    for (size_t i = 0; i < cpp.functions().size(); i++) {
+        const MetalFunction &a = cpp.functions()[i], &b = rust.functions()[i];
+        CHECK(a.name == b.name && a.type == b.type && memcmp(a.air, b.air, sizeof(a.air)) == 0);
+        CHECK(a.moduleOffset == b.moduleOffset && a.moduleSize == b.moduleSize);
+        const uint8_t *p = nullptr, *q = nullptr;
+        uint64_t n = 0, m = 0;
+        const bool has = cpp.bitcodeCpp(a, &p, &n);
+        CHECK_EQ(rust.bitcodeRust(b, &q, &m), has);
+        CHECK(p == q && n == m);
+    }
+    return int(cpp.functions().size());
+}
+}  // namespace
+
+TEST(rust_reads_a_metallib_as_cpp_does) {
+    for (bool fat : {false, true}) {
+        CHECK_EQ(both(library(0, fat).data(), library(0, fat).size()), 0);
+        const std::vector<uint8_t> whole = library(40, fat);
+        CHECK_EQ(both(whole.data(), whole.size()), 40);
+        // (each copy as long as it says and no longer, so that a sanitizer sees a read past it)
+        const std::vector<uint8_t> small = library(3, fat);
+        for (size_t n = 0; n < small.size(); n++) both(std::vector<uint8_t>(small.begin(), small.begin() + long(n)).data(), n);
+        for (size_t at = 0; at < small.size(); at++) {
+            for (int value = 0; value < 256; value++) {
+                std::vector<uint8_t> bad = small;
+                bad[at] = uint8_t(value);
+                both(bad.data(), bad.size());
+            }
+        }
+        // several bytes at once, and whole words of a size or a place
+        std::mt19937 random(fat ? 2 : 1);
+        for (int round = 0; round < 100000; round++) {
+            std::vector<uint8_t> bad = small;
+            for (uint32_t k = random() % 4; k-- != 0;) bad[random() % bad.size()] = uint8_t(random());
+            const size_t at = random() % (bad.size() - 8);
+            const uint64_t words[] = {0, 1, ~0ull, ~0ull - 3, bad.size(), bad.size() - at, 1ull << 32, 0x7fffffffffffffffull};
+            put(bad, at, words[random() % 8], random() % 2 ? 8 : 4);
+            both(bad.data(), bad.size());
+        }
+    }
+    CHECK_EQ(both(nullptr, 0), -1);
+}
+
+TEST(rust_reads_the_libraries_it_is_given_as_cpp_does) {
+    const char* list = getenv("ARCTURUS_ENGINE_METALLIBS");
+    if (list == nullptr) return;
+    std::ifstream paths(list);
+    int files = 0, refused = 0;
+    long functions = 0;
+    double cpp = 0, rust = 0;
+    for (std::string path; std::getline(paths, path);) {
+        std::ifstream f(path, std::ios::binary);
+        const std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
+        const int n = both(bytes, data.size());
+        files++, n < 0 ? void(refused++) : void(functions += n);
+        MetalLibrary l;
+        const auto a = std::chrono::steady_clock::now();
+        for (int i = 0; i < 20; i++) l.parseCpp(bytes, data.size());
+        const auto b = std::chrono::steady_clock::now();
+        for (int i = 0; i < 20; i++) l.parseRust(bytes, data.size());
+        const auto c = std::chrono::steady_clock::now();
+        cpp += std::chrono::duration<double, std::milli>(b - a).count() / 20;
+        rust += std::chrono::duration<double, std::milli>(c - b).count() / 20;
+    }
+    printf("  %d libraries, %d refused by both, %ld functions; read in %.2f ms by C++, %.2f ms by Rust\n", files, refused, functions, cpp, rust);
+    CHECK(files != 0);
+}
+
+TEST(rust_cuts_a_stream_as_cpp_does) {
+    std::mt19937 random(3);
+    for (int round = 0; round < 300; round++) {
+        pm4::Stream s;
+        const std::vector<uint32_t> values(400, 0x70108000u);   // (words that look like headers: none is to be taken for one)
+        while (s.size() < 6000) {
+            if (random() % 2) s.registers(random() & 0x3ffff, values.data(), 1 + random() % 300);
+            else s.packet(random() & 0x7f, values.data(), random() % 60);
+        }
+        for (uint32_t max : {128u, 200u, 1000u, 5999u, uint32_t(s.size()), pm4::kMaxIbWords}) {
+            CHECK(pm4::ibRunsRust(s.words(), max) == pm4::ibRunsCpp(s.words(), max));
+        }
+    }
+    CHECK(pm4::ibRunsRust({}, 128).empty());
+}
+
+#endif

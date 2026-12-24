@@ -35,7 +35,19 @@ class MetalLibrary {
 public:
     // DATA is a thin metallib or a universal one (0xCAFEBABE: its AIR64 slice is taken, as Metal takes it).
     // true, or false with why() saying where the file stops holding together. DATA must outlive the library.
-    bool parse(const uint8_t* data, size_t size);
+    // The reader is the build's: Rust's (rust/src/metallib.rs) with `make ... RUST=1`, and C++'s without.
+    bool parse(const uint8_t* data, size_t size) {
+#ifdef ARCTURUS_ENGINE_RUST
+        return parseRust(data, size);
+#else
+        return parseCpp(data, size);
+#endif
+    }
+    // each by its name, for the test that holds one to the other (validation/rust_test.cpp)
+    bool parseCpp(const uint8_t* data, size_t size);
+#ifdef ARCTURUS_ENGINE_RUST
+    bool parseRust(const uint8_t* data, size_t size);
+#endif
 
     const std::string& why() const { return why_; }
     const std::vector<MetalFunction>& functions() const { return functions_; }
@@ -43,7 +55,17 @@ public:
     const MetalFunction* find(std::string_view name) const;
 
     // the function's module without the LLVM bitcode wrapper (0x0B17C0DE), if it has one
-    bool bitcode(const MetalFunction& f, const uint8_t** bytes, uint64_t* length) const;
+    bool bitcode(const MetalFunction& f, const uint8_t** bytes, uint64_t* length) const {
+#ifdef ARCTURUS_ENGINE_RUST
+        return bitcodeRust(f, bytes, length);
+#else
+        return bitcodeCpp(f, bytes, length);
+#endif
+    }
+    bool bitcodeCpp(const MetalFunction& f, const uint8_t** bytes, uint64_t* length) const;
+#ifdef ARCTURUS_ENGINE_RUST
+    bool bitcodeRust(const MetalFunction& f, const uint8_t** bytes, uint64_t* length) const;
+#endif
 
 private:
     bool refuse(const char* why) {

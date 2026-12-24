@@ -6,6 +6,9 @@
 # Built from graphics/arcturus/runtime/plugin/*.m and runtime/ca_paths.c over out/ios/libarcturus-engine.a
 # (make ios MESA=1) and Mesa's compiler archives (graphics/arcturus/tools/mk-mesa.sh).
 #
+# RUST=1: with the parts of the engine's core that are in Rust so far (graphics/arcturus/rust/README.md). No phone has run
+# one yet, so without it the C++ they came from is built, as before.
+#
 # ARCTURUS_IMAGE_ROOT: where the small image is mounted when that is not /darwin (a tree made before
 # the image was mounted there): the plug-in's stage cache seed and QuartzCore's metallib are looked for there.
 set -e
@@ -16,7 +19,7 @@ M=$IOS_REPO/graphics/arcturus
 export IOS_ARCH=arm64e
 mkdir -p "$OBJ"
 "$M/tools/mk-mesa.sh" > "$OBJ/mk-mesa.log" 2>&1 || { tail -20 "$OBJ/mk-mesa.log" >&2; exit 1; }
-make -s -C "$M" ios MESA=1 IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" -j"$(nproc)"
+make -s -C "$M" ios MESA=1 RUST="${RUST:-}" IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" -j"$(nproc)"
 TMPMK=$(mktemp /tmp/arcturus-mesa-libs.XXXXXX.mk)
 trap 'rm -f "$TMPMK"' EXIT
 printf 'include tools/compiler.mk\nprint:\n\t@echo $(ARCTURUS_ENGINE_IOS_MESA_LIBS)\n' > "$TMPMK"

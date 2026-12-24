@@ -64,7 +64,17 @@ struct Header {
 
 // WORDS, whole packets, cut into runs of at most MAX words each, at packet boundaries: (first word, words) of each, in
 // order -- what one CP_INDIRECT_BUFFER can take (kMaxIbWords), a run apiece
-std::vector<std::pair<uint32_t, uint32_t>> ibRuns(const std::vector<uint32_t>& words, uint32_t max = kMaxIbWords);
+std::vector<std::pair<uint32_t, uint32_t>> ibRunsCpp(const std::vector<uint32_t>& words, uint32_t max);
+#ifdef ARCTURUS_ENGINE_RUST
+std::vector<std::pair<uint32_t, uint32_t>> ibRunsRust(const std::vector<uint32_t>& words, uint32_t max);   // (rust/src/pm4.rs)
+#endif
+inline std::vector<std::pair<uint32_t, uint32_t>> ibRuns(const std::vector<uint32_t>& words, uint32_t max = kMaxIbWords) {
+#ifdef ARCTURUS_ENGINE_RUST
+    return ibRunsRust(words, max);
+#else
+    return ibRunsCpp(words, max);
+#endif
+}
 
 Header decode(uint32_t word);
 

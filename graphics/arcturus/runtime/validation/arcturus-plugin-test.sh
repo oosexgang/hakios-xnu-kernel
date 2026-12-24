@@ -4,6 +4,7 @@
 # show). macOS only.
 #
 #   runtime/validation/arcturus-plugin-test.sh [DIR]     objects and logs in DIR, kept; a directory of its own otherwise
+#   RUST=1 ...                                           with the core's parts in Rust (`make check RUST=1`; rust/README.md)
 #
 # SPDX-License-Identifier: MIT
 set -euo pipefail
@@ -27,6 +28,12 @@ flags=(-O1 -g "${sanitize[@]}" -Iinclude -Iruntime)
 plugin=(-Wall -Wno-unused-parameter -Werror -Wno-deprecated-declarations -Wno-objc-multiple-method-names -Wno-objc-protocol-property-synthesis
 	'-DHM_SHOWN="plugin_test"' "-DHM_CACHE_DIR=\"$out/cache\"")
 mkdir -p "$out/cache"
+rust=()
+if [ -n "${RUST:-}" ]; then
+	flags+=(-DARCTURUS_ENGINE_RUST)
+	rust=(out/rust/release/libarcturus_core.a)
+	make -s --no-print-directory "${rust[@]}"
+fi
 
 compile() {	# SOURCE: into its object, by its language; what does not compile fails the whole
 	case $1 in
@@ -43,7 +50,7 @@ for source in $(make -s --no-print-directory sources) runtime/plugin/*.m runtime
 	while [ "$(jobs -rp | wc -l)" -ge "$(sysctl -n hw.ncpu)" ]; do sleep 0.05; done
 done
 for pid in "${pids[@]}"; do wait "$pid"; done
-clang++ "${flags[@]}" "${objects[@]}" -framework Foundation -framework Metal -framework IOKit -framework IOSurface -lobjc \
+clang++ "${flags[@]}" "${objects[@]}" ${rust[@]+"${rust[@]}"} -framework Foundation -framework Metal -framework IOKit -framework IOSurface -lobjc \
 	-Wl,-U,_darwin_bench_mark -o "$out/plugin_test"
 
 status=0

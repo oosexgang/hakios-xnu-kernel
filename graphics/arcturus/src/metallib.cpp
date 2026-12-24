@@ -26,7 +26,7 @@ const MetalFunction* MetalLibrary::find(std::string_view name) const {
     return nullptr;
 }
 
-bool MetalLibrary::parse(const uint8_t* data, size_t size) {
+bool MetalLibrary::parseCpp(const uint8_t* data, size_t size) {
     functions_.clear();
     why_.clear();
     // a universal file: the AIR64 slice, which is what a GPU that is not Apple's can use
@@ -125,7 +125,7 @@ bool MetalLibrary::parse(const uint8_t* data, size_t size) {
     return true;
 }
 
-bool MetalLibrary::bitcode(const MetalFunction& f, const uint8_t** bytes, uint64_t* length) const {
+bool MetalLibrary::bitcodeCpp(const MetalFunction& f, const uint8_t** bytes, uint64_t* length) const {
     if (!inside(f.moduleOffset, f.moduleSize, size_)) {
         return false;
     }
