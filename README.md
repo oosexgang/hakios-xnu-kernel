@@ -66,6 +66,7 @@ separate `poco-x5-pro-device` and `poco-x5-pro-uefi` repositories; this kernel i
 | `boot/opencore/` | **Darwin OpenCore** & **OpenDuet** UEFI boot kit (portable Snapdragon ADB dumper, `EFI/` builder, `boot.img` packager) |
 | `device/` | Declarative device and SoC product manifests (`device/common/`, `device/qcom/`, `device/xiaomi/redwood/`) |
 | `arch/arm64/` | The loader, the UEFI port, the boards (`boot/dts/`), the defconfigs (`configs/`) |
+| `gsi/` | iOS as an Android GSI: the kernel as a Linux program, Android's side of it, the image's build ([gsi/README.md](gsi/README.md)) |
 | `drivers/` | The drivers (`board/`) and the IOKit replacements (`iokit/`) |
 | `fs/` | APFS, read and written, and the file system in memory |
 | `crypto/`, `security/` | The kernel's cryptography provider and the AMFI replacement |
