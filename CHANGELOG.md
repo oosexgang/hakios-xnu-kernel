@@ -27,6 +27,13 @@ tags yet, so the current work is one section.
   called done because of the network before it, and one late answer of Android's `wpa_supplicant` mixed up all that followed.
   Mended in `darwin-wifid`, which has a test now. **Not seen on a phone yet.** ([um.md](Documentation/um.md))
 
+- **The GSI's GPU server believes no program's numbers.** On phones where it draws through OpenGL ES, any program could send a
+  draw with more vertices than it had written, and the server read on into another program's memory or ended, and all graphics
+  with it. Sizes are measured first now. On an Adreno, the frame after a hang of the GPU was thrown away with the hung ones; a
+  Mali that failed the test at the start kept 192 MB for good; every restart of the window server left its frames' buffers
+  behind. The phone's clock, once a year ahead, can be set right again. **Not built with Android's NDK here and not seen on a
+  phone yet.** ([um.md](Documentation/um.md))
+
 - **The GSI's Android side, gone through part by part.** The launcher did not even build since a header had moved. A phone whose
   processor limit cannot be set lost its thermal protection at the first look, one with cores switched off by the vendor's
   daemon was never slowed down, and a dimmed screen got brighter as the phone got hot. One late answer from Android turned
