@@ -172,12 +172,64 @@ bool checkTarget(const RenderPass& pass, std::string* why) {
 
 namespace {
 
-uint32_t channelsOf(const FormatInfo& f) {
+// What the 2D engine works in between reading a format and writing it (turnip's format_to_ifmt, tu_clear_blit.cc: the size
+// of the red channel, and whether it is an integer), and how a format's channels hold a colour.
+struct Between {
+    uint32_t ifmt;
+    uint32_t channels;
+    enum Holds : uint8_t { kUnorm, kSnorm, kFloat, kUint, kSint } holds;
+    uint8_t bits;   // a channel's; of the red one, where they differ
+};
+bool betweenOf(const FormatInfo& f, Between* out) {
+    using B = Between;
     switch (f.fmt6) {
-    case FMT6_8_UNORM: case FMT6_16_FLOAT: case FMT6_32_UINT: case FMT6_32_FLOAT: case FMT6_16_UNORM: case FMT6_16_UINT: case FMT6_16_SINT: return 1;
-    case FMT6_8_8_UNORM: case FMT6_16_16_FLOAT: case FMT6_32_32_FLOAT: return 2;
-    case FMT6_5_6_5_UNORM: case FMT6_11_11_10_FLOAT: return 3;
-    default: return 4;
+    // (5- and 6-bit channels go through the 8-bit unorm too)
+    case FMT6_A8_UNORM: case FMT6_8_8_8_8_UNORM: case FMT6_5_5_5_1_UNORM: *out = {R2D_UNORM8, 4, B::kUnorm, 8}; return true;
+    case FMT6_8_UNORM: *out = {R2D_UNORM8, 1, B::kUnorm, 8}; return true;
+    case FMT6_8_8_UNORM: *out = {R2D_UNORM8, 2, B::kUnorm, 8}; return true;
+    case FMT6_5_6_5_UNORM: *out = {R2D_UNORM8, 3, B::kUnorm, 8}; return true;
+    case FMT6_8_SNORM: *out = {R2D_UNORM8, 1, B::kSnorm, 8}; return true;
+    case FMT6_8_8_SNORM: *out = {R2D_UNORM8, 2, B::kSnorm, 8}; return true;
+    case FMT6_8_8_8_8_SNORM: *out = {R2D_UNORM8, 4, B::kSnorm, 8}; return true;
+    // (10- and 11-bit ones through the 16-bit float)
+    case FMT6_16_FLOAT: *out = {R2D_FLOAT16, 1, B::kFloat, 16}; return true;
+    case FMT6_16_16_FLOAT: *out = {R2D_FLOAT16, 2, B::kFloat, 16}; return true;
+    case FMT6_16_16_16_16_FLOAT: case FMT6_10_10_10_2_UNORM: *out = {R2D_FLOAT16, 4, B::kFloat, 16}; return true;
+    case FMT6_11_11_10_FLOAT: *out = {R2D_FLOAT16, 3, B::kFloat, 16}; return true;
+    // (16-bit unorm and snorm through the 32-bit float, which holds every value of theirs)
+    case FMT6_32_FLOAT: case FMT6_16_UNORM: case FMT6_16_SNORM: *out = {R2D_FLOAT32, 1, B::kFloat, 32}; return true;
+    case FMT6_32_32_FLOAT: case FMT6_16_16_UNORM: case FMT6_16_16_SNORM: *out = {R2D_FLOAT32, 2, B::kFloat, 32}; return true;
+    case FMT6_32_32_32_32_FLOAT: case FMT6_16_16_16_16_UNORM: case FMT6_16_16_16_16_SNORM: *out = {R2D_FLOAT32, 4, B::kFloat, 32}; return true;
+    case FMT6_8_UINT: *out = {R2D_INT8, 1, B::kUint, 8}; return true;
+    case FMT6_8_8_UINT: *out = {R2D_INT8, 2, B::kUint, 8}; return true;
+    case FMT6_8_8_8_8_UINT: *out = {R2D_INT8, 4, B::kUint, 8}; return true;
+    case FMT6_16_UINT: *out = {R2D_INT16, 1, B::kUint, 16}; return true;
+    case FMT6_16_16_UINT: *out = {R2D_INT16, 2, B::kUint, 16}; return true;
+    case FMT6_16_16_16_16_UINT: *out = {R2D_INT16, 4, B::kUint, 16}; return true;
+    case FMT6_32_UINT: *out = {R2D_INT32, 1, B::kUint, 32}; return true;
+    case FMT6_32_32_UINT: *out = {R2D_INT32, 2, B::kUint, 32}; return true;
+    case FMT6_32_32_32_32_UINT: *out = {R2D_INT32, 4, B::kUint, 32}; return true;
+    case FMT6_8_SINT: *out = {R2D_INT8, 1, B::kSint, 8}; return true;
+    case FMT6_8_8_SINT: *out = {R2D_INT8, 2, B::kSint, 8}; return true;
+    case FMT6_8_8_8_8_SINT: *out = {R2D_INT8, 4, B::kSint, 8}; return true;
+    case FMT6_16_SINT: *out = {R2D_INT16, 1, B::kSint, 16}; return true;
+    case FMT6_16_16_SINT: *out = {R2D_INT16, 2, B::kSint, 16}; return true;
+    case FMT6_16_16_16_16_SINT: *out = {R2D_INT16, 4, B::kSint, 16}; return true;
+    case FMT6_32_SINT: *out = {R2D_INT32, 1, B::kSint, 32}; return true;
+    case FMT6_32_32_SINT: *out = {R2D_INT32, 2, B::kSint, 32}; return true;
+    case FMT6_32_32_32_32_SINT: *out = {R2D_INT32, 4, B::kSint, 32}; return true;
+    default: return false;
+    }
+}
+
+// whether a copy of F, pixel for pixel, was seen to move its bits when the engine is told what it is; the others go as
+// a format of their size
+bool movesBitsAsThemselves(const FormatInfo& f) {
+    switch (f.fmt6) {
+    case FMT6_A8_UNORM: case FMT6_8_UNORM: case FMT6_8_8_UNORM: case FMT6_8_8_8_8_UNORM: case FMT6_5_6_5_UNORM: case FMT6_5_5_5_1_UNORM:
+    case FMT6_16_FLOAT: case FMT6_16_16_FLOAT: case FMT6_16_16_16_16_FLOAT: case FMT6_11_11_10_FLOAT: case FMT6_10_10_10_2_UNORM:
+    case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT: case FMT6_32_UINT: case FMT6_32_32_32_32_UINT: return true;
+    default: return false;
     }
 }
 
@@ -188,44 +240,29 @@ bool clearWords(const FormatInfo& f, const double colour[4], ClearWords* out, st
         }
     }
     *out = ClearWords{};
-    const uint32_t channels = channelsOf(f);
-    switch (f.fmt6) {
-    case FMT6_A8_UNORM:
-        // the one channel is alpha (A8's swizzle is 0, 0, 0, X: r2d_clear_value fills only the channels a swizzle names)
-        out->ifmt = R2D_UNORM8;
-        out->value[3] = unorm8Of(float(colour[3]));
-        return true;
-    // (5- and 6-bit channels go through the 2D engine's 8-bit unorm too: turnip's format_to_ifmt picks by the red
-    // channel's size, 4, 5 and 8 alike, tu_clear_blit.cc:55-59)
-    case FMT6_8_UNORM: case FMT6_8_8_UNORM: case FMT6_8_8_8_8_UNORM: case FMT6_5_6_5_UNORM: case FMT6_5_5_5_1_UNORM:
-        out->ifmt = f.srgb ? R2D_UNORM8_SRGB : R2D_UNORM8;
-        for (uint32_t i = 0; i < channels; i++) {
-            const float linear = float(colour[i]);
-            out->value[i] = unorm8Of(f.srgb && i < 3 ? linearToSrgb(linear) : linear);
-        }
-        return true;
-    // (11- and 10-bit float channels through 16-bit float too: turnip's format_to_ifmt picks by the red channel's size)
-    case FMT6_16_FLOAT: case FMT6_16_16_FLOAT: case FMT6_16_16_16_16_FLOAT: case FMT6_11_11_10_FLOAT: case FMT6_10_10_10_2_UNORM:
-        out->ifmt = R2D_FLOAT16;
-        for (uint32_t i = 0; i < channels; i++) out->value[i] = halfOf(float(colour[i]));
-        return true;
-    case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT:
-        out->ifmt = R2D_FLOAT32;
-        for (uint32_t i = 0; i < channels; i++) out->value[i] = fui(float(colour[i]));
-        return true;
-    case FMT6_32_UINT: case FMT6_32_32_32_32_UINT:
-        out->ifmt = R2D_INT32;
-        for (uint32_t i = 0; i < channels; i++) {
-            const double c = colour[i];
-            if (c < 0.0 || c > 4294967295.0 || c != std::floor(c)) {
-                return refuse(why, "a clear colour of " + std::to_string(c) + " in channel " + n(i) + " of " + f.name + ": an integer target takes whole numbers 0 to 4294967295");
+    Between b;
+    if (!betweenOf(f, &b)) return refuse(why, std::string("a Clear of ") + f.name + ": the 2D engine's intermediate format for it is not worked out here");
+    out->ifmt = f.srgb ? uint32_t(R2D_UNORM8_SRGB) : b.ifmt;
+    // (A8's one channel is alpha, its swizzle 0, 0, 0, X: r2d_clear_value fills only the channels a swizzle names)
+    for (uint32_t i = f.fmt6 == FMT6_A8_UNORM ? 3 : 0; i < b.channels; i++) {
+        const float v = float(colour[i]);
+        switch (b.holds) {
+        case Between::kUnorm: out->value[i] = unorm8Of(f.srgb && i < 3 ? linearToSrgb(v) : v); break;
+        case Between::kSnorm: out->value[i] = snorm8Of(v); break;
+        case Between::kFloat: out->value[i] = b.ifmt == R2D_FLOAT16 ? halfOf(v) : fui(v); break;
+        case Between::kUint: case Between::kSint: {
+            const bool sign = b.holds == Between::kSint;
+            const double c = colour[i], least = sign ? -std::ldexp(1.0, b.bits - 1) : 0.0, most = std::ldexp(1.0, b.bits - (sign ? 1 : 0)) - 1.0;
+            if (c < least || c > most || c != std::floor(c)) {
+                return refuse(why, "a clear colour of " + std::to_string(c) + " in channel " + n(i) + " of " + f.name + ": an integer target takes whole numbers " +
+                                       std::to_string(int64_t(least)) + " to " + std::to_string(int64_t(most)));
             }
-            out->value[i] = uint32_t(c);
+            out->value[i] = uint32_t(int64_t(c));
+            break;
         }
-        return true;
-    default:
-        return refuse(why, std::string("a Clear of ") + f.name + ": the 2D engine's intermediate format for it is not worked out here");
+        }
     }
+    return true;
 }
 
 // The fill itself, between the pass begin and the draw state (clear_sysmem_attachment, tu_clear_blit.cc:4402-4444,
@@ -602,28 +639,22 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
     a6xx_format srcFmt = sf.fmt6, dstFmt = colorFmt(df);
     a3xx_color_swap srcSwap = sf.swap, dstSwap = df.swap;
     bool dstInt = df.element == kElemInt, dstUint = df.element == kElemUint;
-    uint32_t ifmt;
-    switch (df.fmt6) {
-    case FMT6_A8_UNORM: case FMT6_8_UNORM: case FMT6_8_8_UNORM: case FMT6_8_8_8_8_UNORM: case FMT6_5_6_5_UNORM: case FMT6_5_5_5_1_UNORM:
-        ifmt = R2D_UNORM8;
-        break;
-    case FMT6_16_FLOAT: case FMT6_16_16_FLOAT: case FMT6_16_16_16_16_FLOAT: case FMT6_11_11_10_FLOAT: case FMT6_10_10_10_2_UNORM: ifmt = R2D_FLOAT16; break;
-    case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT: ifmt = R2D_FLOAT32; break;
-    case FMT6_32_UINT: case FMT6_32_32_32_32_UINT: ifmt = R2D_INT32; break;
-    default: {
+    Between between;
+    const bool known = betweenOf(df, &between);
+    uint32_t ifmt = known ? between.ifmt : 0;
+    if (!known || !movesBitsAsThemselves(df)) {
         const uint32_t bpp = df.bytesPerPixel;
-        if (scaled || linear || src.samples() != 1 || sf.bytesPerPixel != bpp || df.blockW != 1 || sf.blockW != 1 ||
-            (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8 && bpp != 16)) {
+        if (!scaled && !linear && src.samples() == 1 && sf.bytesPerPixel == bpp && df.blockW == 1 && sf.blockW == 1 &&
+            (bpp == 1 || bpp == 2 || bpp == 4 || bpp == 8 || bpp == 16)) {
+            srcFmt = dstFmt = bpp == 1 ? FMT6_8_UNORM : bpp == 2 ? FMT6_8_8_UNORM : bpp == 4 ? FMT6_8_8_8_8_UNORM : bpp == 8 ? FMT6_32_32_UINT : FMT6_32_32_32_32_UINT;
+            srcSwap = dstSwap = WZYX;
+            dstInt = false;
+            dstUint = bpp >= 8;
+            ifmt = bpp >= 8 ? R2D_INT32 : R2D_UNORM8;
+        } else if (!known) {
             return refuse(why, std::string("a copy of ") + df.name + ": the 2D engine's intermediate format for it is not worked out here, and the copy " +
                                    "is not one of the same size pixel for pixel that could move the bits as they are");
         }
-        srcFmt = dstFmt = bpp == 1 ? FMT6_8_UNORM : bpp == 2 ? FMT6_8_8_UNORM : bpp == 4 ? FMT6_8_8_8_8_UNORM : bpp == 8 ? FMT6_32_32_UINT : FMT6_32_32_32_32_UINT;
-        srcSwap = dstSwap = WZYX;
-        dstInt = false;
-        dstUint = bpp >= 8;
-        ifmt = bpp >= 8 ? R2D_INT32 : R2D_UNORM8;
-        break;
-    }
     }
     // an sRGB format filtered in linear space reads and writes through the sRGB conversion (and the UNORM8_SRGB
     // intermediate, r2d_setup_common); a copy, scaled or not, otherwise moves the stored bytes as they are

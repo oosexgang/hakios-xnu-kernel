@@ -43,4 +43,10 @@ inline uint32_t unorm8Of(float v) {
     return uint32_t(std::nearbyint(c * 255.0f));
 }
 
+// an 8-bit snorm, sign and all in the low 32 bits: r2d_clear_value's _mesa_lroundevenf(CLAMP(v, -1, 1) * 127)
+inline uint32_t snorm8Of(float v) {
+    const float c = v > -1.0f ? (v < 1.0f ? v : 1.0f) : -1.0f;
+    return uint32_t(int32_t(std::nearbyint(c * 127.0f)));
+}
+
 }  // namespace arcturus::engine::colour

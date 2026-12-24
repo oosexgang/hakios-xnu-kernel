@@ -100,6 +100,32 @@ uint32_t bytesPerPixel(uint32_t fmt) {
     }
 }
 
+// a unorm or snorm format's channels, in units of their last place: what the 2D engine's filter and average are modelled
+// over; no bytes for any other
+struct Norm {
+    uint32_t bytes = 0;
+    bool sign = false;
+    double most() const { return double((1u << (8 * bytes - (sign ? 1 : 0))) - 1); }
+    double get(const uint8_t* p, uint32_t c) const {
+        const uint32_t v = bytes == 1 ? p[c] : uint32_t(p[2 * c]) | uint32_t(p[2 * c + 1]) << 8;
+        if (!sign) return v;
+        return std::max(double(bytes == 1 ? int32_t(int8_t(v)) : int32_t(int16_t(v))), -most());
+    }
+    void put(uint8_t* p, uint32_t c, double v) const {
+        const int32_t i = int32_t(std::lround(std::min(std::max(v, sign ? -most() : 0.0), most())));
+        for (uint32_t b = 0; b < bytes; b++) p[bytes * c + b] = uint8_t(uint32_t(i) >> (8 * b));
+    }
+};
+Norm normOf(uint32_t fmt) {
+    switch (fmt) {
+    case a6xx::FMT6_A8_UNORM: case a6xx::FMT6_8_UNORM: case a6xx::FMT6_8_8_UNORM: case a6xx::FMT6_8_8_8_8_UNORM: return {1, false};
+    case a6xx::FMT6_8_SNORM: case a6xx::FMT6_8_8_SNORM: case a6xx::FMT6_8_8_8_8_SNORM: return {1, true};
+    case a6xx::FMT6_16_UNORM: case a6xx::FMT6_16_16_UNORM: case a6xx::FMT6_16_16_16_16_UNORM: return {2, false};
+    case a6xx::FMT6_16_SNORM: case a6xx::FMT6_16_16_SNORM: case a6xx::FMT6_16_16_16_16_SNORM: return {2, true};
+    default: return {};
+    }
+}
+
 // one element of a vertex attribute in the formats render.cpp serves (fd6_format_table.c's vertex column); 0 for another
 uint32_t vertexElementBytes(uint32_t fmt) {
     // the element's size read off the format's name, channel widths summed: kept apart from render.cpp's table, so a
@@ -991,14 +1017,23 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
     uint32_t want = 0;
     switch (fmt) {
     case FMT6_A8_UNORM: case FMT6_8_UNORM: case FMT6_8_8_UNORM: case FMT6_8_8_8_8_UNORM: case FMT6_5_6_5_UNORM: case FMT6_5_5_5_1_UNORM:
+    case FMT6_8_SNORM: case FMT6_8_8_SNORM: case FMT6_8_8_8_8_SNORM:
         want = srgbIfmt ? uint32_t(R2D_UNORM8_SRGB) : uint32_t(R2D_UNORM8);
         break;
     case FMT6_16_FLOAT: case FMT6_16_16_FLOAT: case FMT6_16_16_16_16_FLOAT: case FMT6_11_11_10_FLOAT: case FMT6_10_10_10_2_UNORM_DEST:
         want = R2D_FLOAT16;
         break;
-    case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT: want = R2D_FLOAT32; break;
-    case FMT6_32_UINT: case FMT6_32_32_32_32_UINT: want = R2D_INT32; break;
-    case FMT6_8_UINT: want = R2D_INT8; break;
+    case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT:
+    case FMT6_16_UNORM: case FMT6_16_16_UNORM: case FMT6_16_16_16_16_UNORM: case FMT6_16_SNORM: case FMT6_16_16_SNORM: case FMT6_16_16_16_16_SNORM:
+        want = R2D_FLOAT32;
+        break;
+    case FMT6_32_UINT: case FMT6_32_32_UINT: case FMT6_32_32_32_32_UINT: case FMT6_32_SINT: case FMT6_32_32_SINT: case FMT6_32_32_32_32_SINT:
+        want = R2D_INT32;
+        break;
+    case FMT6_16_UINT: case FMT6_16_16_UINT: case FMT6_16_16_16_16_UINT: case FMT6_16_SINT: case FMT6_16_16_SINT: case FMT6_16_16_16_16_SINT:
+        want = R2D_INT16;
+        break;
+    case FMT6_8_UINT: case FMT6_8_8_UINT: case FMT6_8_8_8_8_UINT: case FMT6_8_SINT: case FMT6_8_8_SINT: case FMT6_8_8_8_8_SINT: want = R2D_INT8; break;
     default: break;
     }
     if (ifmt != want) {
@@ -1034,7 +1069,7 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
         return false;
     }
     if (copy) {
-        return execCopy(fmt, bpp, ifmt, x0, y0, x1, y1, base, pitch, tiled, image);
+        return execCopy(fmt, bpp, x0, y0, x1, y1, base, pitch, tiled, image);
     }
     if (tiled) {
         // a TILE6_3 image: 4096-aligned, the pitch a multiple of 256 bytes, its rows counted to 16 (fdl6_tile_alignment
@@ -1083,7 +1118,15 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
             pixel[0] = uint8_t(v);
             pixel[1] = uint8_t(v >> 8);
         }
-    } else if (ifmt == R2D_FLOAT16) {
+    } else if (ifmt == R2D_INT8) {
+        for (uint32_t i = 0; i < bpp; i++) pixel[i] = uint8_t(c[i]);
+    } else if (const Norm norm = normOf(fmt); norm.bytes == 2) {
+        for (uint32_t i = 0; i < bpp / 2; i++) {
+            float v;
+            memcpy(&v, &c[i], 4);
+            norm.put(pixel, i, v * norm.most());
+        }
+    } else if (ifmt == R2D_FLOAT16 || ifmt == R2D_INT16) {
         for (uint32_t i = 0; i < bpp / 2; i++) { uint16_t v = uint16_t(c[i]); memcpy(pixel + 2 * i, &v, 2); }
     } else {
         for (uint32_t i = 0; i < bpp / 4; i++) memcpy(pixel + 4 * i, &c[i], 4);
@@ -1103,7 +1146,7 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
     return true;
 }
 
-bool FakeGpu::execCopy(uint32_t fmt, uint32_t bpp, uint32_t ifmt, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint64_t base, uint64_t pitch, bool tiled,
+bool FakeGpu::execCopy(uint32_t fmt, uint32_t bpp, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint64_t base, uint64_t pitch, bool tiled,
                        Ubwc* image) {
     using namespace a6xx;
     if (tiled) {
@@ -1154,8 +1197,9 @@ bool FakeGpu::execCopy(uint32_t fmt, uint32_t bpp, uint32_t ifmt, uint32_t x0, u
     }
     const uint32_t dw = x1 - x0 + 1, dh = y1 - y0 + 1, srw = sx1 - sx0 + 1, srh = sy1 - sy0 + 1;
     const bool filter = (info & A6XX_SP_PS_2D_SRC_INFO_FILTER) != 0;
-    if (ns > 1 && (srw != dw || srh != dh || filter || (average && ifmt != R2D_UNORM8))) {
-        fault("a resolve that scales, filters, or averages a format other than 8-bit unorm: not modelled");
+    const Norm norm = normOf(fmt);
+    if (ns > 1 && (srw != dw || srh != dh || filter || (average && norm.bytes == 0))) {
+        fault("a resolve that scales, filters, or averages a format other than 8- and 16-bit unorm and snorm: not modelled");
         return false;
     }
     // the source read whole first: a copy within one buffer reads what was there before it
@@ -1185,12 +1229,12 @@ bool FakeGpu::execCopy(uint32_t fmt, uint32_t bpp, uint32_t ifmt, uint32_t x0, u
         for (uint32_t x = 0; x < dw; x++) {
             uint8_t* out = at(base + uint64_t(y0 + y) * pitch + uint64_t(x0 + x) * bpp, bpp);
             if (ns > 1 && average) {
-                // the mean of the pixel's samples, byte by byte (each a unorm channel), rounded to nearest
+                // the mean of the pixel's samples, channel by channel, rounded to nearest
                 const uint8_t* px = texel(sx0 + x, sy0 + y);
-                for (uint32_t c = 0; c < bpp; c++) {
-                    uint32_t sum = 0;
-                    for (uint32_t k = 0; k < ns; k++) sum += px[k * bpp + c];
-                    out[c] = uint8_t((sum + ns / 2) / ns);
+                for (uint32_t c = 0; c < bpp / norm.bytes; c++) {
+                    double sum = 0;
+                    for (uint32_t k = 0; k < ns; k++) sum += norm.get(px + k * bpp, c);
+                    norm.put(out, c, sum / ns);
                 }
                 continue;
             }
@@ -1203,16 +1247,15 @@ bool FakeGpu::execCopy(uint32_t fmt, uint32_t bpp, uint32_t ifmt, uint32_t x0, u
                 memcpy(out, texel(int64_t(std::floor(u + 0.5)), int64_t(std::floor(v + 0.5))), bpp);
                 continue;
             }
-            if (ifmt != R2D_UNORM8) {
-                fault("a filtered scale of a format other than 8-bit unorm: not modelled");
+            if (norm.bytes == 0) {
+                fault("a filtered scale of a format other than 8- and 16-bit unorm and snorm: not modelled");
                 return false;
             }
             const int64_t ix = int64_t(std::floor(u)), iy = int64_t(std::floor(v));
             const double fx = u - ix, fy = v - iy;
-            for (uint32_t c = 0; c < bpp; c++) {
-                const double t = texel(ix, iy)[c] * (1 - fx) * (1 - fy) + texel(ix + 1, iy)[c] * fx * (1 - fy) + texel(ix, iy + 1)[c] * (1 - fx) * fy +
-                                 texel(ix + 1, iy + 1)[c] * fx * fy;
-                out[c] = uint8_t(std::lround(t));
+            for (uint32_t c = 0; c < bpp / norm.bytes; c++) {
+                norm.put(out, c, norm.get(texel(ix, iy), c) * (1 - fx) * (1 - fy) + norm.get(texel(ix + 1, iy), c) * fx * (1 - fy) +
+                                     norm.get(texel(ix, iy + 1), c) * (1 - fx) * fy + norm.get(texel(ix + 1, iy + 1), c) * fx * fy);
             }
         }
     }

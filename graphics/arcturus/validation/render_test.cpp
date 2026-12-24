@@ -2596,6 +2596,18 @@ TEST(a_clear_packs_the_colour_as_each_format_holds_it) {
         {PixelFormat::kR32Float, {1.5, 9.0, 9.0, 9.0}, 4, {0x00, 0x00, 0xc0, 0x3f}},
         {PixelFormat::kRGBA32Float, {1.5, -0.0, 0.0, 1.0}, 16, {0, 0, 0xc0, 0x3f, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0x80, 0x3f}},
         {PixelFormat::kR32Uint, {7.0, 0.0, 0.0, 0.0}, 4, {7, 0, 0, 0}},
+        {PixelFormat::kR8Snorm, {-1.0, 0.5, 0.5, 0.5}, 1, {0x81}},
+        {PixelFormat::kRGBA8Snorm, {-2.0, 0.5, 0.0, 1.0}, 4, {0x81, 64, 0, 127}},   // 63.5 to even
+        {PixelFormat::kR16Unorm, {0.5, 0.0, 0.0, 0.0}, 2, {0x00, 0x80}},
+        {PixelFormat::kRGBA16Unorm, {0.0, 1.0, 2.0, -1.0}, 8, {0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0}},
+        {PixelFormat::kRG16Snorm, {-1.0, 1.0, 0.0, 0.0}, 4, {0x01, 0x80, 0xff, 0x7f}},
+        {PixelFormat::kR8Uint, {200.0, 0.0, 0.0, 0.0}, 1, {200}},
+        {PixelFormat::kRGBA8Uint, {1.0, 2.0, 255.0, 0.0}, 4, {1, 2, 255, 0}},
+        {PixelFormat::kRG8Sint, {-128.0, 127.0, 0.0, 0.0}, 2, {0x80, 0x7f}},
+        {PixelFormat::kR16Uint, {65535.0, 0.0, 0.0, 0.0}, 2, {0xff, 0xff}},
+        {PixelFormat::kRGBA16Sint, {-1.0, 2.0, -32768.0, 0.0}, 8, {0xff, 0xff, 2, 0, 0, 0x80, 0, 0}},
+        {PixelFormat::kRG32Uint, {1.0, 4294967295.0, 0.0, 0.0}, 8, {1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff}},
+        {PixelFormat::kR32Sint, {-2.0, 0.0, 0.0, 0.0}, 4, {0xfe, 0xff, 0xff, 0xff}},
         {PixelFormat::kRGBA32Uint, {1.0, 2.0, 4294967295.0, 0.0}, 16, {1, 0, 0, 0, 2, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0}},
     };
     for (const Case& c : cases) {
@@ -2668,6 +2680,7 @@ TEST(a_clear_refuses_a_colour_it_cannot_pack) {
     Rig r;
     auto t = target(r);
     auto u = target(r, 64, 64, kTextureUsageRenderTarget, PixelFormat::kR32Uint);
+    auto i8 = target(r, 64, 64, kTextureUsageRenderTarget, PixelFormat::kRGBA8Sint);
     struct Case {
         const Texture* t;
         double c[4];
@@ -2676,6 +2689,7 @@ TEST(a_clear_refuses_a_colour_it_cannot_pack) {
     const Case cases[] = {
         {t.get(), {0, 0, 0, INFINITY}, "a clear colour with a non-finite channel (channel 3) into RGBA8Unorm"},
         {u.get(), {2.5, 0, 0, 0}, "a clear colour of 2.500000 in channel 0 of R32Uint: an integer target takes whole numbers 0 to 4294967295"},
+        {i8.get(), {0, 128, 0, 0}, "a clear colour of 128.000000 in channel 1 of RGBA8Sint: an integer target takes whole numbers -128 to 127"},
         {u.get(), {-1, 0, 0, 0}, "a clear colour of -1.000000 in channel 0 of R32Uint: an integer target takes whole numbers 0 to 4294967295"},
         {u.get(), {4294967296.0, 0, 0, 0}, "a clear colour of 4294967296.000000 in channel 0 of R32Uint: an integer target takes whole numbers 0 to 4294967295"},
     };
@@ -5725,6 +5739,43 @@ TEST(append_runs_another_command_buffers_work_after_this_ones) {
     CHECK(!bad->draw(p, pass, zero, Bindings{}, Bindings{}));
     CHECK(!parent->append(*bad));
     CHECK(parent->error().find("a draw of 0 vertices") != std::string::npos);
+}
+
+// levels are made of every format a shader filters, the signed and the 16-bit ones too: each texel the mean of its four
+TEST(generate_mipmaps_of_signed_and_16_bit_formats) {
+    struct Case { PixelFormat format; uint32_t bytes; int32_t lo, hi, mean; };
+    const Case cases[] = {{PixelFormat::kRGBA8Snorm, 1, -100, 60, -20}, {PixelFormat::kR8Snorm, 1, -127, 127, 0},
+                          {PixelFormat::kRGBA16Unorm, 2, 1000, 60001, 30501}, {PixelFormat::kRG16Snorm, 2, -30000, 10000, -10000}};
+    for (const Case& c : cases) {
+        Rig r;
+        std::string why;
+        TextureDesc d;
+        d.format = c.format;
+        d.width = d.height = 16;
+        d.mipLevels = 2;
+        d.usage = kTextureUsageRead | kTextureUsageRenderTarget;
+        auto t = Texture::make(*r.gpu, d, &why);
+        CHECK(t != nullptr);
+        if (t == nullptr) return;
+        const uint32_t channels = t->info().bytesPerPixel / c.bytes, row = 16 * t->info().bytesPerPixel;
+        std::vector<uint8_t> in(16 * row), out(8 * row / 2);
+        for (uint32_t i = 0; i < 256 * channels; i++) {
+            const uint32_t x = i / channels % 16, y = i / channels / 16;
+            const int32_t v = (x + y) % 2 ? c.lo : c.hi;
+            memcpy(in.data() + i * c.bytes, &v, c.bytes);
+        }
+        CHECK(t->replace(0, 0, 0, 16, 16, in.data(), row, &why));
+        auto cb = r.queue->commandBuffer();
+        CHECK(cb->generateMipmaps(*t));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        if (cb->status() != CommandBuffer::kCompleted) std::printf("       %s | %s\n", cb->error().c_str(), r.fake->stats().lastFault.c_str());
+        CHECK(t->read(1, 0, 0, 8, 8, out.data(), row / 2, &why));
+        uint32_t wrong = 0;
+        for (uint32_t i = 0; i < 64 * channels; i++) wrong += memcmp(out.data() + i * c.bytes, &c.mean, c.bytes) != 0;
+        CHECK_EQ(wrong, 0u);
+    }
 }
 
 // generateMipmaps of a cube: every face's levels from its own level 0 (a blit addresses slice 0 alone, so each
