@@ -22,7 +22,7 @@ layer_needs() {
 	need_tool python3
 	need "the kernel layer first: it makes the cross compiler" has_cross_compiler
 	need_tool "${LDID:-ldid}" "it signs our libraries"
-	need_tool "${MKAPFS:-mkapfs}" "apfsprogs' (github.com/linux-apfs/apfsprogs), for the empty data volume; MKAPFS=FILE"
+	need_tool "${MKAPFS:-mkapfs}" "apfsprogs' (github.com/linux-apfs/apfsprogs), for the empty data volume; MKAPFS=FILE (tools/apfs/build-mkapfs.sh builds it)"
 	if [ -s "$IOS/BuildManifest.plist" ] && [ "$(ios_build)" != "$GSI_FIPS_BUILD" ]; then
 		need "GSI_FIPS_BUILD and GSI_FIPS for iOS $(ios_build): these are $GSI_FIPS_BUILD's (darwin/tools/fips26.py)" false
 	fi
