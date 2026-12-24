@@ -102,7 +102,7 @@ HM_REFUSES_OUT_LOUD
 		return;
 	}
 	if (arcturus_engine_cb_copy(cb, from, sourceOffset, to, destinationOffset, size) != 0) {
-		hm_print("refused: a copy of %lu bytes: %s\n", (unsigned long)size, arcturus_engine_error());   /* the buffer ends in error */
+		hm_print("refused: a copy of %lu bytes: %s\n", (unsigned long)size, arcturus_engine_error());   /* (left out, or the buffer ends in error: hm_strict) */
 	}
 }
 

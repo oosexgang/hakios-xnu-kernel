@@ -216,6 +216,30 @@ TEST(copies_and_fills_outside_a_buffer_are_refused) {
     CHECK(!cb2->fill(*b, 1, UINT64_MAX, 0));
 }
 
+// ... and with setSkipRefused only that copy or fill is left out, as a draw or a dispatch is: the work beside it is done.
+TEST(a_refused_copy_is_left_out_when_the_buffer_skips_refusals) {
+    Rig r;
+    auto a = buffer(r, 1024), b = buffer(r, 1024);
+    memset(a->contents(), 0x11, 1024);
+    memset(b->contents(), 0, 1024);
+    auto cb = r.queue->commandBuffer();
+    cb->setSkipRefused(true);
+    CHECK(!cb->copy(*a, 512, *b, 0, 513));
+    CHECK(cb->lastSkipped().find("a copy of 513 bytes outside a buffer") != std::string::npos);
+    CHECK(!cb->fill(*b, 1024, 1, 0xff));
+    CHECK(cb->lastSkipped().find("a fill of 1 bytes outside the buffer") != std::string::npos);
+    CHECK(cb->copy(*a, 0, *b, 0, 512));
+    CHECK(cb->fill(*b, 512, 512, 0x22));
+    cb->commit();
+    cb->waitUntilCompleted();
+    CHECK(cb->status() == CommandBuffer::kCompleted);
+    CHECK_EQ(cb->skipped(), 2u);
+    const uint8_t* p = static_cast<const uint8_t*>(b->contents());
+    uint32_t wrong = 0;
+    for (uint32_t i = 0; i < 1024; i++) wrong += p[i] != (i < 512 ? 0x11 : 0x22);
+    CHECK_EQ(wrong, 0u);
+}
+
 TEST(handlers_run_in_commit_order_while_the_gpu_is_behind) {
     Rig r(true, 200);
     auto b = buffer(r, 65536);

@@ -41,7 +41,8 @@ bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& 
     }
     if (fromOffset > from.length() || length > from.length() - fromOffset || toOffset > to.length() ||
         length > to.length() - toOffset) {
-        return fail("copy outside a buffer");
+        return refuseWork("a copy of " + std::to_string(length) + " bytes outside a buffer: from " + std::to_string(fromOffset) + " of " +
+                          std::to_string(from.length()) + ", to " + std::to_string(toOffset) + " of " + std::to_string(to.length()));
     }
     if (length == 0) {
         return true;
@@ -80,7 +81,8 @@ bool CommandBuffer::fill(const Buffer& b, uint64_t offset, uint64_t length, uint
         return fail("fill after commit");
     }
     if (offset > b.length() || length > b.length() - offset) {
-        return fail("fill outside the buffer");
+        return refuseWork("a fill of " + std::to_string(length) + " bytes outside the buffer: at " + std::to_string(offset) + " of " +
+                          std::to_string(b.length()));
     }
     if (length == 0) {
         return true;
@@ -174,7 +176,7 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
     if (&src == &dst && srcLevel == dstLevel && s.slice == d.slice && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
         const TextureLevel L = src.level(srcLevel);
         if (uint64_t(s.x) + s.w > L.width || uint64_t(s.y) + s.h > L.height || uint64_t(d.x) + d.w > L.width || uint64_t(d.y) + d.h > L.height) {
-            return fail("a copy within one level whose rectangles fall outside it");
+            return refuseWork("a copy within one level whose rectangles fall outside it");
         }
         if (s.x == d.x && s.y == d.y && s.w == d.w && s.h == d.h && options.rotate2d == 0) {
             return true;
