@@ -5,6 +5,23 @@
  */
 #include "plugin.h"
 
+void
+hm_heap_part_alias(struct hm_heap_part *part)
+{
+	if (part->heap != nil && !part->aliasable) {
+		[part->heap darwinGiveBack:part->size];
+		part->aliasable = YES;
+	}
+}
+
+void
+hm_heap_part_end(struct hm_heap_part *part)
+{
+	hm_heap_part_alias(part);
+	[part->heap release];
+	part->heap = nil;
+}
+
 @implementation ArcturusHeap
 /* MPS asks a heap Apple's SPI (-protectionOptions first, which raised and took mediaserverd down once heaps were sized
  * and made): what MTLHeapSPI declares is answered or named by the forwarding below, never an unrecognized selector */
@@ -19,11 +36,13 @@ HM_REFUSES_OUT_LOUD
 	if (self != nil) {
 		_device = [device retain];
 		_descriptor = [descriptor copy];
+		pthread_mutex_init(&_lock, NULL);
 	}
 	return self;
 }
 - (void)dealloc
 {
+	pthread_mutex_destroy(&_lock);
 	[_descriptor release];
 	[_label release];
 	[_device release];
@@ -39,12 +58,20 @@ HM_REFUSES_OUT_LOUD
 - (MTLHeapType)type { return [_descriptor type]; }
 - (NSUInteger)protectionOptions { return 0; }   /* no protected memory on this port, as a texture answers */
 - (NSUInteger)size { return [_descriptor size]; }
-- (NSUInteger)usedSize { return _used; }
+- (NSUInteger)usedSize
+{
+	pthread_mutex_lock(&_lock);
+	const NSUInteger used = _used;
+	pthread_mutex_unlock(&_lock);
+	return used;
+}
 - (NSUInteger)currentAllocatedSize { return [_descriptor size]; }
 - (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment
 {
-	(void)alignment;
-	return [_descriptor size] > _used ? [_descriptor size] - _used : 0;
+	const NSUInteger left = [_descriptor size] - [self usedSize];   /* (never more used than there is) */
+
+	/* (what is left as a multiple of the alignment asked for, a power of two) */
+	return alignment > 1 ? left & ~(alignment - 1) : left;
 }
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { (void)state; return MTLPurgeableStateNonVolatile; }
 
@@ -54,12 +81,22 @@ HM_REFUSES_OUT_LOUD
 	NSUInteger size = resource != nil ? [(id<MTLResource>)resource allocatedSize] : 0;
 
 	if (resource == nil) return nil;
-	if (_used + size > [_descriptor size]) {
+	pthread_mutex_lock(&_lock);
+	const BOOL fits = size <= [_descriptor size] - _used;
+	if (fits) _used += size;
+	pthread_mutex_unlock(&_lock);
+	if (!fits) {
 		[resource release];
 		return nil;
 	}
-	_used += size;
+	[resource darwinSetHeapPart:(struct hm_heap_part){ .heap = [self retain], .size = size }];
 	return resource;
+}
+- (void)darwinGiveBack:(NSUInteger)size
+{
+	pthread_mutex_lock(&_lock);
+	_used -= size;
+	pthread_mutex_unlock(&_lock);
 }
 - (id)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options
 {
@@ -84,6 +121,8 @@ HM_REFUSES_OUT_LOUD
 		return nil;
 	}
 	HM_ONCE("a placement heap's resource: an allocation of its own, at no offset of a shared one (nothing aliases)\n");
+	/* (no bytes of the budget: where its resources lie, over one another or not, is the program's to know) */
+	[resource darwinSetHeapPart:(struct hm_heap_part){ .heap = [self retain], .offset = offset }];
 	return resource;
 }
 - (id)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options offset:(NSUInteger)offset

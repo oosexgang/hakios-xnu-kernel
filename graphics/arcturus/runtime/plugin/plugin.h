@@ -283,7 +283,19 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor;
 @end
 
+/* a resource's part of the heap it was made from: the heap, held for as long as the resource is, and the bytes of its
+ * budget that go back to it when the resource goes, or before that when it is made aliasable */
+@class ArcturusHeap;
+struct hm_heap_part {
+	ArcturusHeap *heap;
+	NSUInteger offset, size;
+	BOOL aliasable;
+};
+void hm_heap_part_alias(struct hm_heap_part *part);
+void hm_heap_part_end(struct hm_heap_part *part);
+
 @interface ArcturusBuffer : _MTLResource {
+	struct hm_heap_part _part;
 	ArcturusDevice *_device;
 	arcturus_engine_buffer *_buffer;
 	/* a no-copy buffer's own pages and the block Metal promises to call when the buffer goes (see
@@ -296,6 +308,7 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (instancetype)initWithDarwinDevice:(ArcturusDevice *)device length:(NSUInteger)length zero:(BOOL)zero;
 - (void)darwinSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length;
 - (arcturus_engine_buffer *)darwinBuffer;
+- (void)darwinSetHeapPart:(struct hm_heap_part)part;
 - (void *)contents;
 @end
 
@@ -310,6 +323,7 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
  * wrong without a word.
  */
 @interface ArcturusTexture : _MTLResource {
+	struct hm_heap_part _part;
 	ArcturusDevice *_device;
 	arcturus_engine_texture *_texture;
 	MTLTextureUsage _usage;             /* what arcturus-engine was given: ShaderRead, ShaderWrite, or both */
@@ -350,6 +364,7 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (void)darwinSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane;
 - (void)darwinShadow:(IOSurfaceRef)surface;
 - (NSUInteger)darwinSlices;
+- (void)darwinSetHeapPart:(struct hm_heap_part)part;
 - (void)darwinSetSwizzle:(MTLTextureSwizzleChannels)swizzle;
 - (BOOL)darwinIsShadow;
 - (BOOL)darwinIsTurned;
@@ -426,10 +441,9 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 @end
 
 /* A heap (MTLHeapTypeAutomatic): a budget of SIZE bytes that resources are made from. Every buffer and texture here is a
- * kernel allocation of its own, so one made from the heap is the device's own, counted against the budget (and not given
- * back when it goes: the budget only grows, so a heap refuses early rather than late);
- * what a heap adds on an Apple GPU -- resources aliasing one another's memory after -makeAliasable -- is the one part a
- * resource here cannot do (its -makeAliasable says so).
+ * kernel allocation of its own, so one made from the heap is the device's own, counted against the budget for as long as
+ * it lives. -makeAliasable takes it out of the count at once, so that the next resource has its room as on an Apple GPU;
+ * the two share no memory here, which costs more of it and changes no contents anybody may read.
  * A placement heap (MTLHeapTypePlacement) is served the same way: a resource asked for at an offset is an allocation of
  * its own, checked only to fit the heap there, and nothing aliases -- more memory than Apple's, the same contents, since
  * aliasing is for reusing memory whose old contents nobody reads. CMCapture's FigMetalAllocator makes its textures so
@@ -438,9 +452,11 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 	id<MTLDevice> _device;
 	NSString *_label;
 	MTLHeapDescriptor *_descriptor;
-	NSUInteger _used;
+	NSUInteger _used;                   /* under _lock: a resource goes on whatever thread lets go of it last */
+	pthread_mutex_t _lock;
 }
 - (instancetype)initWithDevice:(id)device descriptor:(MTLHeapDescriptor *)descriptor;
+- (void)darwinGiveBack:(NSUInteger)size;
 @end
 
 /* An argument encoder (MTLArgumentEncoder) over the layout the AIR front end reads back (nir_air.h, air_argbuf): the

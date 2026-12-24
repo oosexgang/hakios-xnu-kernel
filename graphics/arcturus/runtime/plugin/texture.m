@@ -75,6 +75,7 @@ HM_REFUSES_OUT_LOUD
 		_deallocator(_deallocBytes, _deallocLength);
 		Block_release(_deallocator);
 	}
+	hm_heap_part_end(&_part);
 	[_device release];
 	[super dealloc];
 }
@@ -95,9 +96,11 @@ HM_REFUSES_OUT_LOUD
 - (MTLCPUCacheMode)cpuCacheMode             { return MTLCPUCacheModeWriteCombined; }
 - (MTLResourceOptions)resourceOptions       { return MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined; }
 - (MTLHazardTrackingMode)hazardTrackingMode { return MTLHazardTrackingModeDefault; }
-- (id)heap                                  { return nil; }
-- (NSUInteger)heapOffset                    { return 0; }
-- (BOOL)isAliasable                         { return NO; }
+/* (a view's are its parent's: the memory is) */
+- (id)heap                                  { return _parent != nil ? [_parent heap] : _part.heap; }
+- (NSUInteger)heapOffset                    { return _parent != nil ? [_parent heapOffset] : _part.offset; }
+- (BOOL)isAliasable                         { return _parent != nil ? [_parent isAliasable] : _part.aliasable; }
+- (void)darwinSetHeapPart:(struct hm_heap_part)part { _part = part; }
 
 /* the layout's own bytes, every level and slice of it (the core's plan, which -heapTextureSizeAndAlignWithDescriptor:
  * answers with too, so that a heap counts a texture as it sized it); a view's are its parent's memory */
@@ -106,10 +109,14 @@ HM_REFUSES_OUT_LOUD
 	return (NSUInteger)arcturus_engine_texture_allocated_bytes(_texture);
 }
 
-/* a texture is its own kernel allocation, as a buffer is; there is no heap to alias within */
+/* its room in the heap is the next resource's; its memory stays its own (ArcturusHeap) */
 - (void)makeAliasable
 {
-	HM_ONCE("a texture was asked to become aliasable; every texture here is its own allocation and none aliases another\n");
+	if (_parent != nil) {
+		[_parent makeAliasable];
+	} else {
+		hm_heap_part_alias(&_part);
+	}
 }
 
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state

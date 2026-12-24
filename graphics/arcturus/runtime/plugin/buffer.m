@@ -46,6 +46,7 @@ HM_REFUSES_OUT_LOUD
 		_deallocator(_callerBytes, _callerLength);
 		[_deallocator release];
 	}
+	hm_heap_part_end(&_part);
 	[_device release];
 	[super dealloc];
 }
@@ -74,14 +75,12 @@ HM_REFUSES_OUT_LOUD
 - (MTLCPUCacheMode)cpuCacheMode             { return MTLCPUCacheModeWriteCombined; }
 - (MTLResourceOptions)resourceOptions       { return MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined; }
 - (MTLHazardTrackingMode)hazardTrackingMode { return MTLHazardTrackingModeDefault; }
-- (id)heap                                  { return nil; }   /* every buffer is its own allocation; nil is Metal's answer for that */
-- (NSUInteger)heapOffset                    { return 0; }
-- (BOOL)isAliasable                         { return NO; }
-/* a buffer is its own kernel allocation, as a texture is: there is nothing to alias within (a placement heap's included) */
-- (void)makeAliasable
-{
-	HM_ONCE("a buffer was asked to become aliasable; every buffer here is its own allocation and none aliases another\n");
-}
+- (id)heap                                  { return _part.heap; }   /* nil: made by the device */
+- (NSUInteger)heapOffset                    { return _part.offset; }
+- (BOOL)isAliasable                         { return _part.aliasable; }
+/* its room in the heap is the next resource's; its memory stays its own (ArcturusHeap) */
+- (void)makeAliasable                       { hm_heap_part_alias(&_part); }
+- (void)darwinSetHeapPart:(struct hm_heap_part)part { _part = part; }
 
 /* the kernel holds the pages from allocation to release, so a buffer here is never volatile, whatever was asked */
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state

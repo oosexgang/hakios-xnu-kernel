@@ -363,6 +363,36 @@ views(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	CFRelease(video);
 }
 
+/* a heap is a budget: what is let go of is there to be had again */
+static void
+heaps(id<MTLDevice> device)
+{
+	MTLHeapDescriptor *d = [[MTLHeapDescriptor new] autorelease];
+	id<MTLBuffer> last = nil;
+	BOOL always = YES;
+
+	d.size = 1 << 20;
+	d.storageMode = MTLStorageModeShared;
+	id<MTLHeap> heap = [device newHeapWithDescriptor:d];
+	for (int i = 0; i < 100; i++) {
+		id<MTLBuffer> b = [heap newBufferWithLength:600000 options:MTLResourceStorageModeShared];
+
+		always = always && b != nil && [b heap] == heap && [heap usedSize] >= 600000;
+		always = always && [heap newBufferWithLength:600000 options:MTLResourceStorageModeShared] == nil;
+		[b release];
+	}
+	check("a heap gives its memory again once it is let go of, a hundred times", always && [heap usedSize] == 0);
+	id<MTLBuffer> first = [heap newBufferWithLength:600000 options:MTLResourceStorageModeShared];
+	[first makeAliasable];
+	last = [heap newBufferWithLength:600000 options:MTLResourceStorageModeShared];
+	check("... and while it is held, when it was made aliasable", first != nil && [first isAliasable] && last != nil && ![last isAliasable]);
+	[first release];
+	check("... which gives it back once", [heap usedSize] == [last allocatedSize]);
+	[heap release];                 /* (its resource keeps it) */
+	check("a resource outlives the program's hold on its heap", [[last heap] usedSize] == [last allocatedSize]);
+	[last release];
+}
+
 /* what orders command buffers: they run as they were committed, and an event is signalled when its turn comes */
 static void
 order(id<MTLDevice> device, id<MTLCommandQueue> queue)
@@ -412,6 +442,7 @@ main(void)
 		pictures(device, queue);
 		slices(device, queue);
 		views(device, queue);
+		heaps(device);
 		order(device, queue);
 		[queue release];
 		[device release];
