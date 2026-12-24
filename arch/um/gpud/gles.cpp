@@ -859,6 +859,7 @@ struct Held {
 	AHardwareBuffer *buffer;
 	EGLImageKHR image;
 	uint64_t client;                /* the kernel's client whose context made it (SURFACE_TEXTURE: its own only) */
+	int pid;                        /* its process */
 };
 std::mutex held_mu;
 std::unordered_map<uint32_t, Held> held;               /* by the IOSurface's number */
@@ -867,6 +868,40 @@ PFNEGLCREATEIMAGEKHRPROC create_image;
 PFNEGLDESTROYIMAGEKHRPROC destroy_image;
 PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_target_texture;
 unsigned held_said;
+
+/*
+ * A process's last context has gone: the buffers made for its surfaces go too, a screen's picture each. (A texture made of
+ * one, and darwin-sfshow, have holds of their own.)
+ */
+void
+let_held_go(int pid)
+{
+	{
+		std::lock_guard<std::mutex> g(mu);
+		for (const Context *c : spans) {
+			if (c != nullptr && c->pid == pid) {
+				return;
+			}
+		}
+	}
+	std::lock_guard<std::mutex> g(held_mu);
+	unsigned n = 0;
+	for (auto it = held.begin(); it != held.end();) {
+		if (it->second.pid != pid) {
+			++it;
+			continue;
+		}
+		if (destroy_image != nullptr) {
+			destroy_image(display, it->second.image);
+		}
+		AHardwareBuffer_release(it->second.buffer);
+		it = held.erase(it);
+		n++;
+	}
+	if (n != 0) {
+		say("the buffers of %u surfaces of process %d let go\n", n, pid);
+	}
+}
 
 /* (the context's thread) the bound texture -- c->surface[0], the caller's name -- made the picture of the surface */
 int32_t
@@ -921,6 +956,7 @@ hold(Context *c)
 		h.width = width;
 		h.height = height;
 		h.client = c->client;
+		h.pid = c->pid;
 		made = true;
 	}
 	/* (an error of the batch's that was not looked for: the caller's, not this one's) */
@@ -1206,6 +1242,7 @@ destroy(Client *cl, int fd)
 	    cl->pid, (unsigned long long)c->runs, (unsigned long long)c->draws, (unsigned long long)(c->uploaded >> 20),
 	    (unsigned long long)(c->read_back >> 20));
 	drop(c, fd);
+	let_held_go(cl->pid);
 }
 
 int32_t
