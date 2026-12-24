@@ -43,6 +43,7 @@ static unsigned ram_written_closed;             /* bytes into the RAM's data por
  * was started and when told to stop, by the monotonic clock (the driver's mach_absolute_time()), in ms */
 static unsigned waveforms_started;
 static bool keeps_playing;
+static bool never_stops;                        /* told to stop its looped waveform (11), it plays on */
 static uint64_t go_ms, stop_ms;
 
 static uint64_t
@@ -67,6 +68,8 @@ chip_written(uint8_t reg, uint8_t value)
 		waveforms_started++;
 		go_ms = clock_ms();
 		device.reg[0x3f] = keeps_playing ? 7 : device.reg[0x3f];        /* (its state: playing) */
+	} else if (reg == 0x09 && value == 0x02 && never_stops && device.reg[0x0a] == 11) {
+		device.reg[0x3f] = 7;
 	} else if (reg == 0x09 && value == 0x02 && keeps_playing) {
 		stop_ms = clock_ms();
 		device.reg[0x3f] = 0;                                           /* (standby) */
@@ -740,11 +743,11 @@ a_vibration_that_does_not_stop(void)
 	phone("phone-video", 0x9270);
 	make_waveforms(11, 8);
 	boot_args = "haptic=5";
+	never_stops = true;                     /* (the chip's own: set here after the vibration, it came late on a busy computer) */
 	darwin_haptic_init();
 	WAIT_FOR(logged("THE MOTOR PLAYS WHAT DARWIN PLAYS"), 20000);
 	darwin_plays(20000, 300);
 	WAIT_FOR(logged("haptic: vibration 1:"), 2000);
-	device.reg[0x3f] = 7;                   /* (its state: playing, and it stays so) */
 	WAIT_FOR(logged("it does not stop"), 3000);
 	CHECK(logged("it does not stop: THE CHIP IS PUT INTO RESET") && in_reset(), "said, and in reset: %s", log_text);
 }
