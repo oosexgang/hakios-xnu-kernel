@@ -599,6 +599,9 @@ struct GmemPlan {
 // SQUARE: the bins' shape (GmemPlan::square).
 bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t likely = ~0u, bool square = false);
 // the attachments a draw of PROGRAM writes or reads in PASS (drawnAttachments and its framebuffer fetches), as a mask
+// whether a stage of PROGRAM writes the device buffers bound to it, or a texture
+bool storesBuffers(const Program& program);
+bool storesTextures(const Program& program);
 uint32_t gmemNeeds(const Program& program, const RenderPass& pass);
 // PLAN's bins over the render area AREA (X0 Y0 X1 Y1 inclusive, inside the window): turnip's tiling of a render area
 // (tu_tiling_config_update_tile_layout) -- the grid's corner at the area's aligned down, the bins as wide as the plan's

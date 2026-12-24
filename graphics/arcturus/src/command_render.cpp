@@ -1057,7 +1057,9 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     // (a barrier as render::encodeInPass puts it: in tiles before the first fetch of a run of them, in sysmem before each)
     open_->barriers += program.fs.fbRead != 0 && (!open_->gmem || !afterFetch) ? 1 : 0;
     open_->lastFetched = program.fs.fbRead != 0;
-    open_->wroteSsbo = open_->wroteSsbo || program.vs.k.numSsbos != 0 || program.fs.k.numSsbos != 0;
+    const bool images = render::storesTextures(program);
+    open_->wroteSsbo = open_->wroteSsbo || images || program.vs.k.numSsbos != 0 || program.fs.k.numSsbos != 0;
+    open_->stores = open_->stores || images || render::storesBuffers(program);
     open_->fetches += program.fs.fbRead != 0 ? 1 : 0;
     open_->draws++;
     pm4::Stream& into = open_->gmem ? open_->bodies : stream_;
@@ -1238,6 +1240,14 @@ bool CommandBuffer::append(CommandBuffer& other) {
     counts_.tiles += other.counts_.tiles;
     other.counts_ = Counts{};
     return true;
+}
+
+void CommandBuffer::barrier() {
+    if (recorder_ != nullptr) return recorder_->barrier();
+    if (open_ == nullptr || !open_->stores) return;
+    // (its tail waits for the draws and flushes what their stages wrote; the next pass's head drops the caches)
+    open_->goesOn = true;
+    closePass(true);
 }
 
 void CommandBuffer::closePass(bool flushCache) {

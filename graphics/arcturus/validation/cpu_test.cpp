@@ -696,6 +696,36 @@ TEST(processor_shades_vertices_of_a_draw_that_rasterizes_nothing) {
     for (uint8_t b : s.pixels<uint8_t>()) CHECK_EQ(b, 0);
 }
 
+// a barrier between two draws of one pass: the second's vertices are what the first's pixels stored
+TEST(processor_draws_what_a_draw_before_a_barrier_stored) {
+    using namespace cpu;
+    Device d;
+    const uint32_t W = 16, H = 16;
+    Scene s(d, PixelFormat::kRGBA32Float, W, H);
+    std::vector<Vertex> v = {at(0, 0, W, H), at(32, 0, W, H), at(0, 32, W, H)};
+    for (Vertex& x : v) color(x, 0, 0, 0, 1);
+    auto vertices = d.buffer(v.data(), v.size() * sizeof(Vertex));
+    Pipeline stores, plain;
+    stores.fsCode.w.pop_back();   // (its end)
+    stores.fsCode.op(kConst, {8, bits(0.5f)});
+    for (uint32_t i = 0; i < 3; i++) stores.fsCode.op(kConst, {9, uint32_t(i * sizeof(Vertex) + offsetof(Vertex, v))}), stores.fsCode.op(kStoreSsbo, {0, 9, 0, 4, 8});
+    stores.fsCode.flags |= kHasStores;
+    const auto& w = stores.fsCode.done();
+    stores.p.fs.k.words = w.data(), stores.p.fs.k.numWords = uint32_t(w.size()), stores.p.fs.k.numSsbos = 1;
+    Bindings vs, fs;
+    vs.buffers = {Binding{vertices.get(), 0}}, fs.buffers = {Binding{vertices.get(), 0}};
+    s.draw.vertexCount = 3;
+    CHECK(s.cb->draw(stores.p, s.pass, s.draw, vs, fs));
+    s.cb->barrier();
+    s.pass.load = LoadAction::kLoad;
+    CHECK(s.cb->draw(plain.p, s.pass, s.draw, vs, Bindings{}));
+    finished(s.cb);
+    uint32_t wrong = 0;
+    const auto out = s.pixels<float>();
+    for (uint32_t i = 0; i < W * H; i++) wrong += out[4 * i] != 0.5f;
+    CHECK_EQ(wrong, 0u);
+}
+
 TEST(processor_culls_by_winding) {
     Device d;
     const uint32_t W = 32, H = 32;

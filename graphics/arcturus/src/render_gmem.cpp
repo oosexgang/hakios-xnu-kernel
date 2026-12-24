@@ -275,6 +275,18 @@ bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]) {
     return true;
 }
 
+bool storesBuffers(const Program& program) {
+    return (program.vs.k.numSsbos != 0 && (program.ssboWrites & 1)) || (program.fs.k.numSsbos != 0 && (program.ssboWrites & 2));
+}
+bool storesTextures(const Program& program) {
+    for (const Stage* s : {&program.vs, &program.fs}) {
+        for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < s->k.numTextureSlots; i++) {
+            if (s->k.textures[i].kind == kTexImage) return true;
+        }
+    }
+    return false;
+}
+
 uint32_t gmemNeeds(const Program& program, const RenderPass& pass) {
     uint32_t mask = drawnAttachments(program, pass);
     for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < program.fs.k.numTextureSlots; i++) {
@@ -294,14 +306,8 @@ uint32_t drawnAttachments(const Program& program, const RenderPass& pass) {
 }
 
 bool gmemDrawOk(const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings, const Bindings& fsBindings, std::string* why) {
-    if ((program.vs.k.numSsbos != 0 && (program.ssboWrites & 1)) || (program.fs.k.numSsbos != 0 && (program.ssboWrites & 2))) {
-        return refuse(why, "a stage that writes its device buffers: replayed per tile it would write them per tile");
-    }
-    for (const Stage* s : {&program.vs, &program.fs}) {
-        for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < s->k.numTextureSlots; i++) {
-            if (s->k.textures[i].kind == kTexImage) return refuse(why, "a stage that writes a texture");
-        }
-    }
+    if (storesBuffers(program)) return refuse(why, "a stage that writes its device buffers: replayed per tile it would write them per tile");
+    if (storesTextures(program)) return refuse(why, "a stage that writes a texture");
     if (draw.visibilityMode != 0) return refuse(why, "a visibility result: the tiles would count each sample once a tile");
     for (const Bindings* b : {&vsBindings, &fsBindings}) {
         for (const Texture* t : b->textures) {

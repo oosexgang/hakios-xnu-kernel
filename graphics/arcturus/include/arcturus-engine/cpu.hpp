@@ -328,6 +328,8 @@ public:
     void fill(const Buffer& b, uint64_t offset, uint64_t length, uint8_t value);
     // the open pass ended: what comes next is another one
     void endPass();
+    // what the draws of the open pass stored is there for those after: the pass ended, if any of them stores
+    void barrier();
     void append(Recorder& other);
     bool empty() const;
     // all of it, now, on this thread and the workers

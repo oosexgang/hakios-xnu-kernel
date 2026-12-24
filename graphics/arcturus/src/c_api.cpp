@@ -2012,6 +2012,11 @@ int arcturus_engine_cb_clear(arcturus_engine_cb* cb, const struct arcturus_engin
     return 0;
 }
 
+void arcturus_engine_cb_barrier(arcturus_engine_cb* cb) {
+    if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb] { cb->cb->barrier(); });
+    cb->cb->barrier();
+}
+
 void arcturus_engine_cb_fail(arcturus_engine_cb* cb, const char* why) {
     if (deferring(cb)) {
         std::string w = why != nullptr ? why : "refused";

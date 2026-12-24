@@ -1316,6 +1316,7 @@ struct PassJob {
     uint8_t clearStencil = 0;
     std::vector<std::unique_ptr<DrawJob>> draws;
     std::vector<Blit> resolves;
+    bool stores = false;            // a stage of one of its draws writes memory other than its outputs
 
     void run();
 };
@@ -2213,6 +2214,10 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
 }
 
 void Recorder::endPass() { s_->open.reset(); }
+// (a pass shades the vertices of its draws first and its pixels after, so a later draw would not see what a pixel stored)
+void Recorder::barrier() {
+    if (s_->open != nullptr && s_->open->stores) endPass();
+}
 bool Recorder::empty() const { return s_->jobs.empty(); }
 
 bool Recorder::clear(const RenderPass& pass, std::string* why) {
@@ -2449,6 +2454,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
         s_->jobs.push_back([p] { p->run(); });
         *opened = true;
     }
+    s_->open->stores |= ((fh.flags | j->vs->header().flags) & kHasStores) != 0;
     s_->open->draws.push_back(std::move(j));   // (one no pixel can come of too: its vertices may write, its count start at 0)
     return true;
 }

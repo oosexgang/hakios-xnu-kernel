@@ -4604,6 +4604,27 @@ TEST(a_draw_loads_the_3d_ibo_table_an_ldib_reads_through) {
         CHECK_EQ(et.reg(REG_A6XX_SP_IBO_COUNT), 2u);
         CHECK(memcmp(et.tableWords() + render::kTableVsAt / 4 + 16, zeros, sizeof zeros) == 0);
     }
+    // two such draws are one pass; a barrier between them ends it when the first may have stored something, and only then
+    for (uint32_t writes : {3u, 0u}) {
+        for (bool barrier : {false, true}) {
+            Program stores = p;
+            stores.ssboWrites = uint8_t(writes);
+            const uint32_t before = r.fake->stats().passes;
+            auto b = r.queue->commandBuffer();
+            render::Options sysmem;
+            sysmem.gmem = false;
+            CHECK(b->draw(stores, pass, wholeDraw(6), vsb, Bindings{}, sysmem));
+            if (barrier) b->barrier();
+            RenderPass on = pass;
+            on.load = LoadAction::kLoad;
+            CHECK(b->draw(stores, on, wholeDraw(6), vsb, Bindings{}, sysmem));
+            b->commit();
+            b->waitUntilCompleted();
+            CHECK(b->status() == CommandBuffer::kCompleted);
+            CHECK_EQ(r.fake->stats().passes - before, barrier && writes != 0 ? 2u : 1u);
+        }
+    }
+    CHECK_EQ(r.fake->stats().faults, 0u);
     auto other = bufferWith(r, xy, sizeof xy);
     Program both = p;
     both.fs.k.numSsbos = 1;

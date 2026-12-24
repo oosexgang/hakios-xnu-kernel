@@ -1040,20 +1040,23 @@
 }
 
 /*
- * Served by construction, as in the compute encoder: each draw here is a whole pass whose tail flushes the CCU and the
- * caches (PC_CCU_FLUSH_COLOR_TS, CACHE_FLUSH_TS) and whose head invalidates them, one queue runs its command buffers
- * in commit order, and every allocation is resident for its whole life. A barrier, a fence or a residency request asks
- * for an ordering that is already the only one there is.
+ * Served by construction, as in the compute encoder: a pass's tail flushes the CCU and the
+ * caches (PC_CCU_FLUSH_COLOR_TS, CACHE_FLUSH_TS) and its head invalidates them, one queue runs its command buffers
+ * in commit order, and every allocation is resident for its whole life. A fence or a residency request asks for an
+ * ordering that is already the only one there is. Not so a barrier: an encoder's draws are one pass, and what one of
+ * them stores reaches the next when the pass is cut there (a pass that stores nothing is not).
  */
 - (void)updateFence:(id)fence afterStages:(MTLRenderStages)stages  { (void)fence; (void)stages; }
 - (void)waitForFence:(id)fence beforeStages:(MTLRenderStages)stages { (void)fence; (void)stages; }
 - (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before
 {
 	(void)scope; (void)after; (void)before;
+	arcturus_engine_cb_barrier([self darwinCb]);
 }
 - (void)memoryBarrierWithResources:(const id *)resources count:(NSUInteger)count afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before
 {
 	(void)resources; (void)count; (void)after; (void)before;
+	arcturus_engine_cb_barrier([self darwinCb]);
 }
 - (void)useResource:(id)resource usage:(MTLResourceUsage)usage { (void)resource; (void)usage; }
 - (void)useResource:(id)resource usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages { (void)resource; (void)usage; (void)stages; }

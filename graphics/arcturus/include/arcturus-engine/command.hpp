@@ -112,6 +112,9 @@ public:
     // until this completes; the target's memory is used for write and kept. False with the reason recorded (render::encode's).
     bool draw(const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings, const Bindings& fsBindings,
               const render::Options& options = render::Options{});
+    // What the draws before this stored, in buffers and textures, is there for the ones after it, though they draw into
+    // the same pass (-memoryBarrierWithScope:afterStages:beforeStages:). A pass none of whose draws stores goes on.
+    void barrier();
     // a pass with no draw whose load action is Clear (render::encodeClear): the target filled with the clear colour, a
     // complete pass of its own. What an encoder that recorded no draw needs at its end; anything else is refused.
     bool clear(const RenderPass& pass, const render::Options& options = render::Options{});
@@ -484,6 +487,7 @@ private:
         uint64_t staticSet = 0;
         bool nonStatic = false;     // a draw of the pass went into the groups by register: no static group after it (command_render.cpp)
         bool lastFetched = false;   // the last draw read its attachments (render::encodeInPass's AFTER_FETCH for the next)
+        bool stores = false;        // a draw's stage writes device buffers or textures: a barrier ends the pass (barrier)
         bool wroteSsbo = false;     // a shader wrote via UCHE/stib (needs CACHE_FLUSH_TS on close even before commit)
     };
     void closePass(bool flushCache = false);

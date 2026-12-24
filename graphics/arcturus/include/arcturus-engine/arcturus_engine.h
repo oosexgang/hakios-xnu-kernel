@@ -661,6 +661,9 @@ const char *arcturus_engine_cb_gmem_refusal(arcturus_engine_cb *cb);
  * valid while CB lives */
 const char *arcturus_engine_cb_pass_sysmem_why(arcturus_engine_cb *cb, unsigned i);
 int arcturus_engine_cb_refuse(arcturus_engine_cb *cb, const char *why);
+/* what the draws recorded so far store in buffers and textures is there for the draws after this, in the same pass too
+ * (-memoryBarrierWithScope:afterStages:beforeStages:); between passes, dispatches and copies it always is */
+void arcturus_engine_cb_barrier(arcturus_engine_cb *cb);
 unsigned arcturus_engine_cb_skipped(arcturus_engine_cb *cb, const char **last);
 /* -generateMipmapsForTexture: */
 int arcturus_engine_cb_generate_mipmaps(arcturus_engine_cb *cb, arcturus_engine_texture *texture);
