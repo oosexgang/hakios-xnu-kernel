@@ -543,13 +543,14 @@ inline uint32_t faceOf(float x, float y, float z, float* s, float* t) {
     *t = b * o + 0.5f;
     return face;
 }
-void toFace(const float* x, const float* y, const float* z, const uint32_t* layer, uint32_t layers, Coordinates* c) {
+void toFace(const float* x, const float* y, const float* z, const uint32_t* layer, uint32_t slices, Coordinates* c) {
+    const uint32_t cubes = std::max(slices / 6, 1u);
     LANES {
         const uint32_t face = faceOf(x[i], y[i], z[i], &c->s[i], &c->t[i]);
         c->r[i] = 0.0f;
         uint32_t cube = 0;
-        if (layer != nullptr) cube = std::min(uint32_t(std::max(0.0f, floorf(floatOf(layer[i]) + 0.5f))), layers / 6 - 1);
-        c->layer[i] = int32_t(6 * cube + face);
+        if (layer != nullptr) cube = std::min(uint32_t(std::max(0.0f, floorf(floatOf(layer[i]) + 0.5f))), cubes - 1);
+        c->layer[i] = int32_t(std::min(6 * cube + face, slices - 1));   // (a texture that is no cube, read as one, has fewer)
     }
 }
 
@@ -577,7 +578,7 @@ void overTheEdge(const TextureView& t, const uint32_t* lv, uint32_t mask, int32_
         const int32_t next = int32_t(faceOf(d[0], d[1], d[2], &a, &b));
         x[i] = std::min(std::max(int32_t(a * float(N)), 0), N - 1);
         y[i] = std::min(std::max(int32_t(b * float(N)), 0), N - 1);
-        slice[i] += next - face;
+        slice[i] = std::min(slice[i] + next - face, int32_t(t.depth) - 1);
     }
 }
 
@@ -776,7 +777,7 @@ void slopesOnFace(const uint32_t* const at[3], float d[6][kLanes]) {
 }
 
 void coordinatesOf(const TextureView& t, const uint32_t* x, const uint32_t* y, const uint32_t* z, const uint32_t* layer, uint32_t dim, Coordinates* c) {
-    if (dim == kTexDimCube) return toFace(reinterpret_cast<const f32*>(x), reinterpret_cast<const f32*>(y), reinterpret_cast<const f32*>(z), layer, std::max(6u, t.depth), c);
+    if (dim == kTexDimCube) return toFace(reinterpret_cast<const f32*>(x), reinterpret_cast<const f32*>(y), reinterpret_cast<const f32*>(z), layer, t.depth, c);
     memcpy(c->s, x, sizeof c->s);
     if (y != nullptr) memcpy(c->t, y, sizeof c->t);
     else memset(c->t, 0, sizeof c->t);
@@ -817,7 +818,7 @@ void fetch(const TextureView& t, const uint32_t* x, const uint32_t* y, const uin
     if (t.format == PixelFormat::kYCbCr8_420_2P) {
         uint32_t c[4][kLanes];
         uint64_t second[kLanes] = {};
-        LANES if (in >> i & 1) second[i] = uint64_t(y[i] / 2) * t.chromaPitch + uint64_t(x[i] / 2) * 2;
+        LANES if (in >> i & 1) second[i] = uint64_t(y ? y[i] / 2 : 0) * t.chromaPitch + uint64_t(x[i] / 2) * 2;
         decodeTexels(PixelFormat::kR8Unorm, t.data, at, in, out);
         decodeTexels(PixelFormat::kRG8Unorm, t.chroma, second, in, c);
         memcpy(out[1], c[0], sizeof c[0]);
@@ -1043,7 +1044,7 @@ void sample(const TextureView& t, const SamplerDesc& given, const TexCall& call,
         uint32_t half[2][kLanes];
         if (!s.normalizedCoordinates) {
             const f32 *x = reinterpret_cast<const f32*>(call.x), *y = reinterpret_cast<const f32*>(call.y);
-            LANES half[0][i] = bitsOf(x[i] * 0.5f), half[1][i] = bitsOf(y[i] * 0.5f);
+            LANES half[0][i] = bitsOf(x[i] * 0.5f), half[1][i] = y ? bitsOf(y[i] * 0.5f) : 0;
             second.x = half[0], second.y = half[1];
         }
         sample(luma, s, call, mask, out);

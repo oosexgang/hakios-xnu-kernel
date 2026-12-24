@@ -133,6 +133,32 @@ TEST(processor_reads_a_level_that_is_no_number) {
     }
 }
 
+// A program may read a texture as a kind it is not: what comes back is one of its texels, never memory past the last.
+TEST(processor_reads_no_texel_past_a_textures_last) {
+    using namespace cpu;
+    uint8_t memory[4 + 8 * 4];
+    memset(memory, 0xff, sizeof memory);
+    memset(memory, 0, 4);
+    TextureView t;
+    t.data = memory, t.format = PixelFormat::kR8Unorm, t.bytesPerPixel = 1, t.sliceBytes = 4;
+    t.width = t.height = 2, t.level[0].pitch = 2, t.level[0].width = t.level[0].height = 2;
+    for (uint32_t face = 0; face < 6; face++) {
+        Lanes d[3];
+        for (uint32_t k = 0; k < 3; k++) d[k].all(k == face / 2 ? (face & 1 ? -1.0f : 1.0f) : 0.9f);
+        for (const uint32_t op : {uint32_t(kTexSample), uint32_t(kTexGather)}) {
+            for (const uint32_t filter : {0u, 1u}) {
+                SamplerDesc s;
+                s.minFilter = s.magFilter = filter;
+                TexCall c{};
+                c.flags = flagsOf(op, kTexDimCube), c.x = d[0].v, c.y = d[1].v, c.z = d[2].v;
+                uint32_t out[4][kLanes];
+                sample(t, s, c, ~0u, out);
+                for (uint32_t i = 0; i < kLanes; i++) CHECK_EQ(levelRead(out, i), 0.0f);
+            }
+        }
+    }
+}
+
 // Metal's sampler compares with Never unless it is told otherwise: nothing passes, and the depth itself is not the answer.
 TEST(processor_compares_with_never) {
     float depth = 0.5f;

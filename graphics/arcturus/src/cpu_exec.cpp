@@ -309,6 +309,10 @@ bool verify(const uint32_t* w, size_t count, std::string* why) {
             if (s[i] == 'j' && (a[i] >= h.constantAt || !starts[a[i]])) return bad("a jump of " + std::string(kNames[op]));
         }
         auto width = [](uint32_t x) { return x == 1 || x == 2 || x == 4; };
+        // where a texture is read: one coordinate at least, and a direction whole
+        auto placed = [](uint32_t flags, const uint32_t* xyz) {
+            return xyz[0] != kNoSlot && ((flags >> kTexDimShift & 7) != kTexDimCube || (xyz[1] != kNoSlot && xyz[2] != kNoSlot));
+        };
         bool ok = true;
         switch (op) {
         case kIf: case kLoop:
@@ -352,8 +356,8 @@ bool verify(const uint32_t* w, size_t count, std::string* why) {
         case kOutput: ok = a[0] < kMaxOutputs; break;
         case kTarget: ok = a[1] < kMaxColorOutputs && a[2] < 4; break;
         case kReduce: ok = a[2] <= kScanExclusive && a[3] <= kRedXor; break;
-        case kTex: ok = a[4] < kMaxTextureSlots && a[5] < kMaxTextureSlots && a[7] != kNoSlot; break;
-        case kTexSize: case kTexLod: ok = a[op == kTexSize ? 3 : 2] < kMaxTextureSlots && (op == kTexSize || (a[3] < kMaxTextureSlots && a[5] != kNoSlot)); break;
+        case kTex: ok = a[4] < kMaxTextureSlots && a[5] < kMaxTextureSlots && placed(a[6], &a[7]); break;
+        case kTexSize: case kTexLod: ok = a[op == kTexSize ? 3 : 2] < kMaxTextureSlots && (op == kTexSize || (a[3] < kMaxTextureSlots && placed(a[4], &a[5]))); break;
         case kTexLevels: case kTexSamples: ok = a[1] < kMaxTextureSlots; break;
         case kImageLoad: ok = a[4] < kMaxTextureSlots && a[5] != kNoSlot; break;
         case kImageStore: ok = a[0] < kMaxTextureSlots && a[1] != kNoSlot; break;
