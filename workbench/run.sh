@@ -306,6 +306,11 @@ um_thermal_test() {
 	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_thermal_test" "$HERE/um_thermal_test.c" && "$WORK/um_thermal_test"
 }
 job "um_thermal_test (host$SANITIZED)" um_thermal_test
+# ... the time of day
+um_clock_test() {
+	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_clock_test" "$HERE/um_clock_test.c" && "$WORK/um_clock_test"
+}
+job "um_clock_test (host$SANITIZED)" um_clock_test
 um_haptic_test() {
 	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_haptic_test" "$HERE/um_haptic_test.c" && "$WORK/um_haptic_test"
 }

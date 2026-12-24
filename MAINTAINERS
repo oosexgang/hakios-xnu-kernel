@@ -30,6 +30,7 @@ T:	workbench/um_tree_test.c
 T:	workbench/um_hosts_test.c
 T:	workbench/um_stub_map_test.c
 T:	workbench/um_thermal_test.c
+T:	workbench/um_clock_test.c
 T:	workbench/um_haptic_test.c
 T:	workbench/um_display_test.c
 T:	workbench/fakelinux/
