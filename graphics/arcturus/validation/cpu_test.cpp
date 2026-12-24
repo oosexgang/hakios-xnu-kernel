@@ -777,6 +777,40 @@ TEST(processor_dispatches_and_waits_at_barriers) {
     CHECK_EQ(lost, 0u);
 }
 
+// Two targets over one memory and of different sizes are two passes: the second is drawn in its own window.
+TEST(processor_tells_targets_of_one_memory_apart) {
+    Device d;
+    Pipeline p;
+    constexpr uint32_t kSide = 512;
+    auto memory = d.buffer(nullptr, kSide * kSide * 4);
+    auto over = [&](uint32_t side) {
+        TextureDesc t;
+        t.format = PixelFormat::kRGBA8Unorm, t.width = t.height = side, t.usage = kTextureUsageRead | kTextureUsageRenderTarget;
+        std::string why;
+        auto x = Texture::overBuffer(memory, 0, kSide * 4, t, &why);
+        if (x == nullptr) std::fprintf(stderr, "  %s\n", why.c_str());
+        return x;
+    };
+    const auto small = over(64), large = over(kSide);
+    CHECK(small != nullptr && large != nullptr);
+    if (small == nullptr || large == nullptr) return;
+    Scene s(d, PixelFormat::kRGBA8Unorm, 64, 64);
+    s.pass.load = LoadAction::kLoad;
+    for (const auto& t : {small, large}) {
+        const float side = float(t->width());
+        std::vector<Vertex> v = {at(0, 0, side, side), at(2 * side, 0, side, side), at(0, 2 * side, side, side)};
+        for (Vertex& x : v) color(x, t == small ? 1 : 0, 0, 1, 1);
+        s.pass.color0 = t.get();
+        s.draw.viewport = Viewport{0, 0, side, side, 0, 1};
+        s.add(p, v);
+    }
+    finished(s.cb);
+    const auto* q = static_cast<const uint32_t*>(memory->contents());
+    uint32_t wrong = 0;
+    for (uint32_t i = 0; i < kSide * kSide; i++) wrong += q[i] != 0xffff0000u;
+    CHECK_EQ(wrong, 0u);
+}
+
 TEST(processor_believes_no_program_it_has_not_checked) {
     using namespace cpu;
     Asm a;

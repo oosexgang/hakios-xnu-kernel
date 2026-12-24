@@ -1983,13 +1983,21 @@ struct Recorder::State {
     }
     std::vector<std::function<void()>> jobs;
     std::shared_ptr<PassJob> open;
-    // what the open pass draws into, to tell whether the next draw is another of it
+    // what the open pass draws into, to tell whether the next draw is another of it. (Its size and its rows too: two textures over
+    // one buffer, or one surface, may differ in those alone, and the open pass has tiles for its own window only)
     struct Place {
         const uint8_t* data;
-        uint32_t format;
+        uint32_t format, width, height;
+        uint64_t pitch;
         const Texture* resolve;
         uint32_t resolveLevel;
-        bool operator==(const Place& o) const { return data == o.data && format == o.format && resolve == o.resolve && resolveLevel == o.resolveLevel; }
+        bool operator==(const Place& o) const {
+            return data == o.data && format == o.format && width == o.width && height == o.height && pitch == o.pitch && resolve == o.resolve &&
+                   resolveLevel == o.resolveLevel;
+        }
+        static Place of(const Target& t, uint32_t format, const Texture* resolve = nullptr, uint32_t resolveLevel = 0) {
+            return Place{t.data, format, t.width, t.height, t.pitch, resolve, resolveLevel};
+        }
     } places[kMaxColorOutputs + 2] = {};
     std::unordered_multimap<const uint32_t*, std::shared_ptr<const Code>> codes;   // by where a program's words were: compared before one is believed
 
@@ -2073,7 +2081,7 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
         if (!served(*a.texture)) return false;
         p->samples = a.texture->samples();
         p->color[i] = targetOf(*a.texture, a.level, a.slice);
-        at[i] = Place{p->color[i].data, uint32_t(a.texture->format()), a.resolve, a.resolveLevel};
+        at[i] = Place::of(p->color[i], uint32_t(a.texture->format()), a.resolve, a.resolveLevel);
         if (a.load == LoadAction::kClear) {
             for (uint32_t c = 0; c < 4; c++) {
                 if (!std::isfinite(a.clearColor[c])) return refuse(why, "a clear colour with a non-finite channel");
@@ -2094,7 +2102,7 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
         if (!served(*pass.depth)) return false;
         p->samples = pass.depth->samples();
         p->depth = targetOf(*pass.depth, pass.depthLevel, pass.depthSlice);
-        at[8] = Place{p->depth.data, uint32_t(pass.depth->format()), nullptr, 0};
+        at[8] = Place::of(p->depth, uint32_t(pass.depth->format()));
         if (pass.depthLoad == LoadAction::kClear) p->clears |= 1u << 8;
         p->clearDepth = float(pass.clearDepth);
     }
@@ -2104,7 +2112,7 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
         p->stencil.data = static_cast<uint8_t*>(t.contents()) + t.stencilOffset();
         p->stencil.pitch = t.stencilPitch();
         p->stencil.bpp = 1;
-        at[9] = Place{p->stencil.data, 0, nullptr, 0};
+        at[9] = Place::of(p->stencil, 0);
         if (pass.stencilLoad == LoadAction::kClear) p->clears |= 1u << 9;
         p->clearStencil = uint8_t(pass.clearStencil);
     }
