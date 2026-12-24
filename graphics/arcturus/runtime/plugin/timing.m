@@ -89,6 +89,10 @@ ca_prof_main(__unused void *argument)
 			arm_thread_state64_t state;
 			mach_msg_type_number_t state_count = ARM_THREAD_STATE64_COUNT;
 			uint64_t stack[CA_PROF_DEPTH] = { 0 }, hash = 0;
+			/* (asked before the thread is stopped: it takes the lock of the list of threads, which one stopped as it
+			 * starts or ends another thread would hold for good) */
+			const pthread_t pt = threads[t] != self ? pthread_from_mach_thread_np(threads[t]) : NULL;
+			const uint64_t top = pt != NULL ? (uint64_t)(uintptr_t)pthread_get_stackaddr_np(pt) : 0;
 
 			if (threads[t] == self || thread_info(threads[t], THREAD_EXTENDED_INFO, (thread_info_t)&ext, &count) != KERN_SUCCESS ||
 			    thread_suspend(threads[t]) != KERN_SUCCESS) {
@@ -97,12 +101,10 @@ ca_prof_main(__unused void *argument)
 			}
 			kern_return_t got = thread_get_state(threads[t], ARM_THREAD_STATE64, (thread_state_t)&state, &state_count);
 			if (got == KERN_SUCCESS) {
-				uint64_t sp = arm_thread_state64_get_sp(state), fp = arm_thread_state64_get_fp(state), top = 0;
-				pthread_t pt = pthread_from_mach_thread_np(threads[t]);
+				uint64_t sp = arm_thread_state64_get_sp(state), fp = arm_thread_state64_get_fp(state);
 
 				/* the frame chain is followed only within the thread's own stack (another thread's frame pointer
 				 * read blindly faulted the window server: SIGSEGV) */
-				if (pt != NULL) top = (uint64_t)(uintptr_t)pthread_get_stackaddr_np(pt);
 				stack[0] = arm_thread_state64_get_pc(state);
 				stack[1] = arm_thread_state64_get_lr(state);
 				for (unsigned d = 2; d < CA_PROF_DEPTH && top != 0 && fp >= sp && fp + 16 <= top && (fp & 15) == 0; d++) {

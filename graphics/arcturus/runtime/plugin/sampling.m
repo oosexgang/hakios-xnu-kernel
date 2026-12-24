@@ -35,29 +35,35 @@ void *
 hm_sampler(void *unused)
 {
 	(void)unused;
+	/* What takes a lock of the system's is asked before a thread is stopped: dladdr takes dyld's and
+	 * pthread_from_mach_thread_np the list of threads', and one stopped with either in its hands would never give it
+	 * back to this thread, which alone can let it go on. */
+	uintptr_t lo = 0, hi = 0;
+	Dl_info me;
+	if (dladdr((const void *)hm_sampler, &me)) lo = (uintptr_t)me.dli_fbase, hi = lo + (64u << 20);
 	for (;;) {
 		usleep(200);
 		const mach_port_t t = hm_sample_thread;
 		if (t == 0 || hm_sampled >= sizeof(hm_samples) / sizeof(hm_samples[0])) continue;
+		const pthread_t pt = pthread_from_mach_thread_np(t);
+		const uint64_t top = pt != NULL ? (uint64_t)(uintptr_t)pthread_get_stackaddr_np(pt) : 0;
 		if (thread_suspend(t) != KERN_SUCCESS) continue;
 		arm_thread_state64_t st;
 		mach_msg_type_number_t n = ARM_THREAD_STATE64_COUNT;
 		if (thread_get_state(t, ARM_THREAD_STATE64, (thread_state_t)&st, &n) == KERN_SUCCESS && hm_sample_thread == t) {
 			/* (the frame chain, for the first return address in this plug-in: who called into the system) */
-			static uintptr_t lo, hi;
-			if (hi == 0) {
-				Dl_info me;
-				if (dladdr((const void *)hm_sampler, &me)) lo = (uintptr_t)me.dli_fbase, hi = lo + (64u << 20);
-			}
+			/* (followed within the thread's own stack alone: a frame pointer is any number in code that keeps none) */
+			const uint64_t sp = __darwin_arm_thread_state64_get_sp(st);
 			uint64_t by = 0, by2 = 0, fp = __darwin_arm_thread_state64_get_fp(st), lr = __darwin_arm_thread_state64_get_lr(st);
 			if (lr >= lo && lr < hi) by = lr;
-			for (int d = 0; d < 24 && by2 == 0 && fp != 0 && (fp & 7) == 0; d++) {
+			for (int d = 0; d < 24 && by2 == 0 && fp >= sp && fp + 16 <= top && (fp & 7) == 0; d++) {
 				const uint64_t *f = (const uint64_t *)fp;
 				const uint64_t ret = f[1] & 0x0000007fffffffffull;
 				if (ret >= lo && ret < hi && ret != by) {
 					if (by == 0) by = ret;
 					else by2 = ret;
 				}
+				if (f[0] <= fp) break;
 				fp = f[0];
 			}
 			hm_samplesBy[hm_sampled] = by;
@@ -68,10 +74,10 @@ hm_sampler(void *unused)
 				int d = 0;
 				k[d++] = __darwin_arm_thread_state64_get_pc(st);
 				k[d++] = __darwin_arm_thread_state64_get_lr(st) & 0x0000007fffffffffull;
-				for (; d < 16 && f2 != 0 && (f2 & 7) == 0; d++) {
+				for (; d < 16 && f2 >= sp && f2 + 16 <= top && (f2 & 7) == 0; d++) {
 					const uint64_t *f = (const uint64_t *)f2;
 					k[d] = f[1] & 0x0000007fffffffffull;
-					f2 = f[0];
+					f2 = f[0] > f2 ? f[0] : 0;
 				}
 				for (; d < 16; d++) k[d] = 0;
 			}
@@ -202,7 +208,7 @@ hm_sample_report(void)
 		if (d[0] != 0) {
 			char line[1024];
 			size_t at = 0;
-			for (int k = 0; k < 256; k++) {
+			for (int k = 0; k < 256 && at < sizeof(line) - 32; k++) {
 				if (loads[k] != 0) at += (size_t)snprintf(line + at, sizeof(line) - at, " %#x:%.2f", k, (double)loads[k] / d[0]);
 			}
 			hm_print("fps: ... loads a draw by kind:%s\n", line);
