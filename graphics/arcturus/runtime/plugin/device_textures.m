@@ -132,6 +132,17 @@ hm_compress(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 	       [descriptor storageMode] == MTLStorageModePrivate;
 }
 
+/* whether SURFACE's rows hold a texture of DESCRIPTOR's size: a copy of them is read and written as far as the texture goes */
+static BOOL
+hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
+{
+	unsigned bw = 1, bh = 1, bytes = 0;
+
+	return arcturus_engine_format_block((unsigned)[descriptor pixelFormat], &bw, &bh, &bytes) && bw == 1 && bh == 1 &&
+	       [descriptor width] <= IOSurfaceGetWidth(surface) && [descriptor height] <= IOSurfaceGetHeight(surface) &&
+	       [descriptor width] * bytes <= IOSurfaceGetBytesPerRow(surface);
+}
+
 @implementation ArcturusDevice (ArcturusTextures)
 
 /*
@@ -467,6 +478,12 @@ hm_compress(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 		return t;
 	}
 	if (([descriptor pixelFormat] == 500 || [descriptor pixelFormat] == 540) && IOSurfaceGetPlaneCount(surface) == 2 && plane == 0) {
+		/* (the copy is converted pixel for pixel out of the luma plane: none past it) */
+		if ([descriptor width] > IOSurfaceGetWidthOfPlane(surface, 0) || [descriptor height] > IOSurfaceGetHeightOfPlane(surface, 0)) {
+			return hm_refuse_texture([NSString stringWithFormat:@"%lux%lu over IOSurface %u, whose first plane is %zux%zu",
+							    (unsigned long)[descriptor width], (unsigned long)[descriptor height], IOSurfaceGetID(surface),
+							    IOSurfaceGetWidthOfPlane(surface, 0), IOSurfaceGetHeightOfPlane(surface, 0)]);
+		}
 		/* the private two-plane formats a decoded picture is sampled through, read and never drawn into: 500,
 		 * CoreAnimation's for a photo, sampled as RGB; and 540 (MTLPixelFormatRGB8_420_2P by the descriptor's own
 		 * description), VideoToolbox's for the live wallpaper's 512x512 '420f' frames, sampled as the planes'
@@ -513,7 +530,7 @@ hm_compress(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 								     (unsigned)[descriptor width], (unsigned)[descriptor height], (unsigned)usage);
 		}
 	}
-	if (texture == NULL && IOSurfaceGetPlaneCount(surface) <= 1 && IOSurfaceGetBytesPerRow(surface) % 64 != 0 &&
+	if (texture == NULL && hm_surface_holds(surface, descriptor) && IOSurfaceGetPlaneCount(surface) <= 1 && IOSurfaceGetBytesPerRow(surface) % 64 != 0 &&
 	    ([descriptor usage] == MTLTextureUsageUnknown ||
 	     ([descriptor usage] & ~MTLTextureUsagePixelFormatView & ~MTLTextureUsageShaderRead & ~MTLTextureUsageRenderTarget &
 	      ~MTLTextureUsageShaderWrite) == 0) &&
