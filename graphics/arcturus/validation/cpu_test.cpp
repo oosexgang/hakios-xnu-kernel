@@ -960,6 +960,29 @@ TEST(processor_runs_no_program_as_another_stage) {
     CHECK(cb->error().find("cannot run as a kernel") != std::string::npos);
 }
 
+// Numbers at the edge of what an instruction is asked for
+TEST(processor_keeps_numbers_in_their_range) {
+    using namespace cpu;
+    const float inf = INFINITY;
+    const struct { Op op; float a, r; } cases[] = {
+        {kFfract, -1e-10f, 0x1.fffffep-1f}, {kFfract, -0.25f, 0.75f}, {kFfract, 8388607.5f, 0.5f}, {kFfract, 3.0f, 0.0f},
+        {kFexp2, 128.0f, inf}, {kFexp2, -200.0f, 0.0f}, {kFexp2, 10.0f, 1024.0f}, {kFlog2, 0.0f, -inf}, {kFlog2, inf, inf}, {kFlog2, 1024.0f, 10.0f},
+        {kFsign, -3.0f, -1.0f}, {kFround, 2.5f, 2.0f}, {kFsat, -1.0f, 0.0f}, {kFsat, 2.0f, 1.0f},
+    };
+    for (const auto& x : cases) {
+        Asm a;
+        a.op(kConst, {0, bits(x.a)}), a.op(x.op, {1, 0});
+        const std::vector<uint32_t>& w = a.done();
+        std::vector<uint32_t> slots(2 * kLanes);
+        const Environment none;
+        Batch b;
+        b.words = w.data(), b.slots = slots.data(), b.env = &none, b.active = ~0u;
+        start(b);
+        CHECK(!run(b));
+        for (uint32_t i = 0; i < kLanes; i++) CHECK_EQ(slots[kLanes + i], bits(x.r));
+    }
+}
+
 // The short ways (cpu.hpp) against the long one: layers, triangles, colours, pictures and blends at random, into each of the
 // formats, drawn twice; not a byte may differ.
 TEST(processor_takes_short_ways_to_the_same_bytes) {

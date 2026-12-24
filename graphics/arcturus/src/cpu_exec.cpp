@@ -86,6 +86,7 @@ inline float sinOf(float x, int32_t quarter) {
     return k & 2 ? -v : v;
 }
 
+inline float belowOne(float x) { return x >= 1.0f ? 0x1.fffffep-1f : x; }
 inline int32_t toInt(float x) {
     const float c = __builtin_fminf(__builtin_fmaxf(x, -2147483648.0f), 2147483520.0f);
     const int32_t r = x >= 2147483648.0f ? INT32_MAX : int32_t(c);
@@ -494,7 +495,8 @@ bool run(Batch& b) {
         FF(kFceil, __builtin_ceilf(a[i]))
         FF(kFtrunc, __builtin_truncf(a[i]))
         FF(kFround, __builtin_rintf(a[i]))
-        FF(kFfract, a[i] - __builtin_floorf(a[i]))
+        // (below 1 always, as Metal says: a hair below a whole number is rounded up to it)
+        FF(kFfract, belowOne(a[i] - __builtin_floorf(a[i])))
         FF(kFsign, a[i] > 0.0f ? 1.0f : a[i] < 0.0f ? -1.0f : 0.0f)
         FF(kFexp2, exp2Of(a[i]))
         FF(kFlog2, log2Of(a[i]))
