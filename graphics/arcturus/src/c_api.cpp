@@ -573,6 +573,15 @@ uint64_t arcturus_engine_buffer_gpu_address(arcturus_engine_buffer* b) { return 
 
 // --- textures and samplers ---------------------------------------------------------------------------------------------
 
+// a texture made, as the caller holds it; or none, and WHY it was refused for arcturus_engine_error()
+static arcturus_engine_texture* handOut(std::shared_ptr<Texture> t, const std::string& why) {
+    if (t == nullptr) {
+        failed(why);
+        return nullptr;
+    }
+    return new arcturus_engine_texture{std::move(t)};
+}
+
 arcturus_engine_texture* arcturus_engine_texture_new(arcturus_engine_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
                                                unsigned usage) {
     return arcturus_engine_texture_new_levels(d, type, pixelFormat, width, height, 1, usage);
@@ -590,14 +599,7 @@ arcturus_engine_texture* arcturus_engine_texture_new_3d(arcturus_engine_device* 
     desc.depth = depth;
     desc.usage = usage;
     std::string why;
-    std::shared_ptr<Texture> t = Texture::make(*d->gpu, desc, &why);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::make(*d->gpu, desc, &why), why);
 }
 
 arcturus_engine_texture* arcturus_engine_texture_new_array(arcturus_engine_device* d, unsigned pixelFormat, unsigned width, unsigned height, unsigned layers,
@@ -610,14 +612,7 @@ arcturus_engine_texture* arcturus_engine_texture_new_array(arcturus_engine_devic
     desc.depth = layers;
     desc.usage = usage;
     std::string why;
-    std::shared_ptr<Texture> t = Texture::make(*d->gpu, desc, &why);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::make(*d->gpu, desc, &why), why);
 }
 
 arcturus_engine_texture* arcturus_engine_texture_new_layers(arcturus_engine_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
@@ -630,14 +625,7 @@ arcturus_engine_texture* arcturus_engine_texture_new_layers(arcturus_engine_devi
     desc.depth = layers;
     desc.usage = usage;
     std::string why;
-    std::shared_ptr<Texture> t = Texture::make(*d->gpu, desc, &why);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::make(*d->gpu, desc, &why), why);
 }
 
 arcturus_engine_texture* arcturus_engine_texture_new_layered(arcturus_engine_device* d, unsigned type, unsigned pixelFormat, unsigned width, unsigned height,
@@ -651,14 +639,7 @@ arcturus_engine_texture* arcturus_engine_texture_new_layered(arcturus_engine_dev
     desc.mipLevels = levels;
     desc.usage = usage;
     std::string why;
-    std::shared_ptr<Texture> t = Texture::make(*d->gpu, desc, &why);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::make(*d->gpu, desc, &why), why);
 }
 
 arcturus_engine_texture* arcturus_engine_texture_new_cube(arcturus_engine_device* d, unsigned pixelFormat, unsigned size, unsigned usage) {
@@ -669,14 +650,7 @@ arcturus_engine_texture* arcturus_engine_texture_new_cube(arcturus_engine_device
     desc.depth = 6;
     desc.usage = usage;
     std::string why;
-    std::shared_ptr<Texture> t = Texture::make(*d->gpu, desc, &why);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::make(*d->gpu, desc, &why), why);
 }
 
 arcturus_engine_texture* arcturus_engine_texture_new_multisample(arcturus_engine_device* d, unsigned pixelFormat, unsigned width, unsigned height, unsigned samples,
@@ -689,14 +663,7 @@ arcturus_engine_texture* arcturus_engine_texture_new_multisample(arcturus_engine
     desc.samples = samples;
     desc.usage = usage;
     std::string why;
-    std::shared_ptr<Texture> t = Texture::make(*d->gpu, desc, &why);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::make(*d->gpu, desc, &why), why);
 }
 
 unsigned arcturus_engine_texture_samples(arcturus_engine_texture* t) { return t->texture->samples(); }
@@ -732,14 +699,7 @@ arcturus_engine_texture* arcturus_engine_texture_new_levels(arcturus_engine_devi
     desc.height = height;
     desc.usage = usage;
     std::string why;
-    std::shared_ptr<Texture> t = Texture::make(*d->gpu, desc, &why);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::make(*d->gpu, desc, &why), why);
 }
 
 unsigned arcturus_engine_texture_origin(arcturus_engine_texture* t) {
@@ -755,14 +715,7 @@ arcturus_engine_texture* arcturus_engine_texture_new_compressed(arcturus_engine_
     desc.usage = usage;
     desc.compressed = true;
     std::string why;
-    std::shared_ptr<Texture> t = Texture::make(*d->gpu, desc, &why);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::make(*d->gpu, desc, &why), why);
 }
 
 namespace {
@@ -778,14 +731,7 @@ arcturus_engine_texture* textureOverSurface(arcturus_engine_device* d, unsigned 
     desc.height = height;
     desc.usage = usage;
     std::string why;
-    std::shared_ptr<Texture> t = Texture::wrapSurface(*d->gpu, surfaceId, desc, &why, chroma);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::wrapSurface(*d->gpu, surfaceId, desc, &why, chroma), why);
 }
 }  // namespace
 
@@ -810,14 +756,7 @@ arcturus_engine_texture* arcturus_engine_texture_new_iosurface_plane(arcturus_en
     desc.usage = usage;
     std::string why;
     const Texture::PlaneView plane{planeOffset, planeRowBytes, planeWidth, planeHeight, elementBytes};
-    std::shared_ptr<Texture> t = Texture::wrapSurfacePlane(*d->gpu, surfaceId, desc, plane, &why);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::wrapSurfacePlane(*d->gpu, surfaceId, desc, plane, &why), why);
 }
 
 arcturus_engine_texture* arcturus_engine_texture_new_buffer(arcturus_engine_buffer* b, unsigned type, unsigned pixelFormat, unsigned width, unsigned height, unsigned usage,
@@ -829,41 +768,20 @@ arcturus_engine_texture* arcturus_engine_texture_new_buffer(arcturus_engine_buff
     desc.height = height;
     desc.usage = usage;
     std::string why;
-    std::shared_ptr<Texture> t = Texture::overBuffer(b->buffer, offset, bytesPerRow, desc, &why);
-    if (t == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(t);
-    return r;
+    return handOut(Texture::overBuffer(b->buffer, offset, bytesPerRow, desc, &why), why);
 }
 
 arcturus_engine_texture* arcturus_engine_texture_new_view(arcturus_engine_texture* t, unsigned pixelFormat, unsigned type, unsigned baseLevel, unsigned levels,
                                                     unsigned baseSlice, unsigned slices) {
     std::string why;
-    std::shared_ptr<Texture> v = Texture::view(t->texture, PixelFormat(pixelFormat), TextureType(type), baseLevel, levels, baseSlice, slices, &why);
-    if (v == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(v);
-    return r;
+    return handOut(Texture::view(t->texture, PixelFormat(pixelFormat), TextureType(type), baseLevel, levels, baseSlice, slices, &why), why);
 }
 
 arcturus_engine_texture* arcturus_engine_texture_new_swizzled(arcturus_engine_texture* t, unsigned red, unsigned green, unsigned blue, unsigned alpha) {
     std::string why;
     const uint8_t s[4] = {uint8_t(red > 255 ? 255 : red), uint8_t(green > 255 ? 255 : green), uint8_t(blue > 255 ? 255 : blue),
                           uint8_t(alpha > 255 ? 255 : alpha)};
-    std::shared_ptr<Texture> v = Texture::swizzled(t->texture, s, &why);
-    if (v == nullptr) {
-        failed(why);
-        return nullptr;
-    }
-    auto* r = new arcturus_engine_texture;
-    r->texture = std::move(v);
-    return r;
+    return handOut(Texture::swizzled(t->texture, s, &why), why);
 }
 
 int arcturus_engine_texture_plan_bytes(unsigned type, unsigned pixelFormat, unsigned width, unsigned height, unsigned depth, unsigned levels, unsigned samples,
