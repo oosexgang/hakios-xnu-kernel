@@ -940,6 +940,7 @@ extern unsigned hm_reuse_checked, hm_reuse_racing;
 BOOL hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pass *pass, ArcturusTexture **texture, char *why, size_t size);
 BOOL hm_owes_clear(const struct arcturus_engine_render_pass *pass);
 void hm_spend_clears(struct arcturus_engine_render_pass *pass);
+void hm_shadow_target(id texture, id<MTLCommandBuffer> cb);     /* CB writes the texture: a surface behind a copy gets it */
 void hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb);
 BOOL hm_gmem_on(void); /* metal_gmem=1: tiled rendering where a pass allows it */
 BOOL hm_binning_on(void); /* metal_gmem_binning=1: the hardware's binning in GMEM passes */

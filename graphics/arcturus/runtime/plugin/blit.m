@@ -33,6 +33,8 @@ hm_blit_texture(arcturus_engine_cb *cb, id object, const char *what)
 		arcturus_engine_cb_refuse(cb, why);
 		return NULL;
 	}
+	/* (a surface read through a copy: the copy as the surface is now) */
+	[(ArcturusTexture *)object darwinRefreshShadow];
 	return [(ArcturusTexture *)object darwinTexture];
 }
 
@@ -139,6 +141,7 @@ HM_REFUSES_OUT_LOUD
 	if (to == NULL) {
 		return;
 	}
+	hm_shadow_target(destinationTexture, (id<MTLCommandBuffer>)_commandBuffer);
 	if (!hm_place(from, sourceSlice, sourceOrigin.z, sourceSize.depth, &first) ||
 	    !hm_place(to, destinationSlice, destinationOrigin.z, sourceSize.depth, &into)) {
 		hm_refuse_copy(cb, "a texture copy", sourceSize, sourceSlice, sourceOrigin.z,
@@ -244,6 +247,7 @@ HM_REFUSES_OUT_LOUD
 	if (to == NULL) {
 		return;
 	}
+	hm_shadow_target(destinationTexture, (id<MTLCommandBuffer>)_commandBuffer);
 	if (!hm_place(to, destinationSlice, destinationOrigin.z, sourceSize.depth, &first)) {
 		hm_refuse_copy(cb, "a buffer-to-texture copy", sourceSize, destinationSlice, destinationOrigin.z,
 			       "a depth and a z are a 3D texture's, a slice any other's");

@@ -544,6 +544,7 @@ HM_REFUSES_OUT_LOUD
 	if (![self darwinRegion:region level:level slice:slice bytes:bytes isFor:"replaceRegion"]) {
 		return;
 	}
+	[self darwinRefreshShadow];
 	/* a 2D array's layer SLICE, or a cube's face: the core's slice copy, one slice at the layer */
 	if (hm_layered(arcturus_engine_texture_type(_texture))) {
 		if (arcturus_engine_texture_replace_3d(_texture, (unsigned)level, (unsigned)region.origin.x, (unsigned)region.origin.y, (unsigned)slice, (unsigned)region.size.width,
@@ -572,6 +573,7 @@ HM_REFUSES_OUT_LOUD
 			 (unsigned long)region.size.width, (unsigned long)region.size.height, (unsigned long)region.origin.x,
 			 (unsigned long)region.origin.y, (unsigned long)bytesPerRow, arcturus_engine_error());
 	}
+	[self darwinWriteBackShadow];   /* (a surface behind a copy has them too) */
 }
 
 - (void)getBytes:(void *)bytes bytesPerRow:(NSUInteger)bytesPerRow fromRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level
@@ -586,6 +588,7 @@ HM_REFUSES_OUT_LOUD
 	if (![self darwinRegion:region level:level slice:slice bytes:bytes isFor:"getBytes"]) {
 		return;
 	}
+	[self darwinRefreshShadow];
 	if (hm_layered(arcturus_engine_texture_type(_texture))) {
 		if (arcturus_engine_texture_read_3d(_texture, (unsigned)level, (unsigned)region.origin.x, (unsigned)region.origin.y, (unsigned)slice, (unsigned)region.size.width,
 						 (unsigned)region.size.height, 1, bytes, bytesPerRow, bytesPerImage) != 0) {

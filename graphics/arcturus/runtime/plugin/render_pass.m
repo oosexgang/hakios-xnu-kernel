@@ -317,7 +317,7 @@ hm_spend_clears(struct arcturus_engine_render_pass *pass)
 
 /* A surface drawn into through a copy of its rows (-darwinShadow:): the copy as the surface is now, for a Load, and
  * what the pass drew back into the surface once the command buffer is done -- as for a kernel's writes */
-static void
+void
 hm_shadow_target(id t, id<MTLCommandBuffer> cb)
 {
 	if (t != nil && [t isKindOfClass:[ArcturusTexture class]] && [(ArcturusTexture *)t darwinIsTurned]) {

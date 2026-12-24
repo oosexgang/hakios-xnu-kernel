@@ -309,6 +309,36 @@ views(id<MTLDevice> device, id<MTLCommandQueue> queue)
 		check(t == over ? "a surface of rows 80 bytes apart is drawn into" : "... and through a view of its texture",
 		    status == MTLCommandBufferStatusCompleted && last == (t == over ? 0xffffff00u : 0xffff0000u));
 	}
+	/* its bytes, by the processor and by a blit: the surface's as they are now, and into the surface */
+	const uint32_t black = 0xff000000u, white = 0xffffffffu;
+	uint32_t *pixels, seen = 0;
+	id<MTLBuffer> out = [device newBufferWithLength:4 options:0];
+	id<MTLBuffer> in = [device newBufferWithBytes:&white length:4 options:0];
+
+	IOSurfaceLock(surface, 0, NULL);
+	pixels = IOSurfaceGetBaseAddress(surface);
+	pixels[1] = 0x12345678u;
+	IOSurfaceUnlock(surface, 0, NULL);
+	[over getBytes:&seen bytesPerRow:80 fromRegion:MTLRegionMake2D(1, 0, 1, 1) mipmapLevel:0];
+	check("getBytes of a surface read through a copy: what the surface holds now", seen == 0x12345678u);
+	[over replaceRegion:MTLRegionMake2D(2, 0, 1, 1) mipmapLevel:0 withBytes:&black bytesPerRow:80];
+	IOSurfaceLock(surface, 0, NULL);
+	const uint32_t replaced = pixels[2];
+	pixels[1] = 0x87654321u;
+	IOSurfaceUnlock(surface, 0, NULL);
+	check("replaceRegion of it: into the surface", replaced == black);
+	blit(queue, ^(id<MTLBlitCommandEncoder> e) {
+		[e copyFromTexture:over sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(1, 0, 0) sourceSize:MTLSizeMake(1, 1, 1) toBuffer:out
+		  destinationOffset:0 destinationBytesPerRow:4 destinationBytesPerImage:4];
+		[e copyFromBuffer:in sourceOffset:0 sourceBytesPerRow:4 sourceBytesPerImage:4 sourceSize:MTLSizeMake(1, 1, 1) toTexture:over destinationSlice:0
+		 destinationLevel:0 destinationOrigin:MTLOriginMake(3, 0, 0)];
+	});
+	IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL);
+	check("a blit out of it and one into it: the same", *(uint32_t *)[out contents] == 0x87654321u && pixels[3] == white && pixels[1] == 0x87654321u);
+	IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+	[out release];
+	[in release];
+
 	d.width = 24;
 	check("a texture wider than its surface is refused", [device newTextureWithDescriptor:d iosurface:surface plane:0] == nil);
 	d.width = 20;
