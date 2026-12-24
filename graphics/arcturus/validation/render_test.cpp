@@ -4281,6 +4281,21 @@ TEST(an_indexed_draw_is_the_seven_word_form_with_primitive_restart) {
     CHECK_EQ(e32.reg(REG_A6XX_VFD_INDEX_OFFSET), 1u);
     auto cb32 = drawOnce(r, attrProgram(), pass, d32, render::Options{}, vsb5);
     CHECK(cb32->status() == CommandBuffer::kCompleted);
+    // a base vertex below zero: indices 100 to 102 of a list whose first hundred vertices were left out
+    const uint32_t far[3] = {100, 101, 102};
+    auto ibFar = bufferWith(r, far, sizeof far);
+    Draw dFar = wholeDraw(3);
+    dFar.indexBuffer = ibFar.get();
+    dFar.indexType = 1;
+    dFar.baseVertex = -100;
+    auto cbFar = drawOnce(r, attrProgram(), pass, dFar, render::Options{}, vsb5);
+    CHECK(cbFar->status() == CommandBuffer::kCompleted);
+    if (cbFar->status() != CommandBuffer::kCompleted) std::printf("       %s | %s\n", cbFar->error().c_str(), r.fake->stats().lastFault.c_str());
+    CHECK_EQ(r.fake->stats().lastDraw.vertexIndexOffset, 0xffffff9cu);
+    // ...and one under the first index, which would be vertex -1
+    dFar.baseVertex = -101;
+    CHECK(drawOnce(r, attrProgram(), pass, dFar, render::Options{}, vsb5)->status() == CommandBuffer::kError);
+    CHECK(has(r.fake->stats().lastFault, "vertex attribute 0: vertex 4294967295's element ends at byte"));
     // an index past what the vertex buffer holds (index 9 + base 1 = vertex 10 of 5) is the fake's to catch: it reads
     // the indices; drawn from offset 0 the 9 is in the draw
     Draw bad = d32;
@@ -4321,9 +4336,6 @@ TEST(an_indexed_or_instanced_draw_refuses_what_it_cannot_serve) {
     x.vertexCount = ib->length() / 2 + 1;
     refusedWith(attrProgram(), x, ("a draw of " + std::to_string(ib->length() / 2 + 1) + " indices from an index buffer holding " + std::to_string(ib->length() / 2) +
                                    " past its offset").c_str());
-    x = d;
-    x.baseVertex = -1;
-    refusedWith(attrProgram(), x, "a base vertex of -1: a negative one is not served (VFD_INDEX_OFFSET is added unsigned)");
     // per instance: the last instance step past the buffer
     Program inst = attrProgram();
     inst.vertexDescriptor.layouts[0] = VertexLayout{12, VertexStep::kPerInstance, 1};

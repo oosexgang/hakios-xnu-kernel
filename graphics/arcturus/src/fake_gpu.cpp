@@ -1466,10 +1466,10 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
         return false;
     }
     // the indices of a DMA draw: 16 or 32 bits, MAX_INDICES of them from INDX_BASE inside a buffer, the count within it;
-    // read here (the model has the memory) for the highest index the fetch below must hold, the restart index skipped
+    // read here (the model has the memory) for the highest and the lowest index the fetch below must hold, the restart index skipped
     // when PC_PRIMITIVE_CNTL_0 restarts, and then the restart index the type's all-ones
     d.indexed = count == 7;
-    uint64_t highestIndex = 0;
+    uint64_t highestIndex = 0, lowestIndex = ~0ull;
     if (d.indexed) {
         d.indexSize = fieldOf(p[0], CP_DRAW_INDX_OFFSET_0_INDEX_SIZE__MASK, CP_DRAW_INDX_OFFSET_0_INDEX_SIZE__SHIFT);
         d.indexBase = p[4] | uint64_t(p[5]) << 32;
@@ -1495,8 +1495,9 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
             uint32_t v = 0;
             memcpy(&v, idx + uint64_t(i) * bytes, bytes);
             if (restart && v == restartIndex) continue;
-            highestIndex = std::max<uint64_t>(highestIndex, v);
+            highestIndex = std::max<uint64_t>(highestIndex, v), lowestIndex = std::min<uint64_t>(lowestIndex, v);
         }
+        if (lowestIndex > highestIndex) lowestIndex = highestIndex;   // (nothing but restarts)
     }
     // the pass: begun by the marker, in sysmem with no bins (GRAS_BIN_CONTROL and RB_BIN_CONTROL alike), or in a GMEM
     // tile whose bin, window and CCU hold together (tileState)
@@ -2044,8 +2045,11 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
             fault(text("vertex attribute %llu is fetched per instance with a step rate of 0", i));
             return false;
         }
-        uint64_t last = instanced ? uint64_t(d.numInstances - 1) / stepRate
-                                  : uint64_t(reg(REG_A6XX_VFD_INDEX_OFFSET)) + (d.indexed ? highestIndex : uint64_t(d.numIndices - 1));
+        // (the first instance added after the division, as Vulkan's firstInstance is; the vertex offset in 32 bits, where a
+        // negative one is added as itself -- an index under it lands near the top, past every buffer)
+        const uint32_t from = reg(REG_A6XX_VFD_INDEX_OFFSET);
+        uint64_t last = instanced ? uint64_t(reg(REG_A6XX_VFD_INSTANCE_START_OFFSET)) + uint64_t(d.numInstances - 1) / stepRate
+                                  : std::max(uint32_t(from + uint32_t(d.indexed ? highestIndex : uint64_t(d.numIndices - 1))), uint32_t(from + uint32_t(d.indexed ? lowestIndex : 0)));
         if (elem == 0) {
             fault(text("vertex attribute %llu: VFD_DECODE_INSTR.FORMAT is not a vertex format this model knows", i));
             return false;

@@ -916,7 +916,7 @@
 }
 
 /* Indexed draws: arcturus-engine's 7-word CP_DRAW_INDX_OFFSET with Metal's primitive restart; it refuses by name what it
- * does not serve (a negative base vertex, an offset that is not a multiple of the index size) */
+ * does not serve (an offset that is not a multiple of the index size) */
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)primitive indexCount:(NSUInteger)indexCount indexType:(MTLIndexType)indexType
 		  indexBuffer:(id)indexBuffer indexBufferOffset:(NSUInteger)indexBufferOffset
 {

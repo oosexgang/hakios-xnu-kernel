@@ -539,7 +539,7 @@ int arcturus_engine_cb_draw3(arcturus_engine_cb *cb, arcturus_engine_program *pr
     arcturus_engine_sampler *const *fs_samplers, unsigned fs_sampler_count);
 /* -drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:, the
  * tables as arcturus_engine_cb_draw2's: INDEX_COUNT indices of INDEX_TYPE (MTLIndexType: UInt16 0, UInt32 1) from
- * INDEX_BUFFER at INDEX_OFFSET, BASE_VERTEX added to each (a negative one refused), primitive restart at the type's
+ * INDEX_BUFFER at INDEX_OFFSET, BASE_VERTEX added to each (a negative one too), primitive restart at the type's
  * all-ones as Metal has it; BASE_INSTANCE the first instance [[instance_id]] counts from. The index buffer stays alive until the command buffer completes. */
 int arcturus_engine_cb_draw_indexed(arcturus_engine_cb *cb, arcturus_engine_program *program,
     const struct arcturus_engine_render_pass *pass, const struct arcturus_engine_viewport *viewport,
