@@ -98,7 +98,8 @@ tags yet, so the current work is one section.
   still have no driver of their own; where one goes is in [the engine's README](graphics/arcturus/README.md). The
   Adreno's machine code is what it was, on the 3398 iOS shaders compared before and after.
 - **Metal, nearer to what Apple's does.** A buffer copy or fill past the end is left out like any other refused work, and no longer
-  takes the frame it was in with it. Arcturus and its Metal plug-in were read through, and what they refused or left
+  takes the frame it was in with it; nor does a depth resolve, which is not served, take its pass. Kernels store into 1D
+  textures, and a grid of fewer threads than a group has is run. Arcturus and its Metal plug-in were read through, and what they refused or left
   out without a word is served: alpha to coverage and alpha to one, depth bias and clamp, wireframe, pipelines that
   rasterize nothing, barriers between draws, level ranges for a bound sampler, views with a swizzle, copies between block
   formats and of single slices, buffer fills at any byte. Command buffers run in the order they were enqueued, one may wait
