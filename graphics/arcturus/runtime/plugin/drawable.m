@@ -15,7 +15,7 @@ static _Atomic uint64_t hmd_calls, hmd_got, hmd_nil, hmd_presented, hmd_waits, h
 static _Atomic uint64_t hmd_inflight_since;
 static _Atomic int hmd_inflight_main;
 static os_unfair_lock hmd_lock = OS_UNFAIR_LOCK_INIT;
-static void *hmd_layer;
+static void *hmd_layer;         /* the layer whose call hmd_inflight_since times, retained while it does */
 static IMP hmd_orig_next, hmd_orig_present, hmd_orig_present_at, hmd_orig_present_after;
 static bool hmd_unstick_on = true;
 
@@ -39,21 +39,21 @@ hmd_next(id self, SEL cmd)
 
 	if (mine) {
 		atomic_store(&hmd_inflight_main, pthread_main_np());
-	}
-	os_unfair_lock_lock(&hmd_lock);
-	if (hmd_layer != (void *)self) {
-		void *old = hmd_layer;
-
+		os_unfair_lock_lock(&hmd_lock);
 		hmd_layer = (void *)CFRetain((CFTypeRef)self);
-		if (old != NULL) {
-			CFRelease((CFTypeRef)old);
-		}
+		os_unfair_lock_unlock(&hmd_lock);
 	}
-	os_unfair_lock_unlock(&hmd_lock);
 	drawable = ((id (*)(id, SEL))hmd_orig_next)(self, cmd);
 	us = hmd_us(mach_absolute_time() - began);
 	if (mine) {
+		void *held;
+
+		os_unfair_lock_lock(&hmd_lock);
+		held = hmd_layer;
+		hmd_layer = NULL;
+		os_unfair_lock_unlock(&hmd_lock);
 		atomic_store(&hmd_inflight_since, 0);
+		CFRelease((CFTypeRef)held);     /* (the caller has the layer too: not its last reference) */
 	}
 	atomic_fetch_add(&hmd_calls, 1);
 	if (us >= 4000) {

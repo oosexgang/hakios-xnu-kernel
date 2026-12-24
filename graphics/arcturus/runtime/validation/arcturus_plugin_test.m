@@ -19,6 +19,7 @@
 #import <objc/runtime.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 static int failures;
 
@@ -439,6 +440,74 @@ argument_buffers(id<MTLDevice> device)
 	[buffer release];
 }
 
+/* A layer that gives no drawable for 400 ms is freed by turning its texture usage over (drawable.m), and it alone, and no
+ * layer is kept for that once its call is over. QuartzCore's own -nextDrawable is played here, put in before the device is
+ * made, as the plug-in wraps what it finds: STUCK's call takes 700 ms, any other's none. */
+static id stuck;                                /* (assigned: not the reason a layer lives) */
+static _Atomic int turnedStuck, turnedOther, gone;
+
+@interface Gone : NSObject
+@end
+@implementation Gone
+- (void)dealloc { gone++; [super dealloc]; }
+@end
+
+static void
+play_layers(void)
+{
+	Class layer = objc_getClass("CAMetalLayer");
+
+	if (layer == Nil) return;
+	method_setImplementation(class_getInstanceMethod(layer, sel_getUid("nextDrawable")), imp_implementationWithBlock(^id(id self) {
+		if (self == stuck) usleep(700 * 1000);
+		return nil;
+	}));
+	method_setImplementation(class_getInstanceMethod(layer, sel_getUid("setTextureUsage:")), imp_implementationWithBlock(^(id self, NSUInteger usage) {
+		(void)usage;
+		if (self == stuck) turnedStuck++;
+		else turnedOther++;
+	}));
+}
+
+static void
+drawables(void)
+{
+	Class layer = objc_getClass("CAMetalLayer");
+	static char key;
+
+	if (layer == Nil) return;
+	@autoreleasepool {
+		id slow = [[layer alloc] init], quick = [[layer alloc] init];
+		dispatch_group_t group = dispatch_group_create();
+
+		for (id l in @[ slow, quick ]) {
+			Gone *g = [[Gone alloc] init];
+
+			objc_setAssociatedObject(l, &key, g, OBJC_ASSOCIATION_RETAIN);
+			[g release];
+		}
+		stuck = slow;
+		turnedStuck = turnedOther = 0;
+		dispatch_group_async(group, dispatch_get_global_queue(0, 0), ^{
+			@autoreleasepool {
+				(void)((id (*)(id, SEL))objc_msgSend)(slow, sel_getUid("nextDrawable"));
+			}
+		});
+		usleep(100 * 1000);
+		(void)((id (*)(id, SEL))objc_msgSend)(quick, sel_getUid("nextDrawable"));
+		dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+		check("the layer that waits for a drawable is freed, not the last one asked", turnedStuck == 2 && turnedOther == 0);
+		stuck = nil;
+		dispatch_release(group);
+		[slow release];
+		[quick release];
+	}
+	/* (a new layer is held by the thread's transaction too, until that is flushed) */
+	((void (*)(id, SEL))objc_msgSend)(objc_getClass("CATransaction"), sel_getUid("flush"));
+	for (int i = 0; i < 100 && gone < 2; i++) usleep(10 * 1000);        /* (a look at the layer may be going on) */
+	check("... and neither is kept after", gone == 2);
+}
+
 /* a heap is a budget: what is let go of is there to be had again */
 static void
 heaps(id<MTLDevice> device)
@@ -591,6 +660,7 @@ main(void)
 		if (cls == Nil) {
 			return 1;
 		}
+		play_layers();
 		id<MTLDevice> device = ((id (*)(id, SEL, unsigned int))objc_msgSend)([cls alloc], sel_registerName("initWithAcceleratorPort:"), 0);
 		id<MTLCommandQueue> queue = [device newCommandQueue];
 
@@ -605,6 +675,7 @@ main(void)
 		views(device, queue);
 		samplers(device);
 		argument_buffers(device);
+		drawables();
 		heaps(device);
 		order(device, queue);
 		[queue release];
