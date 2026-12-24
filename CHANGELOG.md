@@ -15,7 +15,8 @@ tags yet, so the current work is one section.
   driven through Android's HALs. It comes from hakios-gsi (vcvkk). `gsi/build.sh` makes it in six layers (Google's
   image, the kernel, Android's side, the GPU, iOS out of your IPSW, the image), says beforehand what each still needs, and
   takes any layer from another build. The kernel was built and linked for it from this tree; **a whole image from this tree
-  has not been built or booted yet**. ([gsi.md](Documentation/gsi.md), [gsi-internals.md](Documentation/gsi-internals.md))
+  has not been built or booted yet**. All of it is in `gsi/`, under names of its own: in hakios-gsi they begin with `um`,
+  and boot arguments, `/dev` names and images of the one are not the other's. ([gsi.md](Documentation/gsi.md), [gsi-internals.md](Documentation/gsi-internals.md))
 
 - **The GSI's drivers, tried without a phone.** Disks, touch, sound, sensors, cameras, positions and Wi-Fi of the kernel that
   runs as a Linux program had no test; a Linux played by the build machine found twelve faults, now mended. A write that had
@@ -96,7 +97,8 @@ tags yet, so the current work is one section.
   with its GPU off iOS starts and draws this way, at 10 to 20 frames a second: usable, not smooth. Mali and other GPUs
   still have no driver of their own; where one goes is in [the engine's README](graphics/arcturus/README.md). The
   Adreno's machine code is what it was, on the 3398 iOS shaders compared before and after.
-- **Metal, nearer to what Apple's does.** Arcturus and its Metal plug-in were read through, and what they refused or left
+- **Metal, nearer to what Apple's does.** A buffer copy or fill past the end is left out like any other refused work, and no longer
+  takes the frame it was in with it. Arcturus and its Metal plug-in were read through, and what they refused or left
   out without a word is served: alpha to coverage and alpha to one, depth bias and clamp, wireframe, pipelines that
   rasterize nothing, barriers between draws, level ranges for a bound sampler, views with a swizzle, copies between block
   formats and of single slices, buffer fills at any byte. Command buffers run in the order they were enqueued, one may wait
