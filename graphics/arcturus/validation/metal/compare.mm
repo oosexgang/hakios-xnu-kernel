@@ -168,10 +168,10 @@ void arithmetic() {
     expressions("small-int", false, 0, {
         "uint(uchar(i) + uchar(j))", "uint(uchar(uchar(i) + uchar(j)))", "uint(int(char(i)))", "uint(ushort(i) * ushort(j))", "uint(ushort(ushort(i) * ushort(j)))", "uint(int(short(i) >> (j & 15)))", "uint(ushort(i) >> (j & 15))",
         "as_type<uint>(uchar4(i, j, n, i >> 8))", "as_type<uint>(ushort2(i, j))", "uint(as_type<uchar4>(i).z)", "uint(int(as_type<char4>(i).w))", "uint(as_type<ushort2>(i).y)", "uint(clz(ushort(i)))", "uint(clz(uchar(i)))", "uint(popcount(ushort(i)))",
-        "uint(addsat(uchar(i), uchar(j)))", "uint(int(subsat(char(i), char(j))))", "uint(max(short(i), short(j)))", "uint(abs(short(i)))", "uint(uchar(i) / max(uchar(j), uchar(1)))", "uint(int(short(i) / max(short(j & 0xff), short(1))))", "uint(reverse_bits(ushort(i)))"});
+        "uint(addsat(uchar(i), uchar(j)))", "uint(int(subsat(char(i), char(j))))", "uint(max(short(i), short(j)))", "uint(abs(short(i)))", "uint(uchar(i) / max(uchar(j), uchar(1)))", "uint(int(short(i) / max(short(j & 0xff), short(1))))", "uint(reverse_bits(ushort(i)))", "uint(reverse_bits(uchar(i)))", "uint(ctz(ushort(i)))", "uint(ctz(uchar(i & 0xf0)))", "uint(popcount(uchar(i)))", "uint(extract_bits(ushort(i), j & 7, 1 + (n & 7)))", "uint(int(extract_bits(short(i), j & 7, 1 + (n & 7))))", "uint(insert_bits(ushort(i), ushort(j), n & 7, 1 + (i & 7)))"});
     expressions("long", false, 0, {
         "uint((ulong(i) * ulong(j)) >> 32)", "uint((ulong(i) << 32 | j) >> (n & 63))", "uint(((ulong(i) << 32 | j) << (n & 63)) >> 32)", "uint((long(ulong(i) << 32 | j) >> (n & 63)) >> 32)", "uint((ulong(i) + ulong(j)) >> 32)", "uint((ulong(i) - ulong(j)) >> 32)",
-        "uint((ulong(i) << 32 | j) / max(ulong(n), 1ul))", "uint((ulong(i) << 32 | j) % max(ulong(n), 1ul))", "uint((ulong(i) << 32 | j) < (ulong(i) << 32 | n))", "uint(long(int(i)) >> 32)", "uint(clz(ulong(i & 0xff) << 32 | j))", "uint(popcount(ulong(i) << 32 | j))", "uint(min(ulong(i) << 1, ulong(j)))"});
+        "uint((ulong(i) << 32 | j) / max(ulong(n), 1ul))", "uint((ulong(i) << 32 | j) % max(ulong(n), 1ul))", "uint((ulong(i) << 32 | j) < (ulong(i) << 32 | n))", "uint(long(int(i)) >> 32)", "uint(clz(ulong(i & 0xff) << 32 | j))", "uint(popcount(ulong(i) << 32 | j))", "uint(reverse_bits(ulong(i) << 32 | j) >> 32)", "uint(reverse_bits(ulong(i) << 32 | j))", "uint(min(ulong(i) << 1, ulong(j)))"});
     expressions("packing", false, 0, {
         "pack_float_to_unorm4x8(saturate(float4(x, y, z, 0.5f)))", "pack_float_to_snorm4x8(clamp(float4(x, y, z, 0.5f), -1.0f, 1.0f))", "pack_half_to_unorm4x8(half4(0, 1, 0.5h, 0.25h))",
         "pack_float_to_unorm2x16(saturate(float2(x, y)))", "pack_float_to_snorm2x16(clamp(float2(x, y), -1.0f, 1.0f))", "uint(pack_float_to_unorm565(saturate(float3(x, y, z))))"});
@@ -710,7 +710,7 @@ void speed() {
         pass.color0 = (c.halves ? halfInto : into).ours, pass.load_action = 1, pass.store_action = 1;
         const arcturus_engine_viewport vp{0, 0, double(W), double(H), 0, 1};
         double best = 1e9;
-        for (uint32_t round = 0; round < (getenv("ROUNDS") ? atoi(getenv("ROUNDS")) : 12); round++) {
+        for (int round = 0; round < (getenv("ROUNDS") ? atoi(getenv("ROUNDS")) : 12); round++) {
             arcturus_engine_cb* cb = arcturus_engine_cb_new(gQueue);
             const uint64_t zero[1] = {0};
             if (arcturus_engine_cb_draw2(cb, p, &pass, &vp, nullptr, 4, 0, 4, 1, nullptr, nullptr, 0, &ub.ours, zero, 1, &(c.halves ? halfT : t).ours, 1, &os, 1) != 0) { refused(c.name, "draw"); break; }

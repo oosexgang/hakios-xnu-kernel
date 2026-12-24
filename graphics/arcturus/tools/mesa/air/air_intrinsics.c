@@ -190,6 +190,29 @@ air_fmod(nir_builder *b, nir_def *x, nir_def *y)
    return nir_bcsel(b, nir_feq_imm(b, r, 0.0), sx, r);
 }
 
+/* Counting and turning bits. NIR has uclz and bitfield_reverse for 32 bits alone, Metal both for every integer: a narrower
+ * value is widened and the answer set right for the bits it does not have, a wider one taken in two halves. */
+static nir_def *
+clz_of(nir_builder *b, nir_def *v)
+{
+   if (v->bit_size == 64) {
+      nir_def *lo = nir_unpack_64_2x32_split_x(b, v), *hi = nir_unpack_64_2x32_split_y(b, v);
+      return nir_u2u64(b, nir_bcsel(b, nir_ieq_imm(b, hi, 0), nir_iadd_imm(b, nir_uclz(b, lo), 32), nir_uclz(b, hi)));
+   }
+   nir_def *n = nir_uclz(b, nir_u2u32(b, v));
+   return v->bit_size == 32 ? n : nir_u2uN(b, nir_iadd_imm(b, n, -(int64_t)(32 - v->bit_size)), v->bit_size);
+}
+
+static nir_def *
+reverse_bits_of(nir_builder *b, nir_def *v)
+{
+   if (v->bit_size == 64)
+      return nir_pack_64_2x32_split(b, nir_bitfield_reverse(b, nir_unpack_64_2x32_split_y(b, v)),
+                                    nir_bitfield_reverse(b, nir_unpack_64_2x32_split_x(b, v)));
+   nir_def *n = nir_bitfield_reverse(b, nir_u2u32(b, v));
+   return v->bit_size == 32 ? n : nir_u2uN(b, nir_ushr_imm(b, n, 32 - v->bit_size), v->bit_size);
+}
+
 /* -- the families ------------------------------------------------------- */
 
 static bool
@@ -639,26 +662,29 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
    } else if (!strcmp(op, "mul_hi")) {
       r = is_signed ? nir_imul_high(&c->b, a[0], a[1]) : nir_umul_high(&c->b, a[0], a[1]);
    } else if (!strcmp(op, "popcount")) {
-      r = nir_bit_count(&c->b, a[0]);
+      r = nir_u2uN(&c->b, nir_bit_count(&c->b, a[0]), a[0]->bit_size);
    } else if (!strcmp(op, "clz")) {
-      r = nir_uclz(&c->b, a[0]);
+      r = clz_of(&c->b, a[0]);
    } else if (!strcmp(op, "ctz")) {
       /* Metal's ctz returns the type's width when the value is zero */
-      nir_def *lsb = nir_find_lsb(&c->b, a[0]);
+      nir_def *lsb = nir_u2uN(&c->b, nir_find_lsb(&c->b, a[0]), a[0]->bit_size);
       r = nir_bcsel(&c->b, nir_ieq_imm(&c->b, a[0], 0),
                     nir_imm_intN_t(&c->b, a[0]->bit_size, a[0]->bit_size), lsb);
    } else if (!strcmp(op, "reverse_bits")) {
-      r = nir_bitfield_reverse(&c->b, a[0]);
+      r = reverse_bits_of(&c->b, a[0]);
    } else if (!strcmp(op, "rotate")) {
       r = nir_urol(&c->b, a[0], nir_u2u32(&c->b, a[1]));
+   } else if ((!strcmp(op, "extract_bits") || !strcmp(op, "insert_bits")) && a[0]->bit_size > 32) {
+      c->b.exact = was_exact;
+      return air_error(c, "intrinsic: air.%s of a 64-bit value", op);
    } else if (!strcmp(op, "extract_bits")) {
-      r = is_signed ? nir_ibitfield_extract(&c->b, a[0], nir_u2u32(&c->b, a[1]),
-                                            nir_u2u32(&c->b, a[2]))
-                    : nir_ubitfield_extract(&c->b, a[0], nir_u2u32(&c->b, a[1]),
-                                            nir_u2u32(&c->b, a[2]));
+      /* (32 bits wide and no other in NIR: a narrower one is extended first, and cut again after) */
+      nir_def *at = nir_u2u32(&c->b, a[1]), *bits = nir_u2u32(&c->b, a[2]);
+      r = is_signed ? nir_i2iN(&c->b, nir_ibitfield_extract(&c->b, nir_i2i32(&c->b, a[0]), at, bits), a[0]->bit_size)
+                    : nir_u2uN(&c->b, nir_ubitfield_extract(&c->b, nir_u2u32(&c->b, a[0]), at, bits), a[0]->bit_size);
    } else if (!strcmp(op, "insert_bits")) {
-      r = nir_bitfield_insert(&c->b, a[0], a[1], nir_u2u32(&c->b, a[2]),
-                              nir_u2u32(&c->b, a[3]));
+      r = nir_u2uN(&c->b, nir_bitfield_insert(&c->b, nir_u2u32(&c->b, a[0]), nir_u2u32(&c->b, a[1]),
+                                              nir_u2u32(&c->b, a[2]), nir_u2u32(&c->b, a[3])), a[0]->bit_size);
    } else if (!strcmp(op, "dfdx")) {
       r = nir_ddx(&c->b, a[0]);
    } else if (!strcmp(op, "dfdy")) {
