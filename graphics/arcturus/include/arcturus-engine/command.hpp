@@ -7,9 +7,9 @@
 //   CommandBuffer       Metal's states (not enqueued, enqueued, committed, scheduled, completed, error); its
 //                       packets go into a buffer of the queue's (returned to the queue once the GPU is done with it)
 //   BlitEncoder         copy and fill of buffers, by the command processor: CP_MEMCPY and CP_MEM_WRITE (pm4.hpp).
-//                       Offsets and lengths are in bytes and must be multiples of 4: the command processor moves
-//                       words. Metal on macOS asks the same of copies; a blit that is not aligned is refused with
-//                       the reason, and the command buffer ends in the error state, as Metal's does on a bad blit.
+//                       It moves words; what does not begin or end at one goes through the 2D engine, byte for byte,
+//                       as iOS's Metal allows. A blit outside its buffer is refused with the reason, and the command
+//                       buffer ends in the error state, as Metal's does on a bad blit.
 #pragma once
 
 #include <atomic>
@@ -274,6 +274,7 @@ public:
     ~CommandBuffer();   // (its stamp buffers back to the queue: read until the last reader lets go, which is now)
 private:
     bool fail(const std::string& why);
+    bool bytes(uint64_t from, uint64_t to, uint64_t length);
     bool skipRefused_ = false;
     Counts counts_;
     bool profile_ = false;

@@ -105,6 +105,28 @@ TEST(fill_any_length) {
     CHECK_EQ(r.fake->stats().faults, 0u);
 }
 
+// iOS's fillBuffer takes any range of bytes (a Mac's wants multiples of 4): every start in a word, every length around
+// one and two of them, and a long one, with the bytes on either side as they were
+TEST(fill_from_any_byte_to_any_other) {
+    Rig r;
+    auto b = buffer(r, 1 << 16);
+    auto* p = static_cast<uint8_t*>(b->contents());
+    uint32_t wrong = 0, refused = 0;
+    for (uint64_t at = 60; at < 68; at++) {
+        for (uint64_t len : {0ull, 1ull, 2ull, 3ull, 4ull, 5ull, 6ull, 7ull, 8ull, 9ull, 1023ull, 40001ull}) {
+            memset(p, 0x11, 1 << 16);
+            auto cb = r.queue->commandBuffer();
+            refused += !cb->fill(*b, at, len, 0xa5);
+            cb->commit();
+            cb->waitUntilCompleted();
+            for (uint64_t i = 0; i < 1 << 16; i++) wrong += p[i] != (i >= at && i < at + len ? 0xa5 : 0x11);
+        }
+    }
+    CHECK_EQ(refused, 0u);
+    CHECK_EQ(wrong, 0u);
+    CHECK_EQ(r.fake->stats().faults, 0u);
+}
+
 // A command buffer of more words than one CP_INDIRECT_BUFFER counts (IB_SIZE: 20 bits, 0xfffff words): 180 000 fills
 // of a word each, six words of stream apiece, some 1.08 million words. Handed over as one IB, the command processor ran
 // its size modulo 2^20 (the fake faults such an IB, as the GPU would cut it); as IBs cut between packets every fill
@@ -174,7 +196,7 @@ TEST(unaligned_copies_go_through_the_2d_engine_byte_for_byte) {
     CHECK_EQ(pb[21029], 0xee);
 }
 
-TEST(copies_outside_a_buffer_and_unaligned_fills_are_refused) {
+TEST(copies_and_fills_outside_a_buffer_are_refused) {
     Rig r;
     auto a = buffer(r, 4096), b = buffer(r, 4096);
     auto cb = r.queue->commandBuffer();
@@ -188,7 +210,9 @@ TEST(copies_outside_a_buffer_and_unaligned_fills_are_refused) {
     CHECK_EQ(handled.load(), 1);
     CHECK_EQ(r.fake->stats().submits, 0u);    // nothing of it reached the GPU
     auto cb2 = r.queue->commandBuffer();
-    CHECK(!cb2->fill(*b, 2, 4, 0));
+    CHECK(!cb2->fill(*b, 4094, 3, 0));
+    CHECK(!cb2->fill(*b, 4097, 0, 0));
+    CHECK(!cb2->fill(*b, 1, UINT64_MAX, 0));
 }
 
 TEST(handlers_run_in_commit_order_while_the_gpu_is_behind) {

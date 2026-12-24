@@ -42,8 +42,8 @@ TEST(c_api_copy_and_callbacks) {
     arcturus_engine_cb_free(cb);
 
     arcturus_engine_cb* bad = arcturus_engine_cb_new(q);
-    CHECK_EQ(arcturus_engine_cb_fill(bad, b, 1, 4, 0), -1);
-    CHECK(strstr(arcturus_engine_error(), "multiples of 4") != nullptr);
+    CHECK_EQ(arcturus_engine_cb_fill(bad, b, 4095, 4, 0), -1);
+    CHECK(strstr(arcturus_engine_error(), "outside the buffer") != nullptr);
     arcturus_engine_cb_commit(bad, nullptr, nullptr);
     arcturus_engine_cb_wait(bad);
     CHECK(arcturus_engine_cb_status(bad) == ARCTURUS_ENGINE_ERROR);

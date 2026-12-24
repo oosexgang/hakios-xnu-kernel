@@ -658,6 +658,19 @@ void CommandBuffer::finish(Status s, bool recycle) {
     done_.notify_all();
 }
 
+// LENGTH bytes at address FROM copied to TO by the 2D engine, a pass of its own: where either is no whole number of words
+bool CommandBuffer::bytes(uint64_t from, uint64_t to, uint64_t length) {
+    std::string why;
+    Piece table;
+    if (!piece(render::kTableBytes, &table, &why)) {
+        return fail("no memory for the copy's table: " + why);
+    }
+    pm4::Stream added;
+    render::encodeBytes(added, from, to, length, table.gpuAddress(), table.contents());
+    appendStream(stream_, added);
+    return true;
+}
+
 bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& to, uint64_t toOffset, uint64_t length) {
     closePass(true);
     if (status_ > kEnqueued) {
@@ -679,14 +692,7 @@ bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& 
     if (fromOffset % 4 || toOffset % 4 || length % 4) {
         // the command processor moves words; a copy of bytes goes through the 2D engine instead (a pass of its own).
         // MapKit's snapshot service copies rows of 2 bytes into its textures.
-        std::string why;
-        Piece table;
-        if (!piece(render::kTableBytes, &table, &why)) {
-            return fail(std::string("no memory for the copy's table: ") + why);
-        }
-        pm4::Stream added;
-        render::encodeBytes(added, from.gpuAddress() + fromOffset, to.gpuAddress() + toOffset, length, table.gpuAddress(), table.contents());
-        appendStream(stream_, added);
+        if (!bytes(from.gpuAddress() + fromOffset, to.gpuAddress() + toOffset, length)) return false;
         use(from, false);
         use(to, true);
         return true;
@@ -710,10 +716,6 @@ bool CommandBuffer::fill(const Buffer& b, uint64_t offset, uint64_t length, uint
     if (status_ > kEnqueued) {
         return fail("fill after commit");
     }
-    if (offset % 4 || length % 4) {
-        return fail("fill of " + std::to_string(length) + " bytes at " + std::to_string(offset) +
-                    ": the command processor writes words, so both must be multiples of 4");
-    }
     if (offset > b.length() || length > b.length() - offset) {
         return fail("fill outside the buffer");
     }
@@ -725,8 +727,25 @@ bool CommandBuffer::fill(const Buffer& b, uint64_t offset, uint64_t length, uint
         use(b, true);
         return true;
     }
-    uint32_t word = uint32_t(value) * 0x01010101u;
-    uint64_t words = length / 4, base = b.gpuAddress() + offset;
+    const uint32_t word = uint32_t(value) * 0x01010101u;
+    // The command processor writes words. The bytes before the first whole one and past the last, or all of a range that
+    // holds none, are copied by the 2D engine (as copy()'s are) out of a word of them. A Mac's Metal wants both numbers
+    // multiples of 4, iOS's does not.
+    const uint64_t before = std::min<uint64_t>((4 - offset % 4) % 4, length), after = (length - before) % 4;
+    if (before != 0 || after != 0) {
+        std::string why;
+        Piece source;
+        if (!piece(4, &source, &why)) return fail("no memory for the fill's bytes: " + why);
+        memcpy(source.contents(), &word, 4);
+        for (const auto& [at, n] : {std::pair<uint64_t, uint64_t>{offset, before}, {offset + length - after, after}}) {
+            if (n != 0 && !bytes(source.gpuAddress(), b.gpuAddress() + at, n)) return false;
+        }
+        use(b, true);
+    }
+    uint64_t words = (length - before - after) / 4, base = b.gpuAddress() + offset + before;
+    if (words == 0) {
+        return true;
+    }
     // the first words written as they are, ...
     uint32_t head = uint32_t(std::min<uint64_t>(words, kFillHead));
     std::vector<uint32_t> pattern(head, word);
