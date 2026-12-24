@@ -12,6 +12,7 @@
 #include "arcturus-engine/pm4.hpp"
 #include "gmem_tiles.hpp"
 #include "gpu_lists.hpp"
+#include "layout.hpp"
 #include "pvrtc.hpp"
 
 namespace arcturus::engine {
@@ -119,6 +120,31 @@ bool gmemShareRust(GmemPlan* plan, uint32_t touched) {
 }
 
 }  // namespace render
+
+namespace layout {
+namespace {
+arcturus_rs_format of(const FormatInfo& f) { return {f.bytesPerPixel, f.blockW, f.blockH, f.depth, f.stencil}; }
+TextureLevel of(const arcturus_rs_level& l) { return {l.offset, l.pitch, l.width, l.height}; }
+Plane of(const arcturus_rs_plane& p) { return {p.pitch, p.bytes}; }
+}  // namespace
+
+uint64_t pitchRust(const FormatInfo& format, uint32_t width) { return arcturus_rs_layout_pitch(of(format), width); }
+TextureLevel levelRust(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t levels, uint32_t level) {
+    return of(arcturus_rs_layout_level(of(format), width, height, levels, level));
+}
+TextureLevel depthLevelRust(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t level) {
+    return of(arcturus_rs_layout_depth_level(of(format), width, height, level));
+}
+uint64_t bytesRust(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t levels) { return arcturus_rs_layout_bytes(of(format), width, height, levels); }
+Plane depthPlaneRust(uint32_t bytesPerPixel, uint32_t width, uint32_t height, uint32_t samples) {
+    return of(arcturus_rs_layout_depth_plane(bytesPerPixel, width, height, samples));
+}
+Plane stencilPlaneRust(uint32_t width, uint32_t height, uint32_t samples) { return of(arcturus_rs_layout_stencil_plane(width, height, samples)); }
+bool reachRust(uint64_t rows, uint64_t row, uint64_t bytesPerRow, uint64_t images, uint64_t bytesPerImage, uint64_t* out) {
+    return arcturus_rs_layout_reach(rows, row, bytesPerRow, images, bytesPerImage, out);
+}
+
+}  // namespace layout
 
 void pvrtc::decodeRust(const uint8_t* data, uint32_t w, uint32_t h, uint32_t bpp, uint8_t* rgba) {
     (void)arcturus_rs_pvrtc_decode(data, arcturus_rs_pvrtc_blocks_reached(w, h, bpp), w, h, bpp, rgba, size_t(w) * h);

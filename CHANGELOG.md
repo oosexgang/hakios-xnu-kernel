@@ -32,7 +32,7 @@ tags yet, so the current work is one section.
   bit but for sRGB's curve and 5-bit targets, which that GPU has more coarsely. **Not seen on a phone yet.**
 
 - **The graphics engine begins to move to Rust.** The reader of Apple's shader libraries, the cutting of command
-  streams, the lists of the GPU's memory, the layout of its tiles and the PVRTC decoder are in `graphics/arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
+  streams, the lists of the GPU's memory, the layout of its tiles and of textures, and the PVRTC decoder are in `graphics/arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
   the same bytes in the tests and have to give the same answer. It makes nothing faster to look at: what it is for is that a
   spoiled file cannot make the engine read outside it. **Not seen on a phone yet.** ([the crate's README](graphics/arcturus/rust/README.md))
 

@@ -710,6 +710,10 @@ TEST(a_3d_texture_is_slices_of_a_2d_layout) {
     CHECK(memcmp(in, out, sizeof in) == 0);
     CHECK(!t->replaceSlices(0, 0, 0, 2, 4, 4, 2, in, 16, 64, &why));
     CHECK(has(why, "2 slices from 2 of a 3D texture 3 deep"));
+    // four rows 2^62 bytes apart are 2^64 bytes, which is 0 in 64 bits, and 64 is not less: refused all the same
+    CHECK(!t->replaceSlices(0, 0, 0, 0, 4, 4, 2, in, 1ull << 62, 64, &why));
+    CHECK(has(why, "bytesPerImage 64 is shorter than an image of 4 rows"));
+    CHECK(!t->readSlices(0, 0, 0, 0, 4, 4, 2, out, 1ull << 62, 64, &why));
 }
 
 // A 2D array, one level: its layers laid out as a 3D texture's slices (4096-aligned each), its descriptor the TP's 2D

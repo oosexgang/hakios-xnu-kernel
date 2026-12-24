@@ -16,6 +16,7 @@
 #include "common/freedreno_dev_info.h"
 #endif
 
+#include "layout.hpp"
 #include "pvrtc.hpp"
 #include "refusal.hpp"
 
@@ -206,98 +207,6 @@ const FormatInfo* formatInfo(PixelFormat format) {
     return nullptr;
 }
 
-uint64_t texturePitch(const FormatInfo& format, uint32_t width) {
-    // fd6_layout.c:181-201 for a layout the driver chooses: pitchalign = cpp_shift, then pitch0 = align(width * cpp,
-    // 1 << (pitchalign + 6)) = align(width * cpp, 64 * cpp); so a row is a multiple of 64 pixels
-    // (a block format counts blocks across, as fdl_set_pitchalign does: nblocksx * cpp, cpp the block's bytes)
-    uint64_t unit = 64ull * format.bytesPerPixel;
-    return (uint64_t(blocksAcross(format, width)) * format.bytesPerPixel + unit - 1) / unit * unit;
-}
-
-TextureLevel textureLevel(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t levels, uint32_t level) {
-    const uint64_t align = 64ull * format.bytesPerPixel;   // 1 << pitchalign, pitchalign = cpp_shift + 6
-    const uint64_t pitch0 = texturePitch(format, width);
-    uint64_t offset = 0;
-    TextureLevel out{};
-    for (uint32_t l = 0; l <= level; l++) {
-        const uint64_t pitch = (std::max<uint64_t>(1, pitch0 >> l) + align - 1) / align * align;
-        const uint32_t h = std::max<uint32_t>(1, height >> l);
-        const uint64_t down = blocksDown(format, h);   // rows of blocks for a block format (fd6_layout.c's nblocksy)
-        const uint64_t rows = l == levels - 1 ? (down + 3) / 4 * 4 : down;
-        out = TextureLevel{offset, pitch, std::max<uint32_t>(1, width >> l), h};
-        offset += rows * pitch;
-    }
-    return out;
-}
-
-namespace {
-uint64_t depthBytes(const FormatInfo& format, uint32_t width, uint32_t height) {
-    uint64_t rows = (uint64_t(height) + 15) / 16 * 16;
-    return (rows * texturePitch(format, width) + 4095) / 4096 * 4096;
-}
-uint64_t s8Pitch(uint32_t width) { return (uint64_t(width) + 127) / 128 * 128; }
-}  // namespace
-
-// A depth texture's mip level: each level its own tiled layout -- the pitch for its width, its rows to 16, its start
-// 4096-aligned -- one after another. The RB draws into a level at that base and pitch and the Clear fills it there; the
-// TP is not given these offsets (it would work fdl6's out), so a sampled view of such a texture is of level 0 alone.
-TextureLevel depthLevel(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t level) {
-    uint64_t offset = 0;
-    for (uint32_t l = 0; l < level; l++) {
-        offset += depthBytes(format, std::max<uint32_t>(1, width >> l), std::max<uint32_t>(1, height >> l));
-    }
-    const uint32_t w = std::max<uint32_t>(1, width >> level), h = std::max<uint32_t>(1, height >> level);
-    return TextureLevel{offset, texturePitch(format, w), w, h};
-}
-
-namespace {
-uint64_t s8Bytes(uint32_t width, uint32_t height) { return ((uint64_t(height) + 31) / 32 * 32 * s8Pitch(width) + 4095) / 4096 * 4096; }
-// A multisample depth plane: fdl6's tiled layout at cpp 4 * samples -- the pitch aligned to 64 such texels, the rows to 16,
-// the plane 4096-aligned (Texture::plan) -- and a multisample stencil plane, fdl6's at cpp 1 * samples: cpp 2 and 4 take
-// pitchalign 2 (fdl6_tile_alignment: cpp == 2 by name, cpp 4 by its shift), so the pitch is aligned to 256 bytes, the
-// rows to 16 (cpp is no longer 1), the plane 4096-aligned as every depth/stencil base
-uint64_t depthMsaaPitch(const FormatInfo& format, uint32_t width, uint32_t samples) {
-    const uint64_t cpp = uint64_t(format.bytesPerPixel) * samples;
-    return (uint64_t(width) * cpp + 64 * cpp - 1) / (64 * cpp) * (64 * cpp);
-}
-uint64_t depthMsaaBytes(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t samples) {
-    return ((uint64_t(height) + 15) / 16 * 16 * depthMsaaPitch(format, width, samples) + 4095) / 4096 * 4096;
-}
-uint64_t s8MsaaPitch(uint32_t width, uint32_t samples) { return (uint64_t(width) * samples + 255) / 256 * 256; }
-uint64_t s8MsaaBytes(uint32_t width, uint32_t height, uint32_t samples) {
-    return ((uint64_t(height) + 15) / 16 * 16 * s8MsaaPitch(width, samples) + 4095) / 4096 * 4096;
-}
-}  // namespace
-
-uint64_t textureBytes(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t levels) {
-    // a depth-stencil texture's depth levels, then the S8 plane of level 0 alone (VFX's 16x16 four-level Depth32Float_Stencil8
-    // placeholder): the RB draws stencil into level 0 only, which a pass checks (render.cpp)
-    if (format.depth && format.stencil && levels > 1) {
-        const TextureLevel last = depthLevel(format, width, height, levels - 1);
-        return last.offset + depthBytes(format, last.width, last.height) + s8Bytes(width, height);
-    }
-    if (format.depth && levels > 1) {
-        const TextureLevel last = depthLevel(format, width, height, levels - 1);
-        return last.offset + depthBytes(format, last.width, last.height);
-    }
-    if (format.stencil) {
-        return depthBytes(format, width, height) + s8Bytes(width, height);
-    }
-    if (levels > 1 && !format.depth) {
-        const TextureLevel last = textureLevel(format, width, height, levels, levels - 1);
-        return (last.offset + (uint64_t(blocksDown(format, last.height)) + 3) / 4 * 4 * last.pitch + 4095) / 4096 * 4096;
-    }
-    if (format.depth) {
-        // "Linear D/S is not supported by HW" (fd6_layout.c:157-164): a depth format is laid out TILE6_3 on every level, its
-        // rows counted to the tiled height alignment of 16 for cpp 4 (fdl6_tile_alignment, :81-95; the pitch is
-        // texturePitch's, the same 64 * cpp), the layer 4096-aligned, and so is the base (base_align, :102-104: the
-        // buffer is whole pages)
-        uint64_t rows = (uint64_t(height) + 15) / 16 * 16;
-        return (rows * texturePitch(format, width) + 4095) / 4096 * 4096;
-    }
-    return layerBytes2d(blocksDown(format, height), texturePitch(format, width));
-}
-
 bool Texture::plan(const TextureDesc& desc, const FormatInfo** infoOut, uint64_t* pitchOut, uint64_t* bytesOut, std::string* why) {
     // 1D is a 2D layout one row high under the TP's 1D type (fd6_view.c:247, fdl6_tex_type): CoreAnimation keeps its
     // gamma tables in them. 3D is that 2D layout once a depth slice, each slice 4096-aligned (fd6_layout.c's size0 for a
@@ -421,17 +330,17 @@ bool Texture::plan(const TextureDesc& desc, const FormatInfo** infoOut, uint64_t
     }
     const uint32_t memoryWidth = desc.width * desc.samples;   // the width of its memory: a multisample texture's samples side by side
     uint64_t pitch = texturePitch(*info, memoryWidth);
-    const uint64_t layer = depthArray            ? depthBytes(*info, desc.width, desc.height)
+    const uint64_t layer = depthArray            ? layout::depthPlane(*info, desc.width, desc.height).bytes
                            : desc.mipLevels > 1 ? textureBytes(*info, desc.width, desc.height, desc.mipLevels)
                                                 : (uint64_t(blocksDown(*info, desc.height)) * pitch + 4095) / 4096 * 4096;
     uint64_t bytes = slices ? layer * desc.depth : textureBytes(*info, memoryWidth, desc.height, desc.mipLevels);
     if (info->depth && desc.samples > 1) {
         // a multisample depth layout is fdl6's tiled one at cpp 4 * samples: the pitch aligned to 64 such texels
         // (fdl6_tile_alignment's pitchalign = log2(cpp)), its rows counted to 16, the layer 4096-aligned; the S8 plane, if
-        // it has one, after it (depthMsaaBytes, s8MsaaBytes)
-        pitch = depthMsaaPitch(*info, desc.width, desc.samples);
-        bytes = depthMsaaBytes(*info, desc.width, desc.height, desc.samples) +
-                (info->stencil ? s8MsaaBytes(desc.width, desc.height, desc.samples) : 0);
+        // it has one, after it
+        pitch = layout::depthPlane(*info, desc.width, desc.height, desc.samples).pitch;
+        bytes = layout::depthPlane(*info, desc.width, desc.height, desc.samples).bytes +
+                (info->stencil ? layout::stencilPlane(desc.width, desc.height, desc.samples).bytes : 0);
     }
     *infoOut = info;
     *pitchOut = pitch;
@@ -600,8 +509,7 @@ bool regionFits(const Texture& t, uint32_t level, uint32_t x, uint32_t y, uint32
 }  // namespace
 
 uint64_t Texture::depthPlaneBytes() const {
-    if (info_->depth && desc_.samples > 1) return depthMsaaBytes(*info_, desc_.width, desc_.height, desc_.samples);
-    return info_->depth ? depthBytes(*info_, desc_.width, desc_.height) : buffer_->length();
+    return info_->depth ? layout::depthPlane(*info_, desc_.width, desc_.height, desc_.samples).bytes : buffer_->length();
 }
 uint64_t Texture::stencilOffset() const {
     if (!info_->stencil) return 0;
@@ -610,15 +518,15 @@ uint64_t Texture::stencilOffset() const {
     if (desc_.mipLevels <= 1) return depthPlaneBytes();
     // past every depth level (textureBytes' order)
     const TextureLevel last = depthLevel(*info_, desc_.width, desc_.height, desc_.mipLevels - 1);
-    return last.offset + depthBytes(*info_, last.width, last.height);
+    return last.offset + layout::depthPlane(*info_, last.width, last.height).bytes;
 }
 uint64_t Texture::stencilPitch() const {
     if (!info_->stencil) return 0;
-    return desc_.samples > 1 ? s8MsaaPitch(desc_.width, desc_.samples) : s8Pitch(desc_.width);
+    return layout::stencilPlane(desc_.width, desc_.height, desc_.samples).pitch;
 }
 uint64_t Texture::stencilPlaneBytes() const {
     if (!info_->stencil) return 0;
-    return desc_.samples > 1 ? s8MsaaBytes(desc_.width, desc_.height, desc_.samples) : s8Bytes(desc_.width, desc_.height);
+    return layout::stencilPlane(desc_.width, desc_.height, desc_.samples).bytes;
 }
 
 TextureLevel Texture::level(uint32_t l) const {
@@ -723,10 +631,9 @@ bool Texture::holdsRegion(uint32_t level, uint32_t x, uint32_t y, uint32_t z, ui
     if (w == 0 || h == 0 || d == 0) return refuse(why, "an empty region: " + n(w) + " x " + n(h) + " x " + n(d));
     if (uint64_t(z) + d > slices()) return refuse(why, n(d) + " slices from " + n(z) + " of a texture of " + n(slices()));
     if (!regionFits(*this, level, x, y, w, h, bytesPerRow, why)) return false;
-    // (rows under 2^32 of them, each stride under 2^64: the product is looked at before it is made)
     const uint64_t rows = blocksDown(*info_, h), row = uint64_t(blocksAcross(*info_, w)) * info_->bytesPerPixel;
     uint64_t image = 0;
-    if (__builtin_mul_overflow(rows - 1, bytesPerRow, &image) || __builtin_add_overflow(image, row, &image) || (d > 1 && bytesPerImage < image)) {
+    if (!layout::reach(rows, row, bytesPerRow, 1, 0, &image) || (d > 1 && bytesPerImage < image)) {
         return refuse(why, "bytesPerImage " + n(bytesPerImage) + " is shorter than an image of " + n(rows) + " rows, " + n(bytesPerRow) + " bytes apart");
     }
     return true;
@@ -738,7 +645,7 @@ uint64_t Texture::sliceBytes() const {
         return 0;
     }
     if (layerPitch_ != 0) return layerPitch_;
-    if (info_->depth) return depthBytes(*info_, desc_.width, desc_.height);   // a depth array's layer: a tiled plane
+    if (info_->depth) return layout::depthPlane(*info_, desc_.width, desc_.height).bytes;   // a depth array's layer: a tiled plane
     if (desc_.mipLevels > 1 && desc_.type != TextureType::k3D) return textureBytes(*info_, desc_.width, desc_.height, desc_.mipLevels);
     return (uint64_t(blocksDown(*info_, desc_.height)) * pitch_ + 4095) / 4096 * 4096;
 }
@@ -758,7 +665,8 @@ bool slicesFit(const Texture& t, uint32_t x, uint32_t y, uint32_t z, uint32_t w,
         return refuse(why, n(d) + " slices from " + n(z) + " of a " + (t.type() == TextureType::k3D ? "3D texture " : "2D array ") + n(t.depth()) +
                                (t.type() == TextureType::k3D ? " deep" : " layers"));
     }
-    if (d > 1 && bytesPerImage < bytesPerRow * h) {
+    uint64_t image = 0;
+    if (d > 1 && (!layout::reach(h, bytesPerRow, bytesPerRow, 1, 0, &image) || bytesPerImage < image)) {
         return refuse(why, "bytesPerImage " + n(bytesPerImage) + " is shorter than an image of " + n(h) + " rows of " + n(bytesPerRow) + " bytes");
     }
     (void)x, (void)y, (void)w;
@@ -795,15 +703,11 @@ bool Texture::sourceBytes(uint32_t w, uint32_t h, uint32_t d, uint64_t bytesPerR
     if (w == 0 || h == 0) return true;
     if (info_->pvrtcBpp != 0) {
         // PVRTC: the whole level's blocks, at their twiddled places, whatever the stride
-        uint64_t before = 0;
-        return !__builtin_mul_overflow(uint64_t(d == 0 ? 0 : d - 1), bytesPerImage, &before) && !__builtin_add_overflow(before, 8 * pvrtc::blocksReached(w, h, info_->pvrtcBpp), out);
+        return layout::reach(1, 8 * pvrtc::blocksReached(w, h, info_->pvrtcBpp), 0, std::max<uint32_t>(d, 1), bytesPerImage, out);
     }
     // replace: rows of blocks (a row of pixels for any other format); replaceSlices: H rows of W pixels, D images
-    const uint64_t rows = d == 0 ? blocksDown(*info_, h) : h;
-    const uint64_t row = d == 0 ? uint64_t(blocksAcross(*info_, w)) * info_->bytesPerPixel : uint64_t(w) * info_->bytesPerPixel;
-    uint64_t images = 0, lines = 0;
-    return !__builtin_mul_overflow(uint64_t(d == 0 ? 0 : d - 1), bytesPerImage, &images) && !__builtin_mul_overflow(rows - 1, bytesPerRow, &lines) &&
-           !__builtin_add_overflow(images, lines, out) && !__builtin_add_overflow(*out, row, out);
+    const uint64_t rows = d == 0 ? blocksDown(*info_, h) : h, across = d == 0 ? blocksAcross(*info_, w) : w;
+    return layout::reach(rows, across * info_->bytesPerPixel, bytesPerRow, std::max<uint32_t>(d, 1), bytesPerImage, out);
 }
 
 bool Texture::readSlices(uint32_t level, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, uint32_t d, void* bytes, uint64_t bytesPerRow,

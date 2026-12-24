@@ -14,6 +14,7 @@
 #include "../src/core_rs.hpp"
 #include "../src/gmem_tiles.hpp"
 #include "../src/gpu_lists.hpp"
+#include "../src/layout.hpp"
 #include "../src/pvrtc.hpp"
 #include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/metallib.hpp"
@@ -255,6 +256,37 @@ TEST(rust_lays_out_a_pass_as_cpp_does) {
         }
     }
     CHECK(laid > 100000 && none > 100);   // (both answers were seen)
+}
+
+TEST(rust_lays_out_a_texture_as_cpp_does) {
+    std::mt19937_64 random(8);
+    std::vector<const FormatInfo*> formats;
+    for (uint32_t f = 1; f < 700; f++) {
+        if (const FormatInfo* i = formatInfo(PixelFormat(f))) formats.push_back(i);
+    }
+    CHECK(formats.size() > 100);
+    auto same = [](const TextureLevel& a, const TextureLevel& b) { return a.offset == b.offset && a.pitch == b.pitch && a.width == b.width && a.height == b.height; };
+    auto alike = [](const layout::Plane& a, const layout::Plane& b) { return a.pitch == b.pitch && a.bytes == b.bytes; };
+    uint32_t wrong = 0, over = 0;
+    for (int round = 0; round < 400000; round++) {
+        const FormatInfo& f = *formats[random() % formats.size()];
+        const uint32_t w = 1 + random() % (random() % 2 ? 16384 : 80), h = 1 + random() % (random() % 2 ? 16384 : 80);
+        const uint32_t levels = random() % 16, level = random() % 17, samples = 1u << random() % 4;
+        wrong += layout::pitchCpp(f, w) != layout::pitchRust(f, w);
+        wrong += !same(layout::levelCpp(f, w, h, levels, level), layout::levelRust(f, w, h, levels, level));
+        wrong += !same(layout::depthLevelCpp(f, w, h, level), layout::depthLevelRust(f, w, h, level));
+        wrong += layout::bytesCpp(f, w, h, levels) != layout::bytesRust(f, w, h, levels);
+        wrong += !alike(layout::depthPlaneCpp(f.bytesPerPixel, w, h, samples), layout::depthPlaneRust(f.bytesPerPixel, w, h, samples));
+        wrong += !alike(layout::stencilPlaneCpp(w, h, samples), layout::stencilPlaneRust(w, h, samples));
+        // strides of every size, for some of which 64 bits are not enough
+        const uint64_t rows = random() % 9, row = random() >> random() % 64, stride = random() >> random() % 64, images = random() % 4, apart = random() >> random() % 64;
+        uint64_t a = 1, b = 2;
+        const bool fits = layout::reachCpp(rows, row, stride, images, apart, &a);
+        wrong += layout::reachRust(rows, row, stride, images, apart, &b) != fits || (fits && a != b);
+        over += !fits;
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(over > 1000);
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{gpu_lists, metallib, pm4, pvrtc, tiles};
+use crate::{gpu_lists, layout, metallib, pm4, pvrtc, tiles};
 use core::ffi::c_char;
 use core::slice;
 
@@ -217,6 +217,54 @@ pub unsafe extern "C" fn arcturus_rs_gmem_share(plan: *mut tiles::Plan, touched:
     unsafe { (*plan).share(touched, top) }
 }
 
+/// [`layout::Format::pitch`].
+#[no_mangle]
+pub extern "C" fn arcturus_rs_layout_pitch(format: layout::Format, width: u32) -> u64 {
+    format.pitch(width)
+}
+
+/// [`layout::Format::level`].
+#[no_mangle]
+pub extern "C" fn arcturus_rs_layout_level(format: layout::Format, width: u32, height: u32, levels: u32, level: u32) -> layout::Level {
+    format.level(width, height, levels, level)
+}
+
+/// [`layout::Format::depth_level`].
+#[no_mangle]
+pub extern "C" fn arcturus_rs_layout_depth_level(format: layout::Format, width: u32, height: u32, level: u32) -> layout::Level {
+    format.depth_level(width, height, level)
+}
+
+/// [`layout::Format::texture`].
+#[no_mangle]
+pub extern "C" fn arcturus_rs_layout_bytes(format: layout::Format, width: u32, height: u32, levels: u32) -> u64 {
+    format.texture(width, height, levels)
+}
+
+/// [`layout::depth_plane`].
+#[no_mangle]
+pub extern "C" fn arcturus_rs_layout_depth_plane(bytes: u32, width: u32, height: u32, samples: u32) -> layout::Plane {
+    layout::depth_plane(bytes, width, height, samples)
+}
+
+/// [`layout::stencil_plane`].
+#[no_mangle]
+pub extern "C" fn arcturus_rs_layout_stencil_plane(width: u32, height: u32, samples: u32) -> layout::Plane {
+    layout::stencil_plane(width, height, samples)
+}
+
+/// [`layout::reach`]: false for its `None`, and 0 in `out`.
+///
+/// # Safety
+/// `out` is one number, and nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_layout_reach(rows: u64, row: u64, bytes_per_row: u64, images: u64, bytes_per_image: u64, out: *mut u64) -> bool {
+    let reach = layout::reach(rows, row, bytes_per_row, images, bytes_per_image);
+    // SAFETY: the caller's word.
+    unsafe { *out = reach.unwrap_or(0) };
+    reach.is_some()
+}
+
 #[cfg(test)]
 mod tests {
     /// (src/core_rs.hpp has the same sizes as static_asserts)
@@ -227,6 +275,7 @@ mod tests {
         assert_eq!(size_of::<crate::gpu_lists::Pooled>(), 32);
         assert_eq!(size_of::<crate::gpu_lists::SubmitBo>(), 16);
         assert_eq!(size_of::<crate::tiles::Plan>(), 152);
+        assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));
         assert_eq!(core::mem::offset_of!(super::RsFunction, air), 32);
         assert_eq!(core::mem::offset_of!(super::RsFunction, kind), 40);
         assert_eq!(core::mem::offset_of!(crate::metallib::Library, version), 36);

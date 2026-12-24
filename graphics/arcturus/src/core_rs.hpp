@@ -39,6 +39,18 @@ struct arcturus_rs_plan {
     uint32_t unplanned, square, x0, y0, bin_w, bin_h, cols, rows;
 };
 static_assert(sizeof(arcturus_rs_plan) == 152, "rust/src/tiles.rs");
+// a format as a texture's layout asks of it, a level and a plane (layout.rs: Format, Level, Plane)
+struct arcturus_rs_format {
+    uint32_t bytes, block_w, block_h, depth, stencil;
+};
+struct arcturus_rs_level {
+    uint64_t offset, pitch;
+    uint32_t width, height;
+};
+struct arcturus_rs_plane {
+    uint64_t pitch, bytes;
+};
+static_assert(sizeof(arcturus_rs_format) == 20 && sizeof(arcturus_rs_level) == 24 && sizeof(arcturus_rs_plane) == 16, "rust/src/layout.rs");
 static_assert(sizeof(arcturus_rs_library) == 40 && offsetof(arcturus_rs_library, version) == 36, "rust/src/metallib.rs");
 static_assert(sizeof(arcturus_rs_function) == 48 && offsetof(arcturus_rs_function, air) == 32 && offsetof(arcturus_rs_function, kind) == 40,
               "rust/src/ffi.rs");
@@ -66,6 +78,15 @@ bool arcturus_rs_pvrtc_decode(const uint8_t* blocks, size_t count, uint32_t w, u
 // a pass's bins over AREA (x, y, x, y, the last ones inside), and GMEM below TOP given to the attachments in TOUCHED
 bool arcturus_rs_gmem_tile(arcturus_rs_plan* plan, const uint32_t area[4]);
 bool arcturus_rs_gmem_share(arcturus_rs_plan* plan, uint32_t touched, uint32_t top);
+
+// layout.hpp's, one for one
+uint64_t arcturus_rs_layout_pitch(arcturus_rs_format format, uint32_t width);
+arcturus_rs_level arcturus_rs_layout_level(arcturus_rs_format format, uint32_t width, uint32_t height, uint32_t levels, uint32_t level);
+arcturus_rs_level arcturus_rs_layout_depth_level(arcturus_rs_format format, uint32_t width, uint32_t height, uint32_t level);
+uint64_t arcturus_rs_layout_bytes(arcturus_rs_format format, uint32_t width, uint32_t height, uint32_t levels);
+arcturus_rs_plane arcturus_rs_layout_depth_plane(uint32_t bytes, uint32_t width, uint32_t height, uint32_t samples);
+arcturus_rs_plane arcturus_rs_layout_stencil_plane(uint32_t width, uint32_t height, uint32_t samples);
+bool arcturus_rs_layout_reach(uint64_t rows, uint64_t row, uint64_t bytes_per_row, uint64_t images, uint64_t bytes_per_image, uint64_t* out);
 
 }  // extern "C"
 
