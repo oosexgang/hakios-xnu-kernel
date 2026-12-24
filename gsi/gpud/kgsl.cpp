@@ -71,7 +71,6 @@ namespace {
 
 constexpr uint64_t VA_START = 0x100000000ull;   /* kgsl's shared virtual memory starts at 4 GB (KGSL_IOMMU_SVM_BASE64) */
 constexpr uint64_t VA_SIZE = 0x100000000ull;    /* 4 GB of it for the kernel's buffers */
-constexpr uint64_t PAGE = 4096;
 constexpr uint64_t REGION_BYTES = 16384;        /* the region: one page of the kernel's */
 
 /* the GPU's commands (a6xx: Mesa's adreno_pm4.xml) */
