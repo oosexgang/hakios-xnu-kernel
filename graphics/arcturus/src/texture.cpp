@@ -1308,10 +1308,10 @@ std::shared_ptr<Texture> Texture::overBuffer(std::shared_ptr<Buffer> buffer, uin
     return adopt(t);
 }
 
-std::shared_ptr<Texture> Texture::view(const std::shared_ptr<Texture>& parent, PixelFormat format, TextureType type, uint32_t baseLevel, uint32_t levels,
+std::shared_ptr<Texture> Texture::viewOf(const std::shared_ptr<Texture>& parent, PixelFormat format, TextureType type, uint32_t baseLevel, uint32_t levels,
                                        uint32_t baseSlice, uint32_t slices, std::string* why) {
     // (a view of a compressed texture is a view of its rows: their layout is the one a view reinterprets)
-    if (parent->staging_ != nullptr) return view(parent->staging_, format, type, baseLevel, levels, baseSlice, slices, why);
+    if (parent->staging_ != nullptr) return viewOf(parent->staging_, format, type, baseLevel, levels, baseSlice, slices, why);
     const Texture& p = *parent;
     // ...and of a compressed render target, which has no rows: the whole of it as it is, UBWC and all, in its own format
     // or its sRGB pair's (the same components, which Metal lets a texture without PixelFormatView usage be viewed as).
@@ -1474,6 +1474,14 @@ std::shared_ptr<Texture> Texture::view(const std::shared_ptr<Texture>& parent, P
                         "one layer of a 1D array as 1D, one level of a 2D texture as a one-slice 2D array, and a run of a one-level array's "
                         "or cube's slices as an array of their kind, six as a cube or sixes as a cube array");
     return nullptr;
+}
+
+std::shared_ptr<Texture> Texture::view(const std::shared_ptr<Texture>& parent, PixelFormat format, TextureType type, uint32_t baseLevel, uint32_t levels,
+                                       uint32_t baseSlice, uint32_t slices, std::string* why) {
+    std::shared_ptr<Texture> t = viewOf(parent, format, type, baseLevel, levels, baseSlice, slices, why);
+    // (what the parent's channels are read through is part of the parent: MTLTexture's rule for a view of a swizzled one)
+    if (t != nullptr) memcpy(t->swizzle_, parent->swizzle_, sizeof t->swizzle_);
+    return t;
 }
 
 void writeBorderColors(uint8_t* table) {

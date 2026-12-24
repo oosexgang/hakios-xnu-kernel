@@ -1006,6 +1006,29 @@ TEST(a_1d_array_is_stored_through_the_2d_image_of_its_layers) {
     CHECK(s2.dword[3] != 0);   // ARRAY_PITCH: the layered view
 }
 
+// a view of a swizzled texture reads through its swizzle: what it is of is the texture as its parent reads it
+TEST(a_view_of_a_swizzled_texture_keeps_its_swizzle) {
+    Rig r;
+    std::string why;
+    TextureDesc d;
+    d.type = TextureType::k2DArray;
+    d.format = PixelFormat::kRGBA8Unorm;
+    d.width = d.height = 16;
+    d.depth = 2;
+    d.usage = kTextureUsageRead;
+    const uint8_t opaque[4] = {4, 3, 2, 1};   // blue, green, red, one
+    auto array = Texture::make(r.gpu, d, &why);
+    CHECK(array != nullptr);
+    if (array == nullptr) return;
+    auto swizzled = Texture::swizzled(array, opaque, &why);
+    auto layer = Texture::view(swizzled, PixelFormat::kRGBA8Unorm, TextureType::k2D, 0, 1, 1, 1, &why);
+    CHECK(layer != nullptr);
+    if (layer != nullptr) CHECK(memcmp(layer->swizzle(), opaque, 4) == 0);
+    auto plain = Texture::view(array, PixelFormat::kRGBA8Unorm, TextureType::k2D, 0, 1, 1, 1, &why);
+    const uint8_t identity[4] = {2, 3, 4, 5};
+    CHECK(plain != nullptr && memcmp(plain->swizzle(), identity, 4) == 0);
+}
+
 // The views Resident Evil 4 makes: a one-level 2D target as a one-slice 2D array, and a cube as a cube array of one
 // cube. Each reads the parent's own memory -- the same address, the same pitch -- and a cube array takes whole sixes.
 TEST(a_2d_texture_views_as_an_array_and_a_cube_as_a_cube_array) {
