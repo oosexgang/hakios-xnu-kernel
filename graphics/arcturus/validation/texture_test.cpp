@@ -1392,3 +1392,34 @@ TEST(a_depth_arrays_layers_are_not_rows) {
     CHECK(!t->readSlices(0, 0, 0, 1, 16, 16, 1, rows.data(), 64, 1024, &why));
     CHECK(has(why, "tiled"));
 }
+
+// a cube's face of PVRTC is its blocks, decoded as a 2D texture's level is
+TEST(a_cubes_faces_are_written_in_pvrtc) {
+    Rig r;
+    std::string why;
+    TextureDesc d;
+    d.type = TextureType::kCube;
+    d.format = PixelFormat::kPVRTC_RGBA_4BPP;
+    d.width = d.height = 16;
+    d.depth = 6;
+    d.mipLevels = 2;
+    d.usage = kTextureUsageRead;
+    auto cube = Texture::make(r.gpu, d, &why);
+    CHECK(cube != nullptr);
+    if (cube == nullptr) return;
+    std::vector<uint8_t> blocks(16 * 8), want(16 * 16 * 4), got(16 * 16 * 4), other(16 * 16 * 4, 1);
+    for (size_t i = 0; i < blocks.size(); i++) blocks[i] = uint8_t(i * 37 + 11);
+    CHECK(cube->replaceSlices(0, 0, 0, 4, 16, 16, 1, blocks.data(), 0, 0, &why));
+    decodePvrtc(blocks.data(), 16, 16, 4, want.data());
+    CHECK(cube->readSlices(0, 0, 0, 4, 16, 16, 1, got.data(), 64, 1024, &why));
+    CHECK(got == want);
+    CHECK(cube->readSlices(0, 0, 0, 3, 16, 16, 1, other.data(), 64, 1024, &why));
+    CHECK(other == std::vector<uint8_t>(16 * 16 * 4, 0));
+    // the level below, and what is no whole level; what it reads of the caller's memory is its blocks
+    CHECK(cube->replaceSlices(1, 0, 0, 5, 8, 8, 1, blocks.data(), 0, 0, &why));
+    CHECK(!cube->replaceSlices(0, 0, 0, 4, 8, 8, 1, blocks.data(), 32, 256, &why));
+    CHECK(!cube->replaceSlices(0, 0, 0, 6, 16, 16, 1, blocks.data(), 0, 0, &why));
+    uint64_t bytes = 0;
+    CHECK(cube->sourceBytes(16, 16, 1, 0, 0, &bytes));
+    CHECK_EQ(bytes, 16u * 8);
+}

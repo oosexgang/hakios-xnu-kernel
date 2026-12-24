@@ -389,6 +389,8 @@ private:
     uint64_t layerPitch_ = 0;   // a view's: its parent's sliceBytes, which a level or a run of levels does not recompute
     uint64_t stencilAt_ = ~0ull;   // a view's: its parent's stencilOffset, which lies past levels the view may not have
     uint8_t swizzle_[4] = {2, 3, 4, 5};   // Metal's numbers (swizzled): the identity unless a swizzled view
+    // a whole level of PVRTC, decoded into the RGBA8 rows at IMAGE (the level's of one slice), or refused
+    bool replacePvrtc(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const void* bytes, uint8_t* image, std::string* why);
     uint32_t swizzleWord(uint32_t dword0) const;   // TEX_CONST_0 with this texture's swizzle over the format's
     uint64_t id_ = 0;
     static std::shared_ptr<Texture> adopt(Texture* t);   // every Texture is made through this: its id, and the registry

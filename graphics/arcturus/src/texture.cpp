@@ -720,6 +720,20 @@ void decodePvrtc(const uint8_t* data, uint32_t w, uint32_t h, uint32_t bpp, uint
     }
 }
 
+// PVRTC: the whole level, as Metal requires of it (its blocks are read by their neighbours' texels), decoded into the
+// RGBA8 this texture holds
+bool Texture::replacePvrtc(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const void* bytes, uint8_t* image, std::string* why) {
+    const TextureLevel L = this->level(level);
+    if (level >= levels() || x != 0 || y != 0 || w != L.width || h != L.height) {
+        return refuse(why, std::string("a ") + info_->name + " write of " + n(w) + " x " + n(h) + " at (" + n(x) + ", " + n(y) +
+                               "): PVRTC is written a whole level at a time");
+    }
+    std::vector<uint8_t> rgba(uint64_t(w) * h * 4);
+    decodePvrtc(static_cast<const uint8_t*>(bytes), w, h, info_->pvrtcBpp, rgba.data());
+    for (uint32_t r = 0; r < h; r++) memcpy(image + uint64_t(r) * L.pitch, rgba.data() + uint64_t(r) * w * 4, uint64_t(w) * 4);
+    return true;
+}
+
 bool Texture::replace(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const void* bytes, uint64_t bytesPerRow, std::string* why) {
     if (staging_ != nullptr) {
         const bool ok = staging_->replace(level, x, y, w, h, bytes, bytesPerRow, why);
@@ -727,21 +741,7 @@ bool Texture::replace(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32
         return ok;
     }
     if (ubwc_) return refuse(why, "a compressed render target: its pixels are the GPU's alone, in a layout this processor does not write");
-    if (info_->pvrtcBpp != 0) {
-        // PVRTC: the whole level, as Metal requires of it (its blocks are read by their neighbours' texels), decoded
-        // into the RGBA8 this texture holds
-        const TextureLevel L = this->level(level);
-        if (level >= levels() || x != 0 || y != 0 || w != L.width || h != L.height) {
-            return refuse(why, std::string("a ") + info_->name + " write of " + n(w) + " x " + n(h) + " at (" + n(x) + ", " + n(y) +
-                                   "): PVRTC is written a whole level at a time");
-        }
-        std::vector<uint8_t> rgba(uint64_t(w) * h * 4);
-        decodePvrtc(static_cast<const uint8_t*>(bytes), w, h, info_->pvrtcBpp, rgba.data());
-        auto* dst = static_cast<uint8_t*>(contents()) + L.offset;
-        for (uint32_t r = 0; r < h; r++) memcpy(dst + uint64_t(r) * L.pitch, rgba.data() + uint64_t(r) * w * 4, uint64_t(w) * 4);
-        (void)bytesPerRow;
-        return true;
-    }
+    if (info_->pvrtcBpp != 0) return replacePvrtc(level, x, y, w, h, bytes, static_cast<uint8_t*>(contents()) + this->level(level).offset, why);
     if (desc_.samples != 1) {
         return refuse(why, "a multisample texture's samples are the GPU's alone: resolve it into a texture of one sample first (Metal refuses this too)");
     }
@@ -833,8 +833,18 @@ bool slicesFit(const Texture& t, uint32_t x, uint32_t y, uint32_t z, uint32_t w,
 
 bool Texture::replaceSlices(uint32_t level, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, uint32_t d, const void* bytes,
                             uint64_t bytesPerRow, uint64_t bytesPerImage, std::string* why) {
-    if (!slicesFit(*this, x, y, z, w, h, d, bytesPerRow, bytesPerImage, why) || !regionFits(*this, level, x, y, w, h, bytesPerRow, why)) return false;
+    if (!slicesFit(*this, x, y, z, w, h, d, bytesPerRow, bytesPerImage, why)) return false;
     const TextureLevel L = this->level(level);
+    if (info_->pvrtcBpp != 0) {   // (its strides say nothing: one image's blocks, and the next's at bytesPerImage)
+        for (uint32_t s = 0; s < d; s++) {
+            if (!replacePvrtc(level, x, y, w, h, static_cast<const uint8_t*>(bytes) + uint64_t(s) * bytesPerImage,
+                              static_cast<uint8_t*>(contents()) + L.offset + (uint64_t(z) + s) * sliceBytes(), why)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (!regionFits(*this, level, x, y, w, h, bytesPerRow, why)) return false;
     const uint64_t row = uint64_t(w) * info_->bytesPerPixel;
     for (uint32_t s = 0; s < d; s++) {
         auto* dst = static_cast<uint8_t*>(contents()) + L.offset + (uint64_t(z) + s) * sliceBytes() + uint64_t(y) * L.pitch + uint64_t(x) * info_->bytesPerPixel;
@@ -848,7 +858,7 @@ bool Texture::sourceBytes(uint32_t w, uint32_t h, uint32_t d, uint64_t bytesPerR
     *out = 0;
     if (d == 0 && staging_ != nullptr) return staging_->sourceBytes(w, h, d, bytesPerRow, bytesPerImage, out);   // (replace's own road)
     if (w == 0 || h == 0) return true;
-    if (d == 0 && info_->pvrtcBpp != 0) {
+    if (info_->pvrtcBpp != 0) {
         // PVRTC: the whole level's blocks, at their twiddled places (decodePvrtc), whatever the stride
         const uint32_t bw = info_->pvrtcBpp == 2 ? 8 : 4, bh = 4;
         const uint32_t wb = std::max<uint32_t>((w + bw - 1) / bw, 2), hb = std::max<uint32_t>((h + bh - 1) / bh, 2);
@@ -856,8 +866,8 @@ bool Texture::sourceBytes(uint32_t w, uint32_t h, uint32_t d, uint64_t bytesPerR
         for (uint32_t by = 0; by < hb; by++) {
             for (uint32_t bx = 0; bx < wb; bx++) last = std::max<uint64_t>(last, pvrtcTwiddle(bx, by, wb, hb));
         }
-        *out = 8 * (last + 1);
-        return true;
+        uint64_t before = 0;
+        return !__builtin_mul_overflow(uint64_t(d == 0 ? 0 : d - 1), bytesPerImage, &before) && !__builtin_add_overflow(before, 8 * (last + 1), out);
     }
     // replace: rows of blocks (a row of pixels for any other format); replaceSlices: H rows of W pixels, D images
     const uint64_t rows = d == 0 ? blocksDown(*info_, h) : h;
