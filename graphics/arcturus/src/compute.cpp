@@ -7,6 +7,7 @@
 #include "arcturus-engine/command.hpp"
 #include "arcturus-engine/cpu.hpp"
 #include "arcturus-engine/texture.hpp"
+#include "command_render.hpp"
 #include "packets.hpp"
 #include "refusal.hpp"
 
@@ -700,20 +701,9 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
     counts_.dispatches++;
     hwInited_ = false;
     ccuSysmem_ = false;
-    const std::vector<uint32_t>& w = added.words();
     closePass(true);   // a dispatch reads what the draws before it wrote: their pass's tail first
     stampStart(kPassDispatch, groups ? groups[0] : 0, groups ? groups[1] : 0);
-    stream_.packet(pm4::kNop, nullptr, 0);   // (a marker between encoders in the stream, for whoever reads it back)
-    for (size_t i = 0; i < w.size();) {
-        pm4::Header h = pm4::decode(w[i]);
-        // the encoder's packets are copied whole; Stream has no append, and the header is re-read only to find each end
-        if (h.kind == pm4::Header::kRegisters) {
-            stream_.registers(h.reg, &w[i + 1], h.count);
-        } else {
-            stream_.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
-        }
-        i += 1 + h.count;
-    }
+    appendStream(stream_, added);
     stampEnd();
     if (scratch != nullptr) use(*scratch, true);
     useForDispatch(k, args, bindings);
