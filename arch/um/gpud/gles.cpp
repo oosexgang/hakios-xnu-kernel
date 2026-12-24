@@ -36,6 +36,7 @@
 #include <GLES2/gl2ext.h>
 #include <android/hardware_buffer.h>
 
+#include "gles_wire.h"
 #include "um_gles.h"
 #include "um_gpu.h"
 
@@ -103,6 +104,7 @@ struct Context {
 	uint32_t bytes;                 /* RUN: the commands' */
 	uint32_t surface[4];            /* SURFACE: the texture's name, the IOSurface's number, its width and height */
 	bool holds;                     /* it has drawn, or may, into a surface the GPU holds (hold()) */
+	uint32_t attributes;            /* the vertex arrays it has enabled, a bit each */
 	bool drew;                      /* a draw, clear or blit since its last fence (frame_fence()) */
 	int32_t ret;
 	uint64_t out[4];
@@ -264,23 +266,50 @@ op_name(uint32_t op)
 	}
 }
 
-/* the arrays of a draw: each where the command has its vertices */
+/*
+ * A draw (gles_wire.h: what of it is not in the command is refused). An array that is enabled and that the draw has none for
+ * -- the library leaves out one whose pointer is NULL -- would be read where a command before had its: it is off meanwhile.
+ */
 bool
-arrays(Context *c, const uint8_t *cmd, uint32_t bytes, uint32_t n, uint32_t first)
+draw(Context *c, const uint8_t *cmd, uint32_t bytes, bool elements)
 {
-	(void)c;
-	if (n > 16 || first + (uint64_t)n * sizeof(umg_gl_array) > bytes) {
+	static thread_local gles_wire::draw d;
+	if (!gles_wire::read_draw(cmd, bytes, elements, &d)) {
 		return false;
 	}
-	const umg_gl_array *a = (const umg_gl_array *)(cmd + first);
-	for (uint32_t i = 0; i < n; i++) {
-		if (a[i].offset >= bytes || a[i].index >= 16) {
-			return false;
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	for (uint32_t i = 0; i < d.arrays; i++) {
+		const umg_gl_array &a = d.array[i];
+		const uint8_t *at = cmd + a.offset;
+		glVertexAttribPointer(a.index, (GLint)a.size, a.type, a.normalized ? GL_TRUE : GL_FALSE, 0, at);
+		if (a.type == gles_wire::HALF_FLOAT_OES) {
+			/* (an extension's type: a driver without it keeps the array it had) */
+			void *kept = nullptr;
+			glGetVertexAttribPointerv(a.index, GL_VERTEX_ATTRIB_ARRAY_POINTER, &kept);
+			if (kept != at) {
+				return false;
+			}
 		}
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
-		glVertexAttribPointer(a[i].index, (GLint)a[i].size, a[i].type, a[i].normalized ? GL_TRUE : GL_FALSE, 0,
-		    cmd + a[i].offset);
 	}
+	const uint32_t without = c->attributes & ~d.given;
+	for (uint32_t i = 0; i < gles_wire::ARRAYS; i++) {
+		if (without & 1u << i) {
+			glDisableVertexAttribArray(i);
+		}
+	}
+	if (elements) {
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+		glDrawElements(d.mode, (GLsizei)d.count, d.type, d.indices.data());
+	} else {
+		glDrawArrays(d.mode, 0, (GLsizei)d.count);
+	}
+	for (uint32_t i = 0; i < gles_wire::ARRAYS; i++) {
+		if (without & 1u << i) {
+			glEnableVertexAttribArray(i);
+		}
+	}
+	c->draws++;
+	c->drew = true;
 	return true;
 }
 
@@ -320,34 +349,26 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 		break;
 	case UMG_GL_DISABLE: NEED(1); glDisable(w[0]); break;
 	case UMG_GL_ENABLE: NEED(1); glEnable(w[0]); break;
-	case UMG_GL_DISABLE_VERTEX_ATTRIB_ARRAY: NEED(1); glDisableVertexAttribArray(w[0]); break;
-	case UMG_GL_ENABLE_VERTEX_ATTRIB_ARRAY: NEED(1); glEnableVertexAttribArray(w[0]); break;
+	case UMG_GL_DISABLE_VERTEX_ATTRIB_ARRAY:
+	case UMG_GL_ENABLE_VERTEX_ATTRIB_ARRAY:
+		NEED(1);
+		if (w[0] >= gles_wire::ARRAYS) {
+			return false;
+		}
+		if (op == UMG_GL_ENABLE_VERTEX_ATTRIB_ARRAY) {
+			glEnableVertexAttribArray(w[0]);
+			c->attributes |= 1u << w[0];
+		} else {
+			glDisableVertexAttribArray(w[0]);
+			c->attributes &= ~(1u << w[0]);
+		}
+		break;
 	case UMG_GL_DRAW_ARRAYS:
-		NEED(4);
-		if (!arrays(c, cmd, bytes, w[3], (uint32_t)sizeof(umg_gl_cmd) + 16)) {
+	case UMG_GL_DRAW_ELEMENTS:
+		if (!draw(c, cmd, bytes, op == UMG_GL_DRAW_ELEMENTS)) {
 			return false;
 		}
-		glDrawArrays(w[0], 0, (GLsizei)w[2]);
-		c->draws++;
-		c->drew = true;
 		break;
-	case UMG_GL_DRAW_ELEMENTS: {
-		NEED(4);
-		const uint32_t first = (uint32_t)sizeof(umg_gl_cmd) + 16;
-		if (!arrays(c, cmd, bytes, w[3], first)) {
-			return false;
-		}
-		const uint32_t at = first + w[3] * (uint32_t)sizeof(umg_gl_array);
-		const uint32_t size = w[2] == GL_UNSIGNED_BYTE ? 1 : w[2] == GL_UNSIGNED_SHORT ? 2 : 4;
-		if (at + (uint64_t)w[1] * size > bytes) {
-			return false;
-		}
-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-		glDrawElements(w[0], (GLsizei)w[1], w[2], cmd + at);
-		c->draws++;
-		c->drew = true;
-		break;
-	}
 	case UMG_GL_FINISH: glFinish(); break;
 	case UMG_GL_FLUSH: glFlush(); break;
 	case UMG_GL_GEN_TEXTURES:
@@ -361,8 +382,11 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 	case UMG_GL_TEX_IMAGE_2D: {
 		NEED(9);
 		const uint32_t at = (uint32_t)sizeof(umg_gl_cmd) + 36;
+		if (w[8] != 0 && gles_wire::picture_bytes(w[3], w[4], w[6], w[7]) > bytes - at) {
+			return false;
+		}
 		glTexImage2D(w[0], (GLint)w[1], (GLint)w[2], (GLsizei)w[3], (GLsizei)w[4], (GLint)w[5], w[6], w[7],
-		    w[8] && at < bytes ? cmd + at : nullptr);
+		    w[8] != 0 ? cmd + at : nullptr);
 		c->uploaded += bytes - at;
 		break;
 	}
@@ -371,7 +395,7 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 	case UMG_GL_TEX_SUB_IMAGE_2D: {
 		NEED(8);
 		const uint32_t at = (uint32_t)sizeof(umg_gl_cmd) + 32;
-		if (at > bytes) {
+		if (gles_wire::picture_bytes(w[4], w[5], w[6], w[7]) > bytes - at) {
 			return false;
 		}
 		glTexSubImage2D(w[0], (GLint)w[1], (GLint)w[2], (GLint)w[3], (GLsizei)w[4], (GLsizei)w[5], w[6], w[7], cmd + at);
@@ -564,8 +588,10 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 		if (out == nullptr) {
 			return false;
 		}
-		memset(out, 0, 64);
-		glGetIntegerv(w[0], out);
+		/* (more than the answer's sixteen of some: the formats of compressed textures) */
+		GLint all_of_it[1024] = {};
+		glGetIntegerv(w[0], all_of_it);
+		memcpy(out, all_of_it, 64);
 		break;
 	}
 	case UMG_GL_GET_FLOATV: {
@@ -574,8 +600,9 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 		if (out == nullptr) {
 			return false;
 		}
-		memset(out, 0, 64);
-		glGetFloatv(w[0], out);
+		GLfloat all_of_it[1024] = {};
+		glGetFloatv(w[0], all_of_it);
+		memcpy(out, all_of_it, 64);
 		break;
 	}
 	case UMG_GL_GET_SHADERIV: {
@@ -616,9 +643,8 @@ run_one(Context *c, const uint8_t *cmd, uint32_t bytes)
 	}
 	case UMG_GL_READ_PIXELS: {
 		NEED(7);
-		const uint32_t size = w[4] == GL_RGBA || w[4] == GL_BGRA_EXT ? 4 : w[4] == GL_RGB ? 3 : 1;
-		const uint64_t want = (uint64_t)w[2] * w[3] * (w[5] == GL_UNSIGNED_BYTE ? size : 4 * size);
-		uint8_t *out = answer(c, w[6], (size_t)want);
+		const uint64_t want = gles_wire::picture_bytes(w[2], w[3], w[4], w[5]);
+		uint8_t *out = want != gles_wire::UNKNOWN ? answer(c, w[6], (size_t)want) : nullptr;
 		if (out == nullptr) {
 			return false;
 		}
