@@ -42,7 +42,7 @@ struct fake_kgsl {
 		CHECK(contexts.erase(id) == 1, "context %u, which there is not", id);
 	}
 	int
-	give(unsigned int id, uint32_t fence, const umg_kgsl_ib *, unsigned int, uint32_t *timestamp)
+	give(unsigned int id, uint32_t fence, const gsi_gpu_kgsl_ib *, unsigned int, uint32_t *timestamp)
 	{
 		CHECK(contexts.count(id) == 1, "context %u, which there is not", id);
 		ctx &c = contexts[id];
@@ -125,7 +125,7 @@ retire(fake_kgsl &k, queue_type &q)
 int
 main()
 {
-	const umg_kgsl_ib ib = {};
+	const gsi_gpu_kgsl_ib ib = {};
 
 	/* one after another */
 	{
@@ -185,7 +185,7 @@ main()
 
 		q.submit(1, &ib, 1, 0);
 		k.refuse = ENOMEM;
-		CHECK(q.submit(2, &ib, 1, 0) == -ENOMEM && q.submit(3, &ib, UMG_KGSL_IBS + 1, 0) == -E2BIG, "refused");
+		CHECK(q.submit(2, &ib, 1, 0) == -ENOMEM && q.submit(3, &ib, GSI_GPU_KGSL_IBS + 1, 0) == -E2BIG, "refused");
 		retire(k, q);
 		CHECK(q.pending() == 3 && k.made == 1, "before its turn");
 		k.runs(1);

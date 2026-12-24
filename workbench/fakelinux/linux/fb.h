@@ -1,4 +1,4 @@
-/* As much of Linux's <linux/fb.h> as umk asks for, for the build machine (workbench/um_display_test.c answers) */
+/* As much of Linux's <linux/fb.h> as darwin-launcher asks for, for the build machine (workbench/gsi_display_test.c answers) */
 #ifndef FAKE_LINUX_FB_H
 #define FAKE_LINUX_FB_H
 

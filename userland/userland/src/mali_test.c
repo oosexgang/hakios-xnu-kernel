@@ -1,8 +1,8 @@
 /*
- * mali_test: DarwinMali (gsi/iokit/UmMali.cpp, arch/um) as a program sees it -- the phone's Mali through darwin-gpud
+ * mali_test: DarwinMali (gsi/iokit/GsiMali.cpp, the GSI) as a program sees it -- the phone's Mali through darwin-gpud
  * and kbase, without a driver of Metal's or GL's on it: Bifrost's write-value jobs, which need no shader.
  *
- *   mali_test             only where the boot-args have um_mali_usertest=1 (a job of rc.jobs can always run it)
+ *   mali_test             only where the boot-args have gsi_mali_usertest=1 (a job of rc.jobs can always run it)
  *   mali_test now [once|quick]  whatever they say (once: the timing not again a minute later; quick: no timing)
  *
  * What it checks, each word read back:
@@ -57,7 +57,7 @@ struct surface { uint32_t surface, handle; uint64_t size; uint32_t offset, rowBy
 #define OWN_WORDS 16384                 /* (64 KB of the program's: 1024 lines of the processors' caches, half of them written) */
 #define OWN_ROUNDS 8
 
-/* um_gpu.h's struct umg_kbase_page, as far as read here */
+/* gsi_gpu.h's struct gsi_gpu_kbase_page, as far as read here */
 struct page {
 	uint64_t magic;
 	uint32_t version, state;
@@ -231,8 +231,8 @@ round_trips(const char *when, volatile uint32_t *jobs, uint64_t jobs_gpu, volati
 	}
 	char text[2048] = "";
 	size_t size = sizeof(text) - 1;
-	if (sysctlbyname("kern.darwin.um_mali", text, &size, NULL, 0) == 0) {
-		printf("mali_test: %s: kern.darwin.um_mali: %s\n", when, text);
+	if (sysctlbyname("kern.darwin.gsi_mali", text, &size, NULL, 0) == 0) {
+		printf("mali_test: %s: kern.darwin.gsi_mali: %s\n", when, text);
 	}
 }
 
@@ -242,7 +242,7 @@ asked(void)
 	char args[1024] = "";
 	size_t size = sizeof(args) - 1;
 
-	return sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "um_mali_usertest=1") != NULL;
+	return sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "gsi_mali_usertest=1") != NULL;
 }
 
 int
@@ -279,7 +279,7 @@ main(int argc, char **argv)
 	struct status st = { 0, 0 };
 	CHECK(call(kStatus, &st, sizeof(st)) == KERN_SUCCESS && st.address != 0, "STATUS");
 	const struct page *pg = (const struct page *)(uintptr_t)st.address;
-	CHECK(pg != NULL && pg->magic == 0x45534142474d55ULL, "gpud's page in the program: magic %#llx",
+	CHECK(pg != NULL && pg->magic == 0x45534142475347ULL, "gpud's page in the program: magic %#llx",
 	    pg != NULL ? pg->magic : 0);
 
 	/* buffers of data: jobs in one, the words in another and in itself */

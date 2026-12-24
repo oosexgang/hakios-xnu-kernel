@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Darwin arch/um: reims-vgpu's Metal plug-in (REIMS/guest/bundle, the class RgfxMetalDevice) for iOS 27, arm64e, into
+# Darwin GSI: reims-vgpu's Metal plug-in (REIMS/guest/bundle, the class RgfxMetalDevice) for iOS 27, arm64e, into
 # OUT/reims-graphics: what Metal loads in a process that asks for a device once the kernel names it (boot-arg metal=1 and
-# darwin-gpud running: iokit/Kernel/UmGpu.cpp), as the GSI's small image has it (gsi/image/mkroot.sh).
+# darwin-gpud running: iokit/Kernel/GsiGpu.cpp), as the GSI's small image has it (gsi/image/mkroot.sh).
 #
 #   REIMS=... MACOS_SDK=... XNUDEPS=... gsi/gpud/bundle.sh [OUT]
 #
@@ -11,7 +11,7 @@
 # (-mcpu=apple-a12+nolse+norcpc+nofp16+nordm), and without pointer authentication (arch/arm64/tools/pacstrip.c: the
 # system's cache is so, and a phone such as redwood has none), and signed ad hoc (ldid -S). ld64 is XNUDEPS's
 # (kernel/env.sh). The plug-in is no part of the shared cache, whose such instructions the kernel rewrites where they
-# first run (gsi/kernel/um_lse.c): on an ARMv8.0 core (Cortex-A53, A72, A73: the Galaxy M21) each of the plug-in's
+# first run (gsi/kernel/gsi_lse.c): on an ARMv8.0 core (Cortex-A53, A72, A73: the Galaxy M21) each of the plug-in's
 # would be a trap of the stub's every time it runs -- on the M21 backboardd took 1,073 a second as the home screen
 # was swiped, its reference counts' and its locks' -- so its atomics are ARMv8.0's load- and store-exclusive pairs.
 set -euo pipefail

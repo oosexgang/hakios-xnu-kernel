@@ -1,5 +1,5 @@
 #!/bin/bash
-# Darwin arch/um: kbase_drm.c's tests on the host (kbase_test.c, a kbase of its own behind /dev/mali0).
+# Darwin GSI: kbase_drm.c's tests on the host (kbase_test.c, a kbase of its own behind /dev/mali0).
 #   MESA_SRC=... gsi/gpud/kbase/test.sh
 # MESA_SRC is the Mesa tree panvk.sh builds (its include/drm-uapi); libdrm's xf86drm.h from the host.
 set -e

@@ -60,7 +60,7 @@ isp_frame_bytes(const struct darwin_camera_frame *f)
 }
 
 /*
- * Format 2: a picture Android's camera made (arch/um, sys/board/camera.h), exposed, white balanced and focused by it,
+ * Format 2: a picture Android's camera made (gsi, sys/board/camera.h), exposed, white balanced and focused by it,
  * full-range BT.601 NV12. Nothing of the above is done to it: it is only cropped as crop() crops the sensor's cells
  * (its middle, in the picture's proportions, 1/zoom of it each way), scaled to the nearest pixel, turned where the
  * camera is mounted the other way round, and taken to video range or to BGRA as the output wants. Its statistics are

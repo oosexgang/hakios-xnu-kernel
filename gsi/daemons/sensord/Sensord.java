@@ -1,6 +1,6 @@
 /*
- * darwin-sensord: the sensors of the phone Darwin runs on as a process of Linux (arch/um), through Android's Sensors HAL
- * (osfmk/um/um_sensors.h): the accelerometer, the gyroscope, the magnetometer, the ambient light, the proximity, the
+ * darwin-sensord: the sensors of the phone Darwin runs on as a process of Linux (gsi), through Android's Sensors HAL
+ * (osfmk/gsi/gsi_sensors.h): the accelerometer, the gyroscope, the magnetometer, the ambient light, the proximity, the
  * step counter and the pick-up gesture, as Darwin's side has them from a phone's own sensor hub (sys/board/motion.h).
  *
  * Android's own sensor service is system_server's, which the GSI does not run; this does what its SensorService does
@@ -26,7 +26,7 @@
  * wake locks, which the HAL reads, is made too.
  *
  * Which sensor of each kind: the first that does not wake the phone (the pick-up gesture's only ones do). Darwin says
- * which it wants (UMS_WANT, kern.darwin.sensors_wanted); the light is on always (the automatic brightness). The
+ * which it wants (GSI_SENSOR_WANT, kern.darwin.sensors_wanted); the light is on always (the automatic brightness). The
  * accelerometer, gyroscope and magnetometer at 50 a second; the others when they change; the pick-up gesture, which
  * fires once, on again after it fires while it is wanted.
  *
@@ -47,7 +47,7 @@
  * ISensorManager@1.0, which they wait for without it (below) -- and the sensors they turn on are on beside Darwin's. A
  * HAL that dies is connected again.
  *
- *   darwin-sensord           (umk's: its end of their socket on fd 3)
+ *   darwin-sensord           (darwin-launcher's: its end of their socket on fd 3)
  *   darwin-sensord -t [SECONDS]   (by hand, as root, Android's framework stopped: the sensors listed, each one read)
  */
 package darwin;
@@ -76,9 +76,9 @@ import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class Sensord {
-	/* osfmk/um/um_sensors.h */
-	static final int UMS_MAGIC = 0x32534d55, UMS_HELLO = 1, UMS_FOUND = 2, UMS_SAMPLE = 3, UMS_STREAMS = 4, UMS_WANT = 5,
-	    UMS_TORCH = 6;
+	/* osfmk/gsi/gsi_sensors.h */
+	static final int GSI_SENSOR_MAGIC = 0x32535347, GSI_SENSOR_HELLO = 1, GSI_SENSOR_FOUND = 2, GSI_SENSOR_SAMPLE = 3, GSI_SENSOR_STREAMS = 4, GSI_SENSOR_WANT = 5,
+	    GSI_SENSOR_TORCH = 6;
 	static final int HAS_TORCH = 1 << 7;
 	static final int MSG = 32;
 	static final int HAL_NONE = 0, HAL_AIDL = 1, HAL_HIDL2 = 2, HAL_HIDL1 = 3;
@@ -205,12 +205,12 @@ public final class Sensord {
 			return;
 		}
 		ByteBuffer b = ByteBuffer.allocate(MSG).order(ByteOrder.LITTLE_ENDIAN);
-		b.putInt(UMS_MAGIC).putInt(op).putInt(a0).putInt(a1).putInt(v0).putInt(v1).putInt(v2).putInt(accuracy);
+		b.putInt(GSI_SENSOR_MAGIC).putInt(op).putInt(a0).putInt(a1).putInt(v0).putInt(v1).putInt(v2).putInt(accuracy);
 		synchronized (sending) {
 			try {
 				out.write(b.array());
 			} catch (IOException e) {
-				say("umk is gone: " + e.getMessage());
+				say("darwin-launcher is gone: " + e.getMessage());
 				System.exit(0);
 			}
 		}
@@ -283,7 +283,7 @@ public final class Sensord {
 			    : k == STEPS ? (long)Float.intBitsToFloat(v0) + " steps"
 			    : String.format("%.3f %.3f %.3f", Float.intBitsToFloat(v0), Float.intBitsToFloat(v1), Float.intBitsToFloat(v2))));
 		}
-		send(UMS_SAMPLE, k, 0, v0, v1, v2, accuracy);
+		send(GSI_SENSOR_SAMPLE, k, 0, v0, v1, v2, accuracy);
 		if (k == PICKUP) {
 			/* (it fires once: on again while it is wanted) */
 			new Thread(() -> {
@@ -345,7 +345,7 @@ public final class Sensord {
 
 	/*
 	 * The Sensors HAL found and given its queues. Xiaomi's multihal (redwood's) dies as it is initialized a second time
-	 * (SIGSEGV in HalProxy::initializeCommon) -- by the darwin-sensord of umk started again, the first one's queues gone:
+	 * (SIGSEGV in HalProxy::initializeCommon) -- by the darwin-sensord of darwin-launcher started again, the first one's queues gone:
 	 * 37 of the 50 tombstones the phone kept from two days of tests, each a run without sensors -- and init starts it
 	 * again at once; the new one is then given them. A HAL that goes while this runs is connected again (reconnect).
 	 */
@@ -401,7 +401,7 @@ public final class Sensord {
 				active = on ? active | 1 << k : active & ~(1 << k);
 			}
 		}
-		send(UMS_STREAMS, active, 0, 0, 0, 0, 0);
+		send(GSI_SENSOR_STREAMS, active, 0, 0, 0, 0, 0);
 	}
 
 	/* --- Android's sensor manager, for Android's own HALs ---------------------------------------------------------- */
@@ -1601,9 +1601,9 @@ public final class Sensord {
 	/* --- the run ----------------------------------------------------------------------------------------------- */
 
 	/*
-	 * umk's socket, fd 3, kept for as long as this runs: a ParcelFileDescriptor no longer referenced closes its
-	 * descriptor when the collector finalizes it, and the next write to the kernel failed (EBADF: darwin-sensord ended
-	 * so, minutes into a run, once the events it passed on had the collector running)
+	 * darwin-launcher's socket, fd 3, kept for as long as this runs: a ParcelFileDescriptor no longer referenced
+	 * closes its descriptor when the collector finalizes it, and the next write to the kernel failed (EBADF:
+	 * darwin-sensord ended so, minutes into a run, once the events it passed on had the collector running)
 	 */
 	static ParcelFileDescriptor channel;
 
@@ -1637,11 +1637,11 @@ public final class Sensord {
 		    + Integer.toHexString(have) + (all != null ? all : ""));
 		/* (no sensors: the flashlight may still be there, and is served all the same) */
 		final boolean sensors = began && have != 0;
-		send(UMS_HELLO, sensors ? hal.kind() : HAL_NONE, (sensors ? have : 0) | (torchThere() ? HAS_TORCH : 0), 0, 0, 0, 0);
+		send(GSI_SENSOR_HELLO, sensors ? hal.kind() : HAL_NONE, (sensors ? have : 0) | (torchThere() ? HAS_TORCH : 0), 0, 0, 0, 0);
 		if (sensors) {
 			for (int k = 0; k < KINDS; k++) {
 				if (sensor[k].handle >= 0) {
-					send(UMS_FOUND, k, AT_A_RATE[k] ? Float.floatToRawIntBits(RATE_HZ) : 0, 0, 0, 0, 0);
+					send(GSI_SENSOR_FOUND, k, AT_A_RATE[k] ? Float.floatToRawIntBits(RATE_HZ) : 0, 0, 0, 0, 0);
 				}
 			}
 			follow(0);
@@ -1704,7 +1704,7 @@ public final class Sensord {
 			System.exit(0);
 		}
 
-		/* Darwin's wish, as the kernel passes it on; the end when umk goes */
+		/* Darwin's wish, as the kernel passes it on; the end when darwin-launcher goes */
 		final byte[] buf = new byte[MSG];
 		for (;;) {
 			final int n = in.read(buf);
@@ -1712,13 +1712,13 @@ public final class Sensord {
 				break;
 			}
 			ByteBuffer b = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN);
-			if (n == MSG && b.getInt(0) == UMS_MAGIC && b.getInt(4) == UMS_WANT && sensors) {
+			if (n == MSG && b.getInt(0) == GSI_SENSOR_MAGIC && b.getInt(4) == GSI_SENSOR_WANT && sensors) {
 				follow(b.getInt(8));
-			} else if (n == MSG && b.getInt(0) == UMS_MAGIC && b.getInt(4) == UMS_TORCH) {
+			} else if (n == MSG && b.getInt(0) == GSI_SENSOR_MAGIC && b.getInt(4) == GSI_SENSOR_TORCH) {
 				torchAsked(b.getInt(8));
 			}
 		}
-		say("umk is gone: the end");
+		say("darwin-launcher is gone: the end");
 		System.exit(0);
 	}
 }

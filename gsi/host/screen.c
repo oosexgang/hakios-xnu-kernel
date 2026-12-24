@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: lines of text on the panel (screen.h). The title on the first line, the lines below it, the newest at
+ * Darwin GSI: lines of text on the panel (screen.h). The title on the first line, the lines below it, the newest at
  * the bottom; drawn whole each time into the buffer the panel shows (display.c), then the panel told.
  */
 #include <stdio.h>

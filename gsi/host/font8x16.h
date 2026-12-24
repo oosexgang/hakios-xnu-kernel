@@ -1,10 +1,10 @@
 /*
- * Darwin arch/um: an 8x16 font for text on the panel (screen.c), the ISO Latin-1 font of Darwin's console
+ * Darwin GSI: an 8x16 font for text on the panel (screen.c), the ISO Latin-1 font of Darwin's console
  * (osfmk/console/iso_font.c): "Copyright (c) 2000 Ka-Ping Yee <ping@lfw.org>. This font may be freely used for any
  * purpose." A glyph is 16 rows of a byte each, the lowest bit the leftmost pixel.
  */
-#ifndef _UM_HOST_FONT8X16_H_
-#define _UM_HOST_FONT8X16_H_
+#ifndef _GSI_HOST_FONT8X16_H_
+#define _GSI_HOST_FONT8X16_H_
 
 static const unsigned char font8x16[256 * 16] = {
 /*   0 */ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -265,4 +265,4 @@ static const unsigned char font8x16[256 * 16] = {
 /* 255 */ 0x00, 0x00, 0x36, 0x36, 0x00, 0x63, 0x63, 0x36, 0x36, 0x1c, 0x1c, 0x0c, 0x0c, 0x06, 0x03, 0x00
 };
 
-#endif /* _UM_HOST_FONT8X16_H_ */
+#endif /* _GSI_HOST_FONT8X16_H_ */

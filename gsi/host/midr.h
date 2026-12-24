@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: the first processor's MIDR_EL1 as Linux says it to a process (launcher.c's host_midr(): um_boot's
+ * Darwin GSI: the first processor's MIDR_EL1 as Linux says it to a process (launcher.c's host_midr(): gsi_boot's
  * midr, for a kernel whose MRS of it Linux does not answer, before 4.11). Linux's sysfs has it from 4.7 on
  * (/sys/devices/system/cpu/cpu0/regs/identification/midr_el1); /proc/cpuinfo has its fields on any arm64 Linux, the
  * first processor's first:
@@ -13,12 +13,12 @@
  * The architecture there is "8"; the register's field is 0xf (the ID registers say the rest).
  *
  * And whether any processor is a Cortex-A53 (ARM's part 0xd03, or Qualcomm's Kryo 2xx Silver, 0x801, which is one, as
- * Linux's errata lists have it): um_boot's errata (UM_ERRATA_A53), for the kernel to keep the shared cache's code off
- * the A53's errata 843419 and 835769 (gsi/kernel/um_lse.h). Of each processor's sysfs register, else of each of
+ * Linux's errata lists have it): gsi_boot's errata (GSI_ERRATA_A53), for the kernel to keep the shared cache's code off
+ * the A53's errata 843419 and 835769 (gsi/kernel/gsi_lse.h). Of each processor's sysfs register, else of each of
  * /proc/cpuinfo's processors.
  */
-#ifndef UM_HOST_MIDR_H
-#define UM_HOST_MIDR_H
+#ifndef GSI_HOST_MIDR_H
+#define GSI_HOST_MIDR_H
 
 #include <stdint.h>
 #include <stdio.h>
@@ -27,7 +27,7 @@
 
 /* the register /proc/cpuinfo's text in f says of its first processor; 0 if it lacks one of the four fields */
 static inline uint64_t
-um_cpuinfo_midr(FILE *f)
+gsi_cpuinfo_midr(FILE *f)
 {
 	char line[256];
 	long impl = -1, variant = -1, part = -1, rev = -1;
@@ -58,7 +58,7 @@ um_cpuinfo_midr(FILE *f)
 
 /* a MIDR_EL1 of a Cortex-A53, or of a core made of one */
 static inline int
-um_midr_a53(uint64_t midr)
+gsi_midr_a53(uint64_t midr)
 {
 	const unsigned impl = (unsigned)(midr >> 24) & 0xff, part = (unsigned)(midr >> 4) & 0xfff;
 
@@ -67,7 +67,7 @@ um_midr_a53(uint64_t midr)
 
 /* whether any of the processors /proc/cpuinfo's text in f lists is one (its implementer and part, processor by processor) */
 static inline int
-um_cpuinfo_a53(FILE *f)
+gsi_cpuinfo_a53(FILE *f)
 {
 	char line[256];
 	long impl = -1, part = -1;
@@ -85,11 +85,11 @@ um_cpuinfo_a53(FILE *f)
 				*field = v;
 			}
 		}
-		if (impl >= 0 && part >= 0 && um_midr_a53((uint64_t)(impl & 0xff) << 24 | (uint64_t)(part & 0xfff) << 4)) {
+		if (impl >= 0 && part >= 0 && gsi_midr_a53((uint64_t)(impl & 0xff) << 24 | (uint64_t)(part & 0xfff) << 4)) {
 			return 1;
 		}
 	}
 	return 0;
 }
 
-#endif /* UM_HOST_MIDR_H */
+#endif /* GSI_HOST_MIDR_H */

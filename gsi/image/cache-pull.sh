@@ -3,8 +3,8 @@
 # compiles them again (mkroot.sh's ARCTURUS_SEED bakes them into share/arcturus-engine-cache).
 #
 #   gsi/image/cache-pull.sh [VAR_FILE]   in the GSI, after it has drawn what the next boots should not wait for, with
-#                                          umk stopped (adb shell stop darwin, and start darwin after: the file is the
-#                                          kernel's while it runs); or in Android, of a machine tried there
+#                                          darwin-launcher stopped (adb shell stop darwin, and start darwin after: the
+#                                          file is the kernel's while it runs); or in Android, of a machine tried there
 #
 # The window server keeps each stage it compiles in /private/var/db/arcturus-engine-cache/UID (or the other places
 # graphics/arcturus/runtime/ArcturusEngineCA.m falls back to), in the data volume: a file of the GSI's /data (start.sh's
@@ -24,7 +24,7 @@ OUT=${OUT:-${XNUDEPS:+$XNUDEPS/build/arcturus-gsi/cache-seed}}
 OUT=${OUT:-$PWD/arcturus-cache-seed}
 die() { echo "cache-pull.sh: $*" >&2; exit 1; }
 [ "$($ADB shell getprop init.svc.darwin | tr -d '\r')" != running ] ||
-	die "umk runs, and the file is its kernel's: adb shell stop darwin first (and start darwin after)"
+	die "darwin-launcher runs, and the file is its kernel's: adb shell stop darwin first (and start darwin after)"
 SU=su
 [ "$($ADB shell id -u | tr -d '\r')" != 0 ] || SU=
 work=$(mktemp -d)

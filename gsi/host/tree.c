@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: the machine's device tree, in Apple's format (arch/arm64/boot/src/devicetree.c), and the iPhone and the
+ * Darwin GSI: the machine's device tree, in Apple's format (arch/arm64/boot/src/devicetree.c), and the iPhone and the
  * unit of it the machine says it is (machine.h).
  */
 #define _GNU_SOURCE
@@ -17,9 +17,9 @@
 #include "clock.h"
 #include "machine.h"
 #include "say.h"
-#include "um_audio.h"
-#include "um_gpu.h"
-#include "um_haptic.h"
+#include "gsi_audio.h"
+#include "gsi_gpu.h"
+#include "gsi_haptic.h"
 
 struct dt {
 	uint8_t *base, *cur, *end;
@@ -32,7 +32,7 @@ static void
 dt_room(const struct dt *w, size_t n)
 {
 	if ((size_t)(w->end - w->cur) < n) {
-		say("umk: the device tree does not fit\n");
+		say("darwin-launcher: the device tree does not fit\n");
 		exit(1);
 	}
 }
@@ -107,7 +107,7 @@ print(const char *format, ...)
 	va_list ap;
 
 	va_start(ap, format);
-	fputs("umk: ", stderr);
+	fputs("darwin-launcher: ", stderr);
 	for (const char *c = format; *c != '\0'; c++) {
 		if (*c != '%' || c[1] == '\0') {
 			fputc(*c, stderr);
@@ -156,8 +156,8 @@ dt_padded(struct dt *w, const char *name, const char *value, uint32_t size)
 
 /*
  * Random bytes, without waiting: getrandom() waits for Linux's pool to be ready, which a Linux before 5.4 with no
- * source of its own may not be for minutes of a boot (Linux 4.4 under QEMU: umk stood here). Then /dev/urandom's,
- * which never waits. 0 when n bytes were had.
+ * source of its own may not be for minutes of a boot (Linux 4.4 under QEMU: darwin-launcher stood here). Then
+ * /dev/urandom's, which never waits. 0 when n bytes were had.
  */
 static int
 random_bytes(void *buf, size_t n)
@@ -238,8 +238,8 @@ tree_build(const struct machine *m, uint8_t *place, size_t room)
 	if (id.given) {
 		dt_identity(w, &id.root);
 	} else {
-		dt_str(w, "compatible", "Darwin,um");
-		dt_str(w, "model", "Darwin,um");
+		dt_str(w, "compatible", "Darwin,gsi");
+		dt_str(w, "model", "Darwin,gsi");
 	}
 	dt_str(w, "platform-name", id.platform);
 	dt_padded(w, "serial-number", unit.serial, 32);
@@ -252,7 +252,7 @@ tree_build(const struct machine *m, uint8_t *place, size_t room)
 
 	dt_begin(w, "chosen");
 	dt_prop(w, "random-seed", seed, sizeof(seed));
-	dt_u64(w, "dram-base", UM_PHYS_BASE);
+	dt_u64(w, "dram-base", GSI_PHYS_BASE);
 	dt_u64(w, "dram-size", m->ram_size);
 	dt_u32(w, "debug-enabled", 1);
 	/* the iPhone's screen: what MobileGestalt answers its scale from, and the size the kernel's display reports */
@@ -309,14 +309,14 @@ tree_build(const struct machine *m, uint8_t *place, size_t room)
 	dt_end(w);
 
 	if (m->ndisks != 0) {
-		dt_begin(w, "um-disks");
+		dt_begin(w, "gsi-disks");
 		for (unsigned i = 0; i < m->ndisks; i++) {
 			char name[16];
 
 			snprintf(name, sizeof(name), "disk%u", i);
 			dt_begin(w, name);
 			dt_str(w, "disk-name", m->disks[i].name);  /* ("name" is the node's own) */
-			dt_u32(w, "fd", UM_FD_DISK0 + i);
+			dt_u32(w, "fd", GSI_FD_DISK0 + i);
 			dt_u64(w, "size", m->disks[i].size);
 			dt_u32(w, "writable", (uint32_t)m->disks[i].writable);
 			dt_end(w);
@@ -324,9 +324,9 @@ tree_build(const struct machine *m, uint8_t *place, size_t room)
 		dt_end(w);
 	}
 
-	/* the touch screen and the keys (input.c; bsd/dev/um/um_input.c) */
+	/* the touch screen and the keys (input.c; bsd/dev/gsi/gsi_input.c) */
 	if (m->ninputs != 0) {
-		dt_begin(w, "um-input");
+		dt_begin(w, "gsi-input");
 		for (int i = 0; i < m->ninputs; i++) {
 			char name[16];
 
@@ -344,67 +344,67 @@ tree_build(const struct machine *m, uint8_t *place, size_t room)
 		dt_end(w);
 	}
 
-	/* the GPU (gpu_start(); osfmk/um/um_gpu.h, iokit/Kernel/UmGpu.cpp) */
+	/* the GPU (gpu_start(); osfmk/gsi/gsi_gpu.h, iokit/Kernel/GsiGpu.cpp) */
 	if (m->gpu_region_size != 0) {
-		dt_begin(w, "um-gpu");
+		dt_begin(w, "gsi-gpu");
 		dt_u32(w, "channel-fd", GPU_CHANNEL_FD);
-		dt_u32(w, "channels", UMG_CHANNELS);
-		dt_u64(w, "region-phys", UMG_REGION_PHYS);
+		dt_u32(w, "channels", GSI_GPU_CHANNELS);
+		dt_u64(w, "region-phys", GSI_GPU_REGION_PHYS);
 		dt_u64(w, "region-size", m->gpu_region_size);
 		dt_u32(w, "kind", m->gpu_kind);
 		dt_end(w);
 	}
 
-	/* the vibration motor (haptic_answer(); osfmk/um/um_haptic.h, bsd/dev/um/um_haptic.c) */
-	if (m->haptic_by != UMH_BY_NONE) {
-		static const char *const by[] = UMH_BY_NAMES;
+	/* the vibration motor (haptic_answer(); osfmk/gsi/gsi_haptic.h, bsd/dev/gsi/gsi_haptic.c) */
+	if (m->haptic_by != GSI_HAPTIC_BY_NONE) {
+		static const char *const by[] = GSI_HAPTIC_BY_NAMES;
 
-		dt_begin(w, "um-haptic");
+		dt_begin(w, "gsi-haptic");
 		dt_u32(w, "fd", HAPTIC_FD);
 		dt_str(w, "by", by[m->haptic_by]);
 		dt_end(w);
 	}
 
-	/* the sound (audio_answer(); osfmk/um/um_audio.h, bsd/dev/um/um_audio.c) */
+	/* the sound (audio_answer(); osfmk/gsi/gsi_audio.h, bsd/dev/gsi/gsi_audio.c) */
 	if (m->audio_can != 0) {
-		dt_begin(w, "um-audio");
+		dt_begin(w, "gsi-audio");
 		dt_u32(w, "fd", AUDIO_FD);
 		dt_u32(w, "can", m->audio_can);
 		dt_end(w);
 	}
 
-	/* the sensors (java_start(); osfmk/um/um_sensors.h, bsd/dev/um/um_sensors.c) */
+	/* the sensors (java_start(); osfmk/gsi/gsi_sensors.h, bsd/dev/gsi/gsi_sensors.c) */
 	if (m->sensors_given) {
-		dt_begin(w, "um-sensors");
+		dt_begin(w, "gsi-sensors");
 		dt_u32(w, "fd", SENSORS_FD);
 		dt_end(w);
 	}
 
-	/* the Bluetooth controller (java_start(); osfmk/um/um_bt.h, bsd/dev/um/um_bt.c) */
+	/* the Bluetooth controller (java_start(); osfmk/gsi/gsi_bt.h, bsd/dev/gsi/gsi_bt.c) */
 	if (m->bt_given) {
-		dt_begin(w, "um-bt");
+		dt_begin(w, "gsi-bt");
 		dt_u32(w, "fd", BT_FD);
 		dt_end(w);
 	}
 
-	/* the GNSS receiver (java_start(); osfmk/um/um_gnss.h, bsd/dev/um/um_gnss.c) */
+	/* the GNSS receiver (java_start(); osfmk/gsi/gsi_gnss.h, bsd/dev/gsi/gsi_gnss.c) */
 	if (m->gnss_given) {
-		dt_begin(w, "um-gnss");
+		dt_begin(w, "gsi-gnss");
 		dt_u32(w, "fd", GNSS_FD);
 		dt_end(w);
 	}
 
-	/* the cameras (camera_answer(); osfmk/um/um_camera.h, bsd/dev/um/um_camera.c) */
+	/* the cameras (camera_answer(); osfmk/gsi/gsi_camera.h, bsd/dev/gsi/gsi_camera.c) */
 	if (m->camera_given) {
-		dt_begin(w, "um-camera");
+		dt_begin(w, "gsi-camera");
 		dt_u32(w, "fd", CAMERA_FD);
 		dt_u32(w, "mem-fd", CAMERA_MEM_FD);
 		dt_end(w);
 	}
 
-	/* the Wi-Fi (wifi_start(); osfmk/um/um_wifi.h, bsd/dev/um/um_wifi.c) */
+	/* the Wi-Fi (wifi_start(); osfmk/gsi/gsi_wifi.h, bsd/dev/gsi/gsi_wifi.c) */
 	if (m->wifi_given) {
-		dt_begin(w, "um-wifi");
+		dt_begin(w, "gsi-wifi");
 		dt_u32(w, "fd", WIFI_FD);
 		dt_end(w);
 	}
@@ -431,7 +431,7 @@ tree_build(const struct machine *m, uint8_t *place, size_t room)
 		for (uint32_t i = 0; i < id.camera.count; i++) {
 			if (strcmp(id.camera.props[i].name, "flash") == 0) {
 				dt_prop(w, "flash", id.camera.data + id.camera.props[i].offset, id.camera.props[i].length);
-				say("umk: the camera has a flash (MobileGestalt's camera-flash): the flashlight is darwin-sensord's\n");
+				say("darwin-launcher: the camera has a flash (MobileGestalt's camera-flash): the flashlight is darwin-sensord's\n");
 			}
 		}
 		dt_end(w);
@@ -470,13 +470,13 @@ tree_build(const struct machine *m, uint8_t *place, size_t room)
 
 	uint64_t ranges[3] = { 0, SOC_BASE, 0x10000000ULL };
 	dt_begin(w, "arm-io");
-	dt_str(w, "device_type", "darwin-um-io");
+	dt_str(w, "device_type", "darwin-gsi-io");
 	dt_prop(w, "ranges", ranges, sizeof(ranges));
 	dt_u32(w, "#address-cells", 2);
 	dt_u32(w, "#size-cells", 2);
 	dt_begin(w, "console");
 	dt_str(w, "device_type", "serial");
-	dt_str(w, "compatible", "darwin,um-console");
+	dt_str(w, "compatible", "darwin,gsi-console");
 	dt_u32(w, "AAPL,phandle", CONSOLE_PHANDLE);
 	dt_end(w);
 	/*

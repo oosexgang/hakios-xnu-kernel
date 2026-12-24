@@ -86,7 +86,7 @@ void isp_init(struct isp *isp);
 /*
  * Whether a frame's header is one these functions can read within its lines: RAW10 (format 1), at least 4x4
  * pixels, and each line at least the five bytes of every four pixels long; or NV12 (format 2, Android's pictures
- * under arch/um), at least 4x4, even, each line at least its width. What the kernel's header says is to be checked
+ * under the GSI), at least 4x4, even, each line at least its width. What the kernel's header says is to be checked
  * with this before a frame is handed to any of them.
  */
 bool isp_frame_readable(const struct darwin_camera_frame *f);

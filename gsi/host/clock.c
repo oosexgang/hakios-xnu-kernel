@@ -1,7 +1,7 @@
 /*
- * Darwin arch/um: the time of day. A kernel built for arch/um has no clock of its own: the launcher says what time it is
+ * Darwin GSI: the time of day. A kernel built for the GSI has no clock of its own: the launcher says what time it is
  * when it starts (/chosen/boot-epoch; iokit's GenericARMPE.cpp), and the kernel sets Linux's clock when Darwin sets its
- * own (um_set_time(): timed from the network, or Settings by hand).
+ * own (gsi_set_time(): timed from the network, or Settings by hand).
  *
  * On a phone, Android's framework sets Linux's clock at every boot; in the GSI none runs, and Linux's clock is the
  * real-time clock's -- which on many phones (Qualcomm's) counts from anywhere, the time of day being an offset that
@@ -14,7 +14,7 @@
  * OFFSET, if that is. Else the latest of those: a time that has passed, nearer than any other this knows. Linux is set
  * to it. Then a thread keeps the file: when the clock is set (by the kernel, or by a vendor's daemon), and every hour.
  * A time set that is not plausible is put back (a few times; not a fight): Qualcomm's time_daemon, starting beside
- * umk with no offset of its own in the GSI's data, sets Linux's clock to the RTC's -- 1970. LAST does not count for that:
+ * darwin-launcher with no offset of its own in the GSI's data, sets Linux's clock to the RTC's -- 1970. LAST does not count for that:
  * the clock may have been ahead (a date set by hand, for a day), and a time set back from it is then the right one.
  */
 #define _GNU_SOURCE
@@ -35,8 +35,8 @@
 #include "clock.h"
 #include "say.h"
 
-#ifndef UMK_BUILT
-#define UMK_BUILT 0             /* (build.sh: the time it built the launcher) */
+#ifndef LAUNCHER_BUILT
+#define LAUNCHER_BUILT 0        /* (build.sh: the time it built the launcher) */
 #endif
 
 #define DIR_KEPT        "/metadata/darwin"
@@ -78,7 +78,7 @@ rtc_seconds(void)
 	if (n <= 0) {
 		if (!rtc_said) {
 			rtc_said = 1;
-			say("umk: clock: no RTC (/sys/class/rtc/rtc0): only the latest time known is kept\n");
+			say("darwin-launcher: clock: no RTC (/sys/class/rtc/rtc0): only the latest time known is kept\n");
 		}
 		return -1;
 	}
@@ -155,7 +155,7 @@ keep(void)
 	if (fd < 0 || write(fd, buf, (size_t)n) != n || fsync(fd) != 0 || rename(FILE_KEPT ".new", FILE_KEPT) != 0) {
 		if (!failed) {
 			failed = 1;
-			say("umk: clock: %s: %s: the time is not kept\n", FILE_KEPT, strerror(errno));
+			say("darwin-launcher: clock: %s: %s: the time is not kept\n", FILE_KEPT, strerror(errno));
 		}
 	} else {
 		failed = 0;
@@ -175,7 +175,7 @@ look(int *put_back, long *expected)
 	if (now >= floor_time) {
 		wall_less_boot = now - boot_seconds();
 		if (*expected == 0 || now < *expected - 2 || now > *expected + 2) {
-			say("umk: clock: set to %s UTC\n", utc(now, at));
+			say("darwin-launcher: clock: set to %s UTC\n", utc(now, at));
 		}
 		*expected = 0;
 		keep();
@@ -184,10 +184,10 @@ look(int *put_back, long *expected)
 		*expected = boot_seconds() + wall_less_boot;
 		struct timespec ts = { .tv_sec = *expected, .tv_nsec = 0 };
 		int r = clock_settime(CLOCK_REALTIME, &ts);
-		say("umk: clock: set to %s UTC by another program, not plausible: %s %s UTC\n", utc(now, at),
+		say("darwin-launcher: clock: set to %s UTC by another program, not plausible: %s %s UTC\n", utc(now, at),
 		    r == 0 ? "put back to" : "could not put back", utc(*expected, to));
 	} else {
-		say("umk: clock: set to %s UTC, not plausible: left (put back %d times)\n", utc(now, at), *put_back);
+		say("darwin-launcher: clock: set to %s UTC, not plausible: left (put back %d times)\n", utc(now, at), *put_back);
 	}
 }
 
@@ -202,12 +202,12 @@ keeper(void *arg)
 		/* (the timer first, then the look at the clock: a time set between the two would be nobody's to notice) */
 		int fd = timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC);
 		if (fd < 0) {
-			say("umk: clock: timerfd: %s\n", strerror(errno));
+			say("darwin-launcher: clock: timerfd: %s\n", strerror(errno));
 			return NULL;
 		}
 		struct itimerspec it = { .it_interval = { 3600, 0 }, .it_value = { time(NULL) + 3600, 0 } };
 		if (timerfd_settime(fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &it, NULL) != 0) {
-			say("umk: clock: timerfd: %s\n", strerror(errno));
+			say("darwin-launcher: clock: timerfd: %s\n", strerror(errno));
 			close(fd);
 			return NULL;
 		}
@@ -239,7 +239,7 @@ clock_start(void)
 	const char *from = "Linux's clock";
 	long chosen = now;
 
-	floor_time = UMK_BUILT;
+	floor_time = LAUNCHER_BUILT;
 	long gsi = newest("/metadata/gsi", 3);
 	floor_time = gsi > floor_time ? gsi : floor_time;
 	const long latest = have && last > floor_time ? last : floor_time;
@@ -253,11 +253,11 @@ clock_start(void)
 		}
 		struct timespec ts = { .tv_sec = chosen, .tv_nsec = 0 };
 		if (clock_settime(CLOCK_REALTIME, &ts) != 0) {
-			say("umk: clock: setting Linux's: %s\n", strerror(errno));
+			say("darwin-launcher: clock: setting Linux's: %s\n", strerror(errno));
 		}
 	}
 	char at[32];
-	say("umk: clock: %s UTC, from %s\n", utc(chosen, at), from);
+	say("darwin-launcher: clock: %s UTC, from %s\n", utc(chosen, at), from);
 	wall_less_boot = chosen - boot_seconds();
 	keep();
 
@@ -272,7 +272,7 @@ clock_start(void)
 	int r = pthread_create(&th, &attr, keeper, NULL);
 	pthread_sigmask(SIG_SETMASK, &old, NULL);
 	if (r != 0) {
-		say("umk: clock: the thread: %s\n", strerror(r));
+		say("darwin-launcher: clock: the thread: %s\n", strerror(r));
 	}
 	return chosen;
 }

@@ -1,7 +1,7 @@
 /*
- * Darwin arch/um: darwin-wifid, the Wi-Fi's host (osfmk/um/um_wifi.h). The launcher starts it before the kernel with
- * its end of their socket on UMW_WIFID_FD; it brings the phone's radio up, runs a wpa_supplicant of its own on the
- * radio's interface, and from then on answers the kernel's station requests (bsd/dev/um/um_wifi.c) through it, until
+ * Darwin GSI: darwin-wifid, the Wi-Fi's host (osfmk/gsi/gsi_wifi.h). The launcher starts it before the kernel with
+ * its end of their socket on GSI_WIFI_WIFID_FD; it brings the phone's radio up, runs a wpa_supplicant of its own on the
+ * radio's interface, and from then on answers the kernel's station requests (bsd/dev/gsi/gsi_wifi.c) through it, until
  * the socket's other end is gone.
  *
  * The radio, as Android's framework brings it up when Wi-Fi is switched on:
@@ -22,14 +22,14 @@
  * radio's regulatory country is read off nl80211 for its wiphy. A join is open or
  * WPA2/WPA3 with a passphrase (WPA-PSK, WPA-PSK-SHA256 and SAE, protected management frames where the access point
  * has them), or WPA2 with the key made of it. If the access point sends the station away, the network is forgotten
- * and the kernel told (UMW_LOST): Darwin decides what to join next. If the wpa_supplicant ends, it is started again,
- * and the kernel told the radio is there again (UMW_READY).
+ * and the kernel told (GSI_WIFI_LOST): Darwin decides what to join next. If the wpa_supplicant ends, it is started
+ * again, and the kernel told the radio is there again (GSI_WIFI_READY).
  *
- * What it says goes to stderr, which is umk's (the machine's console): the steps, the outcomes, and the events of the
- * wpa_supplicant by their names -- never a network's name or its passphrase. If the wpa_supplicant does not start,
- * the end of its log (logcat) is said too.
+ * What it says goes to stderr, which is darwin-launcher's (the machine's console): the steps, the outcomes, and the
+ * events of the wpa_supplicant by their names -- never a network's name or its passphrase. If the wpa_supplicant does
+ * not start, the end of its log (logcat) is said too.
  *
- *   darwin-wifid [-n FILE]                     umk's
+ *   darwin-wifid [-n FILE]                     darwin-launcher's
  *   darwin-wifid -t [-n FILE]                  by hand, as root, with nothing else using the radio (on a phone's own
  *                                              Android: Wi-Fi switched off first): the radio brought up, a scan, and
  *                                              the network of FILE joined for 20 s, if there is one
@@ -66,7 +66,7 @@ char ifname[IFNAMSIZ];
 char how[32] = "?";
 static const char *network_file;
 bool by_hand;
-int kernel = -1;                 /* the kernel's socket (UMW_WIFID_FD); -1 by hand */
+int kernel = -1;                 /* the kernel's socket (GSI_WIFI_WIFID_FD); -1 by hand */
 
 uint64_t
 now_ms(void)
@@ -229,7 +229,7 @@ interface_address(uint8_t address[6])
 	return ok;
 }
 
-/* Linux out of the way on the interface (see the top of osfmk/um/um_wifi.h), and the interface up */
+/* Linux out of the way on the interface (see the top of osfmk/gsi/gsi_wifi.h), and the interface up */
 static void
 interface_prepare(void)
 {
@@ -529,7 +529,7 @@ supplicant_start(void)
 static void
 ready_tell(void)
 {
-	struct umw_ready r;
+	struct gsi_wifi_ready r;
 	char reply[4096], country[PROP_VALUE_MAX] = "";
 
 	memset(&r, 0, sizeof(r));
@@ -549,7 +549,7 @@ ready_tell(void)
 	 * (wpa_supplicant's ctrl_iface.c, ctrl_iface_get_capability_freq()); the same channel in several modes once
 	 */
 	if (control("GET_CAPABILITY freq", reply, sizeof(reply)) > 0) {
-		for (char *line = reply; line != NULL && *line != 0 && r.channel_count < UMW_CHANNELS_MOST;) {
+		for (char *line = reply; line != NULL && *line != 0 && r.channel_count < GSI_WIFI_CHANNELS_MOST;) {
 			char *next = strchr(line, '\n');
 			int number, f;
 			bool known = false;
@@ -583,12 +583,12 @@ ready_tell(void)
 		}
 	}
 	say("the radio is up (%s): %s, index %d, %u channels\n", how, ifname, r.index, r.channel_count);
-	tell(UMW_READY, 0, 0, &r, sizeof(r));
+	tell(GSI_WIFI_READY, 0, 0, &r, sizeof(r));
 }
 
 /* the network of FILE: its name on the first line, its passphrase on the second (none: an open one) */
 static bool
-network_read(struct umw_join *j)
+network_read(struct gsi_wifi_join *j)
 {
 	char text[256], *name, *phrase;
 	int fd;
@@ -618,7 +618,7 @@ network_read(struct umw_join *j)
 	j->ssid_length = (uint8_t)strlen(name);
 	memcpy(j->ssid, name, j->ssid_length);
 	if (phrase != NULL && *phrase != 0) {
-		j->security = UMW_PSK;
+		j->security = GSI_WIFI_PSK;
 		j->passphrase_length = (uint8_t)strlen(phrase);
 		memcpy(j->passphrase, phrase, j->passphrase_length);
 	}
@@ -631,8 +631,8 @@ network_read(struct umw_join *j)
 static int
 by_hand_run(void)
 {
-	struct umw_scan everything;
-	struct umw_join j;
+	struct gsi_wifi_scan everything;
+	struct gsi_wifi_join j;
 	int error;
 
 	memset(&everything, 0, sizeof(everything));
@@ -645,9 +645,9 @@ by_hand_run(void)
 	error = do_join(0, &j);
 	wipe(&j, sizeof(j));
 	say("join: %d\n", error);
-	if (error == UMW_E_OK) {
+	if (error == GSI_WIFI_E_OK) {
 		for (int i = 0; i < 4; i++) {
-			struct umw_quality q;
+			struct gsi_wifi_quality q;
 
 			quality_now(&q);
 			say("joined: %d dBm (noise %d), %u kbit/s over %u MHz at %u MHz, kind %u\n", q.rssi, q.noise, q.tx_kbps,
@@ -686,7 +686,7 @@ int
 main(int argc, char **argv)
 {
 	int opt;
-	struct umw_join standing;
+	struct gsi_wifi_join standing;
 
 	while ((opt = getopt(argc, argv, "tn:")) != -1) {
 		switch (opt) {
@@ -698,7 +698,7 @@ main(int argc, char **argv)
 		}
 	}
 	if (network_file == NULL) {
-		network_file = getenv("DARWIN_WIFI_NETWORK");  /* (start.sh's, umk's environment) */
+		network_file = getenv("DARWIN_WIFI_NETWORK");  /* (start.sh's, darwin-launcher's environment) */
 	}
 	signal(SIGPIPE, SIG_IGN);
 	/* (its wpa_supplicant ends with it, however it ends: nothing else would end it -- supplicant_stop_stale()) */
@@ -706,12 +706,12 @@ main(int argc, char **argv)
 	signal(SIGINT, on_end);
 	signal(SIGHUP, on_end);
 	if (!by_hand) {
-		kernel = UMW_WIFID_FD;
+		kernel = GSI_WIFI_WIFID_FD;
 		prctl(PR_SET_PDEATHSIG, SIGTERM);
 	}
 	if (!bring_up()) {
-		tell(UMW_GONE, 0, 0, NULL, 0);
-		/* (nothing more to say: it stays until umk ends, so that the kernel does not take its end for a fault) */
+		tell(GSI_WIFI_GONE, 0, 0, NULL, 0);
+		/* (nothing more to say: it stays until darwin-launcher ends, so that the kernel does not take its end for a fault) */
 		if (!by_hand) {
 			char m[64];
 
@@ -729,14 +729,14 @@ main(int argc, char **argv)
 	ready_tell();
 	if (network_read(&standing)) {
 		say("a network is given to be joined (%s)\n", network_file);
-		tell(UMW_STANDING, 0, 0, &standing, sizeof(standing));
+		tell(GSI_WIFI_STANDING, 0, 0, &standing, sizeof(standing));
 		wipe(&standing, sizeof(standing));
 	}
 	for (;;) {
 		struct pollfd p[2] = { { .fd = kernel, .events = POLLIN }, { .fd = event_socket, .events = POLLIN } };
 		struct {
-			struct umw_msg m;
-			uint8_t body[UMW_BODY_MOST];
+			struct gsi_wifi_msg m;
+			uint8_t body[GSI_WIFI_BODY_MOST];
 		} q;
 
 		if (poll(p, event_socket >= 0 ? 2 : 1, 1000) < 0 && errno != EINTR) {
@@ -746,9 +746,9 @@ main(int argc, char **argv)
 			ssize_t n = recv(kernel, &q, sizeof(q), 0);
 
 			if (n <= 0) {
-				break;          /* umk is gone */
+				break;          /* darwin-launcher is gone */
 			}
-			if ((size_t)n >= sizeof(q.m) && q.m.magic == UMW_MAGIC && q.m.length <= (size_t)n - sizeof(q.m)) {
+			if ((size_t)n >= sizeof(q.m) && q.m.magic == GSI_WIFI_MAGIC && q.m.length <= (size_t)n - sizeof(q.m)) {
 				request(&q.m, q.body);
 				memset(&q, 0, sizeof(q));
 			}
@@ -769,7 +769,7 @@ main(int argc, char **argv)
 			supplicant_stop();
 			if (joined) {
 				joined = false;
-				tell(UMW_LOST, 0, UMW_E_DOWN, NULL, 0);
+				tell(GSI_WIFI_LOST, 0, GSI_WIFI_E_DOWN, NULL, 0);
 			}
 		}
 		if (supplicant == 0 && supplicant_starts < 6 && now_ms() - supplicant_started_at > 10000) {
@@ -780,7 +780,7 @@ main(int argc, char **argv)
 			if (supplicant_start()) {
 				ready_tell();
 			} else if (supplicant_starts >= 6) {
-				tell(UMW_GONE, 0, 0, NULL, 0);
+				tell(GSI_WIFI_GONE, 0, 0, NULL, 0);
 			}
 		}
 	}

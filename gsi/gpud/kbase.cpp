@@ -1,17 +1,18 @@
 /*
- * Darwin arch/um: darwin-gpud's Mali -- the phone's own, through Arm's kbase driver (/dev/mali0 of a job manager's
- * kbase, interface 11), the Arcturus way (osfmk/um/um_gpu.h, UMG_KIND_KBASE; the kernel's side is
- * bsd/dev/um/um_mali.c). Nothing here draws or compiles: the kernel and the programs over it write the GPU's job
+ * Darwin GSI: darwin-gpud's Mali -- the phone's own, through Arm's kbase driver (/dev/mali0 of a job manager's
+ * kbase, interface 11), the Arcturus way (osfmk/gsi/gsi_gpu.h, GSI_GPU_KIND_KBASE; the kernel's side is
+ * bsd/dev/gsi/gsi_mali.c). Nothing here draws or compiles: the kernel and the programs over it write the GPU's job
  * descriptors themselves, and this puts memory into the GPU's address space and runs the job chains it is given, on one
  * kbase context of its own.
  *
  * The memory:
  *
- *   - the region, which every process of the machine maps (UM_FD_GPU): a buffer of Android's ION (or of a dma-buf heap)
+ *   - the region, which every process of the machine maps (GSI_FD_GPU): a buffer of Android's ION (or of a dma-buf
+ *   heap)
  *     that the processors do not cache, imported into kbase once (UMM) and kept on the GPU (a sticky resource), so
- *     that its byte X is the GPU's byte region_gpu + X. Its first page is ours (struct umg_kbase_page); the rest is the
- *     kernel's to give out as it likes, with no call. What a core writes there is in memory when the GPU reads it, and
- *     the other way round: nobody cleans a cache for it;
+ *     that its byte X is the GPU's byte region_gpu + X. Its first page is ours (struct gsi_gpu_kbase_page); the rest is
+ *     the kernel's to give out as it likes, with no call. What a core writes there is in memory when the GPU reads it,
+ *     and the other way round: nobody cleans a cache for it;
  *   - kbase's own memory, which no processor of the machine reaches (ALLOC): a target only the GPU draws into, the
  *     tiler's heap (which kbase grows at the GPU's faults past what it has), shaders in kbase's executable window
  *     (which only gpud writes: WRITE);
@@ -19,7 +20,7 @@
  *     space a second time (mremap of an old size of 0: the same pages, no copy) and imported as a user buffer
  *     (kbase's own job pins them in this process, SOFT_EXT_RES_MAP, and the sticky resource keeps them on the GPU, as
  *     kbase_drm.c's bo_userptr() does). These the processors cache and the Mali does not see in their caches: the
- *     kernel cleans and drops the lines (umg_kbase_page's coherent 0).
+ *     kernel cleans and drops the lines (gsi_gpu_kbase_page's coherent 0).
  *
  * kbase chooses every GPU address (no fixed one: its get_unmapped_area refuses MAP_FIXED), so the kernel learns each
  * from the answers here, and the region's from the page.
@@ -53,7 +54,7 @@
 #include <vector>
 
 #include "kbase/mali_kbase_uapi.h"
-#include "um_gpu.h"
+#include "gsi_gpu.h"
 
 #ifndef MREMAP_FIXED
 #define MREMAP_MAYMOVE          1
@@ -108,7 +109,7 @@ uint8_t *region;                        /* the region, ours to read and write (n
 uint64_t region_bytes, region_gpu;
 void *region_cookie;                    /* kbase's mapping of it, which put it at region_gpu */
 void *tracking = MAP_FAILED;            /* kbase's tracking page */
-volatile umg_kbase_page *page;
+volatile gsi_gpu_kbase_page *page;
 int stop_fd = -1;                       /* the event reader's end */
 pthread_t reader_thread;
 bool reading;                           /* there is one */
@@ -130,7 +131,7 @@ uint32_t giving;                        /* the submission submit() is giving now
 /* memory of ALLOC's and MAP's, by its GPU address */
 struct memory {
 	uint64_t bytes;
-	uint32_t kind;                          /* UMG_KBASE_MEM_*, or 0: MAP's */
+	uint32_t kind;                          /* GSI_GPU_KBASE_MEM_*, or 0: MAP's */
 	uint8_t *cpu;                           /* ours to write (CODE), or the pages' second mapping (MAP); else NULL */
 	void *cookie;                           /* kbase's mapping that put it at its address (SAME_VA), or NULL */
 };
@@ -435,20 +436,20 @@ alloc(uint64_t bytes, uint32_t kind, uint64_t initial, memory *m, int *err)
 	union kbase_ioctl_mem_alloc ma = {};
 	uint64_t pages = (bytes + PAGE - 1) / PAGE;
 
-	if (pages == 0 || (kind != UMG_KBASE_MEM_PRIVATE && kind != UMG_KBASE_MEM_HEAP && kind != UMG_KBASE_MEM_CODE)) {
+	if (pages == 0 || (kind != GSI_GPU_KBASE_MEM_PRIVATE && kind != GSI_GPU_KBASE_MEM_HEAP && kind != GSI_GPU_KBASE_MEM_CODE)) {
 		*err = -EINVAL;
 		return 0;
 	}
 	ma.in.va_pages = ma.in.commit_pages = pages;
 	/* (shareable within the GPU, as panfrost maps all its memory: its units see each other's writes) */
 	ma.in.flags = BASE_MEM_PROT_GPU_RD | BASE_MEM_COHERENT_LOCAL;
-	if (kind == UMG_KBASE_MEM_HEAP) {
+	if (kind == GSI_GPU_KBASE_MEM_HEAP) {
 		/* (grows by 2 MB at each fault of the GPU's past what is there) */
 		const uint64_t first = initial != 0 ? (initial + PAGE - 1) / PAGE : 512;
 		ma.in.commit_pages = first < pages ? first : pages;
 		ma.in.extension = 512;
 		ma.in.flags |= BASE_MEM_PROT_GPU_WR | BASE_MEM_GROW_ON_GPF | BASE_MEM_SAME_VA;
-	} else if (kind == UMG_KBASE_MEM_CODE) {
+	} else if (kind == GSI_GPU_KBASE_MEM_CODE) {
 		/* (in the EXEC_VA zone, where the GPU may not write; ours to write, not cached) */
 		ma.in.flags |= BASE_MEM_PROT_CPU_RD | BASE_MEM_PROT_CPU_WR | BASE_MEM_PROT_GPU_EX;
 		if (!exec_zone)
@@ -462,7 +463,7 @@ alloc(uint64_t bytes, uint32_t kind, uint64_t initial, memory *m, int *err)
 	if ((*err = kioctl(KBASE_IOCTL_MEM_ALLOC, &ma)))
 		return 0;
 	const bool same_va = ma.in.flags & BASE_MEM_SAME_VA;
-	void *k = mmap(nullptr, pages * PAGE, kind == UMG_KBASE_MEM_CODE ? PROT_READ | PROT_WRITE : PROT_NONE, MAP_SHARED,
+	void *k = mmap(nullptr, pages * PAGE, kind == GSI_GPU_KBASE_MEM_CODE ? PROT_READ | PROT_WRITE : PROT_NONE, MAP_SHARED,
 		       kfd, (off_t)ma.out.gpu_va);
 	if (k == MAP_FAILED) {
 		struct kbase_ioctl_mem_free mf = { ma.out.gpu_va };
@@ -472,7 +473,7 @@ alloc(uint64_t bytes, uint32_t kind, uint64_t initial, memory *m, int *err)
 	}
 	m->bytes = pages * PAGE;
 	m->kind = kind;
-	m->cpu = kind == UMG_KBASE_MEM_CODE ? (uint8_t *)k : nullptr;
+	m->cpu = kind == GSI_GPU_KBASE_MEM_CODE ? (uint8_t *)k : nullptr;
 	m->cookie = k;
 	return same_va ? (uint64_t)(uintptr_t)k : ma.out.gpu_va;
 }
@@ -554,7 +555,7 @@ do_write(uint64_t gpu, uint64_t offset, const uint8_t *data, uint32_t bytes)
 {
 	auto it = memories.find(gpu);
 
-	if (it == memories.end() || it->second.kind != UMG_KBASE_MEM_CODE || offset > it->second.bytes ||
+	if (it == memories.end() || it->second.kind != GSI_GPU_KBASE_MEM_CODE || offset > it->second.bytes ||
 	    bytes > it->second.bytes - offset)
 		return -EINVAL;
 	memcpy(it->second.cpu + offset, data, bytes);
@@ -578,7 +579,7 @@ do_free(uint64_t gpu, uint32_t after)
 }
 
 int
-do_map(uint64_t bytes, uint64_t offset, uint32_t flags, uint64_t name, const umg_kbase_run *runs, uint32_t n,
+do_map(uint64_t bytes, uint64_t offset, uint32_t flags, uint64_t name, const gsi_gpu_kbase_run *runs, uint32_t n,
        uint64_t *gpu)
 {
 	auto it = builds.find(name);
@@ -601,7 +602,7 @@ do_map(uint64_t bytes, uint64_t offset, uint32_t flags, uint64_t name, const umg
 	int e = 0;
 
 	for (uint32_t i = 0; i < n && !e; i++) {
-		const umg_kbase_run &run = runs[i];
+		const gsi_gpu_kbase_run &run = runs[i];
 
 		if (run.phys < ram_phys || run.bytes == 0 || (run.phys | run.bytes) % PAGE || run.phys - ram_phys > ram_bytes ||
 		    run.bytes > ram_bytes - (run.phys - ram_phys) || run.bytes > b.bytes - b.got) {
@@ -611,13 +612,13 @@ do_map(uint64_t bytes, uint64_t offset, uint32_t flags, uint64_t name, const umg
 		e = alias(ram + (run.phys - ram_phys), b.reserve + b.got, run.bytes);
 		b.got += run.bytes;
 	}
-	if (!e && (flags & UMG_KBASE_LAST)) {
+	if (!e && (flags & GSI_GPU_KBASE_LAST)) {
 		memory m = {};
 
 		if (b.got != b.bytes) {
 			e = -EINVAL;
 		} else {
-			*gpu = import_user(b.reserve, b.bytes, flags & UMG_KBASE_READ_ONLY, &m.cookie, &e);
+			*gpu = import_user(b.reserve, b.bytes, flags & GSI_GPU_KBASE_READ_ONLY, &m.cookie, &e);
 			if (*gpu != 0) {
 				m.bytes = b.bytes;
 				m.kind = 0;
@@ -765,7 +766,7 @@ reader(void *)
 					}
 				}
 				if (number != 0) {
-					const uint32_t at = page->fault_count % UMG_KBASE_FAULTS;
+					const uint32_t at = page->fault_count % GSI_GPU_KBASE_FAULTS;
 					page->fault_number[at] = number;
 					page->fault_event[at] = ev[i].event_code;
 					page->fault_count++;
@@ -812,14 +813,14 @@ wait_seq(uint64_t seq, unsigned ms)
 
 /* (with the lock) submission NUMBER: the chains, in order */
 int
-submit(uint32_t number, const umg_kbase_chain *chains, unsigned n)
+submit(uint32_t number, const gsi_gpu_kbase_chain *chains, unsigned n)
 {
 	int e = 0;
 
-	if (n == 0 || n > UMG_KBASE_CHAINS)
+	if (n == 0 || n > GSI_GPU_KBASE_CHAINS)
 		return -EINVAL;
 	for (unsigned i = 0; i < n; i++)
-		if (chains[i].jc == 0 || (chains[i].requirements & ~UMG_KBASE_FRAGMENT))
+		if (chains[i].jc == 0 || (chains[i].requirements & ~GSI_GPU_KBASE_FRAGMENT))
 			return -EINVAL;
 	giving = number;
 	for (unsigned i = 0; i < n && !e; i++) {
@@ -835,7 +836,7 @@ submit(uint32_t number, const umg_kbase_chain *chains, unsigned n)
 		a.jc = chains[i].jc;
 		a.atom_number = atom;
 		a.udata.blob[0] = seq;
-		a.core_req = (chains[i].requirements & UMG_KBASE_FRAGMENT) ? BASE_JD_REQ_FS :
+		a.core_req = (chains[i].requirements & GSI_GPU_KBASE_FRAGMENT) ? BASE_JD_REQ_FS :
 			     BASE_JD_REQ_CS | BASE_JD_REQ_T | BASE_JD_REQ_COHERENT_GROUP;
 		if (seq - 1 > done_seq) {
 			a.pre_dep[0].atom_id = (uint8_t)((seq - 2) % 255 + 1);
@@ -883,45 +884,45 @@ free_all()
 /* ---- the kernel's calls -------------------------------------------------------------------------------------- */
 
 struct channel_buffer {
-	umg_msg m;
-	uint8_t data[UMG_STRUCT_MAX];
+	gsi_gpu_msg m;
+	uint8_t data[GSI_GPU_STRUCT_MAX];
 };
 
 int
-serve_call(const umg_msg &m, const uint8_t *data, umg_msg *out)
+serve_call(const gsi_gpu_msg &m, const uint8_t *data, gsi_gpu_msg *out)
 {
 	uint64_t gpu = 0;
 	int e;
 
 	pthread_mutex_lock(&lock);
 	switch (m.selector) {
-	case UMG_KBASE_ALLOC:
+	case GSI_GPU_KBASE_ALLOC:
 		e = m.nscalars < 2 ? -EINVAL : do_alloc(m.a[0], (uint32_t)m.a[1], m.nscalars > 2 ? m.a[2] : 0, &gpu);
 		if (!e) {
 			out->a[0] = gpu;
 			out->nscalars = 1;
 		}
 		break;
-	case UMG_KBASE_WRITE:
+	case GSI_GPU_KBASE_WRITE:
 		e = m.nscalars < 2 ? -EINVAL : do_write(m.a[0], m.a[1], data, m.bytes);
 		break;
-	case UMG_KBASE_FREE:
+	case GSI_GPU_KBASE_FREE:
 		e = m.nscalars < 2 ? -EINVAL : do_free(m.a[0], (uint32_t)m.a[1]);
 		break;
-	case UMG_KBASE_MAP:
-		e = m.nscalars < 4 || m.bytes % sizeof(umg_kbase_run) ? -EINVAL :
-		    do_map(m.a[0], m.a[1], (uint32_t)m.a[2], m.a[3], (const umg_kbase_run *)data,
-			   m.bytes / (uint32_t)sizeof(umg_kbase_run), &gpu);
-		if (!e && (m.a[2] & UMG_KBASE_LAST)) {
+	case GSI_GPU_KBASE_MAP:
+		e = m.nscalars < 4 || m.bytes % sizeof(gsi_gpu_kbase_run) ? -EINVAL :
+		    do_map(m.a[0], m.a[1], (uint32_t)m.a[2], m.a[3], (const gsi_gpu_kbase_run *)data,
+			   m.bytes / (uint32_t)sizeof(gsi_gpu_kbase_run), &gpu);
+		if (!e && (m.a[2] & GSI_GPU_KBASE_LAST)) {
 			out->a[0] = gpu;
 			out->nscalars = 1;
 		}
 		break;
-	case UMG_KBASE_SUBMIT:
-		e = m.nscalars < 2 || m.a[1] > UMG_KBASE_CHAINS || m.bytes != m.a[1] * sizeof(umg_kbase_chain) ? -EINVAL :
-		    submit((uint32_t)m.a[0], (const umg_kbase_chain *)data, (unsigned)m.a[1]);
+	case GSI_GPU_KBASE_SUBMIT:
+		e = m.nscalars < 2 || m.a[1] > GSI_GPU_KBASE_CHAINS || m.bytes != m.a[1] * sizeof(gsi_gpu_kbase_chain) ? -EINVAL :
+		    submit((uint32_t)m.a[0], (const gsi_gpu_kbase_chain *)data, (unsigned)m.a[1]);
 		break;
-	case UMG_KBASE_WAIT: {
+	case GSI_GPU_KBASE_WAIT: {
 		struct timespec t;
 		const uint32_t number = (uint32_t)m.a[0];
 		const unsigned ms = m.nscalars < 2 || m.a[1] > 60000 ? 60000 : (unsigned)m.a[1];
@@ -943,18 +944,18 @@ serve_call(const umg_msg &m, const uint8_t *data, umg_msg *out)
 			e = -EINVAL;
 		break;
 	}
-	case UMG_KBASE_STOP:
+	case GSI_GPU_KBASE_STOP:
 		if (drain(1000))
 			say("the kernel is going: chains still the GPU's");
 		free_all();
-		__atomic_store_n(&page->state, (uint32_t)UMG_KBASE_STOPPED, __ATOMIC_RELEASE);
+		__atomic_store_n(&page->state, (uint32_t)GSI_GPU_KBASE_STOPPED, __ATOMIC_RELEASE);
 		say("the kernel is going: everything of its let go");
 		e = 0;
 		break;
 	default:
 		e = -ENOSYS;
 	}
-	if (e && m.selector != UMG_KBASE_SUBMIT && !(m.selector == UMG_KBASE_WAIT && e == -ETIMEDOUT))
+	if (e && m.selector != GSI_GPU_KBASE_SUBMIT && !(m.selector == GSI_GPU_KBASE_WAIT && e == -ETIMEDOUT))
 		say("call %#x (%#" PRIx64 ", %#" PRIx64 "): %s", m.selector, m.a[0], m.a[1], strerror(-e));
 	pthread_mutex_unlock(&lock);
 	return e;
@@ -968,19 +969,19 @@ channel_main(void *arg)
 
 	for (;;) {
 		ssize_t n = recv(fd, b, sizeof(*b), 0);
-		umg_msg out;
+		gsi_gpu_msg out;
 
 		if (n < 0 && errno == EINTR)
 			continue;
 		if (n <= 0)
 			break;
 		memset(&out, 0, sizeof(out));
-		out.magic = UMG_MAGIC;
-		out.op = UMG_RETURN;
-		if ((size_t)n < sizeof(umg_msg) || b->m.magic != UMG_MAGIC || b->m.bytes > (size_t)n - sizeof(umg_msg)) {
+		out.magic = GSI_GPU_MAGIC;
+		out.op = GSI_GPU_RETURN;
+		if ((size_t)n < sizeof(gsi_gpu_msg) || b->m.magic != GSI_GPU_MAGIC || b->m.bytes > (size_t)n - sizeof(gsi_gpu_msg)) {
 			say("channel %d: a malformed message (%zd bytes)", fd, n);
 			out.ret = -EINVAL;
-		} else if (b->m.op != UMG_CALL || b->m.client != 0) {
+		} else if (b->m.op != GSI_GPU_CALL || b->m.client != 0) {
 			out.ret = (int32_t)0xe00002c7;  /* kIOReturnUnsupported: nothing of reims-vgpu's is here */
 		} else {
 			out.ret = serve_call(b->m, b->data, &out);
@@ -1023,7 +1024,7 @@ write_values(uint32_t *jobs, uint64_t jobs_gpu, uint64_t target, uint32_t word, 
 int
 run_one(uint64_t jc, const volatile uint32_t *watch = nullptr, unsigned count = 0, uint32_t *seen = nullptr)
 {
-	umg_kbase_chain c = { jc, 0, 0 };
+	gsi_gpu_kbase_chain c = { jc, 0, 0 };
 	int e;
 
 	pthread_mutex_lock(&lock);
@@ -1059,7 +1060,7 @@ count_right(const volatile uint32_t *w, uint32_t word, unsigned count)
 int
 first_test()
 {
-	const uint64_t window = UMG_KBASE_PAGE;
+	const uint64_t window = GSI_GPU_KBASE_PAGE;
 	uint32_t *jobs = (uint32_t *)(region + window);
 	const uint64_t jobs_gpu = region_gpu + window;
 	volatile uint32_t *target = (volatile uint32_t *)(region + window + 0x10000);
@@ -1079,11 +1080,11 @@ first_test()
 	/* kbase's own memory: the GPU writes it (nothing reads it here but the GPU's end) */
 	uint64_t priv = 0, heap = 0, code = 0;
 	pthread_mutex_lock(&lock);
-	e = do_alloc(1 << 20, UMG_KBASE_MEM_PRIVATE, 0, &priv);
+	e = do_alloc(1 << 20, GSI_GPU_KBASE_MEM_PRIVATE, 0, &priv);
 	if (!e)
-		e = do_alloc(64 << 20, UMG_KBASE_MEM_HEAP, 2 << 20, &heap);
+		e = do_alloc(64 << 20, GSI_GPU_KBASE_MEM_HEAP, 2 << 20, &heap);
 	if (!e)
-		e = do_alloc(1 << 16, UMG_KBASE_MEM_CODE, 0, &code);
+		e = do_alloc(1 << 16, GSI_GPU_KBASE_MEM_CODE, 0, &code);
 	if (!e) {
 		static const uint8_t nothing[256] = {};
 		e = do_write(code, 0, nothing, sizeof(nothing));
@@ -1123,7 +1124,7 @@ first_test()
 	uint64_t mapped = 0;
 	uint32_t seen = 0;
 	volatile uint32_t *t = (volatile uint32_t *)own;
-	const umg_kbase_run runs[2] = { { 0x40000000 + 0x8000, 0x8000 }, { 0x40000000, 0x8000 } };
+	const gsi_gpu_kbase_run runs[2] = { { 0x40000000 + 0x8000, 0x8000 }, { 0x40000000, 0x8000 } };
 
 	/* (the memfd's two halves given in the other order, as runs of the machine's pages are: the GPU's first half is
 	 * the memfd's second) */
@@ -1133,7 +1134,7 @@ first_test()
 	ram_bytes = size;
 	e = do_map(size, 0, 0, 1, runs, 1, &mapped);
 	if (!e)
-		e = do_map(size, 0x8000, UMG_KBASE_LAST, 1, runs + 1, 1, &mapped);
+		e = do_map(size, 0x8000, GSI_GPU_KBASE_LAST, 1, runs + 1, 1, &mapped);
 	ram = saved_ram;
 	ram_phys = saved_phys;
 	ram_bytes = saved_bytes;
@@ -1188,7 +1189,7 @@ first_test()
 			     0xa0000000 + i, 1);
 	pthread_mutex_lock(&lock);
 	for (unsigned i = 0; i < 500 && !e; i++) {
-		umg_kbase_chain c = { jobs_gpu + 64 * (uint64_t)i, 0, 0 };
+		gsi_gpu_kbase_chain c = { jobs_gpu + 64 * (uint64_t)i, 0, 0 };
 		e = submit(page->submitted + 1, &c, 1);
 	}
 	if (!e)
@@ -1204,8 +1205,8 @@ first_test()
 }
 
 /*
- * The display's memory (um_boot.h's struct um_display): a dma-buf the display's frames are fetched from, the GPU's for
- * good from here on, at an address of kbase's the page says (the kernel's buffers there are at it).
+ * The display's memory (gsi_boot.h's struct gsi_display): a dma-buf the display's frames are fetched from, the GPU's
+ * for good from here on, at an address of kbase's the page says (the kernel's buffers there are at it).
  */
 void
 take_scanout(int fd)
@@ -1307,7 +1308,7 @@ give_up()
 
 /*
  * DARWIN_GPU=mali (gpud.cpp's main()): the GPU kbase's, the region made, the start's test passed, the channels served.
- * The region's descriptor (UM_FD_GPU's, for the hello), or -1: then no Mali of kbase's is to be had, and gpud goes on
+ * The region's descriptor (GSI_FD_GPU's, for the hello), or -1: then no Mali of kbase's is to be had, and gpud goes on
  * as if it had not been asked (reims-vgpu's device over Vulkan). DARWIN_KBASE_REGION_MB: the region's size.
  */
 int
@@ -1323,8 +1324,8 @@ kbase_start(void *ram_map, uint64_t phys, uint64_t bytes, int channels, int scan
 	if (const char *s = getenv("DARWIN_KBASE_REGION_MB"))
 		mb = strtoull(s, nullptr, 0);
 	region_bytes = ((mb << 20) + (2 << 20) - 1) & ~(uint64_t)((2 << 20) - 1);
-	if (region_bytes < (4 << 20) || region_bytes > UMG_REGION_MAX) {
-		say("the region of %" PRIu64 " MB is not to be had (4 MB to %llu MB)", mb, UMG_REGION_MAX >> 20);
+	if (region_bytes < (4 << 20) || region_bytes > GSI_GPU_REGION_MAX) {
+		say("the region of %" PRIu64 " MB is not to be had (4 MB to %llu MB)", mb, GSI_GPU_REGION_MAX >> 20);
 		return -1;
 	}
 	if (open_gpu()) {
@@ -1347,18 +1348,18 @@ kbase_start(void *ram_map, uint64_t phys, uint64_t bytes, int channels, int scan
 		give_up();
 		return -1;
 	}
-	page = (volatile umg_kbase_page *)region;
-	memset((void *)page, 0, UMG_KBASE_PAGE);
-	page->magic = UMG_KBASE_MAGIC;
-	page->version = UMG_KBASE_VERSION;
+	page = (volatile gsi_gpu_kbase_page *)region;
+	memset((void *)page, 0, GSI_GPU_KBASE_PAGE);
+	page->magic = GSI_GPU_KBASE_MAGIC;
+	page->version = GSI_GPU_KBASE_VERSION;
 	page->pid = (uint32_t)getpid();
 	page->coherent = 0;
 	page->region_gpu = region_gpu;
 	page->region_bytes = region_bytes;
-	page->window = UMG_KBASE_PAGE;
+	page->window = GSI_GPU_KBASE_PAGE;
 	page->kbase_major = kbase_major;
 	page->kbase_minor = kbase_minor;
-	for (unsigned p = 0; p < UMG_KBASE_PARAMS; p++)
+	for (unsigned p = 0; p < GSI_GPU_KBASE_PARAMS; p++)
 		page->param[p] = param(p);
 	const uint64_t id = props[KBASE_GPUPROP_RAW_GPU_ID];
 	const char *model = model_name((uint32_t)(id >> 16));
@@ -1393,13 +1394,13 @@ kbase_start(void *ram_map, uint64_t phys, uint64_t bytes, int channels, int scan
 	page->timed = 0;
 	if (scan_fd >= 0)
 		take_scanout(scan_fd);
-	page->state = UMG_KBASE_READY;
+	page->state = GSI_GPU_KBASE_READY;
 	for (int i = 0; i < channels; i++) {
 		pthread_attr_t attr;
 		pthread_t t;
 		pthread_attr_init(&attr);
 		pthread_attr_setstacksize(&attr, 256 * 1024);
-		pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(UMG_GPUD_CHANNEL_FD + i));
+		pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(GSI_GPU_GPUD_CHANNEL_FD + i));
 		pthread_attr_destroy(&attr);
 	}
 	*region_size = region_bytes;

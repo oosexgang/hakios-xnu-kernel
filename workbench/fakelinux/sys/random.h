@@ -1,4 +1,4 @@
-/* As much of Linux's <sys/random.h> as umk asks for, for the build machine (workbench/um_tree_test.c answers) */
+/* As much of Linux's <sys/random.h> as darwin-launcher asks for, for the build machine (workbench/gsi_tree_test.c answers) */
 #ifndef FAKE_SYS_RANDOM_H
 #define FAKE_SYS_RANDOM_H
 

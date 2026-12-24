@@ -715,7 +715,7 @@ extern vm_map_address_t phystokv(uint64_t pa);
  * just as cheaply here.
  *
  * The pages are written where the physical aperture has them, a run of them that follow each
- * other in memory at a time, not through a mapping of the UPL in the kernel's map: on arch/um
+ * other in memory at a time, not through a mapping of the UPL in the kernel's map: on the GSI
  * every page of a kernel mapping is a host mmap() to make and another to take away, made with
  * the kernel pmap's lock held, which every other mapping of the kernel's then waits for.
  */

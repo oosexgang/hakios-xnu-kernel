@@ -37,7 +37,7 @@
  *          its way to the panel, from a copy in memory, so a new level is shown at once even when no
  *          new frame comes. Works anywhere (QEMU); costs a copy of each frame.
  *   none   nothing (the default where nothing is known and backlight=0).
- *   host   arch/um: the panel is Android's, lit by the launcher (osfmk/um/um_console.c's um_display_backlight(): the
+ *   host   the GSI: the panel is Android's, lit by the launcher (osfmk/gsi/gsi_console.c's gsi_display_backlight(): the
  *          level through the curve, as a share of the panel's range, to SurfaceFlinger or the backlight's sysfs). The
  *          backend wherever the launcher shows the display on a panel, without backlight=N; backlight=0 turns it off.
  *
@@ -87,9 +87,9 @@
 
 enum bl_backend { BL_NONE, BL_DCS, BL_SOFT, BL_HOST };
 static const char *const bl_backend_names[] = { "none", "dcs", "soft", "host" };
-#if DARWIN_UM
-extern bool um_display_backlight_ok(void);              /* osfmk/um/um_console.c */
-extern void um_display_backlight(uint32_t permille);
+#if DARWIN_GSI
+extern bool gsi_display_backlight_ok(void);             /* osfmk/gsi/gsi_console.c */
+extern void gsi_display_backlight(uint32_t permille);
 #define BL_HOST_MIN     10      /* level 0's share of the panel's range, of 1000: dim, not dark */
 #endif
 
@@ -155,9 +155,9 @@ bl_choose(void)
 	}
 	if (!PE_parse_boot_argn("backlight", &mode, sizeof(mode))) {
 		mode = 0;
-#if DARWIN_UM
-		/* (arch/um: the launcher's panel, lit by the launcher, wherever it has one) */
-		if (um_display_backlight_ok()) {
+#if DARWIN_GSI
+		/* (gsi: the launcher's panel, lit by the launcher, wherever it has one) */
+		if (gsi_display_backlight_ok()) {
 			profile.backend = BL_HOST;
 			profile.board = "Android's panel";
 			mode = 2;
@@ -510,12 +510,12 @@ apply(uint32_t level)
 		}
 		break;
 	}
-#if DARWIN_UM
+#if DARWIN_GSI
 	case BL_HOST: {
 		uint32_t share = bl_level_to_raw(level, BL_HOST_MIN, 1000);
 
 		if (share != shown_raw) {
-			um_display_backlight(share);
+			gsi_display_backlight(share);
 			shown_raw = share;
 		}
 		break;
@@ -554,10 +554,10 @@ apply_dark(void)
 			}
 		}
 		break;
-#if DARWIN_UM
+#if DARWIN_GSI
 	case BL_HOST:
 		if (shown_raw != 0) {
-			um_display_backlight(0);
+			gsi_display_backlight(0);
 			shown_raw = 0;
 		}
 		break;

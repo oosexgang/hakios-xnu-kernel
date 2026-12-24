@@ -68,44 +68,44 @@ main()
 	b.ram_bytes = RAM_END - RAM;
 
 	/* one buffer, its pages in two messages */
-	const umg_kgsl_run one = { RAM, 8192 }, two = { RAM + MB, 4096 };
+	const gsi_gpu_kgsl_run one = { RAM, 8192 }, two = { RAM + MB, 4096 };
 	CHECK(b.map(START, 8192, 0, 0, &one, 1) == 0 && b.taken() == 0, "not whole yet");
-	CHECK(b.map(START, 12288, 8192, UMG_KGSL_LAST, &two, 1) == 0 && b.taken() == 1 && b.bytes == 12288 && b.mappings == 2, "whole");
-	CHECK(b.map(START, 4096, 0, UMG_KGSL_LAST, &one, 1) == -EEXIST, "there is one there");
+	CHECK(b.map(START, 12288, 8192, GSI_GPU_KGSL_LAST, &two, 1) == 0 && b.taken() == 1 && b.bytes == 12288 && b.mappings == 2, "whole");
+	CHECK(b.map(START, 4096, 0, GSI_GPU_KGSL_LAST, &one, 1) == -EEXIST, "there is one there");
 	CHECK(b.unmap(START, 12288) == 0 && k.objects.empty() && k.pages.empty() && b.bytes == 0 && b.mappings == 0, "let go");
 
 	/* one range entered a megabyte at a time (BoardGPU.cpp's spareThread()), another buffer after it, and given back at once */
-	const umg_kgsl_run part = { RAM + 2 * MB, MB };
+	const gsi_gpu_kgsl_run part = { RAM + 2 * MB, MB };
 	for (unsigned i = 0; i < 3; i++)
-		CHECK(b.map(START + i * MB, MB, 0, UMG_KGSL_LAST, &part, 1) == 0, "part %u", i);
-	CHECK(b.map(START + 3 * MB, 8192, 0, UMG_KGSL_LAST, &one, 1) == 0, "the neighbour");
+		CHECK(b.map(START + i * MB, MB, 0, GSI_GPU_KGSL_LAST, &part, 1) == 0, "part %u", i);
+	CHECK(b.map(START + 3 * MB, 8192, 0, GSI_GPU_KGSL_LAST, &one, 1) == 0, "the neighbour");
 	CHECK(b.unmap(START, 3 * MB) == 0, "given back");
 	CHECK(k.objects.size() == 1 && b.taken() == 1 && b.bytes == 8192 && b.mappings == 1, "%zu objects of kgsl's are left",
 	    k.objects.size());
 	CHECK(k.pages.size() == 2 && k.pages.count(START + 3 * MB) == 1, "the neighbour's pages, %zu", k.pages.size());
 	/* ... and its addresses are another buffer's, from the middle of it on */
-	CHECK(b.map(START + MB, 8192, 0, UMG_KGSL_LAST, &one, 1) == 0, "the addresses are used again");
+	CHECK(b.map(START + MB, 8192, 0, GSI_GPU_KGSL_LAST, &one, 1) == 0, "the addresses are used again");
 	b.release_all();
 	CHECK(k.objects.empty() && k.pages.empty() && b.taken() == 0 && b.bytes == 0, "everything let go");
 
 	/* a buffer given up before it was whole, and one kgsl refuses */
 	CHECK(b.map(START, 8192, 0, 0, &one, 1) == 0 && b.unmap(START, 8192) == 0 && k.pages.empty() && b.mappings == 0, "given up");
 	k.refuse = ENOMEM;
-	CHECK(b.map(START, 8192, 0, UMG_KGSL_LAST, &one, 1) == -ENOMEM && b.taken() == 0 && b.bytes == 0, "refused");
+	CHECK(b.map(START, 8192, 0, GSI_GPU_KGSL_LAST, &one, 1) == -ENOMEM && b.taken() == 0 && b.bytes == 0, "refused");
 	CHECK(b.unmap(START, 8192) == 0 && k.pages.empty(), "and its pages let go");
 	k.refuse = 0;
 
 	/* what the kernel must not get */
-	const umg_kgsl_run wrong[] = {
+	const gsi_gpu_kgsl_run wrong[] = {
 		{ RAM - 4096, 4096 }, { RAM_END, 4096 }, { RAM_END - 4096, 8192 }, { RAM + 1, 4096 }, { RAM, 100 }, { RAM, 0 },
 		{ RAM, 0 - 4096ull },
 	};
 	for (unsigned i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
-		CHECK(b.map(START, 4096, 0, UMG_KGSL_LAST, &wrong[i], 1) == -ERANGE, "wrong pages %u", i);
+		CHECK(b.map(START, 4096, 0, GSI_GPU_KGSL_LAST, &wrong[i], 1) == -ERANGE, "wrong pages %u", i);
 		CHECK(b.unmap(START, 4096) == 0, "after wrong pages %u", i);
 	}
-	CHECK(b.map(START + SIZE - 4096, 8192, 0, UMG_KGSL_LAST, &one, 1) == -ERANGE, "past the end of the addresses");
-	CHECK(b.map(START, 4096, 0, UMG_KGSL_LAST, &one, 1) == -EINVAL, "more pages than it says");
+	CHECK(b.map(START + SIZE - 4096, 8192, 0, GSI_GPU_KGSL_LAST, &one, 1) == -ERANGE, "past the end of the addresses");
+	CHECK(b.map(START, 4096, 0, GSI_GPU_KGSL_LAST, &one, 1) == -EINVAL, "more pages than it says");
 	CHECK(b.unmap(START, SIZE + 4096) == -ERANGE && b.unmap(START - 4096, 4096) == -ERANGE && b.unmap(START, 0) == -ERANGE,
 	    "ranges that are not the kernel's");
 	b.release_all();

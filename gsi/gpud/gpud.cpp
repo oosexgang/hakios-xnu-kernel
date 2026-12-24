@@ -1,8 +1,8 @@
 /*
- * Darwin arch/um: darwin-gpud, the GPU's host. reims-vgpu's graphics device (libreims_vgpu_c) over the phone's
+ * Darwin GSI: darwin-gpud, the GPU's host. reims-vgpu's graphics device (libreims_vgpu_c) over the phone's
  * Vulkan driver, and the device's driver beside it -- what a Mac guest's kext is to the device: its rings, the
  * processes' contexts, the region's blocks, the answers -- for the kernel's user clients, whose calls come here
- * whole (osfmk/um/um_gpu.h says what each side says).
+ * whole (osfmk/gsi/gsi_gpu.h says what each side says).
  *
  *   darwin-gpud RAM-FD RAM-PHYS RAM-BYTES CHANNELS PANEL-WIDTH PANEL-HEIGHT
  *
@@ -41,8 +41,8 @@
 #include <vector>
 
 #include "reims_vgpu.h"
-#include "um_gles.h"
-#include "um_gpu.h"
+#include "gsi_gles.h"
+#include "gsi_gpu.h"
 
 #include "RgfxBlockTable.hpp"
 #include "RgfxContextNumbers.hpp"
@@ -73,13 +73,13 @@ enum : int32_t {
 	kIOReturnNotFound = (int32_t)0xe00002f0,
 };
 
-/* kgsl.cpp: the phone's Adreno through kgsl, for Arcturus Engine (um_gpu.h, UMG_KIND_KGSL) */
+/* kgsl.cpp: the phone's Adreno through kgsl, for Arcturus Engine (gsi_gpu.h, GSI_GPU_KIND_KGSL) */
 int kgsl_start(int ram_fd, void *ram, uint64_t ram_phys, uint64_t ram_bytes, int channels, int scan_fd);
-/* kbase.cpp: the phone's Mali through kbase, the Arcturus way (UMG_KIND_KBASE) */
+/* kbase.cpp: the phone's Mali through kbase, the Arcturus way (GSI_GPU_KIND_KBASE) */
 int kbase_start(void *ram, uint64_t ram_phys, uint64_t ram_bytes, int channels, int scan_fd, uint64_t *region_size);
 void kbase_end();
 void kgsl_end();
-/* gles.cpp: the phone's OpenGL ES, for CoreAnimation's renderer of it (um_gles.h, UMG_KIND_GLES) */
+/* gles.cpp: the phone's OpenGL ES, for CoreAnimation's renderer of it (gsi_gles.h, GSI_GPU_KIND_GLES) */
 int gles_start(int channels);
 uint64_t gles_region_bytes();
 
@@ -269,17 +269,17 @@ struct Call {
 int32_t
 upcall(Call &c, uint32_t kind, const uint64_t *in, uint32_t nin, uint64_t *out, uint32_t nout)
 {
-	umg_msg m = {};
-	m.magic = UMG_MAGIC;
-	m.op = UMG_UPCALL;
+	gsi_gpu_msg m = {};
+	m.magic = GSI_GPU_MAGIC;
+	m.op = GSI_GPU_UPCALL;
 	m.selector = kind;
 	m.nscalars = (uint16_t)nin;
 	memcpy(m.a, in, nin * sizeof(uint64_t));
 	if (send(c.fd, &m, sizeof(m), MSG_NOSIGNAL) != (ssize_t)sizeof(m)) {
 		return kIOReturnNotReady;
 	}
-	umg_msg r = {};
-	if (recv(c.fd, &r, sizeof(r), 0) != (ssize_t)sizeof(r) || r.magic != UMG_MAGIC || r.op != UMG_UPRET) {
+	gsi_gpu_msg r = {};
+	if (recv(c.fd, &r, sizeof(r), 0) != (ssize_t)sizeof(r) || r.magic != GSI_GPU_MAGIC || r.op != GSI_GPU_UPRET) {
 		say("upcall %u: no answer from the kernel\n", kind);
 		return kIOReturnNotReady;
 	}
@@ -289,21 +289,21 @@ upcall(Call &c, uint32_t kind, const uint64_t *in, uint32_t nin, uint64_t *out, 
 	return r.ret;
 }
 
-/* whether a wait goes on: the kernel's thread says (UMG_AGAIN), as its process may be ending */
+/* whether a wait goes on: the kernel's thread says (GSI_GPU_AGAIN), as its process may be ending */
 bool
 go_on(Call &c)
 {
 	if (c.cancelled) {
 		return false;
 	}
-	umg_msg m = {};
-	m.magic = UMG_MAGIC;
-	m.op = UMG_AGAIN;
+	gsi_gpu_msg m = {};
+	m.magic = GSI_GPU_MAGIC;
+	m.op = GSI_GPU_AGAIN;
 	if (send(c.fd, &m, sizeof(m), MSG_NOSIGNAL) != (ssize_t)sizeof(m)) {
 		c.cancelled = true;
 		return false;
 	}
-	umg_msg r = {};
+	gsi_gpu_msg r = {};
 	for (int waited = 0;; waited += 3) {
 		struct pollfd p = { c.fd, POLLIN, 0 };
 		if (poll(&p, 1, 3000) != 0) {
@@ -311,8 +311,8 @@ go_on(Call &c)
 		}
 		say("channel %d: the kernel has not answered an AGAIN of pid %d for %d s\n", c.fd, c.pid, waited + 3);
 	}
-	if (recv(c.fd, &r, sizeof(r), 0) != (ssize_t)sizeof(r) || r.magic != UMG_MAGIC || r.op != UMG_GO_ON) {
-		if (r.op == UMG_CANCEL) {
+	if (recv(c.fd, &r, sizeof(r), 0) != (ssize_t)sizeof(r) || r.magic != GSI_GPU_MAGIC || r.op != GSI_GPU_GO_ON) {
+		if (r.op == GSI_GPU_CANCEL) {
 			static std::atomic<int> told;
 			if (told.fetch_add(1) < 20) {
 				say("channel %d: pid %d's wait cancelled\n", c.fd, c.pid);
@@ -611,7 +611,7 @@ irq_main(void *)
 /* --- the IOGPU base's device client (type 1) ----------------------------------------------------------------- */
 
 int32_t
-iogpu_call(const umg_msg &m, umg_msg &out, uint8_t *outStruct)
+iogpu_call(const gsi_gpu_msg &m, gsi_gpu_msg &out, uint8_t *outStruct)
 {
 	const uint32_t n = rgfxIOGPUDeviceReplySize(m.selector, m.nscalars, m.out_scalars, m.bytes, m.out_bytes);
 	if (n == 0) {
@@ -628,19 +628,19 @@ iogpu_call(const umg_msg &m, umg_msg &out, uint8_t *outStruct)
 int32_t
 map_span(Call &c, Client *cl, uint64_t offset, uint64_t length)
 {
-	const uint64_t in[4] = { cl->window + offset, offset, length, UMG_MAP_WRITE };
-	return upcall(c, UMG_UP_MAP, in, 4, nullptr, 0);
+	const uint64_t in[4] = { cl->window + offset, offset, length, GSI_GPU_MAP_WRITE };
+	return upcall(c, GSI_GPU_UP_MAP, in, 4, nullptr, 0);
 }
 
 void
 unmap_span(Call &c, Client *cl, uint64_t offset, uint64_t length)
 {
 	const uint64_t in[2] = { cl->window + offset, length };
-	(void)upcall(c, UMG_UP_UNMAP, in, 2, nullptr, 0);
+	(void)upcall(c, GSI_GPU_UP_UNMAP, in, 2, nullptr, 0);
 }
 
 int32_t
-open_context(Call &c, Client *cl, const umg_msg &m, umg_msg &out)
+open_context(Call &c, Client *cl, const gsi_gpu_msg &m, gsi_gpu_msg &out)
 {
 	const bool spanAsked = m.out_scalars == 6 || m.out_scalars == 7;
 	if (m.out_scalars != 5 && !spanAsked) {
@@ -671,7 +671,7 @@ open_context(Call &c, Client *cl, const umg_msg &m, umg_msg &out)
 	if (cl->window == 0) {
 		const uint64_t in[2] = { region_size, kRgfxBlockPage };
 		uint64_t va = 0;
-		const int32_t r = upcall(c, UMG_UP_RESERVE, in, 2, &va, 1);
+		const int32_t r = upcall(c, GSI_GPU_UP_RESERVE, in, 2, &va, 1);
 		if (r != kIOReturnSuccess || va == 0) {
 			std::lock_guard<std::mutex> g(mu);
 			rgfxContextSlotsGive(slots, cl->first_unit, cl->units);
@@ -857,7 +857,7 @@ destroy_queue_if_tracked(Client *cl, uint64_t obj_id)
 }
 
 int32_t
-queue_create(Client *cl, const umg_msg &m, umg_msg &out, Call &c)
+queue_create(Client *cl, const gsi_gpu_msg &m, gsi_gpu_msg &out, Call &c)
 {
 	const bool flagged = m.nscalars == 7;
 	if ((m.nscalars != 6 && !flagged) || m.out_scalars != (flagged ? 2u : 1u) ||
@@ -948,7 +948,7 @@ last_library_chunk(const uint8_t *message, uint64_t size)
 }
 
 int32_t
-submit(Call &c, Client *cl, const umg_msg &m, const uint8_t *in, umg_msg &out, uint8_t *outStruct)
+submit(Call &c, Client *cl, const gsi_gpu_msg &m, const uint8_t *in, gsi_gpu_msg &out, uint8_t *outStruct)
 {
 	const uint64_t flags = m.nscalars >= 1 ? m.a[0] : 0;
 	if (m.nscalars > 1 || m.out_scalars != 1 || flags != 0) {
@@ -1062,7 +1062,7 @@ submit(Call &c, Client *cl, const umg_msg &m, const uint8_t *in, umg_msg &out, u
  * kRgfxKextFeatureQueuePublish's, which this driver does not offer.
  */
 int32_t
-submit_batch(Client *cl, const umg_msg &m, const uint8_t *in, umg_msg &out)
+submit_batch(Client *cl, const gsi_gpu_msg &m, const uint8_t *in, gsi_gpu_msg &out)
 {
 	uint32_t ctx;
 	{
@@ -1137,7 +1137,7 @@ submit_batch(Client *cl, const umg_msg &m, const uint8_t *in, umg_msg &out)
 }
 
 int32_t
-resource_ids(Client *cl, const umg_msg &m, umg_msg &out)
+resource_ids(Client *cl, const gsi_gpu_msg &m, gsi_gpu_msg &out)
 {
 	if (m.out_scalars != 1 && m.out_scalars != 2) {
 		return kIOReturnBadArgument;
@@ -1172,7 +1172,7 @@ resource_ids(Client *cl, const umg_msg &m, umg_msg &out)
 }
 
 int32_t
-wait_completions(Call &c, Client *cl, const umg_msg &m, umg_msg &out)
+wait_completions(Call &c, Client *cl, const gsi_gpu_msg &m, gsi_gpu_msg &out)
 {
 	if ((m.nscalars != 1 && m.nscalars != 2) || m.out_scalars != 1) {
 		return kIOReturnBadArgument;
@@ -1256,8 +1256,8 @@ wait_completions(Call &c, Client *cl, const umg_msg &m, umg_msg &out)
 /*
  * The copy mode of the kext's surface blocks (RgfxAcceleratorContexts.cpp acquireSurfaceBlock, without the device's
  * SURFACE_PAGES, which this driver does not take): a plane is named by the physical address of its first byte and its
- * length (UMG_UP_PHYS), and its block -- allocated for it, its bytes the bundle's to copy in (made) -- is in the window
- * of every client that asks for it, each such context told of it (BLOCK_SHARE) before it learns of it, untold
+ * length (GSI_GPU_UP_PHYS), and its block -- allocated for it, its bytes the bundle's to copy in (made) -- is in the
+ * window of every client that asks for it, each such context told of it (BLOCK_SHARE) before it learns of it, untold
  * (BLOCK_UNSHARE) once its last ask is let go; the last holder's let-go frees the block (BLOCK_RELEASE).
  */
 int32_t release_surface_hold(Call &c, Client *cl, uint64_t offset, bool mapped);
@@ -1274,7 +1274,7 @@ post_hold(uint32_t type, uint32_t ctx, uint64_t offset, uint64_t size)
 }
 
 int32_t
-surface_block(Call &c, Client *cl, const umg_msg &m, umg_msg &out)
+surface_block(Call &c, Client *cl, const gsi_gpu_msg &m, gsi_gpu_msg &out)
 {
 	if (m.nscalars != 3) {
 		return kIOReturnUnsupported;    /* (in place: SURFACE_PAGES, not taken) */
@@ -1301,7 +1301,7 @@ surface_block(Call &c, Client *cl, const umg_msg &m, umg_msg &out)
 	} else if (said == 16) {
 		say("surface block: the ones after the 16th not said\n");
 	}
-	const int32_t pr = upcall(c, UMG_UP_PHYS, in, 2, &pa, 1);
+	const int32_t pr = upcall(c, GSI_GPU_UP_PHYS, in, 2, &pa, 1);
 	if (say_it || pr != kIOReturnSuccess) {
 		say("surface block: physical 0x%llx (0x%x)\n", (unsigned long long)pa, (uint32_t)pr);
 	}
@@ -1484,7 +1484,7 @@ release_context(Call *c, Client *cl)
 	}
 	if (cl->window != 0 && c != nullptr) {
 		const uint64_t in[2] = { cl->window, region_size };
-		(void)upcall(*c, UMG_UP_RELEASE, in, 2, nullptr, 0);
+		(void)upcall(*c, GSI_GPU_UP_RELEASE, in, 2, nullptr, 0);
 	}
 	cl->window = 0;
 	if (!had) {
@@ -1517,7 +1517,7 @@ release_context(Call *c, Client *cl)
 }
 
 int32_t
-rgfx_call(Call &c, Client *cl, const umg_msg &m, const uint8_t *in, umg_msg &out, uint8_t *outStruct)
+rgfx_call(Call &c, Client *cl, const gsi_gpu_msg &m, const uint8_t *in, gsi_gpu_msg &out, uint8_t *outStruct)
 {
 	switch (m.selector) {
 	case kRgfxAccelMethodDoorbell:
@@ -1872,31 +1872,31 @@ channel_main(void *arg)
 {
 	const int fd = (int)(intptr_t)arg;
 	const int slot = channel_count.fetch_add(1);
-	std::vector<uint8_t> buf(sizeof(umg_msg) + UMG_STRUCT_MAX), outbuf(sizeof(umg_msg) + UMG_STRUCT_MAX);
+	std::vector<uint8_t> buf(sizeof(gsi_gpu_msg) + GSI_GPU_STRUCT_MAX), outbuf(sizeof(gsi_gpu_msg) + GSI_GPU_STRUCT_MAX);
 	for (;;) {
 		const ssize_t n = recv(fd, buf.data(), buf.size(), 0);
 		if (n == 0 || (n < 0 && errno != EINTR)) {
 			return nullptr;         /* (the launcher went) */
 		}
-		if (n < (ssize_t)sizeof(umg_msg)) {
+		if (n < (ssize_t)sizeof(gsi_gpu_msg)) {
 			continue;
 		}
-		umg_msg m;
+		gsi_gpu_msg m;
 		memcpy(&m, buf.data(), sizeof(m));
-		if (m.magic != UMG_MAGIC || m.bytes > (size_t)n - sizeof(umg_msg) || m.nscalars > UMG_SCALARS ||
-		    m.out_scalars > UMG_SCALARS || m.out_bytes > UMG_STRUCT_MAX) {
+		if (m.magic != GSI_GPU_MAGIC || m.bytes > (size_t)n - sizeof(gsi_gpu_msg) || m.nscalars > GSI_GPU_SCALARS ||
+		    m.out_scalars > GSI_GPU_SCALARS || m.out_bytes > GSI_GPU_STRUCT_MAX) {
 			say("a malformed message on channel %d (op %u)\n", fd, m.op);
 			continue;
 		}
-		const uint8_t *in = buf.data() + sizeof(umg_msg);
-		umg_msg out = {};
-		out.magic = UMG_MAGIC;
-		out.op = UMG_RETURN;
+		const uint8_t *in = buf.data() + sizeof(gsi_gpu_msg);
+		gsi_gpu_msg out = {};
+		out.magic = GSI_GPU_MAGIC;
+		out.op = GSI_GPU_RETURN;
 		out.client = m.client;
-		uint8_t *outStruct = outbuf.data() + sizeof(umg_msg);
+		uint8_t *outStruct = outbuf.data() + sizeof(gsi_gpu_msg);
 		Call c = { fd, m.pid, false };
 		switch (m.op) {
-		case UMG_OPEN: {
+		case GSI_GPU_OPEN: {
 			Client *cl = new Client();
 			cl->id = m.client;
 			cl->type = m.selector;
@@ -1911,7 +1911,7 @@ channel_main(void *arg)
 			out.ret = kIOReturnSuccess;
 			break;
 		}
-		case UMG_CLOSE: {
+		case GSI_GPU_CLOSE: {
 			Client *cl;
 			{
 				std::unique_lock<std::mutex> g(mu);
@@ -1931,7 +1931,7 @@ channel_main(void *arg)
 			out.ret = kIOReturnSuccess;
 			break;
 		}
-		case UMG_CALL: {
+		case GSI_GPU_CALL: {
 			Client *cl;
 			{
 				std::lock_guard<std::mutex> g(mu);
@@ -2034,10 +2034,10 @@ region_fd(const volatile void *at)
 }
 
 void
-tell(uint32_t op, uint64_t a0, uint64_t a1, int fd, uint64_t a2 = UMG_KIND_REIMS)
+tell(uint32_t op, uint64_t a0, uint64_t a1, int fd, uint64_t a2 = GSI_GPU_KIND_REIMS)
 {
-	umg_msg m = {};
-	m.magic = UMG_MAGIC;
+	gsi_gpu_msg m = {};
+	m.magic = GSI_GPU_MAGIC;
 	m.op = (uint16_t)op;
 	m.a[0] = a0;
 	m.a[1] = a1;
@@ -2060,7 +2060,7 @@ tell(uint32_t op, uint64_t a0, uint64_t a1, int fd, uint64_t a2 = UMG_KIND_REIMS
 		h->cmsg_len = CMSG_LEN(sizeof(int));
 		memcpy(CMSG_DATA(h), &fd, sizeof(int));
 	}
-	if (sendmsg(UMG_GPUD_SETUP_FD, &mh, MSG_NOSIGNAL) != (ssize_t)sizeof(m)) {
+	if (sendmsg(GSI_GPU_GPUD_SETUP_FD, &mh, MSG_NOSIGNAL) != (ssize_t)sizeof(m)) {
 		say("telling the launcher: %s\n", strerror(errno));
 	}
 }
@@ -2138,13 +2138,13 @@ gles_or_fail(int channels)
 {
 	const int fd = gles_start(channels);
 	if (fd < 0) {
-		tell(UMG_FAIL, 0, 0, -1);
+		tell(GSI_GPU_FAIL, 0, 0, -1);
 		fflush(nullptr);
 		_exit(1);
 	}
-	tell(UMG_HELLO, gles_region_bytes(), UMG_GLES_VERSION, fd, UMG_KIND_GLES);
+	tell(GSI_GPU_HELLO, gles_region_bytes(), GSI_GPU_GLES_VERSION, fd, GSI_GPU_KIND_GLES);
 	char c;
-	while (recv(UMG_GPUD_SETUP_FD, &c, 1, 0) != 0 && errno == EINTR) {
+	while (recv(GSI_GPU_GPUD_SETUP_FD, &c, 1, 0) != 0 && errno == EINTR) {
 	}
 	fflush(nullptr);
 	_exit(0);
@@ -2159,7 +2159,7 @@ main(int argc, char **argv)
 		fprintf(stderr, "usage: darwin-gpud RAM-FD RAM-PHYS RAM-BYTES CHANNELS PANEL-WIDTH PANEL-HEIGHT [SCANOUT-FD]\n");
 		return 2;
 	}
-	/* the display's memory (um_gpu.h): the GPU's for good where it is kgsl's, else of no use here */
+	/* the display's memory (gsi_gpu.h): the GPU's for good where it is kgsl's, else of no use here */
 	const int scan_fd = argc == 8 ? atoi(argv[7]) : -1;
 	const int ram_fd = atoi(argv[1]);
 	const uint64_t ram_phys = strtoull(argv[2], nullptr, 0), ram_bytes = strtoull(argv[3], nullptr, 0);
@@ -2169,7 +2169,7 @@ main(int argc, char **argv)
 	void *ram = mmap(nullptr, ram_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, ram_fd, 0);
 	if (ram == MAP_FAILED) {
 		say("the machine's memory (%llu bytes): %s\n", (unsigned long long)ram_bytes, strerror(errno));
-		tell(UMG_FAIL, 0, 0, -1);
+		tell(GSI_GPU_FAIL, 0, 0, -1);
 		return 1;
 	}
 	/*
@@ -2180,9 +2180,9 @@ main(int argc, char **argv)
 		const int kfd = kgsl_start(ram_fd, ram, ram_phys, ram_bytes, channels, scan_fd);
 
 		if (kfd >= 0) {
-			tell(UMG_HELLO, 16384, UMG_KGSL_VERSION, kfd, UMG_KIND_KGSL);
+			tell(GSI_GPU_HELLO, 16384, GSI_GPU_KGSL_VERSION, kfd, GSI_GPU_KIND_KGSL);
 			char c;
-			while (recv(UMG_GPUD_SETUP_FD, &c, 1, 0) != 0 && errno == EINTR) {
+			while (recv(GSI_GPU_GPUD_SETUP_FD, &c, 1, 0) != 0 && errno == EINTR) {
 			}
 			kgsl_end();
 			fflush(nullptr);
@@ -2199,9 +2199,9 @@ main(int argc, char **argv)
 		const int rfd = kbase_start(ram, ram_phys, ram_bytes, channels, scan_fd, &region_size);
 
 		if (rfd >= 0) {
-			tell(UMG_HELLO, region_size, UMG_KBASE_VERSION, rfd, UMG_KIND_KBASE);
+			tell(GSI_GPU_HELLO, region_size, GSI_GPU_KBASE_VERSION, rfd, GSI_GPU_KIND_KBASE);
 			char c;
-			while (recv(UMG_GPUD_SETUP_FD, &c, 1, 0) != 0 && errno == EINTR) {
+			while (recv(GSI_GPU_GPUD_SETUP_FD, &c, 1, 0) != 0 && errno == EINTR) {
 			}
 			kbase_end();
 			fflush(nullptr);
@@ -2244,15 +2244,15 @@ main(int argc, char **argv)
 			say("the phone's OpenGL ES, then, for CoreAnimation's renderer of it\n");
 			gles_or_fail(channels);
 		}
-		tell(UMG_FAIL, st, 0, -1);
+		tell(GSI_GPU_FAIL, st, 0, -1);
 		return 1;
 	}
 	region = static_cast<volatile uint8_t *>(rvg_graphics_device_region(dev, &region_size));
 	const int rfd = region_fd(region);
-	if (rfd < 0 || region_size > UMG_REGION_MAX) {
+	if (rfd < 0 || region_size > GSI_GPU_REGION_MAX) {
 		say("the region (%llu MB): %s\n", (unsigned long long)(region_size >> 20),
 		    rfd < 0 ? "its memfd was not found" : "too large");
-		tell(UMG_FAIL, 0, 0, -1);
+		tell(GSI_GPU_FAIL, 0, 0, -1);
 		return 1;
 	}
 	/* gpud's own view of the region, over the same file: the library's goes when the device is released at the
@@ -2267,7 +2267,7 @@ main(int argc, char **argv)
 		}
 	}
 	if (!start_device()) {
-		tell(UMG_FAIL, 0, 0, -1);
+		tell(GSI_GPU_FAIL, 0, 0, -1);
 		return 1;
 	}
 	pthread_t t;
@@ -2282,15 +2282,15 @@ main(int argc, char **argv)
 		pthread_attr_t attr;
 		pthread_attr_init(&attr);
 		pthread_attr_setstacksize(&attr, 256 * 1024);
-		pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(UMG_GPUD_CHANNEL_FD + i));
+		pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(GSI_GPU_GPUD_CHANNEL_FD + i));
 		pthread_attr_destroy(&attr);
 	}
 	say("GPU device made in %llu ms: region %llu MB, %d channels\n", (unsigned long long)((now_ns() - t0) / 1000000),
 	    (unsigned long long)(region_size >> 20), channels);
-	tell(UMG_HELLO, region_size, RGFX_VERSION, rfd);
+	tell(GSI_GPU_HELLO, region_size, RGFX_VERSION, rfd);
 	/* until the launcher goes: its end of the setup socket closes */
 	char c;
-	while (recv(UMG_GPUD_SETUP_FD, &c, 1, 0) != 0 && errno == EINTR) {
+	while (recv(GSI_GPU_GPUD_SETUP_FD, &c, 1, 0) != 0 && errno == EINTR) {
 	}
 	rvg_graphics_device_release(dev);
 	rvg_quiesce_for_exit(5000);

@@ -158,9 +158,9 @@ public:
 	bool                            refreshSnapshot(void);
 	uint32_t                        drawn;          /* the GPU's last submission that names the pixels (0: none; BoardGPU.cpp) */
 	/*
-	 * arch/um: the GPU's writes of the pixels named and not yet retired (UmGpu.cpp). reims-vgpu's Metal draws a surface
+	 * the GSI: the GPU's writes of the pixels named and not yet retired (GsiGpu.cpp). reims-vgpu's Metal draws a surface
 	 * into a copy and writes the copy back to the pixels at the buffer's completion; until then the display's driver
-	 * and a CPU lock wait (MiniIOSurfaceDrawn), as the kext's locks have them wait on a Mac. Under UmGpu.cpp's lock.
+	 * and a CPU lock wait (MiniIOSurfaceDrawn), as the kext's locks have them wait on a Mac. Under GsiGpu.cpp's lock.
 	 */
 	uint32_t                        gpuWrites;
 	uint32_t                        cpuSynced;      /* ...the one a lock last waited for and took out of the processor's cache */
@@ -192,9 +192,9 @@ public:
 	/* a frame of the window server's for the display: backboardd's, in the region "PurpleGfxMem", 4 bytes a pixel */
 	bool                            displayFrame;
 	/*
-	 * arch/um: the picture is not in the pixels but held by the GPU -- darwin-gpud's OpenGL ES draws the window server's
-	 * frames into a buffer of Android's that the layer on SurfaceFlinger is given as it is (um_gles.h's SURFACE; set by
-	 * UmGpu.cpp). The display's driver has the launcher show that buffer (MiniIOMobileFramebuffer scanoutOf).
+	 * the GSI: the picture is not in the pixels but held by the GPU -- darwin-gpud's OpenGL ES draws the window server's
+	 * frames into a buffer of Android's that the layer on SurfaceFlinger is given as it is (gsi_gles.h's SURFACE; set by
+	 * GsiGpu.cpp). The display's driver has the launcher show that buffer (MiniIOMobileFramebuffer scanoutOf).
 	 */
 	bool                            gpuHeld;
 
@@ -261,14 +261,14 @@ void            MiniIOSurfaceLockReport(uint64_t * syncs, uint64_t * waits, uint
 void            MiniIOSurfaceClearKept(void);
 /* Wait, for so many milliseconds at most, until the GPU is done with a surface's pixels (BoardGPU.cpp). */
 bool            MiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds);
-/* A GPU's write of the pixels named (UmGpu.cpp, before it runs; BoardGPU.cpp, as it is given to the GPU, `drawn` set
+/* A GPU's write of the pixels named (GsiGpu.cpp, before it runs; BoardGPU.cpp, as it is given to the GPU, `drawn` set
  * first: a lock taken for the new seed waits for it): the seed moves once for it, as a Metal submission moves it. */
 void            MiniIOSurfaceSeedForGPU(MiniIOSurface * surface);
-#if DARWIN_UM
-/* arch/um: wait, for so many milliseconds at most, until the GPU's named writes of the pixels retire (UmGpu.cpp) */
-bool            UmGpuSurfaceWritten(MiniIOSurface * surface, uint64_t milliseconds);
-/* (arch/um, UmMali.cpp) the Mali's drawing of it done within MILLISECONDS, and out of the processors' caches: true with no Mali */
-extern "C" bool UmMaliSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds);
+#if DARWIN_GSI
+/* the GSI: wait, for so many milliseconds at most, until the GPU's named writes of the pixels retire (GsiGpu.cpp) */
+bool            GsiGpuSurfaceWritten(MiniIOSurface * surface, uint64_t milliseconds);
+/* (gsi, GsiMali.cpp) the Mali's drawing of it done within MILLISECONDS, and out of the processors' caches: true with no Mali */
+extern "C" bool GsiMaliSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds);
 #endif
 MiniIOSurface * MiniIOSurfaceCreateSimple(uint32_t width, uint32_t height, uint32_t pixelFormat);
 void            MiniIOSurfaceDrop(MiniIOSurface * surface);

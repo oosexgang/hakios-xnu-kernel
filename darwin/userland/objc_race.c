@@ -4,9 +4,9 @@
  * checked (the method gives back its own selector). A bucket is {IMP, SEL}, written with one STP and read by
  * objc_msgSend with one LDP; on a processor without LSE2 the pair may be read torn -- its SEL with its IMP still 0 --
  * and objc_msgSend branches to 0: the process ends by signal 11 at pc 0. The kernel of the GSI makes the cache's hits
- * test their IMP (gsi/kernel/um_lse.h: um_lse_objc_site(); boot-arg um_objc).
+ * test their IMP (gsi/kernel/gsi_lse.h: gsi_lse_objc_site(); boot-arg gsi_objc).
  *
- * On redwood, under the GSI, 90 s runs from the job list: with um_objc=0, six of eight ended at pc 0, each within
+ * On redwood, under the GSI, 90 s runs from the job list: with gsi_objc=0, six of eight ended at pc 0, each within
  * seconds -- all but each boot's first, which the boot slowed (0.6 billion calls against 20); as the kernel is, six of
  * six whole, 96 billion calls, none wrong. Built as cpu_test is (xnu-clang -arch arm64 -lobjc, pacstrip, ldid -S).
  */

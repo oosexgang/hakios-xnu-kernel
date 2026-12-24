@@ -515,7 +515,7 @@ zap_header_short(void)
 }
 
 /*
- * The GPU elsewhere (darwin_gpu_elsewhere(), as arch/um's um_kgsl.c gives it): every call goes to the far side's,
+ * The GPU elsewhere (darwin_gpu_elsewhere(), as the GSI's gsi_kgsl.c gives it): every call goes to the far side's,
  * with what it answers, and none touches the core's registers -- the addresses alone are given out here, out of the
  * range the far side named, and VA_START and VA_SIZE are that range where gpu_va asks for them.
  */

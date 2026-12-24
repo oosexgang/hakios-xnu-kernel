@@ -162,7 +162,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `fb_filter` | fb_filter=0: the picture is scaled to the panel nearest neighbour, as it once was. |
 | `fb_flip` | Flipping (boot-arg fb_flip, 1 by default where the board names the pipe the firmware scans its framebuffer out through, soc: [display] scanout_pipe, ctl0; board: [screen] flip_region). |
 | `fb_fps` | fb_fps=1, the default: a line a second while something moves, the frames shown in it ("fps:"), the time they moved, the longest of them, how many missed one refresh and how many two; fb_fps=0: none |
-| `fb_hz` | refreshHz() (60 Hz, boot-arg fb_hz=N: at N; under arch/um the panel's own), with one colour mode, 8-bit RGB. |
+| `fb_hz` | refreshHz() (60 Hz, boot-arg fb_hz=N: at N; under the GSI the panel's own), with one colour mode, 8-bit RGB. |
 | `fb_queue` | fb_queue=N: frames that may wait for the panel, 1 or 2 (the default, for the reason MiniIOMobileFramebuffer.h gives) |
 | `fb_scan` | The panel's own refresh (boot-arg fb_scan, on by default; drivers/video/display_scan.c says where it is read from). |
 | `fb_scan_lead` | fb_scan_lead=US: the first lead from a frame's start to its target, 1000 to 8000 microseconds (default 2000) |
@@ -170,7 +170,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `fb_small` | fb_small=0: the drawers anywhere, as before. |
 | `fb_threads` | fb_threads=N (1 to 8): so many processors scale a frame onto the panel together (see drawRows()). |
 | `fb_yuv` | fb_yuv=1: a swap layer of two planes ('420f', '420v': a video's frames, the camera's preview) is drawn as well, under the others, and the four-byte layers drawn after it in that swap are laid over it by their alpha (premultiplied, as CoreAnimation renders them). iOS hands a video to the display as a… |
-| `fbcanvas` | fbcanvas=1 asks for it, 0 for the display stretched as before; not given, arch/um has it and a phone that boots this kernel itself does not. |
+| `fbcanvas` | fbcanvas=1 asks for it, 0 for the display stretched as before; not given, the GSI has it and a phone that boots this kernel itself does not. |
 | `fbheight` | fbwidth= and fbheight= change the size reported (0: the panel's). |
 | `fbscale` | fbscale=N: the same points drawn at N pixels a point instead of the iPhone's own scale (fbscale=2 on an iPhone X's 375 x 812 points). |
 | `fbtrace` | fbtrace=N: log the first N calls of every selector (default 3). |
@@ -217,7 +217,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 | Argument | What the source says |
 | --- | --- |
-| `backlight` | none nothing (the default where nothing is known and backlight=0). host arch/um: the panel is Android's, lit by the launcher (osfmk/um/um_console.c's um_display_backlight(): the level through the curve, as a share of the panel's range, to SurfaceFlinger or the backlight's sysfs). |
+| `backlight` | none nothing (the default where nothing is known and backlight=0). host the GSI: the panel is Android's, lit by the launcher (osfmk/gsi/gsi_console.c's gsi_display_backlight(): the level through the curve, as a share of the panel's range, to SurfaceFlinger or the backlight's sysfs). |
 | `bl_auto` | bl_auto=1 automatic brightness from the start |
 | `bl_backend` | bl_backend=dcs\|soft\|none |
 | `bl_bytes` | bl_bytes=1\|2 how many bytes the panel's 0x51 takes; bl_le=1: least significant first |
@@ -622,62 +622,62 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 ## The Android GSI
 
-### `gsi/drivers/um_battery.c`
+### `gsi/drivers/gsi_battery.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `um_battery` | um_battery=0: not read (Darwin then has no battery, as on a phone without one). |
+| `gsi_battery` | gsi_battery=0: not read (Darwin then has no battery, as on a phone without one). |
 
-### `gsi/drivers/um_kgsl.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `um_kgsl_test` | um_kgsl_test=1: before DarwinGPU starts, two pages of the kernel's as the GPU's, a word written by the GPU into one of them and read back, submissions timed -- the whole road, without a program of the system's on it. |
-
-### `gsi/drivers/um_mali.c`
+### `gsi/drivers/gsi_kgsl.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `um_mali_test` | um_mali_test=1: as the GPU is taken, the whole road without a program of the system's on it -- write-value jobs into the region, into kbase's memory and into two pages of the kernel's (half of them written by a core before), each word read back; then submissions timed. |
+| `gsi_kgsl_test` | gsi_kgsl_test=1: before DarwinGPU starts, two pages of the kernel's as the GPU's, a word written by the GPU into one of them and read back, submissions timed -- the whole road, without a program of the system's on it. |
 
-### `gsi/kernel/um_gpu.c`
-
-| Argument | What the source says |
-| --- | --- |
-| `um_trapstat` | (with boot-arg um_trapstat: when the call was sent, its answer seen by Linux's thread, the interrupt taken) |
-
-### `gsi/kernel/um_lse.c`
+### `gsi/drivers/gsi_mali.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `um_a53` | um_a53: 0 never, 1 (the default) where the launcher says a processor is a Cortex-A53 (um_boot's errata), 2 whatever they are. um_objc: Objective-C's method cache read as a pair that may be torn (um_lse.h, um_lse_objc_site()): 0 never, 1 (the default) where the processors lack LSE2 (AT_HWCAP's USCAT)… |
-| `um_counter` | um_fp16=0, um_counter=0: of what um_lse does, not the halves, not the timer's reads) |
-| `um_fp16` | um_fp16=0, um_counter=0: of what um_lse does, not the halves, not the timer's reads) |
-| `um_lse` | um_lse: 0 never; 1 (the default) what the processors lack (AT_HWCAP: LSE, LRCPC, LRCPC2, JSCVT, FPHP) and the timer's trapped reads; 2 all five whatever they have, a test of the trampolines on processors that have them. um_a53: 0 never, 1 (the default) where the launcher says a processor is a Cortex… |
-| `um_lse_watch` | um_lse_watch=OFFSET: what is done with the page of the cache's code that has this offset, each fill -- kept here, as a fill cannot print with interrupts off, and printed by the refill's thread call; and how many code pages were filled in a pmap of no region with trampolines) |
-| `um_objc` | um_objc: Objective-C's method cache read as a pair that may be torn (um_lse.h, um_lse_objc_site()): 0 never, 1 (the default) where the processors lack LSE2 (AT_HWCAP's USCAT), 2 whatever they have. um_lse_watch=OFFSET: what is done with one page of the cache, each fill (below). |
-| `um_svc` | um_svc=0: the system calls stay SIGSYS, um_user.h's UM_SVC_*) |
+| `gsi_mali_test` | gsi_mali_test=1: as the GPU is taken, the whole road without a program of the system's on it -- write-value jobs into the region, into kbase's memory and into two pages of the kernel's (half of them written by a core before), each word read back; then submissions timed. |
 
-### `gsi/kernel/um_start.c`
+### `gsi/kernel/gsi_gpu.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `gsi_trapstat` | (with boot-arg gsi_trapstat: when the call was sent, its answer seen by Linux's thread, the interrupt taken) |
+
+### `gsi/kernel/gsi_lse.c`
+
+| Argument | What the source says |
+| --- | --- |
+| `gsi_a53` | gsi_a53: 0 never, 1 (the default) where the launcher says a processor is a Cortex-A53 (gsi_boot's errata), 2 whatever they are. gsi_objc: Objective-C's method cache read as a pair that may be torn (gsi_lse.h, gsi_lse_objc_site()): 0 never, 1 (the default) where the processors lack LSE2 (AT_HWCAP's U… |
+| `gsi_counter` | gsi_fp16=0, gsi_counter=0: of what gsi_lse does, not the halves, not the timer's reads) |
+| `gsi_fp16` | gsi_fp16=0, gsi_counter=0: of what gsi_lse does, not the halves, not the timer's reads) |
+| `gsi_lse` | gsi_lse: 0 never; 1 (the default) what the processors lack (AT_HWCAP: LSE, LRCPC, LRCPC2, JSCVT, FPHP) and the timer's trapped reads; 2 all five whatever they have, a test of the trampolines on processors that have them. gsi_a53: 0 never, 1 (the default) where the launcher says a processor is a Cort… |
+| `gsi_lse_watch` | gsi_lse_watch=OFFSET: what is done with the page of the cache's code that has this offset, each fill -- kept here, as a fill cannot print with interrupts off, and printed by the refill's thread call; and how many code pages were filled in a pmap of no region with trampolines) |
+| `gsi_objc` | gsi_objc: Objective-C's method cache read as a pair that may be torn (gsi_lse.h, gsi_lse_objc_site()): 0 never, 1 (the default) where the processors lack LSE2 (AT_HWCAP's USCAT), 2 whatever they have. gsi_lse_watch=OFFSET: what is done with one page of the cache, each fill (below). |
+| `gsi_svc` | gsi_svc=0: the system calls stay SIGSYS, gsi_user.h's GSI_SVC_*) |
+
+### `gsi/kernel/gsi_start.c`
 
 | Argument | What the source says |
 | --- | --- |
 | `maxmem` | maxmem=MB: at most so much memory used, as in any XNU (xmaxmem); without it, as much as hw.memsize says |
 | `serial` | the console is the launcher's own output and input, there on every host: a serial console unless serial= says not |
 
-### `gsi/kernel/um_user.c`
+### `gsi/kernel/gsi_user.c`
 
 | Argument | What the source says |
 | --- | --- |
-| `um_around` | The fault's neighbours, filled with it (boot-arg um_around: the window, in pages, aligned, that the faulting page is in): the pages of the window the tables already map for a read, with their access flag -- a page without one is the VM's to see touched (an access flag fault), and one the tables do n… |
-| `um_fullflush` | um_fullflush=1, a test: every invalidation takes all of the process's mappings) |
-| `um_kspin` | um_kspin the kernel's, for its process's next trap. |
-| `um_kspin_adapt` | um_kspin_adapt=0: um_kspin for every wait, as before. |
-| `um_nested_all` | um_nested_all=1: every process is asked, as before (and a process whose bits there was no memory for always is). |
-| `um_shadow` | um_shadow=1: what its TLB holds, as the kernel filled it |
-| `um_spin` | um_spin the process's, for the kernel's answer to its trap; um_kspin the kernel's, for its process's next trap. |
-| `um_text_once` | um_text_once=0: every fill reads its page through. |
-| `um_trapstat` | um_trapstat=SECONDS: its traps, counted |
+| `gsi_around` | The fault's neighbours, filled with it (boot-arg gsi_around: the window, in pages, aligned, that the faulting page is in): the pages of the window the tables already map for a read, with their access flag -- a page without one is the VM's to see touched (an access flag fault), and one the tables do… |
+| `gsi_fullflush` | gsi_fullflush=1, a test: every invalidation takes all of the process's mappings) |
+| `gsi_kspin` | gsi_kspin the kernel's, for its process's next trap. |
+| `gsi_kspin_adapt` | gsi_kspin_adapt=0: gsi_kspin for every wait, as before. |
+| `gsi_nested_all` | gsi_nested_all=1: every process is asked, as before (and a process whose bits there was no memory for always is). |
+| `gsi_shadow` | gsi_shadow=1: what its TLB holds, as the kernel filled it |
+| `gsi_spin` | gsi_spin the process's, for the kernel's answer to its trap; gsi_kspin the kernel's, for its process's next trap. |
+| `gsi_text_once` | gsi_text_once=0: every fill reads its page through. |
+| `gsi_trapstat` | gsi_trapstat=SECONDS: its traps, counted |
 
 ## Storage and file systems
 
@@ -779,7 +779,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 | Argument | What the source says |
 | --- | --- |
-| `apfs_grow` | The GSI's kernel (arch/um) does it unasked, a phone's own does not (apfs_grow=0): there the device is a partition, and what lies in it after the container is somebody's, whether this kernel knows it or not. |
+| `apfs_grow` | The GSI's kernel does it unasked, a phone's own does not (apfs_grow=0): there the device is a partition, and what lies in it after the container is somebody's, whether this kernel knows it or not. |
 
 ### `fs/apfs/apfs_vfsops.c`
 
@@ -838,8 +838,8 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `darwin_prof` | A sampling profiler for one process (boot-arg darwin_prof=NAME, e.g. backboardd): about 1000 times a second each other CPU running a thread of that process is interrupted (cpu_xcall) and the PC it was at is counted -- the user PC, or the kernel PC when the thread was in the kernel. |
 | `darwin_prof_main` | darwin_prof_main=1: the process's main thread alone (its first: the task's oldest thread) -- SpringBoard's turn of 200 ms when an application opens, without its other threads' samples beside it |
 | `darwin_prof_secs` | Every darwin_prof_secs (default 10) the log gets the 100 commonest PCs ("dprof: PC count": a user PC marked u, the return address beside it l, a kernel PC k, its caller's c) and the process's images outside the shared cache with their load addresses and the cache's slide, so the PCs can be named on… |
-| `darwin_threads` | darwin_threads=NAME (e.g. backboardd): every darwin_threads_secs (default 2) the log gets each thread of that process -- blocked ones too, which hold no kernel stack where they block with a continuation, so a dump of the processors' stacks (um's kill -QUIT) does not show them -- with its state (TH_W… |
-| `darwin_threads_secs` | Every darwin_threads_secs (default 2) the log gets each thread of that process -- blocked ones too, which hold no kernel stack where they block with a continuation, so a dump of the processors' stacks (um's kill -QUIT) does not show them -- with its state (TH_WAIT 1, TH_SUSP 2, TH_RUN 4), its priori… |
+| `darwin_threads` | darwin_threads=NAME (e.g. backboardd): every darwin_threads_secs (default 2) the log gets each thread of that process -- blocked ones too, which hold no kernel stack where they block with a continuation, so a dump of the processors' stacks (the launcher's kill -QUIT) does not show them -- with its s… |
+| `darwin_threads_secs` | Every darwin_threads_secs (default 2) the log gets each thread of that process -- blocked ones too, which hold no kernel stack where they block with a continuation, so a dump of the processors' stacks (the launcher's kill -QUIT) does not show them -- with its state (TH_WAIT 1, TH_SUSP 2, TH_RUN 4),… |
 
 ### `arch/arm64/kernel/user_exception_trace.c`
 
@@ -929,8 +929,8 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 
 | Argument | What the source says |
 | --- | --- |
-| `um_cff_flush` | um_cff_flush=1 as on a processor.) |
-| `um_refmod_range` | um_refmod_range=0: a page at a time.) |
+| `gsi_cff_flush` | process: with boot-arg gsi_cff_flush=1 as on a processor.) |
+| `gsi_refmod_range` | gsi_refmod_range=0: a page at a time.) |
 
 ### `osfmk/arm64/machine_routines.c`
 

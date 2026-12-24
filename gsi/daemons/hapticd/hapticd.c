@@ -1,8 +1,9 @@
 /*
- * Darwin arch/um: darwin-hapticd, the vibration motor's host (osfmk/um/um_haptic.h). The launcher starts it before the
- * kernel with its end of their socket on UMH_HAPTICD_FD; it finds the phone's motor, says which (UMH_HELLO; none: it
- * ends), and from then on plays on it what Darwin plays on its actuator, as the kernel tells it write by write
- * (bsd/dev/um/um_haptic.c), until the socket's other end is gone.
+ * Darwin GSI: darwin-hapticd, the vibration motor's host (osfmk/gsi/gsi_haptic.h). The launcher starts it before the
+ * kernel with its end of their socket on GSI_HAPTIC_HAPTICD_FD; it finds the phone's motor, says which
+ * (GSI_HAPTIC_HELLO; none: it ends), and from then on plays on it what Darwin plays on its actuator, as the kernel
+ * tells it write by write
+ * (bsd/dev/gsi/gsi_haptic.c), until the socket's other end is gone.
  *
  * Taps and vibrations are made of Darwin's waveforms as the motor driver of a phone of its own makes them
  * (bsd/dev/board/haptic.c, haptic=5): a waveform after a pause is a tap, played once its first milliseconds say how loud
@@ -24,11 +25,11 @@
  * /system/bin/ (the GSI puts this one there: gsi/image/mkgsi.sh) or of /data/local/tmp/. A HAL that is there but
  * does not answer is said, and the next way tried.
  *
- *   darwin-hapticd [-b hal|ff|leds|timed]      umk's (hosts.c haptic_start()); -b: that way only
+ *   darwin-hapticd [-b hal|ff|leds|timed]      darwin-launcher's (hosts.c haptic_start()); -b: that way only
  *   darwin-hapticd -t [-b ...]                 by hand, as root: what it finds, a tap, and a second later a
  *                                              vibration of 400 ms
  *
- * It says what it does on stderr, which is umk's (the machine's console): what it found, the first taps and
+ * It says what it does on stderr, which is darwin-launcher's (the machine's console): what it found, the first taps and
  * vibrations, and at its end how many.
  */
 #define _GNU_SOURCE
@@ -48,7 +49,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "um_haptic.h"
+#include "gsi_haptic.h"
 
 /* as haptic.c (its haptic=5) */
 #define ACTIVE_US               30000           /* a write that was not silence counts for this long */
@@ -64,8 +65,8 @@
                                                  * stops by then on its own) ... */
 #define RENEW_US                2000000         /* ... and asked again after this, while it goes on */
 
-static const char *by_names[] = UMH_BY_NAMES;
-static int by = UMH_BY_NONE;
+static const char *by_names[] = GSI_HAPTIC_BY_NAMES;
+static int by = GSI_HAPTIC_BY_NONE;
 static uint32_t can;
 
 #define say(...)                fprintf(stderr, "darwin-hapticd: " __VA_ARGS__)
@@ -365,11 +366,11 @@ hal_open(void)
 			hal_effects |= 1u << effects[i];
 		}
 	}
-	can = ((hal_effects & (1u << EFFECT_CLICK)) ? UMH_CAN_EFFECTS : 0) |
-	    ((hal_caps & CAP_AMPLITUDE_CONTROL) ? UMH_CAN_STRENGTH : 0);
+	can = ((hal_effects & (1u << EFFECT_CLICK)) ? GSI_HAPTIC_CAN_EFFECTS : 0) |
+	    ((hal_caps & CAP_AMPLITUDE_CONTROL) ? GSI_HAPTIC_CAN_STRENGTH : 0);
 	say("hal: %s: capabilities 0x%x, effects 0x%x: taps %s, vibrations %s\n", hal_name, hal_caps, hal_effects,
-	    (can & UMH_CAN_EFFECTS) ? (hal_effects & (1u << EFFECT_TICK)) ? "its TICK and CLICK" : "its CLICK" :
-	    "a short vibration", (can & UMH_CAN_STRENGTH) ? "at Darwin's strength" : "at the HAL's own");
+	    (can & GSI_HAPTIC_CAN_EFFECTS) ? (hal_effects & (1u << EFFECT_TICK)) ? "its TICK and CLICK" : "its CLICK" :
+	    "a short vibration", (can & GSI_HAPTIC_CAN_STRENGTH) ? "at Darwin's strength" : "at the HAL's own");
 	return true;
 }
 
@@ -378,7 +379,7 @@ hal_tap(uint32_t peak, char *how, size_t size)
 {
 	int32_t r;
 
-	if (can & UMH_CAN_EFFECTS) {
+	if (can & GSI_HAPTIC_CAN_EFFECTS) {
 		int effect = peak < LOUD_ENOUGH && (hal_effects & (1u << EFFECT_TICK)) ? EFFECT_TICK : EFFECT_CLICK;
 		int strength = peak < LOUD_ENOUGH / 3 ? STRENGTH_LIGHT : peak < 2 * 32767 / 3 ? STRENGTH_MEDIUM :
 		    STRENGTH_STRONG;
@@ -396,10 +397,10 @@ hal_tap(uint32_t peak, char *how, size_t size)
 		}
 		/* (an effect or strength it says it has and has not: short vibrations from now on) */
 		say("hal: perform(%d, %d) refused (%d): taps are short vibrations from now on\n", effect, strength, r);
-		can &= ~UMH_CAN_EFFECTS;
+		can &= ~GSI_HAPTIC_CAN_EFFECTS;
 	}
 	r = hal_call(V_ON, 2, (struct arg[]){ A_INT(TAP_MS), A_NULL }, NULL);
-	if (r == 0 && (can & UMH_CAN_STRENGTH)) {
+	if (r == 0 && (can & GSI_HAPTIC_CAN_STRENGTH)) {
 		(void)hal_call(V_SET_AMPLITUDE, 1, (struct arg[]){ A_FLOAT(strength_for(peak)) }, NULL);
 	}
 	snprintf(how, size, "on(%d)%s", TAP_MS, r == 0 ? "" : " REFUSED");
@@ -414,7 +415,7 @@ hal_vibrate(bool on, float strength)
 		return hal_call(V_OFF, 0, NULL, NULL) == 0;
 	}
 	r = hal_call(V_ON, 2, (struct arg[]){ A_INT(VIBRATE_MS), A_NULL }, NULL);
-	if (r == 0 && (can & UMH_CAN_STRENGTH)) {
+	if (r == 0 && (can & GSI_HAPTIC_CAN_STRENGTH)) {
 		(void)hal_call(V_SET_AMPLITUDE, 1, (struct arg[]){ A_FLOAT(strength) }, NULL);
 	}
 	if (r != 0) {
@@ -478,7 +479,7 @@ ff_open(void)
 			continue;
 		}
 		ff_fd = fd;
-		can = UMH_CAN_STRENGTH;
+		can = GSI_HAPTIC_CAN_STRENGTH;
 		say("ff: %s, \"%s\": %s%s\n", path, ff_name, type == FF_CONSTANT ? "FF_CONSTANT" : type == FF_RUMBLE ?
 		    "FF_RUMBLE" : "FF_PERIODIC", ff_gain ? ", FF_GAIN" : "");
 	}
@@ -570,17 +571,17 @@ static void
 motor_tap(uint32_t peak, char *how, size_t size)
 {
 	switch (by) {
-	case UMH_BY_HAL:
+	case GSI_HAPTIC_BY_HAL:
 		hal_tap(peak, how, size);
 		return;
-	case UMH_BY_FF:
+	case GSI_HAPTIC_BY_FF:
 		snprintf(how, size, "%d ms at %.2f%s", TAP_MS, (double)strength_for(peak),
 		    ff_play(TAP_MS, strength_for(peak)) ? "" : " REFUSED");
 		return;
-	case UMH_BY_LEDS:
+	case GSI_HAPTIC_BY_LEDS:
 		snprintf(how, size, "%d ms%s", TAP_MS, leds_play(TAP_MS) ? "" : " REFUSED");
 		return;
-	case UMH_BY_TIMED:
+	case GSI_HAPTIC_BY_TIMED:
 		snprintf(how, size, "%d ms%s", TAP_MS, put(TIMED, TAP_MS) ? "" : " REFUSED");
 		return;
 	}
@@ -591,13 +592,13 @@ static bool
 motor_vibrate(bool on, float strength)
 {
 	switch (by) {
-	case UMH_BY_HAL:
+	case GSI_HAPTIC_BY_HAL:
 		return hal_vibrate(on, strength);
-	case UMH_BY_FF:
+	case GSI_HAPTIC_BY_FF:
 		return on ? ff_play(VIBRATE_MS, strength) : ff_send((uint16_t)ff_effect.id, 0);
-	case UMH_BY_LEDS:
+	case GSI_HAPTIC_BY_LEDS:
 		return leds_play(on ? VIBRATE_MS : 0);
-	case UMH_BY_TIMED:
+	case GSI_HAPTIC_BY_TIMED:
 		return put(TIMED, on ? VIBRATE_MS : 0);
 	}
 	return false;
@@ -606,9 +607,9 @@ motor_vibrate(bool on, float strength)
 static void
 motor_strength(float strength)
 {
-	if (by == UMH_BY_HAL && (can & UMH_CAN_STRENGTH)) {
+	if (by == GSI_HAPTIC_BY_HAL && (can & GSI_HAPTIC_CAN_STRENGTH)) {
 		(void)hal_call(V_SET_AMPLITUDE, 1, (struct arg[]){ A_FLOAT(strength) }, NULL);
-	} else if (by == UMH_BY_FF && ff_gain) {
+	} else if (by == GSI_HAPTIC_BY_FF && ff_gain) {
 		(void)ff_send(FF_GAIN, (int32_t)(0xffff * strength));
 	}
 }
@@ -619,12 +620,12 @@ motor_open(const char *only)
 	static const char *const names[] = { "", "hal", "ff", "leds", "timed" };
 	bool (*const open_by[])(void) = { NULL, hal_open, ff_open, leds_open, timed_open };
 
-	for (int i = UMH_BY_HAL; i <= UMH_BY_TIMED; i++) {
+	for (int i = GSI_HAPTIC_BY_HAL; i <= GSI_HAPTIC_BY_TIMED; i++) {
 		if ((only == NULL || strcmp(only, names[i]) == 0) && open_by[i]()) {
 			return i;
 		}
 	}
-	return UMH_BY_NONE;
+	return GSI_HAPTIC_BY_NONE;
 }
 
 /* ---- Darwin's waveforms: taps and vibrations (haptic.c serve()) -------------------------------------------------- */
@@ -637,12 +638,12 @@ static uint32_t onset_frames;           /* how much of that waveform has been he
 static unsigned taps, vibrations, strange;
 
 static void
-heard(const struct umh_msg *m)
+heard(const struct gsi_haptic_msg *m)
 {
 	uint64_t now = now_us();
 	bool onset;
 
-	if (m->op == UMH_QUIET) {
+	if (m->op == GSI_HAPTIC_QUIET) {
 		quiet_us = now;
 		return;
 	}
@@ -755,13 +756,13 @@ serve(int fd)
 			break;
 		}
 		if (pfd.revents & (POLLIN | POLLHUP | POLLERR)) {
-			struct umh_msg m;
+			struct gsi_haptic_msg m;
 			ssize_t n = recv(fd, &m, sizeof(m), MSG_DONTWAIT);
 
 			if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
-				break;                          /* umk is gone */
+				break;                          /* darwin-launcher is gone */
 			}
-			if (n == (ssize_t)sizeof(m) && m.magic == UMH_MAGIC && (m.op == UMH_SOUND || m.op == UMH_QUIET)) {
+			if (n == (ssize_t)sizeof(m) && m.magic == GSI_HAPTIC_MAGIC && (m.op == GSI_HAPTIC_SOUND || m.op == GSI_HAPTIC_QUIET)) {
 				heard(&m);
 			} else if (n > 0) {
 				strange++;
@@ -809,19 +810,19 @@ main(int argc, char **argv)
 	}
 	signal(SIGPIPE, SIG_IGN);
 	by = motor_open(only);
-	say("%s%s\n", by == UMH_BY_NONE ? "no motor found: " : "the motor: ", by_names[by]);
+	say("%s%s\n", by == GSI_HAPTIC_BY_NONE ? "no motor found: " : "the motor: ", by_names[by]);
 	if (by_hand) {
-		return by == UMH_BY_NONE ? 1 : test();
+		return by == GSI_HAPTIC_BY_NONE ? 1 : test();
 	}
-	struct umh_msg hello = { .magic = UMH_MAGIC, .op = UMH_HELLO, .a = { (uint32_t)by, can, 0, 0 } };
+	struct gsi_haptic_msg hello = { .magic = GSI_HAPTIC_MAGIC, .op = GSI_HAPTIC_HELLO, .a = { (uint32_t)by, can, 0, 0 } };
 
-	if (send(UMH_HAPTICD_FD, &hello, sizeof(hello), MSG_NOSIGNAL) != (ssize_t)sizeof(hello)) {
-		say("the launcher's socket (descriptor %d): %s\n", UMH_HAPTICD_FD, strerror(errno));
+	if (send(GSI_HAPTIC_HAPTICD_FD, &hello, sizeof(hello), MSG_NOSIGNAL) != (ssize_t)sizeof(hello)) {
+		say("the launcher's socket (descriptor %d): %s\n", GSI_HAPTIC_HAPTICD_FD, strerror(errno));
 		return 1;
 	}
-	if (by == UMH_BY_NONE) {
+	if (by == GSI_HAPTIC_BY_NONE) {
 		return 0;
 	}
-	serve(UMH_HAPTICD_FD);
+	serve(GSI_HAPTIC_HAPTICD_FD);
 	return 0;
 }

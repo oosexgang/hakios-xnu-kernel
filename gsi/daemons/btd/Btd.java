@@ -1,14 +1,15 @@
 /*
- * darwin-btd: the Bluetooth controller of the phone Darwin runs on as a process of Linux (arch/um), through Android's
- * Bluetooth HAL (osfmk/um/um_bt.h).
+ * darwin-btd: the Bluetooth controller of the phone Darwin runs on as a process of Linux (gsi), through Android's
+ * Bluetooth HAL (osfmk/gsi/gsi_bt.h).
  *
- * umk runs it with app_process (CLASSPATH its dex), its end of their socket on UMB_BTD_FD. Android's own Bluetooth
- * stack is the Bluetooth app's, which the GSI does not run; this takes its place at the HAL: it initialises the HAL
+ * darwin-launcher runs it with app_process (CLASSPATH its dex), its end of their socket on GSI_BT_BTD_FD. Android's own
+ * Bluetooth stack is the Bluetooth app's, which the GSI does not run; this takes its place at the HAL: it initialises
+ * the HAL
  * -- the vendor's, which powers the controller, loads its firmware and keeps its transport -- with a callback of its
- * own, says to the kernel whether that came through (UMB_HELLO), and from then on carries HCI's packets: what the
+ * own, says to the kernel whether that came through (GSI_BT_HELLO), and from then on carries HCI's packets: what the
  * kernel sends, an H4 packet a message (its type first), to the HAL's sendHciCommand, sendAclData, sendScoData or
- * sendIsoData; what the HAL's callback is given, to the kernel with its type before it. When umk goes, the HAL is
- * closed.
+ * sendIsoData; what the HAL's callback is given, to the kernel with its type before it. When darwin-launcher goes, the
+ * HAL is closed.
  *
  * The HAL is whichever the vendor has, tried in this order:
  *   AIDL  android.hardware.bluetooth.IBluetoothHci/default (Android 14's vendors on), where the device's VINTF
@@ -25,7 +26,7 @@
  *         for the compiler alone). A callback answers what any HIDL object answers (IBase: its descriptors), and
  *         every call that is not one-way.
  *
- *   darwin-btd             (umk's)
+ *   darwin-btd             (darwin-launcher's)
  *   darwin-btd -t          (by hand, as root, with Android's Bluetooth off: the HAL initialised, the controller reset
  *                          and asked its version and address, which are printed; the HAL closed)
  */
@@ -50,9 +51,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 public final class Btd {
-	/* osfmk/um/um_bt.h */
-	static final int UMB_HELLO = 0xf1, UMB_OK = 0, UMB_NO_HAL = 1, UMB_HAL_FAILED = 2;
-	static final int UMB_PACKET_MOST = 1 + 4 + 0x3fff;
+	/* osfmk/gsi/gsi_bt.h */
+	static final int GSI_BT_HELLO = 0xf1, GSI_BT_OK = 0, GSI_BT_NO_HAL = 1, GSI_BT_HAL_FAILED = 2;
+	static final int GSI_BT_PACKET_MOST = 1 + 4 + 0x3fff;
 	/* H4's packet types */
 	static final int H4_COMMAND = 1, H4_ACL = 2, H4_SCO = 3, H4_EVENT = 4, H4_ISO = 5;
 
@@ -116,9 +117,9 @@ public final class Btd {
 		}
 		synchronized (sending) {
 			try {
-				out.write(new byte[] { (byte)UMB_HELLO, (byte)status, (byte)version });
+				out.write(new byte[] { (byte)GSI_BT_HELLO, (byte)status, (byte)version });
 			} catch (IOException e) {
-				say("umk is gone: " + e.getMessage());
+				say("darwin-launcher is gone: " + e.getMessage());
 				System.exit(0);
 			}
 		}
@@ -138,7 +139,7 @@ public final class Btd {
 				out.write(m);
 				toKernel++;
 			} catch (IOException e) {
-				say("umk is gone: " + e.getMessage());
+				say("darwin-launcher is gone: " + e.getMessage());
 				hal.close();
 				System.exit(0);
 			}
@@ -493,9 +494,9 @@ public final class Btd {
 	/* --- the start, and the packets the kernel sends --------------------------------------------------------------- */
 
 	/*
-	 * umk's socket, fd 3, kept for as long as this runs: a ParcelFileDescriptor no longer referenced closes its
-	 * descriptor when the collector finalizes it, and the next write to the kernel failed (EBADF: darwin-sensord ended
-	 * so, minutes into a run, once the events it passed on had the collector running)
+	 * darwin-launcher's socket, fd 3, kept for as long as this runs: a ParcelFileDescriptor no longer referenced
+	 * closes its descriptor when the collector finalizes it, and the next write to the kernel failed (EBADF:
+	 * darwin-sensord ended so, minutes into a run, once the events it passed on had the collector running)
 	 */
 	static ParcelFileDescriptor channel;
 
@@ -519,25 +520,25 @@ public final class Btd {
 		if (hal == null) {
 			hal = Hidl.find();
 		}
-		int status = UMB_NO_HAL;
+		int status = GSI_BT_NO_HAL;
 		if (hal != null) {
 			final long t0 = SystemClock.elapsedRealtime();
 			status = hal.initialize() && initializing.await(INITIALIZE_WAIT_MS, TimeUnit.MILLISECONDS) && initialized == 0 ?
-			    UMB_OK : UMB_HAL_FAILED;
-			say("the Bluetooth HAL, " + hal.name() + ": " + (status == UMB_OK ? "initialised" : initialized >= 0 ?
+			    GSI_BT_OK : GSI_BT_HAL_FAILED;
+			say("the Bluetooth HAL, " + hal.name() + ": " + (status == GSI_BT_OK ? "initialised" : initialized >= 0 ?
 			    "initialisation failed, status " + initialized : "no answer to initialize") + " in " +
 			    (SystemClock.elapsedRealtime() - t0) + " ms");
 		} else {
 			say("no Bluetooth HAL (neither AIDL nor HIDL): no controller");
 		}
-		if (status == UMB_HAL_FAILED) {
+		if (status == GSI_BT_HAL_FAILED) {
 			/* (its controller may be on, its firmware half loaded: nobody else will switch it off) */
 			hal.close();
 		}
-		hello(status, status == UMB_OK ? hal.version() : 0);
+		hello(status, status == GSI_BT_OK ? hal.version() : 0);
 
 		if (testing) {
-			if (status != UMB_OK) {
+			if (status != GSI_BT_OK) {
 				System.exit(1);
 			}
 			final byte[][] commands = { { 0x03, 0x0c, 0 }, { 0x01, 0x10, 0 }, { 0x09, 0x10, 0 } };
@@ -550,14 +551,14 @@ public final class Btd {
 			say(all ? "the controller answered" : "the controller did not answer all three");
 			System.exit(all ? 0 : 1);
 		}
-		if (status != UMB_OK) {
-			/* (nothing to carry: kept until umk goes, so that the kernel does not see an end it would report) */
+		if (status != GSI_BT_OK) {
+			/* (nothing to carry: kept until darwin-launcher goes, so that the kernel does not see an end it would report) */
 			while (in.read(new byte[16]) > 0) {
 			}
 			return;
 		}
 
-		final byte[] buf = new byte[UMB_PACKET_MOST];
+		final byte[] buf = new byte[GSI_BT_PACKET_MOST];
 		for (;;) {
 			final int n = in.read(buf);
 			if (n <= 0) {
@@ -572,7 +573,7 @@ public final class Btd {
 			}
 		}
 		hal.close();
-		say("umk is gone: the HAL closed (" + fromKernel + " packets to the controller, " + toKernel + " from it)");
+		say("darwin-launcher is gone: the HAL closed (" + fromKernel + " packets to the controller, " + toKernel + " from it)");
 		System.exit(0);
 	}
 }

@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: a fault in the kernel before it has its own handlers, or one it cannot take, reported with the
+ * Darwin GSI: a fault in the kernel before it has its own handlers, or one it cannot take, reported with the
  * registers and the image's symbols (fault.h).
  */
 #define _GNU_SOURCE
@@ -126,7 +126,7 @@ fault_report(int sig, siginfo_t *si, void *ctx)
 	static const char *names[] = { [SIGILL] = "SIGILL", [SIGTRAP] = "SIGTRAP", [SIGBUS] = "SIGBUS",
 		                       [SIGFPE] = "SIGFPE", [SIGSEGV] = "SIGSEGV", [SIGSYS] = "SIGSYS" };
 
-	out("\numk: ");
+	out("\ndarwin-launcher: ");
 	out(sig < (int)(sizeof(names) / sizeof(names[0])) && names[sig] ? names[sig] : "signal");
 	out(" at pc ");
 	out_hex(mc->pc);

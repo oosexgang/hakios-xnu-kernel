@@ -1,18 +1,18 @@
 /*
- * Darwin arch/um: what the machine has, as the launcher found it and its device tree says it (tree.c), and the
+ * Darwin GSI: what the machine has, as the launcher found it and its device tree says it (tree.c), and the
  * descriptors the kernel is given by number.
  */
-#ifndef _UM_HOST_MACHINE_H_
-#define _UM_HOST_MACHINE_H_
+#ifndef _GSI_HOST_MACHINE_H_
+#define _GSI_HOST_MACHINE_H_
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include "input.h"
-#include "um_boot.h"
+#include "gsi_boot.h"
 
-#define GPU_CHANNEL_FD  128                     /* the kernel's ends of the GPU's channels, UMG_CHANNELS from here */
+#define GPU_CHANNEL_FD  128                     /* the kernel's ends of the GPU's channels, GSI_GPU_CHANNELS from here */
 #define HAPTIC_FD       124                     /* the kernel's end of the vibration motor's socket */
 #define WIFI_FD         125                     /* the kernel's end of the Wi-Fi's host's socket */
 #define AUDIO_FD        126                     /* the kernel's end of the sound's host's socket */
@@ -32,14 +32,14 @@ struct machine {
 		const char *name;
 		uint64_t size;
 		int writable;
-	} disks[UM_DISKS_MAX];          /* -d, -D */
+	} disks[GSI_DISKS_MAX];         /* -d, -D */
 	unsigned ndisks;
 	struct input_dev inputs[8];
 	int ninputs;
 	uint64_t gpu_region_size;       /* the GPU's region (gpu_start()); 0: no GPU */
-	uint32_t gpu_kind;              /* UMG_KIND_*: what gpud's hello said */
-	int haptic_by;                  /* what plays the vibration motor (haptic_answer(): UMH_BY_*); 0: nothing */
-	uint32_t audio_can;             /* what the sound's host can do (audio_answer(): UMA_CAN_*); 0: nothing */
+	uint32_t gpu_kind;              /* GSI_GPU_KIND_*: what gpud's hello said */
+	int haptic_by;                  /* what plays the vibration motor (haptic_answer(): GSI_HAPTIC_BY_*); 0: nothing */
+	uint32_t audio_can;             /* what the sound's host can do (audio_answer(): GSI_AUDIO_CAN_*); 0: nothing */
 	bool camera_given;              /* the cameras' host runs, and the kernel has CAMERA_FD and CAMERA_MEM_FD */
 	bool gnss_given;                /* the GNSS receiver's host runs, and the kernel has GNSS_FD */
 	bool sensors_given;             /* the sensors' host runs, and the kernel has SENSORS_FD */
@@ -52,7 +52,7 @@ struct machine {
  * or this Android's serial number); before tree_build().
  */
 void tree_identity(const uint8_t *blob, uint32_t size, int nargs, char **args);
-/* the device tree of machine at place, where room bytes are: how many it takes. One that does not fit ends umk */
+/* the device tree of machine at place, where room bytes are: how many it takes. One that does not fit ends darwin-launcher */
 uint32_t tree_build(const struct machine *machine, uint8_t *place, size_t room);
 
-#endif /* _UM_HOST_MACHINE_H_ */
+#endif /* _GSI_HOST_MACHINE_H_ */

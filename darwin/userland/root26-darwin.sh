@@ -59,7 +59,7 @@ pac_strip "$OBJ/rwtouch"
 $DYN -o "$OBJ/apfsrw_test" "$US/src/apfsrw_test.c"
 pac_strip "$OBJ/apfsrw_test"
 # DarwinMali as a program sees it, where the phone's GPU is a Mali (DARWIN_GPU=mali): buffers, a surface, the program's own
-# pages, the round trip (userland/src/mali_test.c; "mali_test now" from a shell, or boot-arg um_mali_usertest=1 and a job)
+# pages, the round trip (userland/src/mali_test.c; "mali_test now" from a shell, or boot-arg gsi_mali_usertest=1 and a job)
 $DYN -Wno-four-char-constants -framework CoreFoundation -framework IOKit -framework IOSurface -o "$OBJ/mali_test" \
 	"$US/src/mali_test.c"
 pac_strip "$OBJ/mali_test"

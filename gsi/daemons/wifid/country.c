@@ -129,7 +129,7 @@ radio_country(char out[2])
 }
 
 /*
- * The country Darwin's locale settled on, for the radio (UMW_COUNTRY): asked of the radio's driver as Android's Wi-Fi asks
+ * The country Darwin's locale settled on, for the radio (GSI_WIFI_COUNTRY): asked of the radio's driver as Android's Wi-Fi asks
  * it (the wpa_supplicant's DRIVER COUNTRY, which the Snapdragons' and Broadcom's drivers take; else nl80211's request
  * of the world's rules, SET country), then the radio's country read back until it is the one asked for, a second at most.
  * The answer's body: what the radio keeps to now.
@@ -138,14 +138,14 @@ void
 do_country(uint32_t seq, int32_t asked)
 {
 	char code[3] = { (char)(asked >> 8 & 0xff), (char)(asked & 0xff), 0 }, command[32], now[2] = { 0, 0 };
-	int error = UMW_E_IO;
+	int error = GSI_WIFI_E_IO;
 
 	if (!isupper((unsigned char)code[0]) || !isupper((unsigned char)code[1])) {
-		tell(UMW_DONE, seq, UMW_E_INVALID, NULL, 0);
+		tell(GSI_WIFI_DONE, seq, GSI_WIFI_E_INVALID, NULL, 0);
 		return;
 	}
 	if (radio_country(now) && memcmp(now, code, 2) == 0) {
-		tell(UMW_DONE, seq, UMW_E_OK, now, sizeof(now));
+		tell(GSI_WIFI_DONE, seq, GSI_WIFI_E_OK, now, sizeof(now));
 		return;
 	}
 	snprintf(command, sizeof(command), "DRIVER COUNTRY %s", code);
@@ -155,12 +155,12 @@ do_country(uint32_t seq, int32_t asked)
 	}
 	for (int i = 0; i < 10; i++) {
 		if (radio_country(now) && memcmp(now, code, 2) == 0) {
-			error = UMW_E_OK;
+			error = GSI_WIFI_E_OK;
 			break;
 		}
 		usleep(100 * 1000);
 	}
-	say("the country asked for: %s; the radio keeps to %c%c\n", error == UMW_E_OK ? "taken" : "NOT taken",
+	say("the country asked for: %s; the radio keeps to %c%c\n", error == GSI_WIFI_E_OK ? "taken" : "NOT taken",
 	    now[0] != 0 ? now[0] : '?', now[1] != 0 ? now[1] : '?');
-	tell(UMW_DONE, seq, error, now[0] != 0 ? now : NULL, now[0] != 0 ? sizeof(now) : 0);
+	tell(GSI_WIFI_DONE, seq, error, now[0] != 0 ? now : NULL, now[0] != 0 ? sizeof(now) : 0);
 }

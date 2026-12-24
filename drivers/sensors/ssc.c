@@ -1001,7 +1001,7 @@ darwin_ssc_dsp_down(void)
 	ssc.peer = 0;
 }
 
-/* ---- another source than the hub (sys/board/motion.h: arch/um's) ---------------------------------------------- */
+/* ---- another source than the hub (sys/board/motion.h: the GSI's) ---------------------------------------------- */
 
 void
 darwin_motion_found(unsigned s, uint32_t rate_bits)

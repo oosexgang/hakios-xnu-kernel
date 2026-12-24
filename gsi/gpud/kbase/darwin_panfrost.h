@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: Darwin's own part of panfrost's DRM interface, which no panfrost kernel has; kbase_drm.c answers it,
+ * Darwin GSI: Darwin's own part of panfrost's DRM interface, which no panfrost kernel has; kbase_drm.c answers it,
  * and Mesa's panfrost kmod as Darwin builds it asks for it. GET_PARAM's DRM_PANFROST_PARAM_DARWIN_USERPTR answers 1,
  * and DRM_IOCTL_PANFROST_DARWIN_USERPTR makes a buffer object of the process's own memory, whole pages, which the GPU
  * reads and writes in place (VK_EXT_external_memory_host's import of a host pointer).

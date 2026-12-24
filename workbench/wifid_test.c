@@ -128,12 +128,12 @@ was_asked(const char *command)
 /* ---- the kernel ---- */
 
 static struct {
-	struct umw_msg m;
+	struct gsi_wifi_msg m;
 	union {
-		uint8_t body[UMW_BODY_MOST];
-		struct umw_bss bss;
-		struct umw_joined joined;
-		struct umw_quality quality;
+		uint8_t body[GSI_WIFI_BODY_MOST];
+		struct gsi_wifi_bss bss;
+		struct gsi_wifi_joined joined;
+		struct gsi_wifi_quality quality;
 	};
 } got;
 
@@ -153,15 +153,15 @@ static void
 kernel_asks(uint32_t op, const void *body, uint32_t length)
 {
 	static uint32_t seq;
-	const struct umw_msg m = { .magic = UMW_MAGIC, .op = op, .seq = ++seq, .length = length, .a = { 1 } };
+	const struct gsi_wifi_msg m = { .magic = GSI_WIFI_MAGIC, .op = op, .seq = ++seq, .length = length, .a = { 1 } };
 
 	request(&m, body);
 }
 
-static struct umw_join
+static struct gsi_wifi_join
 network(const char *name, const char *passphrase)
 {
-	struct umw_join j = { .ssid_length = (uint8_t)strlen(name), .security = passphrase ? UMW_PSK : UMW_OPEN };
+	struct gsi_wifi_join j = { .ssid_length = (uint8_t)strlen(name), .security = passphrase ? GSI_WIFI_PSK : GSI_WIFI_OPEN };
 
 	memcpy(j.ssid, name, j.ssid_length);
 	if (passphrase != NULL) {
@@ -178,13 +178,13 @@ network(const char *name, const char *passphrase)
 static int
 join(const char *name, const char *passphrase)
 {
-	const struct umw_join j = network(name, passphrase);
+	const struct gsi_wifi_join j = network(name, passphrase);
 
-	kernel_asks(UMW_JOIN, &j, sizeof(j));
-	/* (UMW_JOINED, when there is one, comes before the answer) */
+	kernel_asks(GSI_WIFI_JOIN, &j, sizeof(j));
+	/* (GSI_WIFI_JOINED, when there is one, comes before the answer) */
 	int32_t error = -1;
 	while (recv(its_kernel, &got, sizeof(got), MSG_DONTWAIT) > 0) {
-		if (got.m.op == UMW_DONE) {
+		if (got.m.op == GSI_WIFI_DONE) {
 			error = got.m.a[0];
 		}
 	}
@@ -197,48 +197,48 @@ join(const char *name, const char *passphrase)
 static void
 scan(void)
 {
-	const struct umw_scan s = { .frequency_count = 2, .frequencies = { 2412, 5180 }, .ssid_length = 2, .ssid = "ab" };
+	const struct gsi_wifi_scan s = { .frequency_count = 2, .frequencies = { 2412, 5180 }, .ssid_length = 2, .ssid = "ab" };
 
 	on_scan[0] = "<3>CTRL-EVENT-SCAN-STARTED ";
 	on_scan[1] = "<3>CTRL-EVENT-SCAN-RESULTS ";
 	bss[0] = HOME_BSS;
 	bss[1] = "id=2\nbssid=02:00:00:00:00:02\nfreq=2412\nlevel=-70\nage=61\nie=000161\n";
 	bss[2] = "id=3\nbssid=02:00:00:00:00:03\nfreq=2412\nlevel=-80\nage=0\nie=00ff61\n";
-	kernel_asks(UMW_SCAN, &s, sizeof(s));
+	kernel_asks(GSI_WIFI_SCAN, &s, sizeof(s));
 	CHECK(was_asked("SCAN freq=2412,5180 ssid 6162"), "%s", asked[0]);
-	CHECK(told(UMW_BSS) && got.bss.ssid_length == 4 && memcmp(got.bss.ssid, "home", 4) == 0 && got.bss.elements_length == 9 &&
+	CHECK(told(GSI_WIFI_BSS) && got.bss.ssid_length == 4 && memcmp(got.bss.ssid, "home", 4) == 0 && got.bss.elements_length == 9 &&
 	    got.bss.frequency == 5180 && got.bss.rssi == -50 && got.bss.capability == 0x1111, "the first: %u bytes of elements",
 	    got.bss.elements_length);
-	CHECK(told(UMW_BSS) && got.bss.bssid[5] == 3 && got.bss.ssid_length == 0 && got.bss.elements_length == 0,
+	CHECK(told(GSI_WIFI_BSS) && got.bss.bssid[5] == 3 && got.bss.ssid_length == 0 && got.bss.elements_length == 0,
 	    "the one heard 61 s ago is left out, and an element longer than the rest is none");
-	CHECK(told(UMW_DONE) && got.m.a[0] == UMW_E_OK, "done");
+	CHECK(told(GSI_WIFI_DONE) && got.m.a[0] == GSI_WIFI_E_OK, "done");
 }
 
 /* the end of a scan of the wpa_supplicant's own, not read yet, is not the end of the one the kernel asks for */
 static void
 scan_before(void)
 {
-	const struct umw_scan s = { 0 };
+	const struct gsi_wifi_scan s = { 0 };
 
 	says("<3>CTRL-EVENT-SCAN-RESULTS ");
 	on_scan[0] = "<3>CTRL-EVENT-SCAN-FAILED ret=-16";
-	kernel_asks(UMW_SCAN, &s, sizeof(s));
-	CHECK(told(UMW_DONE) && got.m.a[0] == UMW_E_IO, "its own scan failed: %d", got.m.a[0]);
+	kernel_asks(GSI_WIFI_SCAN, &s, sizeof(s));
+	CHECK(told(GSI_WIFI_DONE) && got.m.a[0] == GSI_WIFI_E_IO, "its own scan failed: %d", got.m.a[0]);
 }
 
 /* the access point sends the station away while the radio scans */
 static void
 scan_lost(void)
 {
-	const struct umw_scan s = { 0 };
+	const struct gsi_wifi_scan s = { 0 };
 
 	bss[0] = HOME_BSS;
 	on_select[0] = CONNECTED;
-	CHECK(join("home", NULL) == UMW_E_OK && joined, "joined");
+	CHECK(join("home", NULL) == GSI_WIFI_E_OK && joined, "joined");
 	on_scan[0] = "<3>CTRL-EVENT-DISCONNECTED bssid=02:00:00:00:00:01 reason=4";
 	on_scan[1] = "<3>CTRL-EVENT-SCAN-RESULTS ";
-	kernel_asks(UMW_SCAN, &s, sizeof(s));
-	CHECK(!joined && told(UMW_LOST), "the kernel is told that the network is lost");
+	kernel_asks(GSI_WIFI_SCAN, &s, sizeof(s));
+	CHECK(!joined && told(GSI_WIFI_LOST), "the kernel is told that the network is lost");
 }
 
 /* a join: what is asked for, and what the kernel is told */
@@ -247,25 +247,25 @@ joins(void)
 {
 	bss[0] = HOME_BSS;
 	on_select[0] = CONNECTED;
-	const struct umw_join j = network("home", "pass \"word\"");
+	const struct gsi_wifi_join j = network("home", "pass \"word\"");
 
-	kernel_asks(UMW_JOIN, &j, sizeof(j));
+	kernel_asks(GSI_WIFI_JOIN, &j, sizeof(j));
 	CHECK(was_asked("SET_NETWORK 0 ssid 686f6d65") && was_asked("SET_NETWORK 0 psk \"pass \"word\"\"") &&
 	    was_asked("SET_NETWORK 0 key_mgmt WPA-PSK WPA-PSK-SHA256 SAE") && was_asked("SELECT_NETWORK 0"), "what is asked for");
-	CHECK(told(UMW_JOINED) && got.joined.bss.bssid[5] == 1 && got.joined.bss.ssid_length == 4 && got.joined.quality.rssi == -50 &&
+	CHECK(told(GSI_WIFI_JOINED) && got.joined.bss.bssid[5] == 1 && got.joined.bss.ssid_length == 4 && got.joined.quality.rssi == -50 &&
 	    got.joined.quality.tx_kbps == 433000 && got.joined.quality.tx_mhz == 80, "joined");
-	CHECK(told(UMW_DONE) && got.m.a[0] == UMW_E_OK, "done");
+	CHECK(told(GSI_WIFI_DONE) && got.m.a[0] == GSI_WIFI_E_OK, "done");
 	/* another access point of the network, the same one again, and the network lost */
 	status = "bssid=02:00:00:00:00:09\n";
 	event("CTRL-EVENT-CONNECTED - Connection to 02:00:00:00:00:09 completed [id=0 id_str=]");
-	CHECK(told(UMW_JOINED), "a roam is told");
+	CHECK(told(GSI_WIFI_JOINED), "a roam is told");
 	event("CTRL-EVENT-CONNECTED - connection to 02:00:00:00:00:09 completed (auth) [id=0]");
-	CHECK(!told(UMW_JOINED), "and only once");
+	CHECK(!told(GSI_WIFI_JOINED), "and only once");
 	event("CTRL-EVENT-DISCONNECTED bssid=02:00:00:00:00:09 reason=3");
-	CHECK(told(UMW_LOST) && !joined, "lost");
-	CHECK(join("home", "short") == UMW_E_INVALID && join("", NULL) == UMW_E_INVALID, "no such passphrase, no such name");
+	CHECK(told(GSI_WIFI_LOST) && !joined, "lost");
+	CHECK(join("home", "short") == GSI_WIFI_E_INVALID && join("", NULL) == GSI_WIFI_E_INVALID, "no such passphrase, no such name");
 	on_select[0] = "<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"home\" auth_failures=1 duration=10 reason=WRONG_KEY";
-	CHECK(join("home", "wrong password") == UMW_E_KEY && was_asked("REMOVE_NETWORK all"), "the wrong passphrase");
+	CHECK(join("home", "wrong password") == GSI_WIFI_E_KEY && was_asked("REMOVE_NETWORK all"), "the wrong passphrase");
 }
 
 /* the link's quality asked for just before another network is joined: its "connected" is not the new one's */
@@ -274,11 +274,11 @@ join_after_quality(void)
 {
 	bss[0] = HOME_BSS;
 	on_select[0] = CONNECTED;
-	CHECK(join("home", NULL) == UMW_E_OK, "joined");
-	kernel_asks(UMW_QUALITY, NULL, 0);
+	CHECK(join("home", NULL) == GSI_WIFI_E_OK, "joined");
+	kernel_asks(GSI_WIFI_QUALITY, NULL, 0);
 	on_select[0] = "<3>CTRL-EVENT-SSID-TEMP-DISABLED id=1 ssid=\"other\" auth_failures=1 duration=10 reason=WRONG_KEY";
 	const int error = join("other", "wrong password");
-	CHECK(error == UMW_E_KEY && !joined, "the other network's passphrase is wrong: %d", error);
+	CHECK(error == GSI_WIFI_E_KEY && !joined, "the other network's passphrase is wrong: %d", error);
 }
 
 /* the wpa_supplicant says nothing of the access point it joined: nothing of the network before is told for it */
@@ -287,12 +287,12 @@ joined_unknown(void)
 {
 	bss[0] = HOME_BSS;
 	on_select[0] = CONNECTED;
-	CHECK(join("home", NULL) == UMW_E_OK, "joined");
+	CHECK(join("home", NULL) == GSI_WIFI_E_OK, "joined");
 	bss[0] = NULL;
 	status = "wpa_state=COMPLETED\n";
-	const struct umw_join j = network("other", NULL);
-	kernel_asks(UMW_JOIN, &j, sizeof(j));
-	CHECK(told(UMW_JOINED) && got.joined.bss.ssid_length == 0 && got.joined.bss.bssid[5] == 0, "the network \"%.*s\" is told",
+	const struct gsi_wifi_join j = network("other", NULL);
+	kernel_asks(GSI_WIFI_JOIN, &j, sizeof(j));
+	CHECK(told(GSI_WIFI_JOINED) && got.joined.bss.ssid_length == 0 && got.joined.bss.bssid[5] == 0, "the network \"%.*s\" is told",
 	    got.joined.bss.ssid_length, got.joined.bss.ssid);
 }
 

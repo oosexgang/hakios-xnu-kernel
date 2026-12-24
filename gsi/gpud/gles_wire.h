@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: what a command of OpenGL ES (um_gles.h) may have the phone's driver read and write, for darwin-gpud (gles.cpp),
+ * Darwin GSI: what a command of OpenGL ES (gsi_gles.h) may have the phone's driver read and write, for darwin-gpud (gles.cpp),
  * apart from the driver, so that the build machine can try it (workbench/gles_wire_test.cpp).
  *
  * The driver is given addresses and counts, and believes them: a draw of more vertices than the command has, or a texture
@@ -9,15 +9,15 @@
  * what a check has looked at is copied first, and the copy is what the driver is given. (Pixels and vertices are not: a
  * process that changes those changes its own picture.)
  */
-#ifndef _UM_GPUD_GLES_WIRE_H_
-#define _UM_GPUD_GLES_WIRE_H_
+#ifndef _GSI_GPUD_GLES_WIRE_H_
+#define _GSI_GPUD_GLES_WIRE_H_
 
 #include <stdint.h>
 #include <string.h>
 
 #include <vector>
 
-#include "um_gles.h"
+#include "gsi_gles.h"
 
 namespace gles_wire {
 
@@ -108,7 +108,7 @@ struct draw {
 	uint32_t mode, count, type;             /* type: the indices' */
 	uint32_t given;                         /* the attributes it has arrays of, a bit each */
 	uint32_t arrays;
-	umg_gl_array array[ARRAYS];
+	gsi_gpu_gl_array array[ARRAYS];
 	std::vector<uint32_t> indices;          /* (words, to be aligned) */
 };
 
@@ -119,24 +119,24 @@ struct draw {
 inline bool
 read_draw(const uint8_t *cmd, uint32_t bytes, bool elements, draw *d)
 {
-	const uint32_t arrays_at = (uint32_t)sizeof(umg_gl_cmd) + 16;
+	const uint32_t arrays_at = (uint32_t)sizeof(gsi_gpu_gl_cmd) + 16;
 	uint32_t w[4];
 	uint64_t vertices = 0;
 
 	if (bytes < arrays_at)
 		return false;
-	memcpy(w, cmd + sizeof(umg_gl_cmd), sizeof(w));
+	memcpy(w, cmd + sizeof(gsi_gpu_gl_cmd), sizeof(w));
 	d->mode = w[0];
 	d->count = elements ? w[1] : w[2];
 	d->type = elements ? w[2] : 0;
 	d->arrays = w[3];
 	d->given = 0;
 	d->indices.clear();
-	if (d->count > INT32_MAX || d->arrays > ARRAYS || d->arrays * sizeof(umg_gl_array) > bytes - arrays_at)
+	if (d->count > INT32_MAX || d->arrays > ARRAYS || d->arrays * sizeof(gsi_gpu_gl_array) > bytes - arrays_at)
 		return false;
-	memcpy(d->array, cmd + arrays_at, d->arrays * sizeof(umg_gl_array));
+	memcpy(d->array, cmd + arrays_at, d->arrays * sizeof(gsi_gpu_gl_array));
 	if (elements) {
-		const uint32_t at = arrays_at + d->arrays * (uint32_t)sizeof(umg_gl_array);
+		const uint32_t at = arrays_at + d->arrays * (uint32_t)sizeof(gsi_gpu_gl_array);
 		const uint32_t size = d->type == UNSIGNED_BYTE ? 1 : d->type == UNSIGNED_SHORT ? 2 : d->type == UNSIGNED_INT ? 4 : 0;
 
 		if (size == 0 || (uint64_t)d->count * size > bytes - at)
@@ -155,7 +155,7 @@ read_draw(const uint8_t *cmd, uint32_t bytes, bool elements, draw *d)
 		vertices = d->count;
 	}
 	for (uint32_t i = 0; i < d->arrays; i++) {
-		const umg_gl_array &a = d->array[i];
+		const gsi_gpu_gl_array &a = d->array[i];
 		const uint32_t each = vertex_bytes(a.size, a.type);
 
 		if (a.index >= ARRAYS || each == 0 || a.offset > bytes || vertices * each > bytes - a.offset)
@@ -167,4 +167,4 @@ read_draw(const uint8_t *cmd, uint32_t bytes, bool elements, draw *d)
 
 } // namespace gles_wire
 
-#endif /* _UM_GPUD_GLES_WIRE_H_ */
+#endif /* _GSI_GPUD_GLES_WIRE_H_ */

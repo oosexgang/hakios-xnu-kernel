@@ -1,4 +1,4 @@
-# arch/um: the first look
+# The GSI: the first look
 
 What it takes to run Darwin's code in a Linux process, before any of the kernel is there: a stub process whose only
 system calls come from its own code (a seccomp filter keyed on the instruction's address), and a host that answers
@@ -14,8 +14,8 @@ what the guest traps on.
 ```sh
 gsi/spike/build.sh                                   # with the NDK as gsi/sdk.sh finds it
 KERNEL=vmlinuz-virt gsi/spike/qemu-test.sh           # any arm64 Linux kernel QEMU boots
-adb push gsi/spike/build/{um-host,stub,guest.bin} /data/local/tmp/um/
-adb shell /data/local/tmp/um/um-host /data/local/tmp/um/stub /data/local/tmp/um/guest.bin 200000
+adb push gsi/spike/build/{gsi-host,stub,guest.bin} /data/local/tmp/gsi/
+adb shell /data/local/tmp/gsi/gsi-host /data/local/tmp/gsi/stub /data/local/tmp/gsi/guest.bin 200000
 ```
 
 `PASS` means: every `svc #0x80` reached the host and came back with its answer, the stack's first touch was a fault
@@ -23,7 +23,7 @@ the host answered with a page, TPIDR_EL0 (0x1234) and d8 (1.5) were the guest's 
 `write` printed through the host. `tpidrro_el0` reads 0 in the guest: Linux keeps that register for itself, so
 Darwin's reads of it are rewritten in the images (Documentation to follow).
 
-The round trip it prints is only worth reading on a phone: under QEMU it measures the emulator. `um-host ... N fast`
+The round trip it prints is only worth reading on a phone: under QEMU it measures the emulator. `gsi-host ... N fast`
 has the stub answer getpid itself (the cost of the seccomp signal and sigreturn alone), `native` times a plain Linux
 system call.
 

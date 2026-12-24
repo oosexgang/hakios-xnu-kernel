@@ -147,18 +147,18 @@ diff --git a/bsd/conf/files b/bsd/conf/files
 +bsd/dev/board/camera_power.c	standard
 +bsd/dev/board/camera_clock.c	standard
 +bsd/dev/board/mic.c	standard
-+bsd/dev/um/um_disk.c	optional arch_um
-+bsd/dev/um/um_input.c	optional arch_um
-+bsd/dev/um/um_haptic.c	optional arch_um
-+bsd/dev/um/um_audio.c	optional arch_um
-+bsd/dev/um/um_camera.c	optional arch_um
-+bsd/dev/um/um_gnss.c	optional arch_um
-+bsd/dev/um/um_sensors.c	optional arch_um
-+bsd/dev/um/um_wifi.c	optional arch_um
-+bsd/dev/um/um_bt.c	optional arch_um
-+bsd/dev/um/um_battery.c	optional arch_um
-+bsd/dev/um/um_kgsl.c	optional arch_um
-+bsd/dev/um/um_mali.c	optional arch_um
++bsd/dev/gsi/gsi_disk.c	optional arch_gsi
++bsd/dev/gsi/gsi_input.c	optional arch_gsi
++bsd/dev/gsi/gsi_haptic.c	optional arch_gsi
++bsd/dev/gsi/gsi_audio.c	optional arch_gsi
++bsd/dev/gsi/gsi_camera.c	optional arch_gsi
++bsd/dev/gsi/gsi_gnss.c	optional arch_gsi
++bsd/dev/gsi/gsi_sensors.c	optional arch_gsi
++bsd/dev/gsi/gsi_wifi.c	optional arch_gsi
++bsd/dev/gsi/gsi_bt.c	optional arch_gsi
++bsd/dev/gsi/gsi_battery.c	optional arch_gsi
++bsd/dev/gsi/gsi_kgsl.c	optional arch_gsi
++bsd/dev/gsi/gsi_mali.c	optional arch_gsi
 +bsd/dev/board/wifi.c	standard
 +bsd/dev/board/wifi_files.c	standard
 +bsd/dev/board/wifi_log.c	standard
@@ -271,9 +271,9 @@ diff --git a/config/MASTER b/config/MASTER
  
  options   NOS_ARM_ASM			# <nos_arm_asm>
  options   NOS_ARM_PMAP			# <nos_arm_pmap>
-+# darwin: the kernel as a Linux process (osfmk/um/). (Nothing may follow the tag: doconf takes a line whose
++# darwin: the kernel as a Linux process (osfmk/gsi/). (Nothing may follow the tag: doconf takes a line whose
 +# <tag> is not last as one of every configuration.)
-+options   ARCH_UM			# <um>
++options   ARCH_GSI			# <gsi>
  
  # support dynamic signing of code
  #
@@ -305,8 +305,8 @@ diff --git a/iokit/conf/files b/iokit/conf/files
 +iokit/Kernel/MiniIOMobileFramebufferUserClient.cpp		optional iokitcpp
 +iokit/Kernel/BoardGPU.cpp				optional iokitcpp
 +iokit/Kernel/BoardGPUSubmit.cpp				optional iokitcpp
-+iokit/Kernel/UmGpu.cpp					optional arch_um
-+iokit/Kernel/UmMali.cpp					optional arch_um
++iokit/Kernel/GsiGpu.cpp					optional arch_gsi
++iokit/Kernel/GsiMali.cpp				optional arch_gsi
 +iokit/Kernel/BoardWLAN.cpp			optional iokitcpp
 +iokit/Kernel/BoardBattery.cpp			optional iokitcpp
 +iokit/Kernel/BoardHaptics.cpp			optional iokitcpp
@@ -439,7 +439,7 @@ diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
  SUPPORTED_ARM64_MACHINE_CONFIGS = NONE
  else
 -SUPPORTED_ARM64_MACHINE_CONFIGS = T6000 T6020 T6030 T6031 T6041 T6050 T8101 T8103 T8112 T8122 T8132 T8142 VMAPPLE
-+SUPPORTED_ARM64_MACHINE_CONFIGS = BCM2837 UM T6000 T6020 T6030 T6031 T6041 T6050 T8101 T8103 T8112 T8122 T8132 T8142 VMAPPLE
++SUPPORTED_ARM64_MACHINE_CONFIGS = BCM2837 GSI T6000 T6020 T6030 T6031 T6041 T6050 T8101 T8103 T8112 T8122 T8132 T8142 VMAPPLE
  
  SPTM_ENABLED_SOCS_MacOSX = t6000 t8112 t6020 t8122 t6030 t6031 t6041 t6050 t8132 t8142
  EXCLAVES_ENABLED_SOCS_MacOSX = t8142 t6050
@@ -448,12 +448,12 @@ diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
  COMPONENT_IMPORT_LIST = $(filter-out $(COMPONENT),$(COMPONENT_LIST))
  
 +MACHINE_FLAGS_ARM64_BCM2837 = -DARM64_BOARD_CONFIG_BCM2837 -Xclang -target-feature -Xclang +pan
-+# darwin: arch/um, the kernel as a Linux process (pexpert/arm64/UM.h, osfmk/um/)
-+# (DARWIN_UM on the command line, not only from UM.h: the structures it adds fields to -- cpu_data_t, the
++# darwin: the GSI, the kernel as a Linux process (pexpert/arm64/GSI.h, osfmk/gsi/)
++# (DARWIN_GSI on the command line, not only from GSI.h: the structures it adds fields to -- cpu_data_t, the
 +# thread's machine state -- must be the same in every file, whatever that file includes first)
 +# (-fno-stack-check: without -mkernel, which a library is built without, Apple's clang probes a big frame's pages by
 +# calling ___chkstk_darwin, a function of user space's; the kernel's stacks are whole and wired)
-+MACHINE_FLAGS_ARM64_UM = -DARM64_BOARD_CONFIG_UM -DDARWIN_UM=1 -fno-stack-check
++MACHINE_FLAGS_ARM64_GSI = -DARM64_BOARD_CONFIG_GSI -DDARWIN_GSI=1 -fno-stack-check
  MACHINE_FLAGS_ARM64_T8101 = -DARM64_BOARD_CONFIG_T8101			-mcpu=apple-a14
  MACHINE_FLAGS_ARM64_T8103 = -DARM64_BOARD_CONFIG_T8103                  -mcpu=apple-a14
  MACHINE_FLAGS_ARM64_T6000 = -DARM64_BOARD_CONFIG_T6000			-mcpu=apple-a14
@@ -485,7 +485,7 @@ diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
 +# Link binary support library.  darwin: BCM2837 is a non-Apple board with no closed
 +# KernelSupport lib$(CURRENT_MACHINE_CONFIG).os.*.a; its platform code is built into the kernel
 +# (GenericARMPE and the Darwin drivers), so skip the force_load for it.
-+ifeq ($(filter NONE BCM2837 UM,$(CURRENT_MACHINE_CONFIG)),)
++ifeq ($(filter NONE BCM2837 GSI,$(CURRENT_MACHINE_CONFIG)),)
          LDFLAGS_KERNEL_ONLY += -rdynamic -Wl,-force_load,$(KDKROOT)/System/Library/KernelSupport/lib$(CURRENT_MACHINE_CONFIG).os.$(CURRENT_KERNEL_CONFIG).a
  endif
  
@@ -497,9 +497,9 @@ diff --git a/makedefs/MakeInc.kernel b/makedefs/MakeInc.kernel
  
  ifeq ($(BUILD_XNU_LIBRARY),1)
 -$(TARGET)/lib$(KERNEL_FILE_NAME).a: $(addprefix $(TARGET)/,$(foreach component,$(COMPONENT_LIST),$(component)/$(CURRENT_KERNEL_CONFIG)/$(component).libfilelist)) nonlto.o version.o lastkerneldataconst.o .LDFLAGS $(filter %/MakeInc.kernel,$(MAKEFILE_LIST))
-+# Darwin arch/um: a kernel, whose C++ starts as a phone's does -- with the constructor that must be the last
++# Darwin GSI: a kernel, whose C++ starts as a phone's does -- with the constructor that must be the last
 +# one (libsa/lastkernelconstructor.c), last in the archive, which the link takes whole and in order.
-+ifeq ($(XNU_LibFlavour),UM)
++ifeq ($(XNU_LibFlavour),GSI)
 +XNU_LIB_LAST_FILES = lastkernelconstructor.o
 +endif
 +$(TARGET)/lib$(KERNEL_FILE_NAME).a: $(addprefix $(TARGET)/,$(foreach component,$(COMPONENT_LIST),$(component)/$(CURRENT_KERNEL_CONFIG)/$(component).libfilelist)) nonlto.o version.o lastkerneldataconst.o $(XNU_LIB_LAST_FILES) .LDFLAGS $(filter %/MakeInc.kernel,$(MAKEFILE_LIST))
@@ -585,25 +585,25 @@ diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
 +osfmk/arm64/psci_smp.c	optional nos_arm_asm
 +osfmk/arm64/a64emu.c	standard
 +
-+# darwin arch/um: the kernel as a Linux process (Documentation/um.md)
-+osfmk/um/um_start.c		optional arch_um
-+osfmk/um/um_data.c		optional arch_um
-+osfmk/um/um_rt.c		optional arch_um
-+osfmk/um/um_stubs.c		optional arch_um
-+osfmk/um/um_gate.s		optional arch_um
-+osfmk/um/um_console.c		optional arch_um
-+osfmk/um/um_cpu.c		optional arch_um
-+osfmk/um/um_trap.c		optional arch_um
-+osfmk/um/um_mmu.c		optional arch_um
-+osfmk/um/um_thread.c		optional arch_um
-+osfmk/um/um_pcb.c		optional arch_um
-+osfmk/um/um_copyio.c		optional arch_um
-+osfmk/um/um_copyio_asm.s	optional arch_um
-+osfmk/um/um_atomics.s		optional arch_um
-+osfmk/um/um_smp.c		optional arch_um
-+osfmk/um/um_user.c		optional arch_um
-+osfmk/um/um_lse.c		optional arch_um
-+osfmk/um/um_gpu.c		optional arch_um
++# darwin GSI: the kernel as a Linux process (Documentation/gsi-internals.md)
++osfmk/gsi/gsi_start.c		optional arch_gsi
++osfmk/gsi/gsi_data.c		optional arch_gsi
++osfmk/gsi/gsi_rt.c		optional arch_gsi
++osfmk/gsi/gsi_stubs.c		optional arch_gsi
++osfmk/gsi/gsi_gate.s		optional arch_gsi
++osfmk/gsi/gsi_console.c		optional arch_gsi
++osfmk/gsi/gsi_cpu.c		optional arch_gsi
++osfmk/gsi/gsi_trap.c		optional arch_gsi
++osfmk/gsi/gsi_mmu.c		optional arch_gsi
++osfmk/gsi/gsi_thread.c		optional arch_gsi
++osfmk/gsi/gsi_pcb.c		optional arch_gsi
++osfmk/gsi/gsi_copyio.c		optional arch_gsi
++osfmk/gsi/gsi_copyio_asm.s	optional arch_gsi
++osfmk/gsi/gsi_atomics.s		optional arch_gsi
++osfmk/gsi/gsi_smp.c		optional arch_gsi
++osfmk/gsi/gsi_user.c		optional arch_gsi
++osfmk/gsi/gsi_lse.c		optional arch_gsi
++osfmk/gsi/gsi_gpu.c		optional arch_gsi
 +osfmk/arm64/prof.c	standard
 +osfmk/arm64/vm_bsd.c	standard
  
@@ -639,7 +639,7 @@ diff --git a/pexpert/pexpert/arm64/Makefile b/pexpert/pexpert/arm64/Makefile
 -	VMAPPLE.h
 +	VMAPPLE.h \
 +	BCM2837.h \
-+	UM.h
++	GSI.h
  
  
  # Headers installed into System.framework/PrivateHeaders (userspace internal SDK only).

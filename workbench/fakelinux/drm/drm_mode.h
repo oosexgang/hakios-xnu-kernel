@@ -1,4 +1,4 @@
-/* As much of Linux's <drm/drm_mode.h> as umk asks for, for the build machine */
+/* As much of Linux's <drm/drm_mode.h> as darwin-launcher asks for, for the build machine */
 #ifndef FAKE_DRM_DRM_MODE_H
 #define FAKE_DRM_DRM_MODE_H
 

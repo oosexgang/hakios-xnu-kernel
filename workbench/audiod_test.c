@@ -15,7 +15,7 @@
 #include <unistd.h>
 
 #include <aaudio/AAudio.h>
-#include "um_audio.h"
+#include "gsi_audio.h"
 
 int audiod_main(int argc, char **argv);
 
@@ -167,7 +167,7 @@ AAudioStream_close(AAudioStream *s)
 	free(s);
 	return AAUDIO_OK;
 }
-int32_t AAudioStream_getSampleRate(AAudioStream *s) { (void)s; return UMA_RATE; }
+int32_t AAudioStream_getSampleRate(AAudioStream *s) { (void)s; return GSI_AUDIO_RATE; }
 int32_t AAudioStream_getChannelCount(AAudioStream *s) { return s->channels; }
 int32_t AAudioStream_getFormat(AAudioStream *s) { return s->format; }
 int32_t AAudioStream_getFramesPerBurst(AAudioStream *s) { (void)s; return FRAMES; }
@@ -178,30 +178,30 @@ int32_t AAudioStream_getXRunCount(AAudioStream *s) { (void)s; return 0; }
 
 /* ---- the kernel ---- */
 
-static int umk;
+static int launcher;
 static struct {
-	struct uma_msg m;
-	int16_t samples[UMA_PLAY_MOST * 2];
+	struct gsi_audio_msg m;
+	int16_t samples[GSI_AUDIO_PLAY_MOST * 2];
 } msg;
 
 static void
 sends(uint32_t op, uint32_t a0, uint32_t a1)
 {
-	const struct uma_msg m = { .magic = UMA_MAGIC, .op = op, .a = { a0, a1 } };
+	const struct gsi_audio_msg m = { .magic = GSI_AUDIO_MAGIC, .op = op, .a = { a0, a1 } };
 
-	send(umk, &m, sizeof(m), 0);
+	send(launcher, &m, sizeof(m), 0);
 }
 
 /* COUNT frames of sound, as loud as said, left and right */
 static void
 plays(uint32_t count, int16_t left, int16_t right)
 {
-	msg.m = (struct uma_msg){ .magic = UMA_MAGIC, .op = UMA_PLAY, .a = { count } };
+	msg.m = (struct gsi_audio_msg){ .magic = GSI_AUDIO_MAGIC, .op = GSI_AUDIO_PLAY, .a = { count } };
 	for (uint32_t i = 0; i < count; i++) {
 		msg.samples[2 * i] = left;
 		msg.samples[2 * i + 1] = right;
 	}
-	send(umk, &msg, sizeof(msg.m) + count * 4, 0);
+	send(launcher, &msg, sizeof(msg.m) + count * 4, 0);
 	usleep(2000);
 }
 
@@ -210,7 +210,7 @@ static bool
 says(uint32_t kind)
 {
 	for (int i = 0; i < 1000; i++) {
-		while (recv(umk, &msg, sizeof(msg), MSG_DONTWAIT) > 0) {
+		while (recv(launcher, &msg, sizeof(msg), MSG_DONTWAIT) > 0) {
 			if (msg.m.op == kind) {
 				return true;
 			}
@@ -241,10 +241,10 @@ comes(const unsigned *what, unsigned to, unsigned ms)
 static void
 sound(void)
 {
-	sends(UMA_VOLUME, 48, 0);                               /* 6 dB down */
-	send(umk, "nonsense", 8, 0);
-	msg.m = (struct uma_msg){ .magic = UMA_MAGIC, .op = UMA_PLAY, .a = { UMA_PLAY_MOST + 1 } };
-	send(umk, &msg, sizeof(msg), 0);
+	sends(GSI_AUDIO_VOLUME, 48, 0);                         /* 6 dB down */
+	send(launcher, "nonsense", 8, 0);
+	msg.m = (struct gsi_audio_msg){ .magic = GSI_AUDIO_MAGIC, .op = GSI_AUDIO_PLAY, .a = { GSI_AUDIO_PLAY_MOST + 1 } };
+	send(launcher, &msg, sizeof(msg), 0);
 	for (int i = 0; i < 3; i++) {
 		plays(480, 10000, -10000);
 	}
@@ -252,7 +252,7 @@ sound(void)
 	plays(480, 10000, -10000);
 	CHECK(runs(false) && abs(buffer.s16[0][0] - 5012) < 3 && abs(buffer.s16[0][1] + 5012) < 3, "6 dB down: %d and %d",
 	    buffer.s16[0][0], buffer.s16[0][1]);
-	sends(UMA_VOLUME, 0, 1);
+	sends(GSI_AUDIO_VOLUME, 0, 1);
 	for (int i = 0; i < 25; i++) {
 		plays(480, 10000, 10000);
 	}
@@ -288,10 +288,10 @@ microphone(void)
 		buffer.f32[1][2 * i] = 0.25f;
 		buffer.f32[1][2 * i + 1] = 0.75f;
 	}
-	sends(UMA_LISTEN, 0, 0);
-	CHECK(says(UMA_HEARD) && msg.m.a[0] == FRAMES && abs(msg.samples[0] - 16383) < 3 && abs(msg.samples[FRAMES - 1] - 16383) < 3,
+	sends(GSI_AUDIO_LISTEN, 0, 0);
+	CHECK(says(GSI_AUDIO_HEARD) && msg.m.a[0] == FRAMES && abs(msg.samples[0] - 16383) < 3 && abs(msg.samples[FRAMES - 1] - 16383) < 3,
 	    "%d, and %d", msg.samples[0], msg.samples[FRAMES - 1]);
-	sends(UMA_DEAF, 0, 0);
+	sends(GSI_AUDIO_DEAF, 0, 0);
 	usleep(100000);
 	CHECK(!runs(true), "closed");
 }
@@ -300,7 +300,7 @@ microphone(void)
 static void
 microphone_lost(void)
 {
-	sends(UMA_LISTEN, 0, 0);
+	sends(GSI_AUDIO_LISTEN, 0, 0);
 	CHECK(comes(&opened[1], 1, 1000), "listened to");
 	pthread_mutex_lock(&lock);
 	refuse[1] = 1;
@@ -309,7 +309,7 @@ microphone_lost(void)
 	CHECK(taken_away(true), "taken away");
 	CHECK(comes(&asked[1], 2, 2000), "asked for again, without a word of the kernel's");
 	CHECK(comes(&opened[1], 2, 3000), "and again after it was refused");
-	sends(UMA_DEAF, 0, 0);
+	sends(GSI_AUDIO_DEAF, 0, 0);
 	usleep(700000);
 	CHECK(!runs(true) && !comes(&asked[1], 4, 0), "Darwin does not listen any more: it is left alone");
 }
@@ -319,10 +319,10 @@ static void
 microphone_refused(void)
 {
 	refuse[1] = 1;
-	sends(UMA_LISTEN, 0, 0);
+	sends(GSI_AUDIO_LISTEN, 0, 0);
 	CHECK(comes(&asked[1], 1, 1000), "asked for");
 	for (int i = 0; i < 100; i++) {
-		sends(UMA_VOLUME, 0, 0);
+		sends(GSI_AUDIO_VOLUME, 0, 0);
 	}
 	usleep(300000);
 	CHECK(!comes(&asked[1], 2, 0), "not again at once");
@@ -373,16 +373,16 @@ main(int argc, char **argv)
 		if (strcmp(argv[1], scenarios[i].name) != 0) {
 			continue;
 		}
-		/* (the daemon's end is where umk puts it, whatever the runner has open there; the test's anywhere above) */
+		/* (the daemon's end is where darwin-launcher puts it, whatever the runner has open there; the test's anywhere above) */
 		socketpair(AF_UNIX, SOCK_DGRAM, 0, pair);
-		umk = fcntl(pair[1], F_DUPFD, 10);
-		if (pair[0] != UMA_AUDIOD_FD) {
-			dup2(pair[0], UMA_AUDIOD_FD);
+		launcher = fcntl(pair[1], F_DUPFD, 10);
+		if (pair[0] != GSI_AUDIO_AUDIOD_FD) {
+			dup2(pair[0], GSI_AUDIO_AUDIOD_FD);
 		}
-		setsockopt(umk, SOL_SOCKET, SO_SNDBUF, &room, sizeof(room));
-		setsockopt(UMA_AUDIOD_FD, SOL_SOCKET, SO_RCVBUF, &room, sizeof(room));
+		setsockopt(launcher, SOL_SOCKET, SO_SNDBUF, &room, sizeof(room));
+		setsockopt(GSI_AUDIO_AUDIOD_FD, SOL_SOCKET, SO_RCVBUF, &room, sizeof(room));
 		pthread_create(&thread, NULL, daemon_runs, NULL);
-		CHECK(says(UMA_HELLO) && msg.m.a[0] == (UMA_CAN_PLAY | UMA_CAN_LISTEN), "it says what it can do");
+		CHECK(says(GSI_AUDIO_HELLO) && msg.m.a[0] == (GSI_AUDIO_CAN_PLAY | GSI_AUDIO_CAN_LISTEN), "it says what it can do");
 		scenarios[i].run();
 		fprintf(stderr, "%-20s %s\n", argv[1], failures ? "FAILED" : "ok");
 		_exit(failures != 0);

@@ -10,14 +10,14 @@
 # image without a GPU (files.list's darwin-gpud left out), whose CoreAnimation draws on the processors.
 #
 # ARCTURUS=FILE: Arcturus Engine's plug-in too (darwin/userland/arcturus.sh), for the phone's Adreno through kgsl
-# (osfmk/um/um_gpu.h, UMG_KIND_KGSL): a bundle within reims-vgpu's, lib/DarwinMetal.bundle/ArcturusEngine.bundle, which
-# the kernel names to Metal where gpud's GPU is kgsl's (MiniIOMobileFramebuffer.cpp) -- the system image's one link leads
-# to the outer bundle, the name to the inner. With it ARCTURUS_SEED=DIR (default: none): the stages the plug-in compiled, as darwin/tools/arcturus-cache-pull.sh or
-# gsi/image/cache-pull.sh leave them, baked into share/arcturus-engine-cache, where the plug-in looks after its own
-# cache (graphics/arcturus/runtime/ArcturusEngineCA.m: HM_CACHE_SEED): a first boot draws without compiling them --
+# (osfmk/gsi/gsi_gpu.h, GSI_GPU_KIND_KGSL): a bundle within reims-vgpu's, lib/DarwinMetal.bundle/ArcturusEngine.bundle,
+# which the kernel names to Metal where gpud's GPU is kgsl's (MiniIOMobileFramebuffer.cpp) -- the system image's one
+# link leads to the outer bundle, the name to the inner. With it ARCTURUS_SEED=DIR (default: none): the stages the
+# plug-in compiled, as darwin/tools/arcturus-cache-pull.sh or gsi/image/cache-pull.sh leave them, baked into
+# share/arcturus-engine-cache, where the plug-in looks after its own cache
+# (graphics/arcturus/runtime/ArcturusEngineCA.m: HM_CACHE_SEED): a first boot draws without compiling them --
 # CoreAnimation's warm-up 10 s on redwood's GSI against 576 s with none. A stage is found only by the compiler that made
-# it (graphics/arcturus/src/compiler.cpp: kCacheBuild, a hash of what the compiler is made of, in the plug-in's
-# strings): a seed whose BUILD (cache-pull.sh writes it) is another compiler's is refused.
+# it (graphics/arcturus/src/compiler.cpp: kCacheBuild, a hash of what the compiler is made of, in the plug-in's strings): a seed whose BUILD (cache-pull.sh writes it) is another compiler's is refused.
 #
 # The empty data volume (etc/var-apfs.tmpl, which init writes the first time /private/var is kept: var_apfs=1) made
 # again at the GSI's size: the phone's build sizes it for the board's darwin partition (8 GiB on the POCO X5 Pro), and

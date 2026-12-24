@@ -54,8 +54,8 @@ uint32_t darwin_adreno_core_mhz(void);
 void darwin_adreno_minute(void);
 
 /*
- * The GPU elsewhere: a program of another system has it and does to it what the functions above would (arch/um:
- * darwin-gpud over Linux's kgsl, bsd/dev/um/um_kgsl.c). Once darwin_gpu_elsewhere() is called, each of them asks
+ * The GPU elsewhere: a program of another system has it and does to it what the functions above would (gsi:
+ * darwin-gpud over Linux's kgsl, bsd/dev/gsi/gsi_kgsl.c). Once darwin_gpu_elsewhere() is called, each of them asks
  * `far` instead -- but for the GPU's addresses, which are still given here, out of start..start + size (what the other
  * side holds for them); and VA_START and VA_SIZE are answered as here, by boot-arg gpu_va.
  */
@@ -73,7 +73,7 @@ struct darwin_gpu_far {
 	bool (*recover)(void);
 	void (*stop)(void);
 	/* the GPU's address of `size` bytes of memory from `phys` on that the other side has in the GPU's address space for
-	 * good, where it put them (arch/um: the display's memory); 0 if not such memory (may be NULL) */
+	 * good, where it put them (gsi: the display's memory); 0 if not such memory (may be NULL) */
 	uint64_t (*fixed)(uint64_t phys, uint64_t size);
 	/* the first command buffer of the oldest submission that is not done, the GPU's address and its words: what hangs
 	 * when nothing is done any more; false if it is not known (may be NULL) */

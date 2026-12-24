@@ -1,6 +1,6 @@
 /*
  * darwin-wifid: the wpa_supplicant spoken to for the kernel. Commands go to it one at a time and are answered (control()); what
- * happens on its own comes as events (next_event(), event()). The kernel's requests (um_wifi.h) are answered with them: scans,
+ * happens on its own comes as events (next_event(), event()). The kernel's requests (gsi_wifi.h) are answered with them: scans,
  * joins, the link's quality. A network's name is never said in the log, nor a passphrase.
  *
  * Nothing here is Linux's or Android's own, so that the build machine can try it: workbench/wifid_test.c plays both sides.
@@ -147,9 +147,9 @@ hex_digit(char c)
 
 /* one access point as the wpa_supplicant has it (a reply of BSS); false if it is not one */
 static bool
-bss_from(const char *text, struct umw_bss *b)
+bss_from(const char *text, struct gsi_wifi_bss *b)
 {
-	char v[UMW_ELEMENTS_MOST * 2 + 8];
+	char v[GSI_WIFI_ELEMENTS_MOST * 2 + 8];
 	unsigned n = 0;
 
 	memset(b, 0, sizeof(*b));
@@ -163,7 +163,7 @@ bss_from(const char *text, struct umw_bss *b)
 	b->age_ms = (uint32_t)number_of(text, "age", 0) * 1000;
 	/* (the elements in hex: a reply cut short at the end of its room is cut at a whole element below) */
 	if (value_of(text, "ie", v, sizeof(v))) {
-		for (const char *p = v; p[0] != 0 && p[1] != 0 && n < UMW_ELEMENTS_MOST; p += 2) {
+		for (const char *p = v; p[0] != 0 && p[1] != 0 && n < GSI_WIFI_ELEMENTS_MOST; p += 2) {
 			const int hi = hex_digit(p[0]), lo = hex_digit(p[1]);
 
 			if (hi < 0 || lo < 0) {
@@ -245,57 +245,57 @@ event_said(const char *line)
 bool joined;
 static bool leaving;
 static uint8_t joined_bssid[6];
-static struct umw_joined current;
+static struct gsi_wifi_joined current;
 
 void
 tell(uint32_t op, uint32_t seq, int32_t a0, const void *body, uint32_t length)
 {
 	struct {
-		struct umw_msg m;
-		uint8_t body[UMW_BODY_MOST];
+		struct gsi_wifi_msg m;
+		uint8_t body[GSI_WIFI_BODY_MOST];
 	} q;
 
 	if (kernel < 0) {
 		return;
 	}
 	memset(&q.m, 0, sizeof(q.m));
-	q.m = (struct umw_msg){ .magic = UMW_MAGIC, .op = op, .seq = seq, .length = length, .a = { a0 } };
+	q.m = (struct gsi_wifi_msg){ .magic = GSI_WIFI_MAGIC, .op = op, .seq = seq, .length = length, .a = { a0 } };
 	if (length > 0) {
 		memcpy(q.body, body, length);
 	}
 	if (send(kernel, &q, sizeof(q.m) + length, MSG_NOSIGNAL) < 0 && errno == EPIPE) {
 		exit(0);
 	}
-	if (op == UMW_STANDING) {
+	if (op == GSI_WIFI_STANDING) {
 		wipe(q.body, length);
 	}
 }
 
 static int
-radio_kind(const struct umw_bss *b, const char *width)
+radio_kind(const struct gsi_wifi_bss *b, const char *width)
 {
-	int kind = UMW_RATE_LEGACY;
+	int kind = GSI_WIFI_RATE_LEGACY;
 
 	if (strstr(width, "no HT") != NULL) {
-		return UMW_RATE_LEGACY;
+		return GSI_WIFI_RATE_LEGACY;
 	}
 	for (unsigned at = 0; at + 2 <= b->elements_length; at += 2 + b->elements[at + 1]) {
 		const uint8_t id = b->elements[at];
 
 		if (id == 255 && b->elements[at + 1] >= 1 && b->elements[at + 2] == 35) {
-			return UMW_RATE_HE;
+			return GSI_WIFI_RATE_HE;
 		}
-		if (id == 191 && kind < UMW_RATE_VHT) {
-			kind = UMW_RATE_VHT;
-		} else if (id == 45 && kind < UMW_RATE_HT) {
-			kind = UMW_RATE_HT;
+		if (id == 191 && kind < GSI_WIFI_RATE_VHT) {
+			kind = GSI_WIFI_RATE_VHT;
+		} else if (id == 45 && kind < GSI_WIFI_RATE_HT) {
+			kind = GSI_WIFI_RATE_HT;
 		}
 	}
 	return kind;
 }
 
 void
-quality_now(struct umw_quality *q)
+quality_now(struct gsi_wifi_quality *q)
 {
 	char reply[512], width[32] = "";
 	long noise;
@@ -343,9 +343,9 @@ do_power(bool on)
 		}
 		control_ok("REMOVE_NETWORK all");
 		joined = false;
-		return interface_flags(false) ? UMW_E_OK : UMW_E_IO;
+		return interface_flags(false) ? GSI_WIFI_E_OK : GSI_WIFI_E_IO;
 	}
-	return interface_flags(true) ? UMW_E_OK : UMW_E_IO;
+	return interface_flags(true) ? GSI_WIFI_E_OK : GSI_WIFI_E_IO;
 }
 
 static void
@@ -358,7 +358,7 @@ hex_of(char *out, const uint8_t *bytes, unsigned n)
 }
 
 int
-do_scan(uint32_t seq, const struct umw_scan *s)
+do_scan(uint32_t seq, const struct gsi_wifi_scan *s)
 {
 	char command[512], reply[4096], line[1024];
 	int at;
@@ -382,12 +382,12 @@ do_scan(uint32_t seq, const struct umw_scan *s)
 	}
 	events_now();                   /* (the end of a scan before this one is not this one's) */
 	if (control(command, reply, sizeof(reply)) < 0) {
-		return UMW_E_DOWN;
+		return GSI_WIFI_E_DOWN;
 	}
 	if (strncmp(reply, "FAIL-BUSY", 9) != 0 && strncmp(reply, "OK", 2) != 0 && control("SCAN", reply, sizeof(reply)) >= 0 &&
 	    strncmp(reply, "FAIL-BUSY", 9) != 0 && strncmp(reply, "OK", 2) != 0) {
 		say("a scan is refused (%.40s)\n", reply);
-		return UMW_E_IO;
+		return GSI_WIFI_E_IO;
 	}
 	for (until = now_ms() + 20000; !done && now_ms() < until;) {
 		if (!next_event(line, sizeof(line), left_ms(until))) {
@@ -397,23 +397,23 @@ do_scan(uint32_t seq, const struct umw_scan *s)
 			done = true;
 		} else if (strncmp(line, "CTRL-EVENT-SCAN-FAILED", 22) == 0) {
 			say("a scan failed (%.60s)\n", line);
-			return UMW_E_IO;
+			return GSI_WIFI_E_IO;
 		} else {
 			event(line);            /* (the network may be lost, or another access point taken, while the radio scans) */
 		}
 	}
 	if (!done) {
-		return UMW_E_TIMEOUT;
+		return GSI_WIFI_E_TIMEOUT;
 	}
 	/* every access point it knows of, one at a time (a reply has 4096 bytes of room) */
 	snprintf(command, sizeof(command), "BSS FIRST MASK=" BSS_MASK);
 	while (count < HEARD_MOST && control(command, reply, sizeof(reply)) > 0 && reply[0] != 0 &&
 	    strncmp(reply, "FAIL", 4) != 0) {
-		struct umw_bss b;
+		struct gsi_wifi_bss b;
 		const long id = number_of(reply, "id", -1);
 
 		if (bss_from(reply, &b) && b.age_ms <= SCAN_FRESH_S * 1000) {
-			tell(UMW_BSS, seq, 0, &b, (uint32_t)(sizeof(b) - UMW_ELEMENTS_MOST + b.elements_length));
+			tell(GSI_WIFI_BSS, seq, 0, &b, (uint32_t)(sizeof(b) - GSI_WIFI_ELEMENTS_MOST + b.elements_length));
 			count++;
 		}
 		if (id < 0) {
@@ -424,19 +424,19 @@ do_scan(uint32_t seq, const struct umw_scan *s)
 	if (by_hand) {
 		say("a scan: %u access points\n", count);
 	}
-	return UMW_E_OK;
+	return GSI_WIFI_E_OK;
 }
 
 int
-do_join(uint32_t seq, const struct umw_join *j)
+do_join(uint32_t seq, const struct gsi_wifi_join *j)
 {
 	char command[256], reply[64], line[1024], hex[80];
-	int error = UMW_E_TIMEOUT;
+	int error = GSI_WIFI_E_TIMEOUT;
 	unsigned rejected = 0, not_found = 0;
 	long id;
 
 	if (j->ssid_length == 0 || j->ssid_length > 32 || j->passphrase_length > 64) {
-		return UMW_E_INVALID;
+		return GSI_WIFI_E_INVALID;
 	}
 	leaving = true;
 	control_ok("DISCONNECT");
@@ -451,7 +451,7 @@ do_join(uint32_t seq, const struct umw_join *j)
 	memset(&current, 0, sizeof(current));
 	memset(joined_bssid, 0, sizeof(joined_bssid));
 	if (control("ADD_NETWORK", reply, sizeof(reply)) <= 0 || (id = strtol(reply, NULL, 10)) < 0 || !isdigit((unsigned char)reply[0])) {
-		return UMW_E_IO;
+		return GSI_WIFI_E_IO;
 	}
 	hex_of(hex, j->ssid, j->ssid_length);
 	snprintf(command, sizeof(command), "SET_NETWORK %ld ssid %s", id, hex);
@@ -463,7 +463,7 @@ do_join(uint32_t seq, const struct umw_join *j)
 		    j->bssid[1], j->bssid[2], j->bssid[3], j->bssid[4], j->bssid[5]);
 		ok &= control_ok(command);
 	}
-	if (j->security == UMW_OPEN) {
+	if (j->security == GSI_WIFI_OPEN) {
 		snprintf(command, sizeof(command), "SET_NETWORK %ld key_mgmt NONE", id);
 		ok &= control_ok(command);
 	} else if (j->passphrase_length >= 8 && j->passphrase_length <= 63) {
@@ -502,43 +502,43 @@ do_join(uint32_t seq, const struct umw_join *j)
 	snprintf(command, sizeof(command), "SELECT_NETWORK %ld", id);
 	if (!ok || !control_ok(command)) {
 		control_ok("REMOVE_NETWORK all");
-		return ok ? UMW_E_IO : UMW_E_INVALID;
+		return ok ? GSI_WIFI_E_IO : GSI_WIFI_E_INVALID;
 	}
 	for (uint64_t until = now_ms() + 40000; now_ms() < until;) {
 		if (!next_event(line, sizeof(line), left_ms(until))) {
 			if (supplicant > 0 && waitpid(supplicant, NULL, WNOHANG) == supplicant) {
 				supplicant = 0;
-				return UMW_E_DOWN;
+				return GSI_WIFI_E_DOWN;
 			}
 			continue;
 		}
 		event_said(line);
 		if (strncmp(line, "CTRL-EVENT-CONNECTED", 20) == 0) {
-			error = UMW_E_OK;
+			error = GSI_WIFI_E_OK;
 			break;
 		}
 		if (strncmp(line, "CTRL-EVENT-SSID-TEMP-DISABLED", 29) == 0) {
-			error = strstr(line, "reason=WRONG_KEY") != NULL ? UMW_E_KEY : UMW_E_REFUSED;
+			error = strstr(line, "reason=WRONG_KEY") != NULL ? GSI_WIFI_E_KEY : GSI_WIFI_E_REFUSED;
 			break;
 		}
 		if ((strncmp(line, "CTRL-EVENT-ASSOC-REJECT", 23) == 0 || strncmp(line, "CTRL-EVENT-AUTH-REJECT", 22) == 0) &&
 		    ++rejected >= 3) {
-			error = UMW_E_REFUSED;
+			error = GSI_WIFI_E_REFUSED;
 			break;
 		}
 		if (strncmp(line, "CTRL-EVENT-NETWORK-NOT-FOUND", 28) == 0 && ++not_found >= 3) {
-			error = UMW_E_NOTFOUND;
+			error = GSI_WIFI_E_NOTFOUND;
 			break;
 		}
 	}
-	if (error != UMW_E_OK) {
+	if (error != GSI_WIFI_E_OK) {
 		control_ok("REMOVE_NETWORK all");
 		return error;
 	}
 	joined = true;
 	joined_now();
-	tell(UMW_JOINED, seq, 0, &current, sizeof(current));
-	return UMW_E_OK;
+	tell(GSI_WIFI_JOINED, seq, 0, &current, sizeof(current));
+	return GSI_WIFI_E_OK;
 }
 
 int
@@ -548,47 +548,47 @@ do_leave(void)
 	control_ok("DISCONNECT");
 	control_ok("REMOVE_NETWORK all");
 	joined = false;
-	return UMW_E_OK;
+	return GSI_WIFI_E_OK;
 }
 
 void
-request(const struct umw_msg *m, const uint8_t *body)
+request(const struct gsi_wifi_msg *m, const uint8_t *body)
 {
-	struct umw_quality q;
+	struct gsi_wifi_quality q;
 	int error;
 
 	switch (m->op) {
-	case UMW_POWER:
-		tell(UMW_DONE, m->seq, do_power(m->a[0] != 0), NULL, 0);
+	case GSI_WIFI_POWER:
+		tell(GSI_WIFI_DONE, m->seq, do_power(m->a[0] != 0), NULL, 0);
 		break;
-	case UMW_SCAN:
-		error = m->length >= sizeof(struct umw_scan) ? do_scan(m->seq, (const struct umw_scan *)(const void *)body) :
-		    UMW_E_INVALID;
-		tell(UMW_DONE, m->seq, error, NULL, 0);
+	case GSI_WIFI_SCAN:
+		error = m->length >= sizeof(struct gsi_wifi_scan) ? do_scan(m->seq, (const struct gsi_wifi_scan *)(const void *)body) :
+		    GSI_WIFI_E_INVALID;
+		tell(GSI_WIFI_DONE, m->seq, error, NULL, 0);
 		break;
-	case UMW_JOIN:
-		error = m->length >= sizeof(struct umw_join) ? do_join(m->seq, (const struct umw_join *)(const void *)body) :
-		    UMW_E_INVALID;
+	case GSI_WIFI_JOIN:
+		error = m->length >= sizeof(struct gsi_wifi_join) ? do_join(m->seq, (const struct gsi_wifi_join *)(const void *)body) :
+		    GSI_WIFI_E_INVALID;
 		say("a join: %d\n", error);
-		tell(UMW_DONE, m->seq, error, NULL, 0);
+		tell(GSI_WIFI_DONE, m->seq, error, NULL, 0);
 		break;
-	case UMW_LEAVE:
-		tell(UMW_DONE, m->seq, do_leave(), NULL, 0);
+	case GSI_WIFI_LEAVE:
+		tell(GSI_WIFI_DONE, m->seq, do_leave(), NULL, 0);
 		break;
-	case UMW_COUNTRY:
+	case GSI_WIFI_COUNTRY:
 		do_country(m->seq, m->a[0]);
 		break;
-	case UMW_QUALITY:
+	case GSI_WIFI_QUALITY:
 		if (joined) {
 			quality_now(&q);
 			current.quality = q;
 		} else {
 			memset(&q, 0, sizeof(q));
 		}
-		tell(UMW_DONE, m->seq, UMW_E_OK, &q, sizeof(q));
+		tell(GSI_WIFI_DONE, m->seq, GSI_WIFI_E_OK, &q, sizeof(q));
 		break;
 	default:
-		tell(UMW_DONE, m->seq, UMW_E_INVALID, NULL, 0);
+		tell(GSI_WIFI_DONE, m->seq, GSI_WIFI_E_INVALID, NULL, 0);
 		break;
 	}
 }
@@ -603,7 +603,7 @@ event(const char *line)
 			/* (forgotten: what is joined next is Darwin's to say, not the wpa_supplicant's) */
 			joined = false;
 			control_ok("REMOVE_NETWORK all");
-			tell(UMW_LOST, 0, UMW_E_RESET, NULL, 0);
+			tell(GSI_WIFI_LOST, 0, GSI_WIFI_E_RESET, NULL, 0);
 		}
 		leaving = false;
 	} else if (strncmp(line, "CTRL-EVENT-CONNECTED", 20) == 0 && joined) {
@@ -618,7 +618,7 @@ event(const char *line)
 
 		if (to != NULL && address_from(to + 13, now) && memcmp(now, joined_bssid, 6) != 0) {
 			joined_now();
-			tell(UMW_JOINED, 0, 0, &current, sizeof(current));
+			tell(GSI_WIFI_JOINED, 0, 0, &current, sizeof(current));
 		}
 	}
 }

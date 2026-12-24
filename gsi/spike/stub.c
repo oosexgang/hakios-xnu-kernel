@@ -5,7 +5,7 @@
  */
 #include <stdint.h>
 #include <stddef.h>
-#include "um_spike.h"
+#include "gsi_spike.h"
 
 #define NR_close 57
 #define NR_exit 93
@@ -87,10 +87,10 @@ struct sock_fprog { unsigned short len; struct sock_filter *filter; };
 #define BPF_JGE_K 0x35
 #define BPF_RET_K 0x06
 
-void um_restorer(void);
-__asm__(".text\n.globl um_restorer\num_restorer:\n mov x8, #139\n svc #0\n");
+void gsi_restorer(void);
+__asm__(".text\n.globl gsi_restorer\ngsi_restorer:\n mov x8, #139\n svc #0\n");
 
-static struct um_thread *const T = (struct um_thread *)UM_CTL_BASE;
+static struct gsi_thread *const T = (struct gsi_thread *)GSI_CTL_BASE;
 static uint8_t altstack[65536] __attribute__((aligned(16)));
 
 static inline uint64_t read_tpidr(void) { uint64_t v; __asm__ volatile("mrs %0, tpidr_el0" : "=r"(v)); return v; }
@@ -103,14 +103,14 @@ static void handler(int sig, struct k_siginfo *si, void *uc_)
 	uint32_t trap;
 
 	switch (sig) {
-	case SIGSYS: trap = UM_TRAP_SYSCALL; break;
-	case SIGSEGV: case SIGBUS: trap = UM_TRAP_FAULT; break;
-	case SIGILL: trap = UM_TRAP_UNDEF; break;
-	default: trap = UM_TRAP_BRK; break;
+	case SIGSYS: trap = GSI_TRAP_SYSCALL; break;
+	case SIGSEGV: case SIGBUS: trap = GSI_TRAP_FAULT; break;
+	case SIGILL: trap = GSI_TRAP_UNDEF; break;
+	default: trap = GSI_TRAP_BRK; break;
 	}
-	if (T->state == UM_READY)
-		trap = UM_TRAP_START;
-	else if (T->fast && trap == UM_TRAP_SYSCALL && mc->regs[16] == 20) {
+	if (T->state == GSI_READY)
+		trap = GSI_TRAP_START;
+	else if (T->fast && trap == GSI_TRAP_SYSCALL && mc->regs[16] == 20) {
 		mc->regs[0] = 1;
 		mc->pstate &= ~(1ULL << 29);
 		T->traps++;
@@ -137,18 +137,18 @@ static void handler(int sig, struct k_siginfo *si, void *uc_)
 	T->regs.tpidr = read_tpidr();
 	T->traps++;
 
-	__atomic_store_n(&T->state, UM_TRAPPED, __ATOMIC_RELEASE);
+	__atomic_store_n(&T->state, GSI_TRAPPED, __ATOMIC_RELEASE);
 	sys(NR_futex, &T->state, FUTEX_WAKE, 1);
-	while (__atomic_load_n(&T->state, __ATOMIC_ACQUIRE) != UM_RESUME)
-		sys6(NR_futex, (long)&T->state, FUTEX_WAIT, UM_TRAPPED, 0, 0, 0);
+	while (__atomic_load_n(&T->state, __ATOMIC_ACQUIRE) != GSI_RESUME)
+		sys6(NR_futex, (long)&T->state, FUTEX_WAIT, GSI_TRAPPED, 0, 0, 0);
 
-	for (uint32_t i = 0; i < T->nops && i < UM_MAX_OPS; i++) {
-		struct um_op *op = &T->ops[i];
-		if (op->kind == UM_OP_MAP)
-			op->kind = (uint32_t)sys6(NR_mmap, op->va, op->len, op->prot, MAP_SHARED | MAP_FIXED, UM_FD_PHYS, op->off) == op->va ? 0 : 0xffffffff;
-		else if (op->kind == UM_OP_UNMAP)
+	for (uint32_t i = 0; i < T->nops && i < GSI_MAX_OPS; i++) {
+		struct gsi_op *op = &T->ops[i];
+		if (op->kind == GSI_OP_MAP)
+			op->kind = (uint32_t)sys6(NR_mmap, op->va, op->len, op->prot, MAP_SHARED | MAP_FIXED, GSI_FD_PHYS, op->off) == op->va ? 0 : 0xffffffff;
+		else if (op->kind == GSI_OP_UNMAP)
 			op->kind = (uint32_t)sys(NR_munmap, op->va, op->len, 0);
-		else if (op->kind == UM_OP_PROTECT)
+		else if (op->kind == GSI_OP_PROTECT)
 			op->kind = (uint32_t)sys(NR_mprotect, op->va, op->len, op->prot);
 	}
 	T->nops = 0;
@@ -160,20 +160,20 @@ static void handler(int sig, struct k_siginfo *si, void *uc_)
 	mc->pstate = T->regs.pstate;
 	/* TPIDR_EL0 is the thread's own register, restored by the kernel from the task, not from the frame */
 	write_tpidr(T->regs.tpidr);
-	__atomic_store_n(&T->state, UM_RUNNING, __ATOMIC_RELEASE);
+	__atomic_store_n(&T->state, GSI_RUNNING, __ATOMIC_RELEASE);
 }
 
 void stub_main(void) __attribute__((noreturn));
 void stub_main(void)
 {
-	if (sys6(NR_mmap, UM_CTL_BASE, UM_CTL_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, UM_FD_CTL, 0) != (long)UM_CTL_BASE)
+	if (sys6(NR_mmap, GSI_CTL_BASE, GSI_CTL_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, GSI_FD_CTL, 0) != (long)GSI_CTL_BASE)
 		sys(NR_exit, 101, 0, 0);
 
 	struct { void *sp; int flags; int pad; size_t size; } ss = { altstack, 0, 0, sizeof altstack };
 	sys(NR_sigaltstack, &ss, 0, 0);
 	static const int sigs[] = { SIGSYS, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE };
 	for (unsigned i = 0; i < sizeof sigs / sizeof sigs[0]; i++) {
-		struct k_sigaction sa = { (void *)handler, SA_SIGINFO | SA_ONSTACK | SA_RESTORER | SA_NODEFER, (void *)um_restorer, 0 };
+		struct k_sigaction sa = { (void *)handler, SA_SIGINFO | SA_ONSTACK | SA_RESTORER | SA_NODEFER, (void *)gsi_restorer, 0 };
 		if (sys6(NR_rt_sigaction, sigs[i], (long)&sa, 0, 8, 0, 0) != 0)
 			sys(NR_exit, 102, 0, 0);
 	}
@@ -184,12 +184,12 @@ void stub_main(void)
 		{ BPF_JEQ_K, 1, 0, AUDIT_ARCH_AARCH64 },
 		{ BPF_RET_K, 0, 0, SECCOMP_RET_KILL_PROCESS },
 		{ BPF_LD_W_ABS, 0, 0, 12 },                                  /* instruction_pointer, high word */
-		{ BPF_JEQ_K, 1, 0, (uint32_t)(UM_STUB_TEXT >> 32) },
+		{ BPF_JEQ_K, 1, 0, (uint32_t)(GSI_STUB_TEXT >> 32) },
 		{ BPF_RET_K, 0, 0, SECCOMP_RET_TRAP },
 		{ BPF_LD_W_ABS, 0, 0, 8 },                                   /* low word */
-		{ BPF_JGE_K, 1, 0, (uint32_t)UM_STUB_TEXT },
+		{ BPF_JGE_K, 1, 0, (uint32_t)GSI_STUB_TEXT },
 		{ BPF_RET_K, 0, 0, SECCOMP_RET_TRAP },
-		{ BPF_JGE_K, 0, 1, (uint32_t)UM_STUB_TEXT_END },
+		{ BPF_JGE_K, 0, 1, (uint32_t)GSI_STUB_TEXT_END },
 		{ BPF_RET_K, 0, 0, SECCOMP_RET_TRAP },
 		{ BPF_RET_K, 0, 0, SECCOMP_RET_ALLOW },
 	};
@@ -197,7 +197,7 @@ void stub_main(void)
 	if (sys(NR_prctl, PR_SET_NO_NEW_PRIVS, 1, 0) != 0 || sys(NR_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog) != 0)
 		sys(NR_exit, 103, 0, 0);
 
-	T->state = UM_READY;
+	T->state = GSI_READY;
 	/* the first trap: the host answers it with the guest's registers, and the handler's return enters the guest */
 	__asm__ volatile("brk #0");
 	sys(NR_exit, 104, 0, 0);

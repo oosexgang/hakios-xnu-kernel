@@ -413,8 +413,8 @@ node_unwritten(struct apfs_rwmount *rm, struct apfs_rwnode *node)
  * The pages of the files written to or grown since the last commit, to the device before a commit closes the
  * transaction (no lock held). A write(2) or an ftruncate puts the file's new length in the transaction at once,
  * its blocks only as its pages go out (VNOP_BLOCKMAP): a commit in between -- an fsync of some other file -- would
- * have the file that long and a hole, and a run that ends there (umk killed with Android, a panic) leaves it so:
- * zeroes where its bytes were, read back as a cache SpringBoard draws from. Data first, then the metadata that
+ * have the file that long and a hole, and a run that ends there (darwin-launcher killed with Android, a panic) leaves
+ * it so: zeroes where its bytes were, read back as a cache SpringBoard draws from. Data first, then the metadata that
  * says where it is (ext4's data=ordered). By fsync's commits, and the periodic one's (PUSH, which pushes every
  * file anyway); not by rw_may_change()'s, which can come from under a page-out's busy pages.
  */

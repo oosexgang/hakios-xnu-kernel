@@ -1,7 +1,7 @@
 /*
  * Darwin gsi/image: the kernel's log into a file, for reading a GSI's boot after it -- from the phone's own system,
  * on a phone that keeps no log across a reboot (no pstore). /metadata is mounted from first-stage init on, and outlives
- * the reboot that a critical service's failure makes (Documentation/um.md, "The GSI").
+ * the reboot that a critical service's failure makes (Documentation/gsi-internals.md, "The GSI").
  *
  *   klog [-s] [-p] [-m COPY] -f FILE    from the first record the kernel still has, everything until the system stops:
  *                                       FILE up to 1 MB, then FILE.1 (FILE of the boot before goes to FILE.1 first)
@@ -9,7 +9,7 @@
  *
  * For a phone nobody can reach with a root shell -- a GSI tried by someone else, who reports back (mkgsi.sh's
  * DARWIN_DEBUG=1 gives -s -p -m):
- *   -s  the log on the panel too, as it comes, until umk takes the panel (it says so in the kernel's log: "darwin: umk
+ *   -s  the log on the panel too, as it comes, until darwin-launcher takes the panel (it says so in the kernel's log: "darwin: darwin-launcher
  *       takes the panel") or the vendor's composer starts; and again when init reboots the phone, with why, until the
  *       end -- what a film of the screen shows, if nothing else does
  *   -p  into pstore at the reboot too (printk.always_kmsg_dump), and every message to the consoles (the console log
@@ -39,7 +39,7 @@
 
 #define LIMIT           (1 << 20)
 #define COPY_LIMIT      (16 << 20)
-#define TAKES_PANEL     "darwin: umk takes the panel"   /* (gsi/host/launcher.c writes it) */
+#define TAKES_PANEL     "darwin: darwin-launcher takes the panel" /* (gsi/host/launcher.c writes it) */
 
 static char devkmsg_was[32];
 static volatile sig_atomic_t stopping;
@@ -149,7 +149,7 @@ color_of(const char *t)
 			return SCREEN_YELLOW;
 		}
 	}
-	if (strstr(t, "darwin") != NULL || strstr(t, "umk") != NULL || strstr(t, "Darwin") != NULL) {
+	if (strstr(t, "darwin") != NULL || strstr(t, "darwin-launcher") != NULL || strstr(t, "Darwin") != NULL) {
 		return SCREEN_GREEN;
 	}
 	if (strstr(t, "processing action (") != NULL) {
@@ -227,7 +227,7 @@ panel_line(const char *line, const char *text, unsigned long long us)
 	}
 	if (strstr(text, TAKES_PANEL) != NULL) {
 		panel.wanted = 0;
-		panel_let_go("umk");
+		panel_let_go("darwin-launcher");
 	}
 	if ((p = strstr(text, "init: starting service '")) != NULL && panel.reboot[0] == 0) {
 		char name[96];

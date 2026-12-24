@@ -1,5 +1,6 @@
 /*
- * Darwin arch/um: the GSI into DSU's place, on a phone whose /data DSU does not take (Documentation/um.md, "The GSI").
+ * Darwin GSI: the GSI into DSU's place, on a phone whose /data DSU does not take (Documentation/gsi-internals.md, "The
+ * GSI").
  *
  * gsid installs a GSI only where /data sits on device-mapper (metadata encryption, mandatory since Android 11): it
  * writes the image through a dm-linear device laid over the image file's blocks while /data is mounted, and the

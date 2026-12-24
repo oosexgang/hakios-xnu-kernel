@@ -37,9 +37,9 @@
 
 #include "MiniIOSurfacePrivate.h"
 
-#if DARWIN_UM
-extern "C" uint64_t um_display_memory(uint64_t * phys);        /* osfmk/um/um_console.c */
-extern "C" uint32_t um_display_row(void);
+#if DARWIN_GSI
+extern "C" uint64_t gsi_display_memory(uint64_t * phys);       /* osfmk/gsi/gsi_console.c */
+extern "C" uint32_t gsi_display_row(void);
 extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 #endif
 /* darwin: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
@@ -210,7 +210,7 @@ surfaceMemoryClear(thread_call_param_t unused0 __unused, thread_call_param_t unu
  */
 #define SCANOUT_SLOTS   4
 static uint32_t gScanoutWidth, gScanoutHeight;
-static uint32_t gScanoutRow;            /* (arch/um) the display's memory's rows, which its frames keep to; 0: any */
+static uint32_t gScanoutRow;            /* (gsi) the display's memory's rows, which its frames keep to; 0: any */
 static IOLock * gScanoutLock;
 /*
  * Memory whose surface (or GPU buffer) is gone and that somebody still holds, a program's mapping of it as a rule: in no
@@ -526,22 +526,22 @@ MiniIOSurfaceSetScanout(uint32_t width, uint32_t height)
 		return 0;
 	}
 	gScanoutLock = IOLockAlloc();
-#if DARWIN_UM
+#if DARWIN_GSI
 	/*
-	 * arch/um: the pieces are of the display's memory (osfmk/um/um_boot.h's struct um_display), Android's display's, which
+	 * the GSI: the pieces are of the display's memory (osfmk/gsi/gsi_boot.h's struct gsi_display), Android's display's, which
 	 * the panel's plane fetches the frames from and the GPU draws into as the launcher and darwin-gpud have it -- not
 	 * the machine's, which neither can.
 	 */
 	{
 		uint64_t base = 0;
-		const uint64_t all = um_display_memory(&base);
+		const uint64_t all = gsi_display_memory(&base);
 		uint8_t * kernel = all != 0 ? (uint8_t *) ml_io_map((vm_offset_t) base, (vm_size_t) all) : NULL;
 		/*
 		 * (a layer of SurfaceFlinger's: the memory is one buffer of Android's, a frame shown as a part of it -- each frame on
 		 * its rows, its first pixel, a page into its piece, at a row's start; and the pieces sized by the buffer's rows,
 		 * which the window server's frames of the display's size are given)
 		 */
-		const uint32_t row = um_display_row();
+		const uint32_t row = gsi_display_row();
 		const vm_size_t rows = row != 0 && row > ((width * 4 + 255) & ~255u) ? row : ((width * 4 + 255) & ~255u);
 		const vm_size_t piece = row != 0 ? PAGE_SIZE + round_page(rows * (vm_size_t) height + 65536) : bytes;
 		uint64_t at = 0;
@@ -939,7 +939,7 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 		    : alignUp((uint64_t) ((width + ew - 1) / ew) * bpe, MINISURF_ROW_ALIGN);
 	}
 	/*
-	 * (arch/um, a layer of SurfaceFlinger's: a frame of the display's size is a part of Android's buffer, and its rows are
+	 * (gsi, a layer of SurfaceFlinger's: a frame of the display's size is a part of Android's buffer, and its rows are
 	 * that buffer's -- where the window server asked for others, it is given the buffer's, which it reads back as any
 	 * surface's; they are as wide at least)
 	 */

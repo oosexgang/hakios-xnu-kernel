@@ -1,11 +1,11 @@
 /*
- * Darwin arch/um: the stub (Documentation/um.md, osfmk/um/um_user.h). Every process of the system starts as this
- * program, from the kernel (osfmk/um/um_user.c: um_spawn()), and then runs the process's code -- nothing of it is
- * the stub's but its address space. Freestanding and static, at UM_STUB_TEXT: no libc, no loader.
+ * Darwin GSI: the stub (Documentation/gsi-internals.md, osfmk/gsi/gsi_user.h). Every process of the system starts as
+ * this program, from the kernel (osfmk/gsi/gsi_user.c: gsi_spawn()), and then runs the process's code -- nothing of it
+ * is the stub's but its address space. Freestanding and static, at GSI_STUB_TEXT: no libc, no loader.
  *
- *   darwin-stub CTL-OFFSET          (in hex: the process's page in the memory file, UM_FD_RAM)
+ *   darwin-stub CTL-OFFSET          (in hex: the process's page in the memory file, GSI_FD_RAM)
  *
- * The first thread is the service thread: it does what the kernel asks of the process as a whole (um_uproc) --
+ * The first thread is the service thread: it does what the kernel asks of the process as a whole (gsi_uproc) --
  * starts a thread, takes mappings away (the TLB's invalidation), ends the process. Every other thread is a thread
  * of the process's own: what it does that is the kernel's to answer arrives as a signal (seccomp turns the process's
  * svc into SIGSYS: only the stub's own code may make Linux's system calls), whose handler hands the registers to the
@@ -18,8 +18,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "um_boot.h"
-#include "um_user.h"
+#include "gsi_boot.h"
+#include "gsi_user.h"
 #include "a64simd.h"
 #include "a64v80.h"
 
@@ -168,7 +168,7 @@ __asm__ (".text\n.globl stub_clone\nstub_clone:\n"
  * A word of the process's memory read where it may have gone: stub_peek32_load is the one load of the stub whose fault
  * the handler answers itself (stub_peek32_fail: -1). A SIGILL's handler reads the instruction at its pc, and a flush
  * may take that page between the signal and the read: the fault then came with every signal blocked, and Linux ended
- * the process for it ("umk: process N (NAME) ended by signal 11", at handler+0x58: rtcreportingd's).
+ * the process for it ("darwin-launcher: process N (NAME) ended by signal 11", at handler+0x58: rtcreportingd's).
  */
 long stub_peek32(const void *addr, uint32_t *out);
 extern const char stub_peek32_load[], stub_peek32_fail[];
@@ -178,25 +178,25 @@ __asm__ (".text\n.globl stub_peek32\n.globl stub_peek32_load\n.globl stub_peek32
 
 /* --- the stub ------------------------------------------------------------------------------------------- */
 
-static struct um_uproc *const ctl = (struct um_uproc *)UM_STUB_CTL;
+static struct gsi_uproc *const ctl = (struct gsi_uproc *)GSI_STUB_CTL;
 
-static struct um_uthread *
+static struct gsi_uthread *
 uthread(uint32_t slot)
 {
-	return (struct um_uthread *)(UM_STUB_THREADS + slot * UM_PAGE);
+	return (struct gsi_uthread *)(GSI_STUB_THREADS + slot * GSI_PAGE);
 }
 
 /*
- * A system call without a signal (um_user.h's UM_SVC_*): the trampoline in the svc's place comes to svc_entry with
- * x16 its own address, x17 nothing, sp UM_SVC_FRAME below the thread's, and the thread's x16 and x17 there. The
+ * A system call without a signal (gsi_user.h's GSI_SVC_*): the trampoline in the svc's place comes to svc_entry with
+ * x16 its own address, x17 nothing, sp GSI_SVC_FRAME below the thread's, and the thread's x16 and x17 there. The
  * slot from TPIDR_EL0 (none: the trampoline's svc, a SIGSYS); the registers to the thread's page as the handler
  * writes a SIGSYS's, NZCV and the vector registers too; then, on the slot's signal stack, svc_fast(): the kernel's
  * turn, and the TLB's fills. Back, if the kernel left pc and sp where the svc was, by the trampoline: the kernel's
  * x16 and x17 where it takes them, the rest loaded here. Otherwise -- a signal of Darwin's, a sigreturn, a thread's
- * state set -- by a frame: UM_SIG_FINISH to itself, whose handler loads the registers into it.
+ * state set -- by a frame: GSI_SIG_FINISH to itself, whose handler loads the registers into it.
  *
  * A signal of the thread's on the way (svc_signal(), from the handler): a kick before the kernel has the trap, or
- * while it has it, is the trap's -- but one that comes once it answered (UM_U_RESUME), which is the next turn's: then
+ * while it has it, is the trap's -- but one that comes once it answered (GSI_U_RESUME), which is the next turn's: then
  * the thread goes back by a kick's trap. From the point it is to go back on, a kick, or a fault of the one store to
  * the thread's stack, ends the way back in the handler, from the thread's page. A fault of the two loads, from the
  * thread's stack and the trampoline, before anything is the kernel's, goes back to the trampoline's svc as it was.
@@ -207,17 +207,17 @@ uthread(uint32_t slot)
 #define UT_PSTATE               304
 #define UT_FPSR                 320
 #define UT_V                    336
-_Static_assert(offsetof(struct um_uthread, x) == UT_X && offsetof(struct um_uthread, sp) == UT_SP &&
-    offsetof(struct um_uthread, pc) == UT_PC && offsetof(struct um_uthread, pstate) == UT_PSTATE &&
-    offsetof(struct um_uthread, fpsr) == UT_FPSR && offsetof(struct um_uthread, fpcr) == UT_FPSR + 4 &&
-    offsetof(struct um_uthread, v) == UT_V, "svc_entry's offsets are struct um_uthread's");
-_Static_assert(UM_STUB_THREADS == 0x7e20000000ULL && UM_PAGE == 0x4000 && UM_THREADS_MAX <= 1024 &&
-    UM_STUB_STACKS == 0x7e40000000ULL && UM_STUB_STACK_SIZE == 0x10000, "svc_entry's arithmetic");
+_Static_assert(offsetof(struct gsi_uthread, x) == UT_X && offsetof(struct gsi_uthread, sp) == UT_SP &&
+    offsetof(struct gsi_uthread, pc) == UT_PC && offsetof(struct gsi_uthread, pstate) == UT_PSTATE &&
+    offsetof(struct gsi_uthread, fpsr) == UT_FPSR && offsetof(struct gsi_uthread, fpcr) == UT_FPSR + 4 &&
+    offsetof(struct gsi_uthread, v) == UT_V, "svc_entry's offsets are struct gsi_uthread's");
+_Static_assert(GSI_STUB_THREADS == 0x7e20000000ULL && GSI_PAGE == 0x4000 && GSI_THREADS_MAX <= 1024 &&
+    GSI_STUB_STACKS == 0x7e40000000ULL && GSI_STUB_STACK_SIZE == 0x10000, "svc_entry's arithmetic");
 #define SVC_NONE                0
 #define SVC_WAIT                1       /* the kernel's turn is on the way, or under way */
 #define SVC_BACK                2       /* the kernel answered and the fills are made: the way back */
-volatile uint8_t svc_phase[UM_THREADS_MAX];        /* (svc_entry stores to it too) */
-static volatile uint8_t svc_kicked[UM_THREADS_MAX];
+volatile uint8_t svc_phase[GSI_THREADS_MAX];       /* (svc_entry stores to it too) */
+static volatile uint8_t svc_kicked[GSI_THREADS_MAX];
 void svc_fast(uint64_t slot);
 extern const char svc_entry[], svc_user_load[], svc_call[], svc_ret[], svc_user_store[], svc_end[];
 #define STR_(x)                 #x
@@ -231,9 +231,9 @@ __asm__ (".text\n.arch_extension fp\n.arch_extension simd\n.p2align 4\n.globl sv
     "\tlsl x17, x17, #14\n\torr x17, x17, #0x7e00000000\n\torr x17, x17, #0x20000000\n"
     "\tstp x0, x1, [x17, #" STR(UT_X) "]\n\tstp x2, x3, [x17, #" STR(UT_X) "+16]\n"
     "svc_user_load:\n"
-    "\tldp x0, x1, [sp]\n\tldr x2, [x16, #" STR(UM_SVC_SITE) "]\n"
+    "\tldp x0, x1, [sp]\n\tldr x2, [x16, #" STR(GSI_SVC_SITE) "]\n"
     "\tstp x0, x1, [x17, #" STR(UT_X) "+128]\n\tstr x2, [x17, #" STR(UT_PC) "]\n"
-    "\tadd x0, sp, #" STR(UM_SVC_FRAME) "\n\tstr x0, [x17, #" STR(UT_SP) "]\n"
+    "\tadd x0, sp, #" STR(GSI_SVC_FRAME) "\n\tstr x0, [x17, #" STR(UT_SP) "]\n"
     "\tstp x4, x5, [x17, #" STR(UT_X) "+32]\n\tstp x6, x7, [x17, #" STR(UT_X) "+48]\n"
     "\tstp x8, x9, [x17, #" STR(UT_X) "+64]\n\tstp x10, x11, [x17, #" STR(UT_X) "+80]\n"
     "\tstp x12, x13, [x17, #" STR(UT_X) "+96]\n\tstp x14, x15, [x17, #" STR(UT_X) "+112]\n"
@@ -252,14 +252,14 @@ __asm__ (".text\n.arch_extension fp\n.arch_extension simd\n.p2align 4\n.globl sv
     "\tstp q28, q29, [x17, #" STR(UT_V) "+448]\n\tstp q30, q31, [x17, #" STR(UT_V) "+480]\n"
     "\tmrs x0, fpsr\n\tmrs x1, fpcr\n\tstr w0, [x17, #" STR(UT_FPSR) "]\n\tstr w1, [x17, #" STR(UT_FPSR) "+4]\n"
     /* kept through svc_fast(): the page, the trampoline, the thread's sp; the slot's phase; its signal stack */
-    "\tmov x19, x17\n\tmov x20, x16\n\tadd x21, sp, #" STR(UM_SVC_FRAME) "\n"
+    "\tmov x19, x17\n\tmov x20, x16\n\tadd x21, sp, #" STR(GSI_SVC_FRAME) "\n"
     "\tand x0, x17, #0xffffff\n\tlsr x0, x0, #14\n"
     "\tadrp x2, svc_phase\n\tadd x2, x2, :lo12:svc_phase\n\tmov w3, #" STR(SVC_WAIT) "\n\tstrb w3, [x2, x0]\n"
     "\tadd x1, x0, #1\n\tlsl x1, x1, #16\n\tmovz x2, #0x7e, lsl #32\n\tmovk x2, #0x4000, lsl #16\n"
     "\tadd x1, x1, x2\n\tmov sp, x1\n"
     "\tb svc_call\n"
     /* (no slot: the trampoline's svc) */
-    "2:\tadd x16, x16, #" STR(UM_SVC_FALLBACK) "\n\tbr x16\n"
+    "2:\tadd x16, x16, #" STR(GSI_SVC_FALLBACK) "\n\tbr x16\n"
     "svc_call:\n"
     "\tbl svc_fast\n"
     "svc_ret:\n"
@@ -267,7 +267,7 @@ __asm__ (".text\n.arch_extension fp\n.arch_extension simd\n.p2align 4\n.globl sv
     "\tadrp x2, svc_phase\n\tadd x2, x2, :lo12:svc_phase\n\tstrb wzr, [x2, x0]\n"
     "\tldp x0, x1, [x19, #" STR(UT_X) "+128]\n"
     "svc_user_store:\n"
-    "\tstp x0, x1, [x21, #-" STR(UM_SVC_FRAME) "]\n"
+    "\tstp x0, x1, [x21, #-" STR(GSI_SVC_FRAME) "]\n"
     "\tldp q0, q1, [x19, #" STR(UT_V) "]\n\tldp q2, q3, [x19, #" STR(UT_V) "+32]\n"
     "\tldp q4, q5, [x19, #" STR(UT_V) "+64]\n\tldp q6, q7, [x19, #" STR(UT_V) "+96]\n"
     "\tldp q8, q9, [x19, #" STR(UT_V) "+128]\n\tldp q10, q11, [x19, #" STR(UT_V) "+160]\n"
@@ -278,8 +278,8 @@ __asm__ (".text\n.arch_extension fp\n.arch_extension simd\n.p2align 4\n.globl sv
     "\tldp q28, q29, [x19, #" STR(UT_V) "+448]\n\tldp q30, q31, [x19, #" STR(UT_V) "+480]\n"
     "\tldr w0, [x19, #" STR(UT_FPSR) "]\n\tldr w1, [x19, #" STR(UT_FPSR) "+4]\n\tmsr fpsr, x0\n\tmsr fpcr, x1\n"
     "\tldr x0, [x19, #" STR(UT_PSTATE) "]\n\tmsr nzcv, x0\n"
-    "\tsub x0, x21, #" STR(UM_SVC_FRAME) "\n\tmov sp, x0\n"
-    "\tadd x16, x20, #" STR(UM_SVC_TAIL) "\n\tmov x17, x19\n"
+    "\tsub x0, x21, #" STR(GSI_SVC_FRAME) "\n\tmov sp, x0\n"
+    "\tadd x16, x20, #" STR(GSI_SVC_TAIL) "\n\tmov x17, x19\n"
     "\tldp x0, x1, [x17, #" STR(UT_X) "]\n\tldp x2, x3, [x17, #" STR(UT_X) "+16]\n"
     "\tldp x4, x5, [x17, #" STR(UT_X) "+32]\n\tldp x6, x7, [x17, #" STR(UT_X) "+48]\n"
     "\tldp x8, x9, [x17, #" STR(UT_X) "+64]\n\tldp x10, x11, [x17, #" STR(UT_X) "+80]\n"
@@ -316,7 +316,7 @@ say(const char *what, uint64_t value)
 {
 	char line[160];
 	size_t n = 0;
-	const char *head = "um-stub: ";
+	const char *head = "darwin-stub: ";
 
 	for (size_t i = 0; head[i] != 0; i++) {
 		line[n++] = head[i];
@@ -330,7 +330,7 @@ say(const char *what, uint64_t value)
 	put_hex(line + n, value);
 	n += 16;
 	line[n++] = '\n';
-	sys(NR_write, UM_FD_LOG, line, n);
+	sys(NR_write, GSI_FD_LOG, line, n);
 }
 
 /* and the end of the process */
@@ -338,7 +338,7 @@ static void __attribute__((noreturn))
 die(const char *what, uint64_t value)
 {
 	say(what, value);
-	sys(NR_exit_group, UM_STUB_EXIT_BAD, 0, 0);
+	sys(NR_exit_group, GSI_STUB_EXIT_BAD, 0, 0);
 	for (;;) {
 	}
 }
@@ -364,54 +364,54 @@ trap_of(int sig)
 {
 	switch (sig) {
 	case SIGSYS:
-		return UM_T_SVC;
+		return GSI_T_SVC;
 	case SIGSEGV:
 	case SIGBUS:
-		return UM_T_FAULT;
+		return GSI_T_FAULT;
 	case SIGILL:
-		return UM_T_UNDEF;
+		return GSI_T_UNDEF;
 	case SIGTRAP:
-		return UM_T_BRK;
+		return GSI_T_BRK;
 	case SIGFPE:
-		return UM_T_FPE;
+		return GSI_T_FPE;
 	default:
-		return UM_T_KICK;
+		return GSI_T_KICK;
 	}
 }
 
-/* a trap answered here, of kind UM_ST_* (um_uproc.stub_traps) */
+/* a trap answered here, of kind GSI_ST_* (gsi_uproc.stub_traps) */
 static void
 counted(unsigned kind)
 {
 	__atomic_fetch_add(&ctl->stub_traps[kind], 1, __ATOMIC_RELAXED);
 }
 
-/* an instruction the kernel may put a trampoline in the place of, done here: where it is, told (um_uproc.learn) */
+/* an instruction the kernel may put a trampoline in the place of, done here: where it is, told (gsi_uproc.learn) */
 static void
 learn(uint64_t pc)
 {
 	const uint32_t i = __atomic_fetch_add(&ctl->learn_n, 1, __ATOMIC_RELAXED);
 
-	__atomic_store_n(&ctl->learn[i % UM_LEARN_RING], pc, __ATOMIC_RELEASE);
+	__atomic_store_n(&ctl->learn[i % GSI_LEARN_RING], pc, __ATOMIC_RELEASE);
 }
 
 /*
- * A read of the generic timer, made udf #(0xC000 | kind << 5 | t) by the kernel (UM_UDF_COUNTER): answered here, as
+ * A read of the generic timer, made udf #(0xC000 | kind << 5 | t) by the kernel (GSI_UDF_COUNTER): answered here, as
  * the kernel keeps its time -- floor(counter * tb_num / tb_den), 24 MHz over any host's rate -- and the thread goes on
  * at the next instruction. 1 if it was one.
  */
 static int
 counter_read(struct k_sigcontext *mc, uint32_t insn)
 {
-	if ((insn & UM_UDF_COUNTER_MASK) != UM_UDF_COUNTER) {
+	if ((insn & GSI_UDF_COUNTER_MASK) != GSI_UDF_COUNTER) {
 		return 0;
 	}
 	const uint32_t kind = (insn >> 5) & 0x7f, t = insn & 0x1f;
 	uint64_t v;
 
-	if (kind == UM_COUNTER_FRQ) {
+	if (kind == GSI_COUNTER_FRQ) {
 		v = ctl->tb_freq;
-	} else if (kind == UM_COUNTER_VCT || kind == UM_COUNTER_PCT) {
+	} else if (kind == GSI_COUNTER_VCT || kind == GSI_COUNTER_PCT) {
 		const uint64_t n = ctl->tb_num, d = ctl->tb_den;
 		uint64_t hw;
 
@@ -425,7 +425,7 @@ counter_read(struct k_sigcontext *mc, uint32_t insn)
 		mc->regs[t] = v;
 	}
 	learn(mc->pc);
-	counted(UM_ST_COUNTER);
+	counted(GSI_ST_COUNTER);
 	mc->pc += 4;
 	return 1;
 }
@@ -434,7 +434,7 @@ counter_read(struct k_sigcontext *mc, uint32_t insn)
  * The atomics of ARMv8.1 and the loads of RCpc on a core without them (ARMv8.0: a Cortex-A53 or A73), done here
  * (a64v80.h): each thread's way back out of a fault of their access while one is being done, else NULL.
  */
-static struct a64v80_jump *volatile emu_armed[UM_THREADS_MAX];
+static struct a64v80_jump *volatile emu_armed[GSI_THREADS_MAX];
 
 static uint64_t
 esr_of(struct k_sigcontext *mc)
@@ -470,11 +470,11 @@ fpsimd_of(struct k_sigcontext *mc)
 	return NULL;
 }
 
-/* TPIDR_EL0 for the thread's code: the kernel's (the processor's number and cluster), and the slot (UM_SVC_*) */
+/* TPIDR_EL0 for the thread's code: the kernel's (the processor's number and cluster), and the slot (GSI_SVC_*) */
 static uint64_t
-tpidr_for(const struct um_uthread *ut, uint32_t slot)
+tpidr_for(const struct gsi_uthread *ut, uint32_t slot)
 {
-	return (ut->tpidr & ~UM_TPIDR_MINE) | UM_TPIDR_MAGIC | (uint64_t)(slot + 1) << UM_TPIDR_SLOT_SHIFT;
+	return (ut->tpidr & ~GSI_TPIDR_MINE) | GSI_TPIDR_MAGIC | (uint64_t)(slot + 1) << GSI_TPIDR_SLOT_SHIFT;
 }
 
 /*
@@ -482,28 +482,28 @@ tpidr_for(const struct um_uthread *ut, uint32_t slot)
  * end, or the registers to go back with -- and the TLB's fills made.
  */
 static void
-turn(struct um_uthread *ut)
+turn(struct gsi_uthread *ut)
 {
 	uint64_t now;
 
-	/* (when the code stopped, for the kernel's half: how long it waits awake for the next trap, um_kspin_adapt()) */
+	/* (when the code stopped, for the kernel's half: how long it waits awake for the next trap, gsi_kspin_adapt()) */
 	__asm__ volatile ("isb\n\tmrs %0, cntvct_el0" : "=r"(now) :: "memory");
 	ut->trap_at = now;
-	/* (um_spin_change(): the system call only for a kernel's half asleep, which counts itself in sleepers first) */
-	__atomic_store_n(&ut->state, UM_U_TRAP, __ATOMIC_SEQ_CST);
+	/* (gsi_spin_change(): the system call only for a kernel's half asleep, which counts itself in sleepers first) */
+	__atomic_store_n(&ut->state, GSI_U_TRAP, __ATOMIC_SEQ_CST);
 	if (__atomic_load_n(&ut->sleepers, __ATOMIC_SEQ_CST) != 0) {
 		futex_wake(&ut->state);
 	}
 	for (;;) {
 		uint32_t s = __atomic_load_n(&ut->state, __ATOMIC_ACQUIRE);
-		if (s == UM_U_RESUME) {
+		if (s == GSI_U_RESUME) {
 			break;
 		}
-		if (s == UM_U_EXIT) {
+		if (s == GSI_U_EXIT) {
 			sys(NR_exit, 0, 0, 0);
 		}
 		/* (the kernel's thread went off its processor: no answer soon, a wait awake would be for nothing) */
-		if (s != UM_U_BLOCKED && um_spin_change(&ut->state, s, ctl->spin)) {
+		if (s != GSI_U_BLOCKED && gsi_spin_change(&ut->state, s, ctl->spin)) {
 			continue;
 		}
 		__atomic_fetch_add(&ut->sleepers, 1, __ATOMIC_SEQ_CST);
@@ -513,7 +513,7 @@ turn(struct um_uthread *ut)
 	}
 
 	/* the TLB's fills; undone if a flush began after the kernel read them (it may have run before they were made) */
-	const uint32_t nfills = ut->nfills < UM_FILL_OPS ? ut->nfills : UM_FILL_OPS;
+	const uint32_t nfills = ut->nfills < GSI_FILL_OPS ? ut->nfills : GSI_FILL_OPS;
 	for (uint32_t i = 0; i < nfills; i++) {
 		apply_map(&ut->fills[i]);
 	}
@@ -529,7 +529,7 @@ turn(struct um_uthread *ut)
 
 /* the registers the kernel gave the thread, into the frame of a signal that goes back to its code */
 static void
-load_frame(const struct um_uthread *ut, struct k_sigcontext *mc, struct fpsimd_ctx *fp, uint32_t slot)
+load_frame(const struct gsi_uthread *ut, struct k_sigcontext *mc, struct fpsimd_ctx *fp, uint32_t slot)
 {
 	for (int i = 0; i < 31; i++) {
 		mc->regs[i] = ut->x[i];
@@ -552,11 +552,11 @@ load_frame(const struct um_uthread *ut, struct k_sigcontext *mc, struct fpsimd_c
 void
 svc_fast(uint64_t slot)
 {
-	struct um_uthread *const ut = uthread((uint32_t)slot);
+	struct gsi_uthread *const ut = uthread((uint32_t)slot);
 	const uint64_t pc = ut->pc, sp = ut->sp;
 
 	svc_kicked[slot] = 0;
-	ut->trap = UM_T_SVC;
+	ut->trap = GSI_T_SVC;
 	ut->signo = SIGSYS;
 	ut->code = 0;           /* (a SIGSYS's is SYS_SECCOMP, 1: the kernel counts these apart) */
 	ut->addr = pc;
@@ -564,31 +564,31 @@ svc_fast(uint64_t slot)
 	turn(ut);
 	svc_phase[slot] = SVC_BACK;
 	__asm__ volatile ("msr tpidr_el0, %0" :: "r"(tpidr_for(ut, (uint32_t)slot)) : "memory");
-	__atomic_store_n(&ut->state, UM_U_RUN, __ATOMIC_RELEASE);
+	__atomic_store_n(&ut->state, GSI_U_RUN, __ATOMIC_RELEASE);
 	if (svc_kicked[slot] || ut->pc != pc || ut->sp != sp) {
 		/* (by a frame: a kick's trap, or the registers loaded into it -- the handler goes back to the thread's code) */
-		const int sig = svc_kicked[slot] ? UM_SIG_KICK : UM_SIG_FINISH;
+		const int sig = svc_kicked[slot] ? GSI_SIG_KICK : GSI_SIG_FINISH;
 		sys(NR_tgkill, ctl->tgid, ut->tid, sig);
 		die("the way back by a signal came back: thread, signal", slot << 8 | (uint64_t)sig);
 	}
 }
 
 /*
- * A signal of the thread's in the stub's code, or UM_SIG_FINISH: the fast system call's (the comment above
+ * A signal of the thread's in the stub's code, or GSI_SIG_FINISH: the fast system call's (the comment above
  * svc_entry). 0: done, the handler returns; 1: the frame is the thread's now, the signal a kick of its code; -1: not
  * the fast system call's.
  */
 static int
 svc_signal(uint32_t slot, int sig, struct k_sigcontext *mc)
 {
-	struct um_uthread *const ut = uthread(slot);
+	struct gsi_uthread *const ut = uthread(slot);
 	const uint64_t pc = mc->pc;
 	const int fault = sig == SIGSEGV || sig == SIGBUS;
 
-	if (pc < UM_STUB_TEXT || pc >= UM_STUB_TEXT_END) {
-		return sig == UM_SIG_FINISH ? 0 : -1;   /* (a finish whose thread went back by a kick's trap first) */
+	if (pc < GSI_STUB_TEXT || pc >= GSI_STUB_TEXT_END) {
+		return sig == GSI_SIG_FINISH ? 0 : -1;  /* (a finish whose thread went back by a kick's trap first) */
 	}
-	if (sig != UM_SIG_KICK && sig != UM_SIG_FINISH && !fault) {
+	if (sig != GSI_SIG_KICK && sig != GSI_SIG_FINISH && !fault) {
 		return -1;
 	}
 	/* the way in, before anything is the kernel's: a kick is the trap's on its way; a fault of a load, the svc's */
@@ -597,7 +597,7 @@ svc_signal(uint32_t slot, int sig, struct k_sigcontext *mc)
 			for (int i = 0; i < 4; i++) {
 				mc->regs[i] = ut->x[i];
 			}
-			mc->pc = mc->regs[16] + UM_SVC_FALLBACK;
+			mc->pc = mc->regs[16] + GSI_SVC_FALLBACK;
 			return 0;
 		}
 		return fault ? -1 : 0;
@@ -610,20 +610,20 @@ svc_signal(uint32_t slot, int sig, struct k_sigcontext *mc)
 		const uint8_t phase = svc_phase[slot];
 		if (phase == SVC_WAIT) {
 			/* (a kick once the kernel answered is the next turn's: svc_fast() goes back by its trap) */
-			if (sig == UM_SIG_KICK && __atomic_load_n(&ut->state, __ATOMIC_ACQUIRE) == UM_U_RESUME) {
+			if (sig == GSI_SIG_KICK && __atomic_load_n(&ut->state, __ATOMIC_ACQUIRE) == GSI_U_RESUME) {
 				svc_kicked[slot] = 1;
 			}
 			return 0;
 		}
 		if (phase != SVC_BACK) {
-			return sig == UM_SIG_FINISH ? 0 : -1;
+			return sig == GSI_SIG_FINISH ? 0 : -1;
 		}
 	}
 	/* the way back, ended here: from the thread's page, which has what the kernel answered */
 	svc_phase[slot] = SVC_NONE;
 	load_frame(ut, mc, fpsimd_of(mc), slot);
-	__atomic_store_n(&ut->state, UM_U_RUN, __ATOMIC_RELEASE);
-	return sig == UM_SIG_KICK ? 1 : 0;
+	__atomic_store_n(&ut->state, GSI_U_RUN, __ATOMIC_RELEASE);
+	return sig == GSI_SIG_KICK ? 1 : 0;
 }
 
 /*
@@ -642,10 +642,10 @@ handler(int sig, struct k_siginfo *si, void *ucv)
 		mc->pc = (uint64_t)stub_peek32_fail;
 		return;
 	}
-	if (here < UM_STUB_STACKS || here >= UM_STUB_STACKS + UM_THREADS_MAX * UM_STUB_STACK_SIZE) {
+	if (here < GSI_STUB_STACKS || here >= GSI_STUB_STACKS + GSI_THREADS_MAX * GSI_STUB_STACK_SIZE) {
 		die("a signal of the service thread: signal, pc", ((uint64_t)sig << 56) | mc->pc);
 	}
-	const uint32_t slot = (uint32_t)((here - UM_STUB_STACKS) / UM_STUB_STACK_SIZE);
+	const uint32_t slot = (uint32_t)((here - GSI_STUB_STACKS) / GSI_STUB_STACK_SIZE);
 
 	/* (a fault of the emulator's access, in a SIGILL's handler: back out of it, the fault the instruction's) */
 	struct a64v80_jump *const emu = emu_armed[slot];
@@ -658,11 +658,11 @@ handler(int sig, struct k_siginfo *si, void *ucv)
 		return;
 	}
 	/* (the fast system call's, in the stub's code: the comment above svc_entry) */
-	if ((sig == UM_SIG_FINISH || (mc->pc >= UM_STUB_TEXT && mc->pc < UM_STUB_TEXT_END)) &&
-	    __atomic_load_n(&uthread(slot)->state, __ATOMIC_ACQUIRE) != UM_U_NEW && svc_signal(slot, sig, mc) == 0) {
+	if ((sig == GSI_SIG_FINISH || (mc->pc >= GSI_STUB_TEXT && mc->pc < GSI_STUB_TEXT_END)) &&
+	    __atomic_load_n(&uthread(slot)->state, __ATOMIC_ACQUIRE) != GSI_U_NEW && svc_signal(slot, sig, mc) == 0) {
 		return;
 	}
-	if (mc->pc >= UM_STUB_TEXT && mc->pc < UM_STUB_TEXT_END && sig != UM_SIG_KICK) {
+	if (mc->pc >= GSI_STUB_TEXT && mc->pc < GSI_STUB_TEXT_END && sig != GSI_SIG_KICK) {
 		die("a fault of the stub's own code at", mc->pc);
 	}
 
@@ -679,7 +679,7 @@ handler(int sig, struct k_siginfo *si, void *ucv)
 		}
 		/*
 		 * (a branch, or LDAR, where the instruction was: the kernel has put a trampoline, or LDAR, in the place of
-		 * the shared cache's atomic since it was fetched (gsi/kernel/um_lse.c) -- neither traps: run it)
+		 * the shared cache's atomic since it was fetched (gsi/kernel/gsi_lse.c) -- neither traps: run it)
 		 */
 		if ((insn & 0xfc000000u) == 0x14000000u || (insn & 0x3ffffc00u) == 0x08dffc00u) {
 			return;
@@ -688,7 +688,7 @@ handler(int sig, struct k_siginfo *si, void *ucv)
 		const int r = a64v80_emulate(insn, mc->regs, mc->sp, &mc->pc, &jump);
 		emu_armed[slot] = NULL;
 		if (r > 0) {
-			counted(UM_ST_V80);
+			counted(GSI_ST_V80);
 			return;
 		}
 		/*
@@ -702,12 +702,12 @@ handler(int sig, struct k_siginfo *si, void *ucv)
 			};
 			if (a64fp16_emulate(insn, &fr)) {
 				learn(mc->pc);
-				counted(UM_ST_FP16);
+				counted(GSI_ST_FP16);
 				mc->pc += 4;
 				return;
 			}
 			if (a64simd_emulate(insn, &fr)) {
-				counted(UM_ST_SIMD);
+				counted(GSI_ST_SIMD);
 				mc->pc += 4;
 				return;
 			}
@@ -715,14 +715,14 @@ handler(int sig, struct k_siginfo *si, void *ucv)
 		/* (its access faulted: the kernel is given the fault at the instruction, which runs again after it) */
 		emu_fault = r < 0;
 	}
-	struct um_uthread *ut = uthread(slot);
+	struct gsi_uthread *ut = uthread(slot);
 	struct fpsimd_ctx *fp = NULL;
 
 	/* (an svc of the shared cache's: the kernel may put a trampoline to svc_entry in its place) */
 	if (sig == SIGSYS) {
 		learn(mc->pc - 4);
 	}
-	ut->trap = __atomic_load_n(&ut->state, __ATOMIC_ACQUIRE) == UM_U_NEW ? UM_T_START :
+	ut->trap = __atomic_load_n(&ut->state, __ATOMIC_ACQUIRE) == GSI_U_NEW ? GSI_T_START :
 	    trap_of(emu_fault ? jump.fault_sig : sig);
 	ut->signo = emu_fault ? jump.fault_sig : sig;
 	ut->code = emu_fault ? jump.fault_code : si->si_code;
@@ -761,45 +761,45 @@ handler(int sig, struct k_siginfo *si, void *ucv)
 	/* the kernel's turn */
 	turn(ut);
 	load_frame(ut, mc, fp, slot);
-	__atomic_store_n(&ut->state, UM_U_RUN, __ATOMIC_RELEASE);
+	__atomic_store_n(&ut->state, GSI_U_RUN, __ATOMIC_RELEASE);
 }
 
 /* a thread of the process: its signal stack, and the first trap, which waits for its registers */
 static void
 thread_main(long slot)
 {
-	struct k_stack ss = { (void *)(UM_STUB_STACKS + (uint64_t)slot * UM_STUB_STACK_SIZE), 0, 0, UM_STUB_STACK_SIZE };
+	struct k_stack ss = { (void *)(GSI_STUB_STACKS + (uint64_t)slot * GSI_STUB_STACK_SIZE), 0, 0, GSI_STUB_STACK_SIZE };
 	uint64_t none = 0;
 
 	if (sys(NR_sigaltstack, &ss, 0, 0) != 0) {
 		die("sigaltstack failed for thread", (uint64_t)slot);
 	}
 	sys6(NR_rt_sigprocmask, SIG_SETMASK, (long)&none, 0, 8, 0, 0);
-	sys(NR_tgkill, sys(NR_getpid, 0, 0, 0), sys(NR_gettid, 0, 0, 0), UM_SIG_KICK);
+	sys(NR_tgkill, sys(NR_getpid, 0, 0, 0), sys(NR_gettid, 0, 0, 0), GSI_SIG_KICK);
 	die("the first trap came back for thread", (uint64_t)slot);
 }
 
 static int64_t
 start_thread(uint32_t slot, uint64_t page_off)
 {
-	if (slot >= UM_THREADS_MAX || (page_off & (UM_PAGE - 1)) != 0) {
+	if (slot >= GSI_THREADS_MAX || (page_off & (GSI_PAGE - 1)) != 0) {
 		say("a thread asked for with a bad slot or page: slot, page", (uint64_t)slot << 48 | page_off);
 		return -EINVAL;
 	}
-	struct um_uthread *ut = uthread(slot);
-	long r = sys6(NR_mmap, (long)ut, UM_PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, UM_FD_RAM, (long)page_off);
+	struct gsi_uthread *ut = uthread(slot);
+	long r = sys6(NR_mmap, (long)ut, GSI_PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, GSI_FD_RAM, (long)page_off);
 	if (r != (long)ut) {
 		say("cannot map a thread's page: error", (uint64_t)r);
 		return r < 0 ? r : -EINVAL;
 	}
-	const uint64_t stack = UM_STUB_STACKS + slot * UM_STUB_STACK_SIZE;
-	r = sys6(NR_mmap, (long)stack, UM_STUB_STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+	const uint64_t stack = GSI_STUB_STACKS + slot * GSI_STUB_STACK_SIZE;
+	r = sys6(NR_mmap, (long)stack, GSI_STUB_STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
 	if (r != (long)stack) {
 		say("cannot map a thread's signal stack: error", (uint64_t)r);
 		return r < 0 ? r : -EINVAL;
 	}
 	/* (it starts on the top of its signal stack, which its first signal then goes on below it) */
-	r = stub_clone(CLONE_THREADS, (void *)(stack + UM_STUB_STACK_SIZE), &ut->tid, &ut->tid, thread_main, slot);
+	r = stub_clone(CLONE_THREADS, (void *)(stack + GSI_STUB_STACK_SIZE), &ut->tid, &ut->tid, thread_main, slot);
 	if (r < 0) {
 		say("clone refused a thread: error", (uint64_t)r);
 	}
@@ -834,8 +834,8 @@ stub_main(uint64_t *sp)
 		die("no argument", argc);
 	}
 	const uint64_t off = parse_hex(argv[1]);
-	if (sys6(NR_mmap, UM_STUB_CTL, UM_PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, UM_FD_RAM, (long)off) !=
-	    (long)UM_STUB_CTL) {
+	if (sys6(NR_mmap, GSI_STUB_CTL, GSI_PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, GSI_FD_RAM, (long)off) !=
+	    (long)GSI_STUB_CTL) {
 		die("cannot map the process's page at", off);
 	}
 	const long parent = sys(NR_getppid, 0, 0, 0);
@@ -843,7 +843,7 @@ stub_main(uint64_t *sp)
 	/* the service thread takes no signal but a fault of its own (which ends the process) */
 	uint64_t all = ~0ULL;
 	sys6(NR_rt_sigprocmask, SIG_SETMASK, (long)&all, 0, 8, 0, 0);
-	static const int sigs[] = { SIGSYS, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, UM_SIG_KICK, UM_SIG_FINISH };
+	static const int sigs[] = { SIGSYS, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, GSI_SIG_KICK, GSI_SIG_FINISH };
 	for (unsigned i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
 		/* (all blocked in a handler -- a kick waits for its return -- but a SIGILL's, which lets a fault of its
 		 * stub_peek32() in) */
@@ -864,8 +864,8 @@ stub_main(uint64_t *sp)
 	 * Linux gives a process keys of its own and turns them on, so PACIBSP signed the return address and the RET it
 	 * was left with went to the signed one: dyld's first return in launchd, "esr 82000007 far 3e4a8100693c10".
 	 * With the keys off every PAC instruction gives its pointer back as it is (Linux 5.13 and later; before, or on a
-	 * core without PAuth, the call fails and changes nothing: umk says which phone that is, check_phone()). Here,
-	 * before the process's first instruction, and inherited by the threads the stub starts.
+	 * core without PAuth, the call fails and changes nothing: darwin-launcher says which phone that is,
+	 * check_phone()). Here, before the process's first instruction, and inherited by the threads the stub starts.
 	 */
 	(void)sys6(NR_prctl, PR_PAC_SET_ENABLED_KEYS, PR_PAC_KEYS_ALL, 0, 0, 0, 0);
 
@@ -875,12 +875,12 @@ stub_main(uint64_t *sp)
 		{ BPF_JEQ_K, 1, 0, AUDIT_ARCH_AARCH64 },
 		{ BPF_RET_K, 0, 0, SECCOMP_RET_KILL },
 		{ BPF_LD_W_ABS, 0, 0, 12 },                             /* instruction_pointer, the high word */
-		{ BPF_JEQ_K, 1, 0, (uint32_t)(UM_STUB_TEXT >> 32) },
+		{ BPF_JEQ_K, 1, 0, (uint32_t)(GSI_STUB_TEXT >> 32) },
 		{ BPF_RET_K, 0, 0, SECCOMP_RET_TRAP },
 		{ BPF_LD_W_ABS, 0, 0, 8 },                              /* the low word */
-		{ BPF_JGE_K, 1, 0, (uint32_t)UM_STUB_TEXT },
+		{ BPF_JGE_K, 1, 0, (uint32_t)GSI_STUB_TEXT },
 		{ BPF_RET_K, 0, 0, SECCOMP_RET_TRAP },
-		{ BPF_JGE_K, 0, 1, (uint32_t)UM_STUB_TEXT_END },
+		{ BPF_JGE_K, 0, 1, (uint32_t)GSI_STUB_TEXT_END },
 		{ BPF_RET_K, 0, 0, SECCOMP_RET_TRAP },
 		{ BPF_RET_K, 0, 0, SECCOMP_RET_ALLOW },
 	};
@@ -912,20 +912,20 @@ stub_main(uint64_t *sp)
 			continue;
 		}
 		switch (ctl->kind) {
-		case UM_R_FLUSH: {
-			const uint32_t n = ctl->nops < UM_FLUSH_OPS ? ctl->nops : UM_FLUSH_OPS;
+		case GSI_R_FLUSH: {
+			const uint32_t n = ctl->nops < GSI_FLUSH_OPS ? ctl->nops : GSI_FLUSH_OPS;
 			for (uint32_t i = 0; i < n; i++) {
-				if (ctl->ops[i].kind == UM_OP_UNMAP) {
+				if (ctl->ops[i].kind == GSI_OP_UNMAP) {
 					apply_unmap(&ctl->ops[i]);
 				}
 			}
 			ctl->result = 0;
 			break;
 		}
-		case UM_R_THREAD:
+		case GSI_R_THREAD:
 			ctl->result = start_thread(ctl->slot, ctl->page_off);
 			break;
-		case UM_R_EXIT:
+		case GSI_R_EXIT:
 			sys(NR_exit_group, 0, 0, 0);
 			break;
 		default:

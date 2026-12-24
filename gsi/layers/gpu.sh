@@ -14,7 +14,7 @@ layer_off() { [ "$GSI_GPU" = none ] && echo "GSI_GPU=none: CoreAnimation draws o
 
 layer_needs() {
 	need "GSI_GPU to be none or gpud, not \"$GSI_GPU\"" test "$GSI_GPU" = gpud
-	need "Android's NDK" um_ndk
+	need "Android's NDK" gsi_ndk
 	need_file "${REIMS:-/dev/null/none}/target/aarch64-linux-android/release/libreims_vgpu_c.a" \
 		"REIMS=DIR: reims-vgpu's checkout, built (cargo build -p reims-vgpu-c --release --target aarch64-linux-android)"
 	need "MACOS_SDK=DIR: a macOS 26.5 SDK, for the plug-in" test -d "${MACOS_SDK:-/dev/null/none}/System/Library/Frameworks/Metal.framework"

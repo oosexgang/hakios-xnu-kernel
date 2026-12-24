@@ -1343,8 +1343,8 @@ IOSurfaceRootUserClient::lockCommon(uint32_t sid, uint32_t options, user_addr_t 
  * later ones not: Settings' card in the switcher without its title and account cell (29.11), and more often the
  * busier the GPU. The surface's own `drawn` is the submission (BoardGPU.cpp, as the display's driver waits for it).
  *
- * arch/um: reims-vgpu's writes carry no `drawn` -- the plug-in names a surface as it commits a buffer that writes it
- * and retires it once it has written the copy back into the pixels (UmGpu.cpp's gpuWrites) -- so a lock waits for a
+ * the GSI: reims-vgpu's writes carry no `drawn` -- the plug-in names a surface as it commits a buffer that writes it
+ * and retires it once it has written the copy back into the pixels (GsiGpu.cpp's gpuWrites) -- so a lock waits for a
  * write still named as well, as reims-vgpu's kext does on a Mac (RgfxAcceleratorLocks.cpp). Without it the same
  * snapshots came with bands of black on a phone whose GPU is reims-vgpu's (the Pixel 7, 20.12: Settings opened on
  * its snapshot without its title and account cell, and closed into it), the copy back 9 to 175 ms behind the commit.
@@ -1353,8 +1353,8 @@ static void
 surfaceSyncWithGPU(MiniIOSurface * s)
 {
 	const uint32_t fence = s->drawn;
-#if DARWIN_UM
-	const bool written = UmGpuSurfaceWritten(s, 0);
+#if DARWIN_GSI
+	const bool written = GsiGpuSurfaceWritten(s, 0);
 #else
 	const bool written = true;
 #endif

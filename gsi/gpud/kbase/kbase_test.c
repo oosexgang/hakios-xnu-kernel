@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: kbase_drm.c's tests on the host (test.sh), over a kbase of their own: /dev/mali0 opened here is a
+ * Darwin GSI: kbase_drm.c's tests on the host (test.sh), over a kbase of their own: /dev/mali0 opened here is a
  * pipe whose ioctls this file answers as kbase's uapi says (mali_kbase_uapi.h), and whose events are written into it
  * as kbase writes a job's end. The shim's __real_ calls are this file's, so it is called as the driver calls it, through
  * its __wrap_ functions, with no linker between.

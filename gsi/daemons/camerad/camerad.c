@@ -1,23 +1,25 @@
 /*
- * darwin-camerad: the cameras of the phone Darwin runs on as a process of Linux (arch/um), through Android
- * (osfmk/um/um_camera.h).
+ * darwin-camerad: the cameras of the phone Darwin runs on as a process of Linux (gsi), through Android
+ * (osfmk/gsi/gsi_camera.h).
  *
- * umk starts it before the kernel, with its end of their socket on UMC_CAMERAD_FD and the pictures' memfd on
- * UMC_MEM_FD, and it says at once that it runs (UMC_HELLO). Then it asks Android's camera server -- through the camera
- * NDK, so the vendor's camera HAL under it whatever its version -- what cameras there are, and tells the kernel
- * (UMC_CAMERAS): those that can make ordinary pictures (BACKWARD_COMPATIBLE), the first facing back as Darwin's back
- * camera and the first facing the user as its front one, and which of them are mounted the other way round from an
+ * darwin-launcher starts it before the kernel, with its end of their socket on GSI_CAMERA_CAMERAD_FD and the pictures'
+ * memfd on GSI_CAMERA_MEM_FD, and it says at once that it runs (GSI_CAMERA_HELLO). Then it asks Android's camera server
+ * -- through the camera NDK, so the vendor's camera HAL under it whatever its version -- what cameras there are, and
+ * tells the kernel
+ * (GSI_CAMERA_CAMERAS): those that can make ordinary pictures (BACKWARD_COMPATIBLE), the first facing back as Darwin's
+ * back camera and the first facing the user as its front one, and which of them are mounted the other way round from an
  * iPhone's (an iPhone's back sensor is turned as Android's SENSOR_ORIENTATION 90 says, its front one as 270).
  *
- * A camera is opened when the kernel asks for its frames (UMC_START: Darwin's capture device reads /dev/darwin-camera)
- * and closed when it asks for none (UMC_STOP) or for the other. It runs with the preview template -- Android's own
- * auto exposure, white balance and continuous focus -- at the largest 4:3 size of YUV_420_888 no wider than 1920
+ * A camera is opened when the kernel asks for its frames (GSI_CAMERA_START: Darwin's capture device reads
+ * /dev/darwin-camera) and closed when it asks for none (GSI_CAMERA_STOP) or for the other. It runs with the preview
+ * template -- Android's own auto exposure, white balance and continuous focus -- at the largest 4:3 size of YUV_420_888
+ * no wider than 1920
  * (else the largest no wider), into an AImageReader; each picture goes, as NV12, into the next of the memfd's places,
  * written seqlock-wise, with the exposure and sensitivity the camera said it was taken with, and is announced
- * (UMC_FRAME). Darwin crops, scales and turns it (components/camera/src/camera_isp.c, format 2).
+ * (GSI_CAMERA_FRAME). Darwin crops, scales and turns it (components/camera/src/camera_isp.c, format 2).
  *
- * A camera Android takes away (an error, another client) is said (UMC_FAILED) and closed; the next UMC_START opens it
- * again. When umk's end of the socket goes, the camera is closed and it ends.
+ * A camera Android takes away (an error, another client) is said (GSI_CAMERA_FAILED) and closed; the next
+ * GSI_CAMERA_START opens it again. When darwin-launcher's end of the socket goes, the camera is closed and it ends.
  *
  * Closing is done the slow way, and not too soon. Darwin's capture daemon starts the back camera and stops it again at
  * once while it warms up, and a camera closed in the first fraction of a second -- its first requests in flight --
@@ -26,7 +28,7 @@
  * be asked for again (it is then kept); and a close stops the repeating request and waits for the session to say it is
  * idle (onReady) before the session and the device are closed.
  *
- *   darwin-camerad                     (umk's)
+ *   darwin-camerad                     (darwin-launcher's)
  *   darwin-camerad -l                  (by hand, as root: the cameras, and the size each would be taken at)
  *   darwin-camerad -t [N [SECONDS]]    (camera N (0) run for SECONDS (5): its frames counted, the last kept in
  *                                       /data/local/tmp/darwin-camera.nv12)
@@ -54,7 +56,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "um_camera.h"
+#include "gsi_camera.h"
 
 #define say(...)                fprintf(stderr, "darwin-camerad: " __VA_ARGS__)
 
@@ -63,7 +65,7 @@
 #define STOP_LATER_MS           2000
 #define IDLE_WAIT_MS            1500
 
-static int sock = UMC_CAMERAD_FD;
+static int sock = GSI_CAMERA_CAMERAD_FD;
 static void surfaceflinger_stand_in(void);
 static uint8_t *mem;                    /* the memfd's places (or, by hand, one place of our own) */
 static ACameraManager *manager;
@@ -73,8 +75,8 @@ static struct cam {
 	int             facing;         /* ACAMERA_LENS_FACING_* */
 	int             orientation;
 	int32_t         width, height;
-} cams[UMC_CAMERAS_MOST];
-static int ncams, back = UMC_NONE, front = UMC_NONE;
+} cams[GSI_CAMERA_CAMERAS_MOST];
+static int ncams, back = GSI_CAMERA_NONE, front = GSI_CAMERA_NONE;
 static uint32_t upside_down;
 
 /* --- what there is ----------------------------------------------------------------------------------------------- */
@@ -112,7 +114,7 @@ pick_size(const ACameraMetadata *meta, int32_t *w, int32_t *h)
 		const int64_t area = (int64_t)cw * ch;
 
 		if (format != AIMAGE_FORMAT_YUV_420_888 || input != 0 || cw > WIDEST || (cw & 1) || (ch & 1) ||
-		    UMC_SLOT_HEAD + (uint64_t)cw * ch * 3 / 2 > UMC_SLOT_BYTES) {
+		    GSI_CAMERA_SLOT_HEAD + (uint64_t)cw * ch * 3 / 2 > GSI_CAMERA_SLOT_BYTES) {
 			continue;
 		}
 		if ((int64_t)cw * 3 == (int64_t)ch * 4 && area > best43) {
@@ -155,7 +157,7 @@ list_cameras(void)
 		say("the camera server lists %d cameras\n", ids->numCameras);
 		listed_said = ids->numCameras;
 	}
-	for (int i = 0; i < ids->numCameras && ncams < UMC_CAMERAS_MOST; i++) {
+	for (int i = 0; i < ids->numCameras && ncams < GSI_CAMERA_CAMERAS_MOST; i++) {
 		ACameraMetadata *meta = NULL;
 		ACameraMetadata_const_entry e;
 		struct cam *c = &cams[ncams];
@@ -179,17 +181,17 @@ list_cameras(void)
 		if (!ordinary || !sized) {
 			continue;
 		}
-		if (c->facing == ACAMERA_LENS_FACING_BACK && back == UMC_NONE) {
+		if (c->facing == ACAMERA_LENS_FACING_BACK && back == GSI_CAMERA_NONE) {
 			back = ncams;
 			upside_down |= c->orientation == 270 ? 1u << ncams : 0;
-		} else if (c->facing == ACAMERA_LENS_FACING_FRONT && front == UMC_NONE) {
+		} else if (c->facing == ACAMERA_LENS_FACING_FRONT && front == GSI_CAMERA_NONE) {
 			front = ncams;
 			upside_down |= c->orientation == 90 ? 1u << ncams : 0;
 		}
 		ncams++;
 	}
 	ACameraManager_deleteCameraIdList(ids);
-	if (back == UMC_NONE && ncams > 0) {
+	if (back == GSI_CAMERA_NONE && ncams > 0) {
 		back = 0;               /* (a phone with only a front camera, or only external ones: that is Darwin's back one) */
 	}
 }
@@ -332,17 +334,17 @@ image(void *context, AImageReader *r)
 	AImage_getPlanePixelStride(img, 1, &ups);
 	AImage_getPlanePixelStride(img, 2, &vps);
 	if (y == NULL || u == NULL || v == NULL || w <= 0 || h <= 0 ||
-	    UMC_SLOT_HEAD + (uint64_t)w * h * 3 / 2 > UMC_SLOT_BYTES) {
+	    GSI_CAMERA_SLOT_HEAD + (uint64_t)w * h * 3 / 2 > GSI_CAMERA_SLOT_BYTES) {
 		AImage_delete(img);
 		return;
 	}
 	const uint64_t seq = atomic_fetch_add(&sequence, 1) + 1;
 
 	atomic_fetch_add(&frames, 1);
-	const unsigned p = by_hand ? 0 : place++ % UMC_SLOTS;
-	uint8_t *at = mem + (uint64_t)p * UMC_SLOT_BYTES;
-	struct umc_slot *slot = (struct umc_slot *)at;
-	uint8_t *dy = at + UMC_SLOT_HEAD, *duv = dy + (size_t)w * h;
+	const unsigned p = by_hand ? 0 : place++ % GSI_CAMERA_SLOTS;
+	uint8_t *at = mem + (uint64_t)p * GSI_CAMERA_SLOT_BYTES;
+	struct gsi_camera_slot *slot = (struct gsi_camera_slot *)at;
+	uint8_t *dy = at + GSI_CAMERA_SLOT_HEAD, *duv = dy + (size_t)w * h;
 
 	slot->seq_begin = seq;
 	atomic_thread_fence(memory_order_release);
@@ -373,7 +375,7 @@ image(void *context, AImageReader *r)
 	slot->seq_end = seq;
 	AImage_delete(img);
 	if (!by_hand) {
-		struct umc_msg m = { .magic = UMC_MAGIC, .op = UMC_FRAME, .a = { p, (uint32_t)seq, 0, 0 } };
+		struct gsi_camera_msg m = { .magic = GSI_CAMERA_MAGIC, .op = GSI_CAMERA_FRAME, .a = { p, (uint32_t)seq, 0, 0 } };
 
 		(void)send(sock, &m, sizeof(m), MSG_DONTWAIT | MSG_NOSIGNAL);
 	}
@@ -483,7 +485,7 @@ test(int n, int seconds)
 		say("no camera %d (%d of use)\n", n, ncams);
 		return 1;
 	}
-	if ((mem = malloc(UMC_SLOT_BYTES)) == NULL) {
+	if ((mem = malloc(GSI_CAMERA_SLOT_BYTES)) == NULL) {
 		return 1;
 	}
 	by_hand = true;
@@ -503,7 +505,7 @@ test(int n, int seconds)
 	const uint64_t got = atomic_load(&frames);
 	const int err = atomic_load(&lost);
 	camera_stop("the test's end");
-	const struct umc_slot *slot = (const struct umc_slot *)mem;
+	const struct gsi_camera_slot *slot = (const struct gsi_camera_slot *)mem;
 	say("%llu frames in %d s (the first %llu ms after the open), %s; the last %ux%u, exposure %.2f ms, ISO %u, frame "
 	    "%.1f ms\n", (unsigned long long)got, seconds, (unsigned long long)first, err ? "the camera was lost" : "none lost",
 	    slot->width, slot->height, slot->exposure_ns / 1e6, slot->iso, slot->frame_ns / 1e6);
@@ -511,7 +513,7 @@ test(int n, int seconds)
 		FILE *f = fopen("/data/local/tmp/darwin-camera.nv12", "wb");
 
 		if (f != NULL) {
-			fwrite(mem + UMC_SLOT_HEAD, 1, (size_t)slot->width * slot->height * 3 / 2, f);
+			fwrite(mem + GSI_CAMERA_SLOT_HEAD, 1, (size_t)slot->width * slot->height * 3 / 2, f);
 			fclose(f);
 			say("the last frame: /data/local/tmp/darwin-camera.nv12 (%ux%u NV12)\n", slot->width, slot->height);
 		}
@@ -542,13 +544,14 @@ binder_threads(void)
 }
 
 /*
- * SurfaceFlinger, where it does not run (a phone whose panel umk drives through DRM): every output stream the camera
- * server makes has a DisplayEventReceiver (Camera3OutputStream's member, for pacing a preview by the display's vsync),
- * whose making waits for "SurfaceFlingerAIDL" for ever -- the session's first stream never came. A stand-in answers it:
- * no display event connection (createDisplayEventConnection, the second method of ISurfaceComposer.aidl, gives a null
+ * SurfaceFlinger, where it does not run (a phone whose panel darwin-launcher drives through DRM): every output stream
+ * the camera server makes has a DisplayEventReceiver (Camera3OutputStream's member, for pacing a preview by the
+ * display's vsync), whose making waits for "SurfaceFlingerAIDL" for ever -- the session's first stream never came. A
+ * stand-in answers it: no display event connection (createDisplayEventConnection, the second method of
+ * ISurfaceComposer.aidl, gives a null
  * one: the stream runs unpaced, as with no display), every other call nothing. Registered by this process, and only at
- * a camera's first start, not by darwin-standin at boot: on a phone without DRM umk starts the real SurfaceFlinger for
- * its layer, and that name must be free for it then.
+ * a camera's first start, not by darwin-standin at boot: on a phone without DRM darwin-launcher starts the real
+ * SurfaceFlinger for its layer, and that name must be free for it then.
  */
 typedef struct AIBinder AIBinder;
 typedef struct AParcel AParcel;
@@ -620,15 +623,15 @@ main(int argc, char **argv)
 	binder_threads();
 	const bool listing = argc >= 2 && strcmp(argv[1], "-l") == 0, testing = argc >= 2 && strcmp(argv[1], "-t") == 0;
 	if (argc != 1 && !listing && !testing) {
-		fprintf(stderr, "usage: darwin-camerad (umk's) | darwin-camerad -l | darwin-camerad -t [N [SECONDS]]\n");
+		fprintf(stderr, "usage: darwin-camerad (darwin-launcher's) | darwin-camerad -l | darwin-camerad -t [N [SECONDS]]\n");
 		return 2;
 	}
 	if (!listing && !testing) {
-		struct umc_msg hello = { .magic = UMC_MAGIC, .op = UMC_HELLO, .a = { 1, 0, 0, 0 } };
+		struct gsi_camera_msg hello = { .magic = GSI_CAMERA_MAGIC, .op = GSI_CAMERA_HELLO, .a = { 1, 0, 0, 0 } };
 
-		mem = mmap(NULL, UMC_MEM_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, UMC_MEM_FD, 0);
+		mem = mmap(NULL, GSI_CAMERA_MEM_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, GSI_CAMERA_MEM_FD, 0);
 		if (mem == MAP_FAILED || send(sock, &hello, sizeof(hello), MSG_NOSIGNAL) != (ssize_t)sizeof(hello)) {
-			say("no umk (%s)\n", strerror(errno));
+			say("no darwin-launcher (%s)\n", strerror(errno));
 			return 1;
 		}
 	}
@@ -636,7 +639,7 @@ main(int argc, char **argv)
 	list_cameras();
 	/*
 	 * (none yet: the camera server may be up before the vendor's camera provider is -- it came back after the provider
-	 * had died, with no camera at all, and they came a moment later -- so in umk's run it is asked again, every second
+	 * had died, with no camera at all, and they came a moment later -- so in darwin-launcher's run it is asked again, every second
 	 * for two minutes, then every five seconds for as long as there are none (the main loop); the kernel meanwhile
 	 * answers Darwin's reads with EAGAIN, which it takes for "not yet")
 	 */
@@ -644,8 +647,8 @@ main(int argc, char **argv)
 		sleep(1);
 		list_cameras();
 	}
-	say("%d cameras of use: Darwin's back one %d, its front one %d, upside down 0x%x\n", ncams, back == UMC_NONE ? -1 : back,
-	    front == UMC_NONE ? -1 : front, upside_down);
+	say("%d cameras of use: Darwin's back one %d, its front one %d, upside down 0x%x\n", ncams, back == GSI_CAMERA_NONE ? -1 : back,
+	    front == GSI_CAMERA_NONE ? -1 : front, upside_down);
 	if (ncams == 0) {
 		say_camera_services();
 	}
@@ -655,22 +658,22 @@ main(int argc, char **argv)
 	if (testing) {
 		return test(argc > 2 ? atoi(argv[2]) : 0, argc > 3 && atoi(argv[3]) > 0 ? atoi(argv[3]) : 5);
 	}
-	struct umc_msg cameras = { .magic = UMC_MAGIC, .op = UMC_CAMERAS,
+	struct gsi_camera_msg cameras = { .magic = GSI_CAMERA_MAGIC, .op = GSI_CAMERA_CAMERAS,
 		.a = { (uint32_t)ncams, (uint32_t)back, (uint32_t)front, upside_down } };
 	(void)send(sock, &cameras, sizeof(cameras), MSG_NOSIGNAL);
 	for (;;) {
 		struct pollfd pfd = { .fd = sock, .events = POLLIN };
-		struct umc_msg m;
+		struct gsi_camera_msg m;
 		const int ready = poll(&pfd, 1, running >= 0 ? 250 : ncams == 0 ? 5000 : -1);
 
 		if (ncams == 0) {
 			list_cameras();
 			if (ncams > 0) {
-				struct umc_msg now = { .magic = UMC_MAGIC, .op = UMC_CAMERAS,
+				struct gsi_camera_msg now = { .magic = GSI_CAMERA_MAGIC, .op = GSI_CAMERA_CAMERAS,
 					.a = { (uint32_t)ncams, (uint32_t)back, (uint32_t)front, upside_down } };
 
 				say("%d cameras of use now: Darwin's back one %d, its front one %d\n", ncams, back,
-				    front == UMC_NONE ? -1 : front);
+				    front == GSI_CAMERA_NONE ? -1 : front);
 				(void)send(sock, &now, sizeof(now), MSG_NOSIGNAL);
 			}
 		}
@@ -680,7 +683,7 @@ main(int argc, char **argv)
 		}
 
 		if (running >= 0 && atomic_load(&lost)) {
-			struct umc_msg failed = { .magic = UMC_MAGIC, .op = UMC_FAILED,
+			struct gsi_camera_msg failed = { .magic = GSI_CAMERA_MAGIC, .op = GSI_CAMERA_FAILED,
 				.a = { (uint32_t)running, (uint32_t)atomic_load(&lost), 0, 0 } };
 
 			(void)send(sock, &failed, sizeof(failed), MSG_DONTWAIT | MSG_NOSIGNAL);
@@ -693,23 +696,23 @@ main(int argc, char **argv)
 		if (got <= 0) {
 			break;
 		}
-		if (got != (ssize_t)sizeof(m) || m.magic != UMC_MAGIC) {
+		if (got != (ssize_t)sizeof(m) || m.magic != GSI_CAMERA_MAGIC) {
 			continue;
 		}
-		if (m.op == UMC_START && (int)m.a[0] == running) {
+		if (m.op == GSI_CAMERA_START && (int)m.a[0] == running) {
 			stop_at_ms = 0;         /* (asked for again before its stop: kept) */
-		} else if (m.op == UMC_START && m.a[0] < (uint32_t)ncams) {
+		} else if (m.op == GSI_CAMERA_START && m.a[0] < (uint32_t)ncams) {
 			if (camera_start((int)m.a[0]) != ACAMERA_OK) {
-				struct umc_msg failed = { .magic = UMC_MAGIC, .op = UMC_FAILED, .a = { m.a[0], 0, 0, 0 } };
+				struct gsi_camera_msg failed = { .magic = GSI_CAMERA_MAGIC, .op = GSI_CAMERA_FAILED, .a = { m.a[0], 0, 0, 0 } };
 
 				(void)send(sock, &failed, sizeof(failed), MSG_DONTWAIT | MSG_NOSIGNAL);
 			}
-		} else if (m.op == UMC_STOP && running >= 0 && stop_at_ms == 0) {
+		} else if (m.op == GSI_CAMERA_STOP && running >= 0 && stop_at_ms == 0) {
 			stop_at_ms = now_ms() + STOP_LATER_MS;
 		}
 	}
-	camera_stop("umk is gone");
+	camera_stop("darwin-launcher is gone");
 	ACameraManager_delete(manager);
-	say("umk is gone: the end\n");
+	say("darwin-launcher is gone: the end\n");
 	return 0;
 }

@@ -15,24 +15,24 @@ tags yet, so the current work is one section.
   driven through Android's HALs. It comes from hakios-gsi (vcvkk). `gsi/build.sh` makes it in six layers (Google's
   image, the kernel, Android's side, the GPU, iOS out of your IPSW, the image), says beforehand what each still needs, and
   takes any layer from another build. The kernel was built and linked for it from this tree; **a whole image from this tree
-  has not been built or booted yet**. ([gsi.md](Documentation/gsi.md), [um.md](Documentation/um.md))
+  has not been built or booted yet**. ([gsi.md](Documentation/gsi.md), [gsi-internals.md](Documentation/gsi-internals.md))
 
 - **The GSI's drivers, tried without a phone.** Disks, touch, sound, sensors, cameras, positions and Wi-Fi of the kernel that
   runs as a Linux program had no test; a Linux played by the build machine found twelve faults, now mended. A write that had
   to be on the storage could be lost with the power, a finger or the power key could stay down, a microphone, camera or
   receiver could be left running, a Wi-Fi that went down took a whole processor, and its passphrase stayed in memory.
-  **Not seen on a phone yet.** ([um.md](Documentation/um.md))
+  **Not seen on a phone yet.** ([gsi-internals.md](Documentation/gsi-internals.md))
 
 - **The GSI's Wi-Fi says what is so.** A network lost while the phone scanned was shown as joined for good, a join could be
   called done because of the network before it, and one late answer of Android's `wpa_supplicant` mixed up all that followed.
-  Mended in `darwin-wifid`, which has a test now. **Not seen on a phone yet.** ([um.md](Documentation/um.md))
+  Mended in `darwin-wifid`, which has a test now. **Not seen on a phone yet.** ([gsi-internals.md](Documentation/gsi-internals.md))
 
 - **The GSI's GPU server believes no program's numbers.** On phones where it draws through OpenGL ES, any program could send a
   draw with more vertices than it had written, and the server read on into another program's memory or ended, and all graphics
   with it. Sizes are measured first now. On an Adreno, the frame after a hang of the GPU was thrown away with the hung ones; a
   Mali that failed the test at the start kept 192 MB for good; every restart of the window server left its frames' buffers
   behind. The phone's clock, once a year ahead, can be set right again. **Not built with Android's NDK here and not seen on a
-  phone yet.** ([um.md](Documentation/um.md))
+  phone yet.** ([gsi-internals.md](Documentation/gsi-internals.md))
 
 - **The GSI's Android side, gone through part by part.** The launcher did not even build since a header had moved. A phone whose
   processor limit cannot be set lost its thermal protection at the first look, one with cores switched off by the vendor's
@@ -40,7 +40,7 @@ tags yet, so the current work is one section.
   the picture off for good; a slow vibration motor played a tap four times and a long vibration as hundreds of taps; a
   lost microphone stayed lost; a page taken from a program could stay readable to it once it had 65530 mappings. `dsuput`
   removes everything it installed and checks what it reads. Each part has a test now, over a phone made of files or a Linux
-  the test plays. **Not built with Android's NDK here and not seen on a phone yet.** ([um.md](Documentation/um.md))
+  the test plays. **Not built with Android's NDK here and not seen on a phone yet.** ([gsi-internals.md](Documentation/gsi-internals.md))
 
 - **The GPU keeps nothing that is somebody else's.** In the GSI, large buffers the kernel makes ahead were given back to the
   phone's GPU driver only in part, and the GPU could still write pages that had gone to others; a buffer the GPU had refused

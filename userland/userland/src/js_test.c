@@ -3,7 +3,7 @@
  * FJCVTZS and a CSET of Z on arm64e) and ToInt32's conversions (|0, >>>0); each answer is checked against one worked
  * out apart from JSC (by hand, and by another engine: node gives the same). On a processor without JSCVT (the
  * Cortex-A53 to A78) every FJCVTZS traps and is done by the stub (gsi/stub/a64simd.h) or, before, by the kernel
- * (a64emu.c); the time it prints is the scripts' (Documentation/um.md, ARMv8.0).
+ * (a64emu.c); the time it prints is the scripts' (Documentation/gsi-internals.md, ARMv8.0).
  */
 #include <JavaScriptCore/JavaScriptCore.h>
 #include <stdio.h>

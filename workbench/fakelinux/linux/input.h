@@ -1,4 +1,4 @@
-/* As much of Linux's <linux/input.h> as darwin-hapticd asks for, for the build machine (workbench/um_haptic_test.c answers) */
+/* As much of Linux's <linux/input.h> as darwin-hapticd asks for, for the build machine (workbench/gsi_haptic_test.c answers) */
 #ifndef FAKE_LINUX_INPUT_H
 #define FAKE_LINUX_INPUT_H
 

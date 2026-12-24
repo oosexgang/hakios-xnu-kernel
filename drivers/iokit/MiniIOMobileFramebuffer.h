@@ -86,7 +86,7 @@ enum {
 #define FRAME_TIMES             64                      /* milliseconds told apart between two frames */
 #define FRAME_PAUSE             90                      /* from so many on, nothing was moving: not a slow frame */
 #define SWAP_GPU_MS             500                     /* a frame the GPU has not drawn by then is shown as it is */
-#define SWAP_GPU_LATEST_MS      10000                   /* arch/um: ... unless it is the latest: then by this (show()) */
+#define SWAP_GPU_LATEST_MS      10000                   /* the GSI: ... unless it is the latest: then by this (show()) */
 #define SWAP_NEW_MS             33                      /* ... and one not yet given to the GPU at all is waited for this long (show()) */
 #define SHOWN_SLOTS             8                       /* the surfaces whose last shown submission is kept (fShown) */
 #define SWAP_HELD_MS            700                     /* a swap that cannot be taken by then is not shown at all */
@@ -250,9 +250,9 @@ public:
 	MiniIOSurface * fPendingSurface;
 	uint32_t        fPipeSaved[13];
 	bool            fPipeScaled, fScanoutOK;
-#if DARWIN_UM
-	uint32_t        fUmPendingSeq;          /* the launcher's number for the frame flushed last (um_display_frame()) */
-	bool            fGpuShow;               /* scanout of the frames the GPU holds (um_display_gpu()), not of memory */
+#if DARWIN_GSI
+	uint32_t        fUmPendingSeq;          /* the launcher's number for the frame flushed last (gsi_display_frame()) */
+	bool            fGpuShow;               /* scanout of the frames the GPU holds (gsi_display_gpu()), not of memory */
 #endif
 	uint32_t        fScaledW, fScaledH, fScaledStride;
 	uint32_t        fStatScanned, fStatFlushLate;

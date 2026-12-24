@@ -1,12 +1,12 @@
 /*
- * Darwin arch/um: the kernel's pixels (32 bits, BGRA: blue in the low byte) as an fbdev framebuffer has its own, by
+ * Darwin GSI: the kernel's pixels (32 bits, BGRA: blue in the low byte) as an fbdev framebuffer has its own, by
  * its struct fb_var_screeninfo: 16, 24 or 32 bits a pixel, each channel at its offset and of its length, packed and
  * little-endian. The older Qualcomm phones show through fbdev (MDSS's, Linux 3.18 to 4.9), and not every one at 32
  * bits: RGB565 and RGB888 are met. display.c takes the usual 32-bit layouts by a copy (or red and blue swapped) and
  * the rest a pixel at a time, here.
  */
-#ifndef UM_FBPIXEL_H
-#define UM_FBPIXEL_H
+#ifndef GSI_FBPIXEL_H
+#define GSI_FBPIXEL_H
 
 #include <stdint.h>
 
@@ -88,4 +88,4 @@ fbpixel_row(const struct fbpixel *f, uint8_t *to, const uint32_t *from, uint32_t
 	}
 }
 
-#endif /* UM_FBPIXEL_H */
+#endif /* GSI_FBPIXEL_H */

@@ -147,13 +147,13 @@ diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
  kern_return_t
  revalidate_text_page(task_t task, vm_map_offset_t code_addr)
  {
-+#if DARWIN_UM
-+	/* (arch/um changes text pages on purpose before a process runs them, osfmk/um/um_user.c's
-+	 * um_user_patch_text(): their signatures would find every one of them corrupt, and toss it) */
++#if DARWIN_GSI
++	/* (gsi changes text pages on purpose before a process runs them, osfmk/gsi/gsi_user.c's
++	 * gsi_user_patch_text(): their signatures would find every one of them corrupt, and toss it) */
 +	(void)task;
 +	(void)code_addr;
 +	return KERN_SUCCESS;
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
  	kern_return_t          kr;
  	vm_map_t               map;
  	vm_object_t            object = NULL;
@@ -209,12 +209,12 @@ diff --git a/osfmk/vm/vm_object.c b/osfmk/vm/vm_object.c
  						pmap_options |= PMAP_OPTIONS_SET_REUSABLE;
  					}
  				}
-+#if DARWIN_UM
-+				/* (arch/um: see vm_object_deactivate_pages()) */
++#if DARWIN_GSI
++				/* (gsi: see vm_object_deactivate_pages()) */
 +				if (flags & DEACTIVATE_REUSABLE) {
 +					clear_refmod_mask = 0;
 +				}
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
  				if (flags & DEACTIVATE_CLEAR_REFMOD) {
  					/*
  					 * The caller didn't clear the refmod bits in advance.
@@ -222,9 +222,9 @@ diff --git a/osfmk/vm/vm_object.c b/osfmk/vm/vm_object.c
  		if (reusable_page) {
  			pmap_clear_refmod_options |= PMAP_OPTIONS_SET_REUSABLE;
  		}
-+#if DARWIN_UM
++#if DARWIN_GSI
 +		/*
-+		 * (arch/um: a page made reusable keeps its mappings' access and modified bits. Clearing them takes
++		 * (gsi: a page made reusable keeps its mappings' access and modified bits. Clearing them takes
 +		 * the page from the process's Linux mappings -- a request to the process, a quarter of a
 +		 * millisecond on the Galaxy M21 -- and its next touch is a fault of a signal's cost, where a
 +		 * processor's TLB invalidation and access-flag fault take nanoseconds and a microsecond: malloc
@@ -236,7 +236,7 @@ diff --git a/osfmk/vm/vm_object.c b/osfmk/vm/vm_object.c
 +		if (reusable_page) {
 +			pmap_clear_refmod_mask = 0;
 +		}
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
  
  		refmod_cleared = pmap_clear_refmod_range_options(pmap, pmap_offset, pmap_offset + size, pmap_clear_refmod_mask, pmap_clear_refmod_options);
  		if (refmod_cleared) {
@@ -274,9 +274,9 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
  	mach_vm_offset_t   sfm_min_address,
  	mach_vm_offset_t   sfm_max_address);
  
-+#if DARWIN_UM
-+extern void um_lse_region_mapped(vm_map_t config_map, vm_map_t sr_map, int nfiles, struct _sr_file_mappings *files);
-+#endif /* DARWIN_UM */
++#if DARWIN_GSI
++extern void gsi_lse_region_mapped(vm_map_t config_map, vm_map_t sr_map, int nfiles, struct _sr_file_mappings *files);
++#endif /* DARWIN_GSI */
 +
  /*
   * Establish some mappings of a file in the shared region.
@@ -285,13 +285,13 @@ diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
  	}
  
  	if (kr == KERN_SUCCESS) {
-+#if DARWIN_UM
++#if DARWIN_GSI
 +		/*
-+		 * (arch/um: the region's holes, for the trampolines of the atomics a processor lacks, and its cache's
-+		 * instructions, read through the config map: osfmk/um/um_lse.c)
++		 * (gsi: the region's holes, for the trampolines of the atomics a processor lacks, and its cache's
++		 * instructions, read through the config map: osfmk/gsi/gsi_lse.c)
 +		 */
-+		um_lse_region_mapped(shared_region->sr_config_map, sr_map, sr_file_mappings_count, sr_file_mappings);
-+#endif /* DARWIN_UM */
++		gsi_lse_region_mapped(shared_region->sr_config_map, sr_map, sr_file_mappings_count, sr_file_mappings);
++#endif /* DARWIN_GSI */
  		vm_map_deallocate(shared_region->sr_config_map);
  		shared_region->sr_config_map = VM_MAP_NULL;
  	}

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Darwin arch/um: Mesa's PanVK, the Vulkan driver of Mali GPUs, for a phone whose Mali has Arm's kbase driver and no
+# Darwin GSI: Mesa's PanVK, the Vulkan driver of Mali GPUs, for a phone whose Mali has Arm's kbase driver and no
 # panfrost (Samsung's Exynos phones): into OUT (default gsi/gpud/build) as libvulkan_panfrost.so, which mkgsi.sh
 # puts in /system/lib64/. PanVK speaks panfrost's DRM interface; kbase/kbase_drm.c answers it over kbase's, linked in
 # with the linker's --wrap of the C library's calls on files (the comment at its top).
@@ -42,7 +42,7 @@ PATH=$HOST_TOOLS/bin:$PATH
 export LD_LIBRARY_PATH=$HOST_TOOLS/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 # shellcheck source=../sdk.sh
 source "$HERE/../sdk.sh"
-um_ndk
+gsi_ndk
 TC=$NDK_BIN
 B=$MESA_SRC/build-darwin-panvk
 

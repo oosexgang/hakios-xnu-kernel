@@ -24,9 +24,9 @@
  *                seconds a try) its watchdog ended it
  *   package_native  no name for any uid -- an empty one for each it is asked about: the media metrics service takes
  *                the first of them without looking whether there is one (UidInfo::getCachedInfo(), names[0]), and with
- *                none died of it (SIGSEGV) twice each time umk started, a tombstone each -- no installers, no playback
- *                capture allowed (an empty array): the audio server's dump and its media package manager ask it, and
- *                wait as for appops
+ *                none died of it (SIGSEGV) twice each time darwin-launcher started, a tombstone each -- no installers,
+ *                no playback capture allowed (an empty array): the audio server's dump and its media package manager
+ *                ask it, and wait as for appops
  *   permission_checker  every permission granted and every operation allowed (PERMISSION_GRANTED and MODE_ALLOWED are
  *                both 0): the camera server checks each client's through it and waited ten seconds a call for it
  *   media.camera.proxy  the camera server's CameraServiceProxy: no camera disabled, no rotate-and-crop or autoframing
@@ -48,9 +48,9 @@
  *                its fingerprint HAL, twoshay, gxp_logging and trusty_metricsd likewise. VINTF-stable, as the
  *                framework's own is: libbinder refuses the vendor's side a call of a binder of the system's stability
  *
- * Every process here is the machine's (umk's, and Android's own daemons): there is nobody to say no to. Where a name is
- * taken already -- a phone whose own framework runs, the test instance started under it -- that one is left alone and
- * said so.
+ * Every process here is the machine's (darwin-launcher's, and Android's own daemons): there is nobody to say no to.
+ * Where a name is taken already -- a phone whose own framework runs, the test instance started under it -- that one is
+ * left alone and said so.
  *
  *   darwin-standin             (init's, from darwin.rc; as root in the GSI's domain, which may add these names)
  */

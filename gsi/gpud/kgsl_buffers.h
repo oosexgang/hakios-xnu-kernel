@@ -1,8 +1,8 @@
 /*
- * Darwin arch/um: which buffers of the kernel's kgsl has, for darwin-gpud (kgsl.cpp), apart from how kgsl is asked for them, so
+ * Darwin GSI: which buffers of the kernel's kgsl has, for darwin-gpud (kgsl.cpp), apart from how kgsl is asked for them, so
  * that the build machine can try it (workbench/kgsl_buffers_test.cpp).
  *
- * A buffer comes in by UMG_KGSL_MAP, its pages in one message or several, and is kgsl's with the last of them. The kernel may
+ * A buffer comes in by GSI_GPU_KGSL_MAP, its pages in one message or several, and is kgsl's with the last of them. The kernel may
  * enter one range of addresses as several buffers that follow each other (the ones it makes ahead: BoardGPU.cpp,
  * spareThread(), a megabyte at a time, others' work let through in between) and gives the whole range back at once: a range
  * given back takes with it every buffer that starts in it. One left behind would be the GPU's still -- its pages somebody
@@ -14,15 +14,15 @@
  *   void release(unsigned int id)                                       ... and lets go
  *   int fresh(uint64_t address, uint64_t bytes)                         the addresses with nothing in them again
  */
-#ifndef _UM_GPUD_KGSL_BUFFERS_H_
-#define _UM_GPUD_KGSL_BUFFERS_H_
+#ifndef _GSI_GPUD_KGSL_BUFFERS_H_
+#define _GSI_GPUD_KGSL_BUFFERS_H_
 
 #include <errno.h>
 #include <stdint.h>
 
 #include <map>
 
-#include "um_gpu.h"
+#include "gsi_gpu.h"
 
 template <typename OS>
 class kgsl_buffers {
@@ -43,9 +43,9 @@ public:
 		return n;
 	}
 
-	/* a buffer's pages, runs of the machine's, from offset on; and with UMG_KGSL_LAST, the buffer taken by kgsl */
+	/* a buffer's pages, runs of the machine's, from offset on; and with GSI_GPU_KGSL_LAST, the buffer taken by kgsl */
 	int
-	map(uint64_t address, uint64_t size, uint64_t offset, uint32_t flags, const umg_kgsl_run *runs, uint32_t n)
+	map(uint64_t address, uint64_t size, uint64_t offset, uint32_t flags, const gsi_gpu_kgsl_run *runs, uint32_t n)
 	{
 		buffer &b = buffers[address];
 		uint64_t at = offset;
@@ -54,7 +54,7 @@ public:
 		if (b.id != 0)
 			return -EEXIST;
 		for (uint32_t i = 0; i < n && !r; i++) {
-			const umg_kgsl_run &run = runs[i];
+			const gsi_gpu_kgsl_run &run = runs[i];
 
 			if (run.phys < ram_phys || run.bytes == 0 || run.bytes > ram_bytes ||
 			    run.phys - ram_phys > ram_bytes - run.bytes || ((run.phys | run.bytes) & (PAGE - 1)) ||
@@ -67,11 +67,11 @@ public:
 			b.runs++;
 			mappings++;
 		}
-		if (!r && (flags & UMG_KGSL_LAST)) {
+		if (!r && (flags & GSI_GPU_KGSL_LAST)) {
 			if (!in_range(address, size) || at != size)
 				r = -EINVAL;
 			else
-				r = os.import(address, size, flags & UMG_KGSL_READ_ONLY, &b.id);
+				r = os.import(address, size, flags & GSI_GPU_KGSL_READ_ONLY, &b.id);
 			if (!r) {
 				b.size = size;
 				bytes += size;
@@ -117,7 +117,7 @@ private:
 	static constexpr uint64_t PAGE = 4096;
 	struct buffer {
 		uint64_t size = 0;
-		unsigned int id = 0;            /* kgsl's; 0: pages mapped, not yet taken (no UMG_KGSL_LAST so far) */
+		unsigned int id = 0;            /* kgsl's; 0: pages mapped, not yet taken (no GSI_GPU_KGSL_LAST so far) */
 		uint32_t runs = 0;              /* the mappings it was made of */
 	};
 	std::map<uint64_t, buffer> buffers;     /* by address */
@@ -132,4 +132,4 @@ private:
 	}
 };
 
-#endif /* _UM_GPUD_KGSL_BUFFERS_H_ */
+#endif /* _GSI_GPUD_KGSL_BUFFERS_H_ */

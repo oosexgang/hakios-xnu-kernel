@@ -1,9 +1,9 @@
 /*
- * Darwin arch/um: lines of text on the panel (screen.c), for what has to be read on a phone with nothing else to show
- * it: the GSI's boot log before iOS draws (gsi/image/klog.c -s), and why umk cannot start.
+ * Darwin GSI: lines of text on the panel (screen.c), for what has to be read on a phone with nothing else to show
+ * it: the GSI's boot log before iOS draws (gsi/image/klog.c -s), and why darwin-launcher cannot start.
  */
-#ifndef _UM_HOST_SCREEN_H_
-#define _UM_HOST_SCREEN_H_
+#ifndef _GSI_HOST_SCREEN_H_
+#define _GSI_HOST_SCREEN_H_
 
 #include <stdint.h>
 
@@ -37,4 +37,4 @@ void screen_add(struct screen *s, uint32_t rgb, const char *line);
 /* all of it to the panel */
 void screen_draw(struct screen *s);
 
-#endif /* _UM_HOST_SCREEN_H_ */
+#endif /* _GSI_HOST_SCREEN_H_ */

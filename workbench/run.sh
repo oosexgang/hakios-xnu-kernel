@@ -242,31 +242,31 @@ iokit_test() {
 for test in iosurface_test hid_resource_test ioreport_test framebuffer_test board_gpu_test; do
 	job "$test (host${CXX_SANITIZE[0]:+, sanitizers})" iokit_test $test
 done
-# ... and the GPU's clients of arch/um, with the kernel's side of the Mali under them (gsi/drivers/um_mali.c)
-um_gpu_test() {
-	local flags=(-DDARWIN_UM=1 -DKERNEL "${DRIVER_FLAGS[@]}")
+# ... and the GPU's clients of the GSI, with the kernel's side of the Mali under them (gsi/drivers/gsi_mali.c)
+gsi_gpu_test() {
+	local flags=(-DDARWIN_GSI=1 -DKERNEL "${DRIVER_FLAGS[@]}")
 
-	"$CC" "${flags[@]}" "${CXX_SANITIZE[@]}" -c "$HERE/fakekernel/fakekernel.c" -o "$WORK/um_gpu_test.fakekernel.o" &&
-		"$CC" "${flags[@]}" "${CXX_SANITIZE[@]}" -c "$WORK/kernel/bsd/dev/um/um_mali.c" -o "$WORK/um_gpu_test.um_mali.o" &&
-		scenario_test "" um_gpu_test "$CXX" -I"$HERE/fakeiokit" "${flags[@]/-std=gnu11/-std=gnu++17}" -Wno-multichar \
-			-I"$WORK/kernel/iokit/Kernel" "${CXX_SANITIZE[@]}" "$HERE/um_gpu_test.cpp" "$HERE/fakeiokit/fakeiokit.cpp" \
-			"$WORK/um_gpu_test.fakekernel.o" "$WORK/um_gpu_test.um_mali.o"
+	"$CC" "${flags[@]}" "${CXX_SANITIZE[@]}" -c "$HERE/fakekernel/fakekernel.c" -o "$WORK/gsi_gpu_test.fakekernel.o" &&
+		"$CC" "${flags[@]}" "${CXX_SANITIZE[@]}" -c "$WORK/kernel/bsd/dev/gsi/gsi_mali.c" -o "$WORK/gsi_gpu_test.gsi_mali.o" &&
+		scenario_test "" gsi_gpu_test "$CXX" -I"$HERE/fakeiokit" "${flags[@]/-std=gnu11/-std=gnu++17}" -Wno-multichar \
+			-I"$WORK/kernel/iokit/Kernel" "${CXX_SANITIZE[@]}" "$HERE/gsi_gpu_test.cpp" "$HERE/fakeiokit/fakeiokit.cpp" \
+			"$WORK/gsi_gpu_test.fakekernel.o" "$WORK/gsi_gpu_test.gsi_mali.o"
 }
-job "um_gpu_test (host${CXX_SANITIZE[0]:+, sanitizers})" um_gpu_test
+job "gsi_gpu_test (host${CXX_SANITIZE[0]:+, sanitizers})" gsi_gpu_test
 # ... and its other drivers, which speak to Linux and Android's side (gsi/drivers), Linux played by the test: a program of
-# all of them, the Wi-Fi's memory kept for the test to look through (um_kept.h)
-um_drivers_test() {
-	local driver flags=(-DDARWIN_UM=1 -DKERNEL "${DRIVER_FLAGS[@]}" "${SANITIZE[@]}") objects=()
+# all of them, the Wi-Fi's memory kept for the test to look through (gsi_kept.h)
+gsi_drivers_test() {
+	local driver flags=(-DDARWIN_GSI=1 -DKERNEL "${DRIVER_FLAGS[@]}" "${SANITIZE[@]}") objects=()
 
 	for driver in disk input audio sensors camera gnss; do
-		"$CC" "${flags[@]}" -c "$WORK/kernel/bsd/dev/um/um_$driver.c" -o "$WORK/um_drivers_test.$driver.o" || return 1
-		objects+=("$WORK/um_drivers_test.$driver.o")
+		"$CC" "${flags[@]}" -c "$WORK/kernel/bsd/dev/gsi/gsi_$driver.c" -o "$WORK/gsi_drivers_test.$driver.o" || return 1
+		objects+=("$WORK/gsi_drivers_test.$driver.o")
 	done
-	"$CC" "${flags[@]}" -include "$HERE/um_kept.h" -c "$WORK/kernel/bsd/dev/um/um_wifi.c" -o "$WORK/um_drivers_test.wifi.o" &&
-		scenario_test "" um_drivers_test "$CC" "${flags[@]}" -I"$WORK/kernel/osfmk/um" "$HERE/um_drivers_test.c" \
-			"$HERE/fakekernel/fakekernel.c" "$WORK/um_drivers_test.wifi.o" "${objects[@]}"
+	"$CC" "${flags[@]}" -include "$HERE/gsi_kept.h" -c "$WORK/kernel/bsd/dev/gsi/gsi_wifi.c" -o "$WORK/gsi_drivers_test.wifi.o" &&
+		scenario_test "" gsi_drivers_test "$CC" "${flags[@]}" -I"$WORK/kernel/osfmk/gsi" "$HERE/gsi_drivers_test.c" \
+			"$HERE/fakekernel/fakekernel.c" "$WORK/gsi_drivers_test.wifi.o" "${objects[@]}"
 }
-job "um_drivers_test (host$SANITIZED)" um_drivers_test
+job "gsi_drivers_test (host$SANITIZED)" gsi_drivers_test
 # ... the Wi-Fi's host between the kernel and the phone's wpa_supplicant, both played by the test (gsi/daemons/wifid/station.c)
 wifid_test() {
 	scenario_test "" wifid_test "$CC" -std=gnu11 -Wall -Wextra -Werror -O2 -pthread "${SANITIZE[@]}" -DCONTROL_WAIT_MS=300 \
@@ -288,42 +288,42 @@ dsuput_test() {
 }
 job "dsuput_test (host$SANITIZED)" dsuput_test
 # ... the launcher's files that are the build machine's as well (gsi/host)
-UMK=("$CC" -std=gnu11 -Wall -Wextra -Werror -O2 "${SANITIZE[@]}" -I"$HERE/../gsi/host" -I"$HERE/../gsi/kernel")
-um_image_test() {
-	"${UMK[@]}" -o "$WORK/um_image_test" "$HERE/um_image_test.c" "$HERE/../gsi/host/image.c" && "$WORK/um_image_test"
+LAUNCHER=("$CC" -std=gnu11 -Wall -Wextra -Werror -O2 "${SANITIZE[@]}" -I"$HERE/../gsi/host" -I"$HERE/../gsi/kernel")
+gsi_image_test() {
+	"${LAUNCHER[@]}" -o "$WORK/gsi_image_test" "$HERE/gsi_image_test.c" "$HERE/../gsi/host/image.c" && "$WORK/gsi_image_test"
 }
-job "um_image_test (host$SANITIZED)" um_image_test
-um_tree_test() {
-	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_tree_test" "$HERE/um_tree_test.c" "$HERE/../gsi/host/tree.c" &&
-		"$WORK/um_tree_test"
+job "gsi_image_test (host$SANITIZED)" gsi_image_test
+gsi_tree_test() {
+	"${LAUNCHER[@]}" -I"$HERE/fakelinux" -o "$WORK/gsi_tree_test" "$HERE/gsi_tree_test.c" "$HERE/../gsi/host/tree.c" &&
+		"$WORK/gsi_tree_test"
 }
-job "um_tree_test (host$SANITIZED)" um_tree_test
-um_hosts_test() {
-	"${UMK[@]}" -o "$WORK/um_hosts_test" "$HERE/um_hosts_test.c" && "$WORK/um_hosts_test"
+job "gsi_tree_test (host$SANITIZED)" gsi_tree_test
+gsi_hosts_test() {
+	"${LAUNCHER[@]}" -o "$WORK/gsi_hosts_test" "$HERE/gsi_hosts_test.c" && "$WORK/gsi_hosts_test"
 }
-job "um_hosts_test (host$SANITIZED)" um_hosts_test
-um_thermal_test() {
-	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_thermal_test" "$HERE/um_thermal_test.c" && "$WORK/um_thermal_test"
+job "gsi_hosts_test (host$SANITIZED)" gsi_hosts_test
+gsi_thermal_test() {
+	"${LAUNCHER[@]}" -I"$HERE/fakelinux" -o "$WORK/gsi_thermal_test" "$HERE/gsi_thermal_test.c" && "$WORK/gsi_thermal_test"
 }
-job "um_thermal_test (host$SANITIZED)" um_thermal_test
+job "gsi_thermal_test (host$SANITIZED)" gsi_thermal_test
 # ... the time of day
-um_clock_test() {
-	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_clock_test" "$HERE/um_clock_test.c" && "$WORK/um_clock_test"
+gsi_clock_test() {
+	"${LAUNCHER[@]}" -I"$HERE/fakelinux" -o "$WORK/gsi_clock_test" "$HERE/gsi_clock_test.c" && "$WORK/gsi_clock_test"
 }
-job "um_clock_test (host$SANITIZED)" um_clock_test
-um_haptic_test() {
-	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_haptic_test" "$HERE/um_haptic_test.c" && "$WORK/um_haptic_test"
+job "gsi_clock_test (host$SANITIZED)" gsi_clock_test
+gsi_haptic_test() {
+	"${LAUNCHER[@]}" -I"$HERE/fakelinux" -o "$WORK/gsi_haptic_test" "$HERE/gsi_haptic_test.c" && "$WORK/gsi_haptic_test"
 }
-job "um_haptic_test (host$SANITIZED)" um_haptic_test
-um_display_test() {
-	"${UMK[@]}" -I"$HERE/fakelinux" -o "$WORK/um_display_test" "$HERE/um_display_test.c" && "$WORK/um_display_test"
+job "gsi_haptic_test (host$SANITIZED)" gsi_haptic_test
+gsi_display_test() {
+	"${LAUNCHER[@]}" -I"$HERE/fakelinux" -o "$WORK/gsi_display_test" "$HERE/gsi_display_test.c" && "$WORK/gsi_display_test"
 }
-job "um_display_test (host$SANITIZED)" um_display_test
+job "gsi_display_test (host$SANITIZED)" gsi_display_test
 # ... and the stub's, which every process of the system starts as (gsi/stub)
-um_stub_map_test() {
-	"${UMK[@]}" -o "$WORK/um_stub_map_test" "$HERE/um_stub_map_test.c" && "$WORK/um_stub_map_test"
+gsi_stub_map_test() {
+	"${LAUNCHER[@]}" -o "$WORK/gsi_stub_map_test" "$HERE/gsi_stub_map_test.c" && "$WORK/gsi_stub_map_test"
 }
-job "um_stub_map_test (host$SANITIZED)" um_stub_map_test
+job "gsi_stub_map_test (host$SANITIZED)" gsi_stub_map_test
 # ... and darwin-gpud's books of the buffers the phone's kgsl has (gsi/gpud/kgsl_buffers.h)
 kgsl_buffers_test() {
 	"$CXX" -std=c++17 -Wall -Wextra -Werror -O2 "${CXX_SANITIZE[@]}" -I"$HERE/../gsi/gpud" -I"$HERE/../gsi/kernel" \
@@ -355,24 +355,24 @@ for test in camera_isp_test lx_wpa_test fbpixel_test; do
 		aarch64-linux-gnu-gcc -static "${PLAIN_FLAGS[@]}" "$HERE/$test.c"
 done
 
-# arch/um, the GSI's kernel, on an ARMv8.0 processor (a Cortex-A53 or A73): the LSE and RCpc instructions the stub does
+# the GSI's kernel on an ARMv8.0 processor (a Cortex-A53 or A73): the LSE and RCpc instructions the stub does
 # when they trap (gsi/stub/a64v80.h), its half-precision arithmetic, FMLAL, FCMA, dot product, RDM, SHA-512 and SHA-3
 # (a64fp16.h, a64simd.h: compiled by clang as the stub is, whose FP inside -mgeneral-regs-only GCC refuses), the kernel's
-# atomics (gsi/kernel/um_atomics.s, its Mach-O names made ELF's and assembled by clang, the kernel's assembler), its ID
-# registers on a Linux before 4.11 (um_idregs.h) and the trampolines it puts in the shared cache's place of LSE's, LRCPC2's
-# and FJCVTZS's instructions and of the Cortex-A53's errata 843419 and 835769 (um_lse.h).
+# atomics (gsi/kernel/gsi_atomics.s, its Mach-O names made ELF's and assembled by clang, the kernel's assembler), its ID
+# registers on a Linux before 4.11 (gsi_idregs.h) and the trampolines it puts in the shared cache's place of LSE's, LRCPC2's
+# and FJCVTZS's instructions and of the Cortex-A53's errata 843419 and 835769 (gsi_lse.h).
 # Built for aarch64 Linux and run under qemu-aarch64: as an ARMv8.0 core (-cpu cortex-a53), where the instructions trap,
-# and as one that has them (-cpu max). um_test NAME CPU...
-UM_TESTS="a64v80_test a64simd_test um_atomics_test um_lse_test um_jscvt_test um_fp16_test um_a53_test um_objc_test um_idregs_test"
-um_test() {
+# and as one that has them (-cpu max). gsi_test NAME CPU...
+GSI_TESTS="a64v80_test a64simd_test gsi_atomics_test gsi_lse_test gsi_jscvt_test gsi_fp16_test gsi_a53_test gsi_objc_test gsi_idregs_test"
+gsi_test() {
 	local name=$1 cpu; shift
 	local source=("$HERE/$name.c") flags=(-static -std=gnu11 -Wall -Wextra -Werror -O2 -pthread)
 	case $name in
-	um_atomics_test)
-		sed -E -e 's/___aarch64_/um_aarch64_/g' -e 's/(adrp[[:space:]]+x16, [A-Za-z0-9_]+)@PAGE$/\1/' \
-			-e 's/\[x16, ([A-Za-z0-9_]+)@PAGEOFF\]/[x16, :lo12:\1]/' "$HERE/../gsi/kernel/um_atomics.s" > "$WORK/um_atomics.S"
-		clang --target=aarch64-linux-gnu -c "$WORK/um_atomics.S" -o "$WORK/um_atomics.o" || return 1
-		source+=("$WORK/um_atomics.o") ;;
+	gsi_atomics_test)
+		sed -E -e 's/___aarch64_/gsi_aarch64_/g' -e 's/(adrp[[:space:]]+x16, [A-Za-z0-9_]+)@PAGE$/\1/' \
+			-e 's/\[x16, ([A-Za-z0-9_]+)@PAGEOFF\]/[x16, :lo12:\1]/' "$HERE/../gsi/kernel/gsi_atomics.s" > "$WORK/gsi_atomics.S"
+		clang --target=aarch64-linux-gnu -c "$WORK/gsi_atomics.S" -o "$WORK/gsi_atomics.o" || return 1
+		source+=("$WORK/gsi_atomics.o") ;;
 	a64v80_test) flags+=(-mgeneral-regs-only -mno-outline-atomics) ;;
 	a64simd_test)
 		clang --target=aarch64-linux-gnu -std=gnu11 -Wall -Wextra -Werror -O2 -mgeneral-regs-only -mno-outline-atomics \
@@ -387,14 +387,14 @@ um_test() {
 }
 QEMU_A64=$(command -v qemu-aarch64 || command -v qemu-aarch64-static || true)
 if command -v aarch64-linux-gnu-gcc > /dev/null && command -v clang > /dev/null && [ -n "$QEMU_A64" ]; then
-	for test in $UM_TESTS; do
+	for test in $GSI_TESTS; do
 		# (the ID registers the kernel makes of AT_HWCAP where Linux does not answer them, against processors that do)
 		cpus=(cortex-a53 max)
-		[ "$test" != um_idregs_test ] || cpus=(cortex-a53 cortex-a57 cortex-a55 cortex-a76 neoverse-n1 a64fx cortex-a710 max)
-		job "$test (aarch64, qemu-aarch64)" um_test "$test" "${cpus[@]}"
+		[ "$test" != gsi_idregs_test ] || cpus=(cortex-a53 cortex-a57 cortex-a55 cortex-a76 neoverse-n1 a64fx cortex-a710 max)
+		job "$test (aarch64, qemu-aarch64)" gsi_test "$test" "${cpus[@]}"
 	done
 else
-	echo "== (no aarch64-linux-gnu-gcc, clang or qemu-aarch64: arch/um's tests are left out: $UM_TESTS)"
+	echo "== (no aarch64-linux-gnu-gcc, clang or qemu-aarch64: the GSI's tests are left out: $GSI_TESTS)"
 fi
 
 # the layer under the Wi-Fi driver (kernel/lx/src/lx_base.c): its work, timers, waits and memory on the host's threads, under

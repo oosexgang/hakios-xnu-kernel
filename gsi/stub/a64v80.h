@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: the atomics an ARMv8.0 core lacks, done in the process when one traps (the stub's SIGILL, stub.c).
+ * Darwin GSI: the atomics an ARMv8.0 core lacks, done in the process when one traps (the stub's SIGILL, stub.c).
  *
  * The system's code is built for Apple's cores: its atomics are ARMv8.1's (LSE: LDADD, LDCLR, LDEOR, LDSET, LDSMAX,
  * LDSMIN, LDUMAX, LDUMIN, the ST<op> they alias, SWP, CAS, CASP -- some 1.09 million of them in the dyld cache, in

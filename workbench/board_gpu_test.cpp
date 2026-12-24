@@ -348,7 +348,7 @@ buffers(void)
 	CHECK(entered.empty() && given.empty(), "%zu pages and %zu ranges are left", entered.size(), given.size());
 }
 
-/* a spare buffer the other side did not take is nobody's buffer (arch/um: darwin-gpud refuses) */
+/* a spare buffer the other side did not take is nobody's buffer (gsi: darwin-gpud refuses) */
 static void
 spare_refused(void)
 {

@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: ARMv8.2's half-precision arithmetic (FEAT_FP16) and FMLAL (FEAT_FHM), done in the process when one
+ * Darwin GSI: ARMv8.2's half-precision arithmetic (FEAT_FP16) and FMLAL (FEAT_FHM), done in the process when one
  * traps on an ARMv8.0 core (the stub's SIGILL, stub.c, after a64v80.h's atomics).
  *
  * iOS 27's dyld cache has some 78 thousand half-precision instructions -- libBNNS, VideoToolbox, CoreGraphics,

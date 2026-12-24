@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: darwin-sfshow's native side (SfShow.java), libdarwin-sfshow.so: the layer's frames.
+ * Darwin GSI: darwin-sfshow's native side (SfShow.java), libdarwin-sfshow.so: the layer's frames.
  *
  * Its socket to the launcher is fd 3 (SOCK_SEQPACKET; gsi/host/display.c sf_open()), and on it:
  *
@@ -10,7 +10,7 @@
  *   from it            a buffer's number: that frame is drawn
  *   to the launcher    the same number back: it is copied into the layer's buffer and posted, and may be drawn again
  *   from it            SFSHOW_GPU_FRAME | an IOSurface's number: a frame the GPU holds (darwin-gpud's OpenGL ES drew it
- *                      into a buffer of Android's, gsi/kernel/um_gles.h's SURFACE), shown by giving a layer of
+ *                      into a buffer of Android's, gsi/kernel/gsi_gles.h's SURFACE), shown by giving a layer of
  *                      its own, over the other, that buffer as it is
  *   to the launcher    the same word back, once SurfaceFlinger has shown it (its transaction complete)
  *   from it            struct sfshow_scan, word SFSHOW_SCAN: the display's memory asked for -- one buffer of Android's
@@ -22,9 +22,9 @@
  *   from it            SFSHOW_BRIGHTNESS | 0 to 1000: the display's brightness, set through SurfaceFlinger
  *                      (SfShow.brightness(), Java's: SurfaceControl.setDisplayBrightness), 0 off; no answer
  *
- * The GPU's buffers come from gpud on SFSHOW_GPU_FD, each a struct umg_gles_buffer and then the buffer itself
+ * The GPU's buffers come from gpud on SFSHOW_GPU_FD, each a struct gsi_gpu_gles_buffer and then the buffer itself
  * (AHardwareBuffer_sendHandleToUnixSocket), when gpud makes it -- before the window server draws a frame into it; and
- * after each batch of drawing, a fence of the GPU's (a umg_gles_buffer of surface 0, its descriptor with it), which
+ * after each batch of drawing, a fence of the GPU's (a gsi_gpu_gles_buffer of surface 0, its descriptor with it), which
  * SurfaceFlinger waits for before it shows the buffer of a frame.
  *
  * The launcher gone (its end closed), the layer goes with this process.
@@ -48,7 +48,7 @@
 #include <unistd.h>
 
 #include "sfshow.h"
-#include "../../kernel/um_gles.h"
+#include "../../kernel/gsi_gles.h"
 
 static void
 say(const char *what, int err)
@@ -133,7 +133,7 @@ static int
 gpu_receive(int ms)
 {
 	struct pollfd p = { .fd = gpu_fd, .events = POLLIN };
-	struct umg_gles_buffer b;
+	struct gsi_gpu_gles_buffer b;
 	AHardwareBuffer *buffer = NULL;
 
 	if (gpu_fd < 0 || poll(&p, 1, ms) != 1) {
@@ -153,8 +153,8 @@ gpu_receive(int ms)
 			memcpy(&fence, CMSG_DATA(h), sizeof(int));
 		}
 	}
-	if (n == (ssize_t)sizeof(b) && b.magic == UMG_GLES_CLIENT && b.surface == 0) {
-		if (b.width == UMG_GLES_FENCE_COMING) {
+	if (n == (ssize_t)sizeof(b) && b.magic == GSI_GPU_GLES_CLIENT && b.surface == 0) {
+		if (b.width == GSI_GPU_GLES_FENCE_COMING) {
 			gpu_coming++;
 			return 0;
 		}
@@ -177,7 +177,7 @@ gpu_receive(int ms)
 		gpu_fd = -1;
 		return -1;
 	}
-	if (n != (ssize_t)sizeof(b) || b.magic != UMG_GLES_CLIENT) {
+	if (n != (ssize_t)sizeof(b) || b.magic != GSI_GPU_GLES_CLIENT) {
 		say("a buffer of gpud's: its word is not as it should be", 0);
 		return -1;
 	}
@@ -308,7 +308,7 @@ gpu_show(ANativeWindow *win, uint32_t surface, int32_t width, int32_t height)
 	}
 }
 
-/* --- the display's memory (osfmk/um/um_boot.h's struct um_display, a layer of SurfaceFlinger's) --------------------- */
+/* --- the display's memory (osfmk/gsi/gsi_boot.h's struct gsi_display, a layer of SurfaceFlinger's) --------------------- */
 
 static AHardwareBuffer *scan_buffer;
 static uint32_t scan_px, scan_rows;     /* its rows' pixels, as made, and its rows */

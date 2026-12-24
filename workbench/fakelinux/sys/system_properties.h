@@ -1,6 +1,6 @@
 /*
- * As much of Android's <sys/system_properties.h> as umk asks for, for the build machine (workbench/um_tree_test.c,
- * um_thermal_test.c and um_display_test.c answer)
+ * As much of Android's <sys/system_properties.h> as darwin-launcher asks for, for the build machine
+ * (workbench/gsi_tree_test.c, gsi_thermal_test.c and gsi_display_test.c answer)
  */
 #ifndef FAKE_SYS_SYSTEM_PROPERTIES_H
 #define FAKE_SYS_SYSTEM_PROPERTIES_H

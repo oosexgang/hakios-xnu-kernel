@@ -166,10 +166,10 @@ out:
 
 /*
  * apfs_grow=1: a container that ends before its device does is grown to the device's end when it is mounted read-write.
- * The GSI's kernel (arch/um) does it unasked, a phone's own does not (apfs_grow=0): there the device is a partition, and
+ * The GSI's kernel does it unasked, a phone's own does not (apfs_grow=0): there the device is a partition, and
  * what lies in it after the container is somebody's, whether this kernel knows it or not.
  */
-#if DARWIN_UM
+#if DARWIN_GSI
 #define APFS_GROW_DEFAULT       1
 #else
 #define APFS_GROW_DEFAULT       0

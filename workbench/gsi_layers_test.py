@@ -249,12 +249,12 @@ class Layers(unittest.TestCase):
             b.mkdir(parents=True)
             (b / 'clang').write_text('#!/bin/sh\n')
             (b / 'clang').chmod(0o755)
-        self.assertIn('/ndk/27.2.12479018/toolchains', self.sdk('um_ndk && echo $NDK_BIN'))
-        self.assertIn('/ndk/26.1.10909125/toolchains', self.sdk('um_ndk && echo $NDK_BIN', ANDROID_NDK=str(ndk / '26.1.10909125')))
+        self.assertIn('/ndk/27.2.12479018/toolchains', self.sdk('gsi_ndk && echo $NDK_BIN'))
+        self.assertIn('/ndk/26.1.10909125/toolchains', self.sdk('gsi_ndk && echo $NDK_BIN', ANDROID_NDK=str(ndk / '26.1.10909125')))
         # another machine's NDK is not taken for this one's
         other = self.tmp / 'other/toolchains/llvm/prebuilt/windows-x86_64/bin'
         other.mkdir(parents=True)
-        self.assertIn('no NDK for this machine', self.sdk('um_ndk && echo $NDK_BIN', ANDROID_NDK=str(self.tmp / 'other')))
+        self.assertIn('no NDK for this machine', self.sdk('gsi_ndk && echo $NDK_BIN', ANDROID_NDK=str(self.tmp / 'other')))
 
     def test_the_newest_sdk(self):
         sdk = self.tmp / 'sdk'
@@ -266,11 +266,11 @@ class Layers(unittest.TestCase):
             (sdk / f'build-tools/{v}/d8').write_text('')
         (self.bin / 'javac').write_text('#!/bin/sh\nexit 0\n')
         (self.bin / 'javac').chmod(0o755)
-        said = self.sdk('um_sdk && echo $JAR $D8', ANDROID_HOME=str(sdk))
+        said = self.sdk('gsi_sdk && echo $JAR $D8', ANDROID_HOME=str(sdk))
         self.assertIn('android-36/android.jar', said)
         self.assertIn('build-tools/100.0.0/d8', said)
         (self.bin / 'javac').write_text('#!/bin/sh\nexit 1\n')     # (a Mac's, where there is no JDK)
-        self.assertIn('javac is needed', self.sdk('um_sdk', ANDROID_HOME=str(sdk)))
+        self.assertIn('javac is needed', self.sdk('gsi_sdk', ANDROID_HOME=str(sdk)))
 
     # ---- mkgsi.sh
 
@@ -305,9 +305,9 @@ class Layers(unittest.TestCase):
     def test_a_missing_file_is_named_with_its_layer(self):
         self.fakes()
         m = self.machine()
-        (m / 'umk').unlink()
+        (m / 'darwin-launcher').unlink()
         said = self.run_(bash(), GSI / 'image/mkgsi.sh', self.google(), self.tmp / 'gsi.img', m, ok=False)
-        self.assertRegex(said, r'umk is missing \(gsi/build.sh host makes it\)')
+        self.assertRegex(said, r'darwin-launcher is missing \(gsi/build.sh host makes it\)')
         self.assertFalse((self.tmp / 'gsi.img').exists())
 
     def test_an_update_changes_what_changed(self):
@@ -315,12 +315,12 @@ class Layers(unittest.TestCase):
         first, second = self.tmp / 'first.img', self.tmp / 'second.img'
         m = self.machine(('must', 'may'))
         self.run_(bash(), GSI / 'image/mkgsi.sh', self.google(), first, m)
-        (m / 'kernel.um').write_text('a newer kernel')
+        (m / 'kernel.gsi').write_text('a newer kernel')
         (m / 'darwin-gpud').unlink()
         said = self.run_(bash(), GSI / 'image/mkgsi.sh', first, second, m, UPDATE='1')
         was, now = self.image(first)[0], self.image(second)[0]
-        self.assertEqual({p for p in was if now.get(p) != was[p]}, {'/system/darwin/kernel.um', '/system/bin/darwin-gpud'}, said)
-        self.assertEqual(now['/system/darwin/kernel.um'], 'a newer kernel')
+        self.assertEqual({p for p in was if now.get(p) != was[p]}, {'/system/darwin/kernel.gsi', '/system/bin/darwin-gpud'}, said)
+        self.assertEqual(now['/system/darwin/kernel.gsi'], 'a newer kernel')
 
     def test_the_debug_image(self):
         self.fakes()
@@ -335,7 +335,7 @@ class Layers(unittest.TestCase):
         base = self.google()
         # (the check of layer 0 looks for ext4's magic, which a JSON file has not: this layer asks only for the others')
         said = self.build('image', ok=False, GSI_BASE=str(base))
-        self.assertIn('umk, of the host layer', said)
+        self.assertIn('darwin-launcher, of the host layer', said)
         for layer, f, *_, need in table():
             if need == 'must':
                 d = self.tmp / 'out' / f'{LAYERS.index(layer)}-{layer}'
@@ -344,7 +344,7 @@ class Layers(unittest.TestCase):
         self.assertEqual(self.build('list').count('[ ]'), 2, 'the base and the image alone are left')
         self.build('image', GSI_BASE=str(base))
         out = self.tmp / 'out/5-image/darwin-gsi.img'
-        self.assertEqual(self.image(out)[0]['/system/darwin/kernel.um'], 'bytes of kernel.um')
+        self.assertEqual(self.image(out)[0]['/system/darwin/kernel.gsi'], 'bytes of kernel.gsi')
         self.assertRegex(Path(f'{out}.sha256').read_text(), r'^[0-9a-f]{64}  darwin-gsi.img\n$')
         key = self.tmp / 'out/avb.pem'
         self.assertEqual(key.stat().st_mode & 0o777, 0o600)

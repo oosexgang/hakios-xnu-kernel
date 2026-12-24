@@ -1,11 +1,11 @@
 /*
- * Darwin arch/um: the kernel's image, a 64-bit Mach-O, read and put into the machine's memory (image.h).
+ * Darwin GSI: the kernel's image, a 64-bit Mach-O, read and put into the machine's memory (image.h).
  */
 #include <string.h>
 
 #include "image.h"
 #include "say.h"
-#include "um_boot.h"
+#include "gsi_boot.h"
 
 /* Mach-O (mach-o/loader.h, mach-o/nlist.h) */
 
@@ -36,25 +36,25 @@ within(uint64_t offset, uint64_t n, uint64_t size)
 	return offset <= size && n <= size - offset;
 }
 
-/* a segment's place among the kernel's addresses, and what it is; false: it can be none of arch/um's */
+/* a segment's place among the kernel's addresses, and what it is; false: it can be none of the GSI's */
 static bool
 segment(struct kernel_image *image, const struct segment_command_64 *s, const char *name)
 {
 	const struct section_64 *sec = (const void *)(s + 1);
 
 	if (s->cmdsize < sizeof(*s) || s->nsects > (s->cmdsize - sizeof(*s)) / sizeof(*sec)) {
-		say("umk: %s: segment %.16s has sections past its load command\n", name, s->segname);
+		say("darwin-launcher: %s: segment %.16s has sections past its load command\n", name, s->segname);
 		return false;
 	}
 	if (s->vmsize == 0) {
 		return true;
 	}
-	if (s->vmaddr < UM_KERNEL_LINK || !within(s->vmaddr, s->vmsize, UM_DYNAMIC_END)) {
-		say("umk: segment %.16s at 0x%llx is outside the static region\n", s->segname, (unsigned long long)s->vmaddr);
+	if (s->vmaddr < GSI_KERNEL_LINK || !within(s->vmaddr, s->vmsize, GSI_DYNAMIC_END)) {
+		say("darwin-launcher: segment %.16s at 0x%llx is outside the static region\n", s->segname, (unsigned long long)s->vmaddr);
 		return false;
 	}
 	if (s->filesize > s->vmsize || !within(s->fileoff, s->filesize, image->size)) {
-		say("umk: %s ends before its segment %.16s does: not all of it is there\n", name, s->segname);
+		say("darwin-launcher: %s ends before its segment %.16s does: not all of it is there\n", name, s->segname);
 		return false;
 	}
 	if (s->vmaddr + s->vmsize > image->hi) {
@@ -65,7 +65,7 @@ segment(struct kernel_image *image, const struct segment_command_64 *s, const ch
 		image->text_hi = s->vmaddr + s->vmsize;
 	}
 	for (uint32_t k = 0; k < s->nsects; k++) {
-		if (!strncmp(sec[k].sectname, "__um_gate", 16)) {
+		if (!strncmp(sec[k].sectname, "__gsi_gate", 16)) {
 			image->gate_lo = sec[k].addr;
 			image->gate_hi = sec[k].addr + sec[k].size;
 		}
@@ -84,19 +84,19 @@ image_read(struct kernel_image *image, const uint8_t *file, size_t size, const c
 	image->file = file;
 	image->size = size;
 	if (size < sizeof(*mh) || mh->magic != MH_MAGIC_64) {
-		say("umk: %s is not a 64-bit Mach-O\n", name);
+		say("darwin-launcher: %s is not a 64-bit Mach-O\n", name);
 		return false;
 	}
 	left = mh->sizeofcmds;
 	if (!within(sizeof(*mh), left, size)) {
-		say("umk: %s ends in its load commands: not all of it is there\n", name);
+		say("darwin-launcher: %s ends in its load commands: not all of it is there\n", name);
 		return false;
 	}
 	for (uint32_t i = 0; i < mh->ncmds; i++) {
 		const struct load_command *c = (const void *)lc;
 
 		if (left < sizeof(*c) || c->cmdsize < sizeof(*c) || c->cmdsize > left || c->cmdsize % 8 != 0) {
-			say("umk: %s: its load command %u is not within them\n", name, i);
+			say("darwin-launcher: %s: its load command %u is not within them\n", name, i);
 			return false;
 		}
 		if (c->cmd == LC_SEGMENT_64) {
@@ -117,19 +117,19 @@ image_read(struct kernel_image *image, const uint8_t *file, size_t size, const c
 				image->names = st->stroff;
 				image->names_size = st->strsize;
 			} else {
-				say("umk: %s: its symbols are not all there: a fault will be told without names\n", name);
+				say("darwin-launcher: %s: its symbols are not all there: a fault will be told without names\n", name);
 			}
 		}
 		lc += c->cmdsize;
 		left -= c->cmdsize;
 	}
 	if (image->entry == 0 || image->text_lo == 0 || image->gate_lo == 0) {
-		say("umk: the image has no entry, __TEXT_EXEC or __um_gate: not an arch/um kernel\n");
+		say("darwin-launcher: the image has no entry, __TEXT_EXEC or __gsi_gate: not a GSI's kernel\n");
 		return false;
 	}
 	if (image->entry < image->text_lo || image->entry >= image->text_hi || image->gate_lo < image->text_lo ||
 	    image->gate_hi > image->text_hi || image->gate_hi < image->gate_lo) {
-		say("umk: %s: its entry or __um_gate is not in its code\n", name);
+		say("darwin-launcher: %s: its entry or __gsi_gate is not in its code\n", name);
 		return false;
 	}
 	return true;
@@ -145,7 +145,7 @@ image_place(const struct kernel_image *image, uint8_t *memory)
 		const struct segment_command_64 *s = (const void *)lc;
 
 		if (s->cmd == LC_SEGMENT_64 && s->vmsize != 0 && s->filesize != 0) {
-			memcpy(memory + (s->vmaddr - UM_KERNEL_BASE), image->file + s->fileoff, s->filesize);
+			memcpy(memory + (s->vmaddr - GSI_KERNEL_BASE), image->file + s->fileoff, s->filesize);
 		}
 	}
 }

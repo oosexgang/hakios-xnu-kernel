@@ -1,6 +1,6 @@
 /*
- * The OpenGL ES library behind src/eagl.c under arch/um, where darwin-gpud's GPU is the phone's own OpenGL ES
- * (gsi/kernel/um_gles.h): each gl* call is written down as a command in the context's span, which gpud maps into
+ * The OpenGL ES library behind src/eagl.c under the GSI, where darwin-gpud's GPU is the phone's own OpenGL ES
+ * (gsi/kernel/gsi_gles.h): each gl* call is written down as a command in the context's span, which gpud maps into
  * this process, and the commands go to gpud in batches (IOConnectCallScalarMethod on the accelerator's client) --
  * when one wants an answer, when the span is full, at glFlush and glFinish. gpud carries them out on the phone's
  * driver (gsi/gpud/gles.cpp).
@@ -28,7 +28,7 @@
 #include <unistd.h>
 
 #include "board/gl.h"
-#include "um_gles.h"
+#include "gsi_gles.h"
 
 typedef unsigned int GLenum, GLbitfield, GLuint;
 typedef int GLint, GLsizei;
@@ -235,7 +235,7 @@ run(struct darwin_gl *g)
 		return;
 	}
 	const uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-	kern_return_t r = IOConnectCallScalarMethod(g->connection, UMG_GLES_RUN, in, 2, out, &n);
+	kern_return_t r = IOConnectCallScalarMethod(g->connection, GSI_GPU_GLES_RUN, in, 2, out, &n);
 	g->run_ns += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0;
 	if ((g->runs & (g->runs - 1)) == 0 && g->runs >= 1024) {
 		note("darwin-gl: %llu batches, %llu us each from the call to gpud's answer\n", (unsigned long long)g->runs,
@@ -256,20 +256,20 @@ run(struct darwin_gl *g)
 static uint8_t *
 room(struct darwin_gl *g, uint32_t op, size_t bytes)
 {
-	if (bytes > UMG_GLES_REPLY) {
+	if (bytes > GSI_GPU_GLES_REPLY) {
 		if (g->said++ < 8) {
 			note("darwin-gl: a command of %zu bytes (%u) is more than a span takes\n", bytes, op);
 		}
 		g->error = GL_OUT_OF_MEMORY;
 		return NULL;
 	}
-	if (g->used + bytes > UMG_GLES_REPLY) {
+	if (g->used + bytes > GSI_GPU_GLES_REPLY) {
 		run(g);
 	}
 	uint8_t *at = g->span + g->used;
 	g->last_op = op;
-	((struct umg_gl_cmd *)at)->op = op;
-	((struct umg_gl_cmd *)at)->bytes = (uint32_t)bytes;
+	((struct gsi_gpu_gl_cmd *)at)->op = op;
+	((struct gsi_gpu_gl_cmd *)at)->bytes = (uint32_t)bytes;
 	g->used += (uint32_t)bytes;
 	return at;
 }
@@ -280,15 +280,15 @@ room(struct darwin_gl *g, uint32_t op, size_t bytes)
 static uint32_t *
 command(struct darwin_gl *g, uint32_t op, unsigned n, size_t extra, uint8_t **data)
 {
-	uint8_t *at = room(g, op, PAD8(sizeof(struct umg_gl_cmd) + 4 * (size_t)n + extra));
+	uint8_t *at = room(g, op, PAD8(sizeof(struct gsi_gpu_gl_cmd) + 4 * (size_t)n + extra));
 
 	if (at == NULL) {
 		return NULL;
 	}
 	if (data != NULL) {
-		*data = at + sizeof(struct umg_gl_cmd) + 4 * (size_t)n;
+		*data = at + sizeof(struct gsi_gpu_gl_cmd) + 4 * (size_t)n;
 	}
-	return (uint32_t *)(at + sizeof(struct umg_gl_cmd));
+	return (uint32_t *)(at + sizeof(struct gsi_gpu_gl_cmd));
 }
 
 static void
@@ -316,7 +316,7 @@ bits(GLfloat f)
 	return w;
 }
 
-/* the answer's place: the batch run, the answer at UMG_GLES_REPLY */
+/* the answer's place: the batch run, the answer at GSI_GPU_GLES_REPLY */
 static const uint8_t *
 answered(struct darwin_gl *g)
 {
@@ -336,7 +336,7 @@ answered(struct darwin_gl *g)
 		note("darwin-gl: %llu answers waited for, %llu batches; by the command that asked (its number: how many):%s\n",
 		    (unsigned long long)g->waits, (unsigned long long)g->runs, line);
 	}
-	return g->span + UMG_GLES_REPLY;
+	return g->span + GSI_GPU_GLES_REPLY;
 }
 
 #define G       struct darwin_gl *g = current; if (g == NULL) return
@@ -349,7 +349,7 @@ darwin_gl_create(int version)
 {
 	io_service_t service = IOServiceGetMatchingService(0, IOServiceMatching("IOAcceleratorES"));
 	io_connect_t connection = 0;
-	uint64_t in[2] = { (uint64_t)version, UMG_GLES_VERSION }, out[3] = { 0, 0, 0 };
+	uint64_t in[2] = { (uint64_t)version, GSI_GPU_GLES_VERSION }, out[3] = { 0, 0, 0 };
 	uint32_t n = 3;
 	kern_return_t r;
 
@@ -357,14 +357,14 @@ darwin_gl_create(int version)
 		note("darwin-gl: no IOAcceleratorES\n");
 		return NULL;
 	}
-	r = IOServiceOpen(service, mach_task_self(), UMG_GLES_CLIENT, &connection);
+	r = IOServiceOpen(service, mach_task_self(), GSI_GPU_GLES_CLIENT, &connection);
 	IOObjectRelease(service);
 	if (r != KERN_SUCCESS) {
 		note("darwin-gl: the accelerator gives no context of the phone's OpenGL ES: %#x\n", r);
 		return NULL;
 	}
-	r = IOConnectCallScalarMethod(connection, UMG_GLES_CREATE, in, 2, out, &n);
-	if (r != KERN_SUCCESS || n < 3 || out[1] == 0 || out[2] < UMG_GLES_SPAN) {
+	r = IOConnectCallScalarMethod(connection, GSI_GPU_GLES_CREATE, in, 2, out, &n);
+	if (r != KERN_SUCCESS || n < 3 || out[1] == 0 || out[2] < GSI_GPU_GLES_SPAN) {
 		note("darwin-gl: gpud made no context of OpenGL ES %d: %#x\n", version, r);
 		IOServiceClose(connection);
 		return NULL;
@@ -377,7 +377,7 @@ darwin_gl_create(int version)
 	g->connection = connection;
 	g->id = out[0];
 	g->span = (uint8_t *)(uintptr_t)out[1];
-	const char *s = (const char *)g->span + UMG_GLES_REPLY;
+	const char *s = (const char *)g->span + GSI_GPU_GLES_REPLY;
 	for (unsigned i = 0; i < 5; i++) {
 		g->strings[i] = strdup(s);
 		s += strlen(s) + 1;
@@ -411,7 +411,7 @@ darwin_gl_destroy(struct darwin_gl *g)
 	g->used = 0;
 	note("darwin-gl: a context ends: %llu batches, %llu MB of commands, %llu answers waited for\n",
 	    (unsigned long long)g->runs, (unsigned long long)(g->bytes >> 20), (unsigned long long)g->waits);
-	(void)IOConnectCallScalarMethod(g->connection, UMG_GLES_DESTROY, in, 1, NULL, NULL);
+	(void)IOConnectCallScalarMethod(g->connection, GSI_GPU_GLES_DESTROY, in, 1, NULL, NULL);
 	IOServiceClose(g->connection);
 	for (unsigned i = 0; i < HELD_SURFACES; i++) {
 		if (g->held_surfaces[i].ref != NULL) {
@@ -432,7 +432,7 @@ darwin_gl_library(void)
 
 /*
  * The texture bound made the picture of a surface the window server draws its frames for the display into: held by
- * the GPU, in a buffer of Android's the display's layer shows as it is (um_gles.h's SURFACE) -- the frame is neither
+ * the GPU, in a buffer of Android's the display's layer shows as it is (gsi_gles.h's SURFACE) -- the frame is neither
  * read back nor drawn again by the kernel. Any other surface the kernel refuses, nothing run: its memory is not the
  * driver's to use, and it is copied, eagl.c's other way.
  */
@@ -450,11 +450,11 @@ darwin_gl_surface_texture(struct darwin_gl *g, uint32_t surface)
 	for (unsigned i = 0; i < HELD_SURFACES; i++) {
 		if (g->held_surfaces[i].ref != NULL && g->held_surfaces[i].surface == surface) {
 			g->held_surfaces[i].used = ++g->held_uses;
-			words(g, UMG_GL_SURFACE_TEXTURE, 2, texture, surface);
+			words(g, GSI_GPU_GL_SURFACE_TEXTURE, 2, texture, surface);
 			return 1;
 		}
 	}
-	kern_return_t r = IOConnectCallScalarMethod(g->connection, UMG_GLES_SURFACE, in, 4, out, &n);
+	kern_return_t r = IOConnectCallScalarMethod(g->connection, GSI_GPU_GLES_SURFACE, in, 4, out, &n);
 	if (r != KERN_SUCCESS) {
 		return 0;               /* (refused: a surface of another kind, or no layer to show the GPU's buffers) */
 	}
@@ -538,7 +538,7 @@ glEnable(GLenum cap)
 	if (b >= 0) {
 		g->caps |= 1u << b;
 	}
-	words(g, UMG_GL_ENABLE, 1, cap);
+	words(g, GSI_GPU_GL_ENABLE, 1, cap);
 }
 
 void
@@ -549,7 +549,7 @@ glDisable(GLenum cap)
 	if (b >= 0) {
 		g->caps &= ~(1u << b);
 	}
-	words(g, UMG_GL_DISABLE, 1, cap);
+	words(g, GSI_GPU_GL_DISABLE, 1, cap);
 }
 
 GLboolean
@@ -560,7 +560,7 @@ glIsEnabled(GLenum cap)
 	if (b >= 0) {
 		return (g->caps >> b) & 1;
 	}
-	words(g, UMG_GL_IS_ENABLED, 2, cap, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_IS_ENABLED, 2, cap, GSI_GPU_GLES_REPLY);
 	return *(const GLint *)answered(g) != 0;
 }
 
@@ -590,7 +590,7 @@ glActiveTexture(GLenum texture)
 {
 	G;
 	g->active_texture = texture;
-	words(g, UMG_GL_ACTIVE_TEXTURE, 1, texture);
+	words(g, GSI_GPU_GL_ACTIVE_TEXTURE, 1, texture);
 }
 
 void
@@ -601,7 +601,7 @@ glBindTexture(GLenum target, GLuint texture)
 	if (target == GL_TEXTURE_2D && unit < UNITS) {
 		g->texture_2d[unit] = texture;
 	}
-	words(g, UMG_GL_BIND_TEXTURE, 2, target, texture);
+	words(g, GSI_GPU_GL_BIND_TEXTURE, 2, target, texture);
 }
 
 void
@@ -614,7 +614,7 @@ glBindFramebuffer(GLenum target, GLuint framebuffer)
 	if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) {
 		g->draw_framebuffer = framebuffer;
 	}
-	words(g, UMG_GL_BIND_FRAMEBUFFER, 2, target, framebuffer);
+	words(g, GSI_GPU_GL_BIND_FRAMEBUFFER, 2, target, framebuffer);
 }
 
 void
@@ -622,7 +622,7 @@ glUseProgram(GLuint program)
 {
 	G;
 	g->program = program;
-	words(g, UMG_GL_USE_PROGRAM, 1, program);
+	words(g, GSI_GPU_GL_USE_PROGRAM, 1, program);
 }
 
 void
@@ -633,7 +633,7 @@ glViewport(GLint x, GLint y, GLsizei width, GLsizei height)
 	g->viewport[1] = y;
 	g->viewport[2] = width;
 	g->viewport[3] = height;
-	words(g, UMG_GL_VIEWPORT, 4, x, y, width, height);
+	words(g, GSI_GPU_GL_VIEWPORT, 4, x, y, width, height);
 }
 
 void
@@ -644,7 +644,7 @@ glScissor(GLint x, GLint y, GLsizei width, GLsizei height)
 	g->scissor[1] = y;
 	g->scissor[2] = width;
 	g->scissor[3] = height;
-	words(g, UMG_GL_SCISSOR, 4, x, y, width, height);
+	words(g, GSI_GPU_GL_SCISSOR, 4, x, y, width, height);
 }
 
 void
@@ -655,7 +655,7 @@ glClearColor(GLfloat r, GLfloat gr, GLfloat b, GLfloat a)
 	g->clear_color[1] = gr;
 	g->clear_color[2] = b;
 	g->clear_color[3] = a;
-	words(g, UMG_GL_CLEAR_COLOR, 4, bits(r), bits(gr), bits(b), bits(a));
+	words(g, GSI_GPU_GL_CLEAR_COLOR, 4, bits(r), bits(gr), bits(b), bits(a));
 }
 
 /* how many values glGet* gives for pname */
@@ -732,7 +732,7 @@ glGetIntegerv(GLenum pname, GLint *data)
 		if (b >= 0) {
 			v[0] = (g->caps >> b) & 1;
 		} else {
-			words(g, UMG_GL_GET_INTEGERV, 2, pname, UMG_GLES_REPLY);
+			words(g, GSI_GPU_GL_GET_INTEGERV, 2, pname, GSI_GPU_GLES_REPLY);
 			memcpy(v, answered(g), 64);
 			if (constant(pname) && g->nlimits < sizeof(g->limits) / sizeof(g->limits[0])) {
 				g->limits[g->nlimits].name = pname;
@@ -753,7 +753,7 @@ glGetFloatv(GLenum pname, GLfloat *data)
 	if (pname == 0x0c22) {          /* COLOR_CLEAR_VALUE */
 		memcpy(v, g->clear_color, 16);
 	} else {
-		words(g, UMG_GL_GET_FLOATV, 2, pname, UMG_GLES_REPLY);
+		words(g, GSI_GPU_GL_GET_FLOATV, 2, pname, GSI_GPU_GLES_REPLY);
 		memcpy(v, answered(g), 64);
 	}
 	memcpy(data, v, 4 * values_of(pname));
@@ -786,18 +786,18 @@ glGetString(GLenum name)
 
 /* --- straight through ---------------------------------------------------------------------------------------- */
 
-void glBlendFunc(GLenum s, GLenum d) { G; words(g, UMG_GL_BLEND_FUNC, 2, s, d); }
-void glBlendFuncSeparate(GLenum a, GLenum b, GLenum c, GLenum d) { G; words(g, UMG_GL_BLEND_FUNC_SEPARATE, 4, a, b, c, d); }
-void glBlendEquation(GLenum mode) { G; words(g, UMG_GL_BLEND_EQUATION, 1, mode); }
-void glClear(GLbitfield mask) { G; words(g, UMG_GL_CLEAR, 1, mask); }
-void glClearStencil(GLint s) { G; words(g, UMG_GL_CLEAR_STENCIL, 1, s); }
+void glBlendFunc(GLenum s, GLenum d) { G; words(g, GSI_GPU_GL_BLEND_FUNC, 2, s, d); }
+void glBlendFuncSeparate(GLenum a, GLenum b, GLenum c, GLenum d) { G; words(g, GSI_GPU_GL_BLEND_FUNC_SEPARATE, 4, a, b, c, d); }
+void glBlendEquation(GLenum mode) { G; words(g, GSI_GPU_GL_BLEND_EQUATION, 1, mode); }
+void glClear(GLbitfield mask) { G; words(g, GSI_GPU_GL_CLEAR, 1, mask); }
+void glClearStencil(GLint s) { G; words(g, GSI_GPU_GL_CLEAR_STENCIL, 1, s); }
 void glDisableVertexAttribArray(GLuint i)
 {
 	G;
 	if (i < ARRAYS) {
 		g->arrays[i].enabled = false;
 	}
-	words(g, UMG_GL_DISABLE_VERTEX_ATTRIB_ARRAY, 1, i);
+	words(g, GSI_GPU_GL_DISABLE_VERTEX_ATTRIB_ARRAY, 1, i);
 }
 void glEnableVertexAttribArray(GLuint i)
 {
@@ -805,13 +805,13 @@ void glEnableVertexAttribArray(GLuint i)
 	if (i < ARRAYS) {
 		g->arrays[i].enabled = true;
 	}
-	words(g, UMG_GL_ENABLE_VERTEX_ATTRIB_ARRAY, 1, i);
+	words(g, GSI_GPU_GL_ENABLE_VERTEX_ATTRIB_ARRAY, 1, i);
 }
-void glTexParameteri(GLenum t, GLenum p, GLint v) { G; words(g, UMG_GL_TEX_PARAMETER_I, 3, t, p, v); }
-void glTexParameterf(GLenum t, GLenum p, GLfloat v) { G; words(g, UMG_GL_TEX_PARAMETER_F, 3, t, p, bits(v)); }
-void glGenerateMipmap(GLenum t) { G; words(g, UMG_GL_GENERATE_MIPMAP, 1, t); }
-void glCompileShader(GLuint s) { G; words(g, UMG_GL_COMPILE_SHADER, 1, s); }
-void glAttachShader(GLuint p, GLuint s) { G; words(g, UMG_GL_ATTACH_SHADER, 2, p, s); }
+void glTexParameteri(GLenum t, GLenum p, GLint v) { G; words(g, GSI_GPU_GL_TEX_PARAMETER_I, 3, t, p, v); }
+void glTexParameterf(GLenum t, GLenum p, GLfloat v) { G; words(g, GSI_GPU_GL_TEX_PARAMETER_F, 3, t, p, bits(v)); }
+void glGenerateMipmap(GLenum t) { G; words(g, GSI_GPU_GL_GENERATE_MIPMAP, 1, t); }
+void glCompileShader(GLuint s) { G; words(g, GSI_GPU_GL_COMPILE_SHADER, 1, s); }
+void glAttachShader(GLuint p, GLuint s) { G; words(g, GSI_GPU_GL_ATTACH_SHADER, 2, p, s); }
 /* (a program linked again or deleted: its uniforms' locations asked anew) */
 static void
 locations_forget(struct darwin_gl *g, GLuint program)
@@ -823,17 +823,17 @@ locations_forget(struct darwin_gl *g, GLuint program)
 	}
 }
 
-void glLinkProgram(GLuint p) { G; locations_forget(g, p); words(g, UMG_GL_LINK_PROGRAM, 1, p); }
-void glDeleteProgram(GLuint p) { G; if (p != 0) { locations_forget(g, p); words(g, UMG_GL_DELETE_PROGRAM, 1, p); } }
-void glDeleteShader(GLuint s) { G; if (s != 0) words(g, UMG_GL_DELETE_SHADER, 1, s); }
-void glUniform1f(GLint l, GLfloat a) { G; words(g, UMG_GL_UNIFORM_1F, 2, l, bits(a)); }
-void glUniform2f(GLint l, GLfloat a, GLfloat b) { G; words(g, UMG_GL_UNIFORM_2F, 3, l, bits(a), bits(b)); }
+void glLinkProgram(GLuint p) { G; locations_forget(g, p); words(g, GSI_GPU_GL_LINK_PROGRAM, 1, p); }
+void glDeleteProgram(GLuint p) { G; if (p != 0) { locations_forget(g, p); words(g, GSI_GPU_GL_DELETE_PROGRAM, 1, p); } }
+void glDeleteShader(GLuint s) { G; if (s != 0) words(g, GSI_GPU_GL_DELETE_SHADER, 1, s); }
+void glUniform1f(GLint l, GLfloat a) { G; words(g, GSI_GPU_GL_UNIFORM_1F, 2, l, bits(a)); }
+void glUniform2f(GLint l, GLfloat a, GLfloat b) { G; words(g, GSI_GPU_GL_UNIFORM_2F, 3, l, bits(a), bits(b)); }
 void glUniform4f(GLint l, GLfloat a, GLfloat b, GLfloat c, GLfloat d)
 {
 	G;
-	words(g, UMG_GL_UNIFORM_4F, 5, l, bits(a), bits(b), bits(c), bits(d));
+	words(g, GSI_GPU_GL_UNIFORM_4F, 5, l, bits(a), bits(b), bits(c), bits(d));
 }
-void glUniform1i(GLint l, GLint a) { G; words(g, UMG_GL_UNIFORM_1I, 2, l, a); }
+void glUniform1i(GLint l, GLint a) { G; words(g, GSI_GPU_GL_UNIFORM_1I, 2, l, a); }
 void glFramebufferTexture2D(GLenum t, GLenum a, GLenum tt, GLuint tex, GLint level)
 {
 	G;
@@ -845,27 +845,27 @@ void glFramebufferTexture2D(GLenum t, GLenum a, GLenum tt, GLuint tex, GLint lev
 			fb_forget(g, fb);   /* (a cube's face: asked of gpud) */
 		}
 	}
-	words(g, UMG_GL_FRAMEBUFFER_TEXTURE_2D, 5, t, a, tt, tex, level);
+	words(g, GSI_GPU_GL_FRAMEBUFFER_TEXTURE_2D, 5, t, a, tt, tex, level);
 }
 void glCopyTexSubImage2D(GLenum t, GLint l, GLint xo, GLint yo, GLint x, GLint y, GLsizei w, GLsizei h)
 {
 	G;
-	words(g, UMG_GL_COPY_TEX_SUB_IMAGE_2D, 8, t, l, xo, yo, x, y, w, h);
+	words(g, GSI_GPU_GL_COPY_TEX_SUB_IMAGE_2D, 8, t, l, xo, yo, x, y, w, h);
 }
 void glBlitFramebuffer(GLint a, GLint b, GLint c, GLint d, GLint e, GLint f, GLint gg, GLint h, GLbitfield mask,
     GLenum filter)
 {
 	G;
-	words(g, UMG_GL_BLIT_FRAMEBUFFER, 10, a, b, c, d, e, f, gg, h, mask, filter);
+	words(g, GSI_GPU_GL_BLIT_FRAMEBUFFER, 10, a, b, c, d, e, f, gg, h, mask, filter);
 }
-void glColorMask(GLboolean r, GLboolean gr, GLboolean b, GLboolean a) { G; words(g, UMG_GL_COLOR_MASK, 4, r, gr, b, a); }
-void glStencilFunc(GLenum f, GLint r, GLuint m) { G; words(g, UMG_GL_STENCIL_FUNC, 3, f, r, m); }
-void glStencilOp(GLenum a, GLenum b, GLenum c) { G; words(g, UMG_GL_STENCIL_OP, 3, a, b, c); }
-void glStencilMask(GLuint m) { G; words(g, UMG_GL_STENCIL_MASK, 1, m); }
-void glDepthMask(GLboolean f) { G; words(g, UMG_GL_DEPTH_MASK, 1, f); }
-void glDepthFunc(GLenum f) { G; words(g, UMG_GL_DEPTH_FUNC, 1, f); }
-void glLineWidth(GLfloat w) { G; words(g, UMG_GL_LINE_WIDTH, 1, bits(w)); }
-void glHint(GLenum t, GLenum m) { G; words(g, UMG_GL_HINT, 2, t, m); }
+void glColorMask(GLboolean r, GLboolean gr, GLboolean b, GLboolean a) { G; words(g, GSI_GPU_GL_COLOR_MASK, 4, r, gr, b, a); }
+void glStencilFunc(GLenum f, GLint r, GLuint m) { G; words(g, GSI_GPU_GL_STENCIL_FUNC, 3, f, r, m); }
+void glStencilOp(GLenum a, GLenum b, GLenum c) { G; words(g, GSI_GPU_GL_STENCIL_OP, 3, a, b, c); }
+void glStencilMask(GLuint m) { G; words(g, GSI_GPU_GL_STENCIL_MASK, 1, m); }
+void glDepthMask(GLboolean f) { G; words(g, GSI_GPU_GL_DEPTH_MASK, 1, f); }
+void glDepthFunc(GLenum f) { G; words(g, GSI_GPU_GL_DEPTH_FUNC, 1, f); }
+void glLineWidth(GLfloat w) { G; words(g, GSI_GPU_GL_LINE_WIDTH, 1, bits(w)); }
+void glHint(GLenum t, GLenum m) { G; words(g, GSI_GPU_GL_HINT, 2, t, m); }
 
 void
 glInvalidateFramebuffer(GLenum target, GLsizei n, const GLenum *attachments)
@@ -874,7 +874,7 @@ glInvalidateFramebuffer(GLenum target, GLsizei n, const GLenum *attachments)
 	uint8_t *data;
 	uint32_t *w;
 
-	if (n <= 0 || n > 16 || (w = command(g, UMG_GL_INVALIDATE_FRAMEBUFFER, 2, 4 * (size_t)n, &data)) == NULL) {
+	if (n <= 0 || n > 16 || (w = command(g, GSI_GPU_GL_INVALIDATE_FRAMEBUFFER, 2, 4 * (size_t)n, &data)) == NULL) {
 		return;
 	}
 	w[0] = target;
@@ -892,7 +892,7 @@ void
 glFlush(void)
 {
 	G;
-	words(g, UMG_GL_FLUSH, 0);
+	words(g, GSI_GPU_GL_FLUSH, 0);
 	run(g);
 }
 
@@ -900,7 +900,7 @@ void
 glFinish(void)
 {
 	G;
-	words(g, UMG_GL_FINISH, 0);
+	words(g, GSI_GPU_GL_FINISH, 0);
 	run(g);
 }
 
@@ -960,7 +960,7 @@ glDeleteTextures(GLsizei n, const GLuint *textures)
 			}
 		}
 	}
-	deletes(g, UMG_GL_DELETE_TEXTURES, n, textures);
+	deletes(g, GSI_GPU_GL_DELETE_TEXTURES, n, textures);
 }
 
 void
@@ -976,7 +976,7 @@ glDeleteFramebuffers(GLsizei n, const GLuint *framebuffers)
 			g->draw_framebuffer = 0;
 		}
 	}
-	deletes(g, UMG_GL_DELETE_FRAMEBUFFERS, n, framebuffers);
+	deletes(g, GSI_GPU_GL_DELETE_FRAMEBUFFERS, n, framebuffers);
 }
 
 GLuint
@@ -984,7 +984,7 @@ glCreateShader(GLenum type)
 {
 	GV(0);
 	const GLuint name = ++g->next_object;
-	words(g, UMG_GL_CREATE_SHADER, 2, type, name);
+	words(g, GSI_GPU_GL_CREATE_SHADER, 2, type, name);
 	return name;
 }
 
@@ -993,7 +993,7 @@ glCreateProgram(void)
 {
 	GV(0);
 	const GLuint name = ++g->next_object;
-	words(g, UMG_GL_CREATE_PROGRAM, 1, name);
+	words(g, GSI_GPU_GL_CREATE_PROGRAM, 1, name);
 	return name;
 }
 
@@ -1004,7 +1004,7 @@ glFenceSync(GLenum condition, GLbitfield flags)
 	(void)condition;
 	(void)flags;
 	const uint32_t name = ++g->next_sync;
-	words(g, UMG_GL_FENCE_SYNC, 1, name);
+	words(g, GSI_GPU_GL_FENCE_SYNC, 1, name);
 	return (GLsync)(uintptr_t)name;
 }
 
@@ -1013,7 +1013,7 @@ glDeleteSync(GLsync sync)
 {
 	G;
 	if (sync != NULL) {
-		words(g, UMG_GL_DELETE_SYNC, 1, (uint32_t)(uintptr_t)sync);
+		words(g, GSI_GPU_GL_DELETE_SYNC, 1, (uint32_t)(uintptr_t)sync);
 	}
 }
 
@@ -1021,8 +1021,8 @@ GLenum
 glClientWaitSync(GLsync sync, GLbitfield flags, GLuint64 timeout)
 {
 	GV(GL_WAIT_FAILED);
-	words(g, UMG_GL_CLIENT_WAIT_SYNC, 5, (uint32_t)(uintptr_t)sync, flags, (uint32_t)timeout, (uint32_t)(timeout >> 32),
-	    UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_CLIENT_WAIT_SYNC, 5, (uint32_t)(uintptr_t)sync, flags, (uint32_t)timeout, (uint32_t)(timeout >> 32),
+	    GSI_GPU_GLES_REPLY);
 	return *(const GLenum *)answered(g);
 }
 
@@ -1039,7 +1039,7 @@ glShaderSource(GLuint shader, GLsizei count, const GLchar *const *strings, const
 	for (GLsizei i = 0; i < count; i++) {
 		total += lengths != NULL && lengths[i] >= 0 ? (size_t)lengths[i] : strlen(strings[i]);
 	}
-	if ((w = command(g, UMG_GL_SHADER_SOURCE, 2, total, &data)) == NULL) {
+	if ((w = command(g, GSI_GPU_GL_SHADER_SOURCE, 2, total, &data)) == NULL) {
 		return;
 	}
 	w[0] = shader;
@@ -1057,7 +1057,7 @@ glBindAttribLocation(GLuint program, GLuint index, const GLchar *name)
 	G;
 	const size_t n = strlen(name);
 	uint8_t *data;
-	uint32_t *w = command(g, UMG_GL_BIND_ATTRIB_LOCATION, 3, n + 1, &data);
+	uint32_t *w = command(g, GSI_GPU_GL_BIND_ATTRIB_LOCATION, 3, n + 1, &data);
 
 	if (w == NULL) {
 		return;
@@ -1085,14 +1085,14 @@ glGetUniformLocation(GLuint program, const GLchar *name)
 	    strcmp(g->locations[slot].name, name) == 0) {
 		return g->locations[slot].location;
 	}
-	uint32_t *w = command(g, UMG_GL_GET_UNIFORM_LOCATION, 3, n + 1, &data);
+	uint32_t *w = command(g, GSI_GPU_GL_GET_UNIFORM_LOCATION, 3, n + 1, &data);
 
 	if (w == NULL) {
 		return -1;
 	}
 	w[0] = program;
 	w[1] = (uint32_t)n;
-	w[2] = UMG_GLES_REPLY;
+	w[2] = GSI_GPU_GLES_REPLY;
 	memcpy(data, name, n + 1);
 	const GLint location = *(const GLint *)answered(g);
 	/* (a program not yet linked, or not linked well, answers nothing to be kept) */
@@ -1111,7 +1111,7 @@ uniform_fv(struct darwin_gl *g, GLint location, unsigned k, GLsizei count, const
 	uint8_t *data;
 	uint32_t *w;
 
-	if (count <= 0 || (w = command(g, UMG_GL_UNIFORM_FV, 3, 4 * (size_t)k * (size_t)count, &data)) == NULL) {
+	if (count <= 0 || (w = command(g, GSI_GPU_GL_UNIFORM_FV, 3, 4 * (size_t)k * (size_t)count, &data)) == NULL) {
 		return;
 	}
 	w[0] = (uint32_t)location;
@@ -1132,7 +1132,7 @@ glUniform1iv(GLint location, GLsizei count, const GLint *v)
 	uint8_t *data;
 	uint32_t *w;
 
-	if (count <= 0 || (w = command(g, UMG_GL_UNIFORM_1IV, 2, 4 * (size_t)count, &data)) == NULL) {
+	if (count <= 0 || (w = command(g, GSI_GPU_GL_UNIFORM_1IV, 2, 4 * (size_t)count, &data)) == NULL) {
 		return;
 	}
 	w[0] = (uint32_t)location;
@@ -1147,7 +1147,7 @@ uniform_matrix(struct darwin_gl *g, GLint location, unsigned k, GLsizei count, G
 	uint32_t *w;
 	const size_t n = 4 * (size_t)k * k * (size_t)count;
 
-	if (count <= 0 || (w = command(g, UMG_GL_UNIFORM_MATRIX_FV, 4, n, &data)) == NULL) {
+	if (count <= 0 || (w = command(g, GSI_GPU_GL_UNIFORM_MATRIX_FV, 4, n, &data)) == NULL) {
 		return;
 	}
 	w[0] = (uint32_t)location;
@@ -1238,7 +1238,7 @@ pixels_command(struct darwin_gl *g, uint32_t op, unsigned n, const uint32_t *w, 
 static GLsizei
 rows_at_most(size_t packed)
 {
-	const size_t room_bytes = UMG_GLES_REPLY - 256;
+	const size_t room_bytes = GSI_GPU_GLES_REPLY - 256;
 
 	return packed == 0 ? 1 : (GLsizei)(room_bytes / packed);
 }
@@ -1261,7 +1261,7 @@ glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei width, GLs
 		const GLsizei rows = height - y0 < most ? height - y0 : most;
 		const uint32_t w[8] = { target, (uint32_t)level, (uint32_t)x, (uint32_t)(y + y0), (uint32_t)width,
 			(uint32_t)rows, format, type };
-		if (!pixels_command(g, UMG_GL_TEX_SUB_IMAGE_2D, 8, w, pixels, width, y0, rows, bpp)) {
+		if (!pixels_command(g, GSI_GPU_GL_TEX_SUB_IMAGE_2D, 8, w, pixels, width, y0, rows, bpp)) {
 			return;
 		}
 	}
@@ -1279,7 +1279,7 @@ glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei width, GLsizei 
 	if (pixels == NULL || bpp == 0 || width <= 0 || height <= 0 ||
 	    (size_t)width * bpp * (size_t)height > (size_t)rows_at_most(1) - 64) {
 		/* (no pixels, or more than a command takes: the texture made empty, then filled in bands) */
-		uint32_t *cw = command(g, UMG_GL_TEX_IMAGE_2D, 9, 0, NULL);
+		uint32_t *cw = command(g, GSI_GPU_GL_TEX_IMAGE_2D, 9, 0, NULL);
 		if (cw == NULL) {
 			return;
 		}
@@ -1292,7 +1292,7 @@ glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei width, GLsizei 
 		}
 		return;
 	}
-	(void)pixels_command(g, UMG_GL_TEX_IMAGE_2D, 9, w, pixels, width, 0, height, bpp);
+	(void)pixels_command(g, GSI_GPU_GL_TEX_IMAGE_2D, 9, w, pixels, width, 0, height, bpp);
 }
 
 void
@@ -1303,7 +1303,7 @@ glCompressedTexImage2D(GLenum target, GLint level, GLenum internal, GLsizei widt
 	uint8_t *at;
 	uint32_t *w;
 
-	if (size < 0 || (w = command(g, UMG_GL_COMPRESSED_TEX_IMAGE_2D, 7, (size_t)size, &at)) == NULL) {
+	if (size < 0 || (w = command(g, GSI_GPU_GL_COMPRESSED_TEX_IMAGE_2D, 7, (size_t)size, &at)) == NULL) {
 		return;
 	}
 	w[0] = target;
@@ -1328,7 +1328,7 @@ glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLe
 		return;
 	}
 	const size_t packed = (size_t)width * bpp, stride = row_stride(width, bpp, g->pack_row_length, g->pack_alignment);
-	const GLsizei most = (GLsizei)((UMG_GLES_SPAN - UMG_GLES_REPLY) / packed);
+	const GLsizei most = (GLsizei)((GSI_GPU_GLES_SPAN - GSI_GPU_GLES_REPLY) / packed);
 	uint8_t *to = (uint8_t *)pixels + (size_t)g->pack_skip_rows * stride + (size_t)g->pack_skip_pixels * bpp;
 
 	if (most == 0) {
@@ -1336,7 +1336,7 @@ glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLe
 	}
 	for (GLsizei y0 = 0; y0 < height; y0 += most) {
 		const GLsizei rows = height - y0 < most ? height - y0 : most;
-		words(g, UMG_GL_READ_PIXELS, 7, x, y + y0, width, rows, format, type, UMG_GLES_REPLY);
+		words(g, GSI_GPU_GL_READ_PIXELS, 7, x, y + y0, width, rows, format, type, GSI_GPU_GLES_REPLY);
 		const uint8_t *from = answered(g);
 		if (stride == packed) {
 			memcpy(to + (size_t)y0 * stride, from, packed * (size_t)rows);
@@ -1384,14 +1384,14 @@ draw(struct darwin_gl *g, uint32_t op, GLenum mode, GLsizei count, GLenum itype,
     uint32_t low, uint32_t high, uint32_t first_word)
 {
 	unsigned n = 0, which[ARRAYS];
-	size_t bytes = sizeof(struct umg_gl_cmd) + 16, vertices = (size_t)high - low + 1;
+	size_t bytes = sizeof(struct gsi_gpu_gl_cmd) + 16, vertices = (size_t)high - low + 1;
 
 	for (unsigned i = 0; i < ARRAYS; i++) {
 		if (g->arrays[i].enabled && g->arrays[i].pointer != NULL) {
 			which[n++] = i;
 		}
 	}
-	bytes += n * sizeof(struct umg_gl_array);
+	bytes += n * sizeof(struct gsi_gpu_gl_array);
 	const size_t index_at = bytes;
 	if (indices != NULL) {
 		bytes += ((size_t)count * isize + 3) & ~(size_t)3;
@@ -1405,23 +1405,23 @@ draw(struct darwin_gl *g, uint32_t op, GLenum mode, GLsizei count, GLenum itype,
 	if (cmd == NULL) {
 		return;
 	}
-	uint32_t *w = (uint32_t *)(cmd + sizeof(struct umg_gl_cmd));
+	uint32_t *w = (uint32_t *)(cmd + sizeof(struct gsi_gpu_gl_cmd));
 	w[0] = mode;
 	w[1] = first_word;
 	w[2] = (uint32_t)count;
 	w[3] = n;
-	if (op == UMG_GL_DRAW_ELEMENTS) {
+	if (op == GSI_GPU_GL_DRAW_ELEMENTS) {
 		w[1] = (uint32_t)count;
 		w[2] = itype;
 	}
-	struct umg_gl_array *a = (struct umg_gl_array *)(cmd + sizeof(struct umg_gl_cmd) + 16);
+	struct gsi_gpu_gl_array *a = (struct gsi_gpu_gl_array *)(cmd + sizeof(struct gsi_gpu_gl_cmd) + 16);
 	for (unsigned k = 0; k < n; k++) {
 		const unsigned i = which[k], e = element_bytes(g->arrays[i].size, g->arrays[i].type);
 		const size_t stride = g->arrays[i].stride > 0 ? (size_t)g->arrays[i].stride : e;
 		const uint8_t *from = (const uint8_t *)g->arrays[i].pointer + (size_t)low * stride;
 		uint8_t *to = cmd + at[k];
 
-		a[k] = (struct umg_gl_array){ i, (uint32_t)g->arrays[i].size, g->arrays[i].type, g->arrays[i].normalized,
+		a[k] = (struct gsi_gpu_gl_array){ i, (uint32_t)g->arrays[i].size, g->arrays[i].type, g->arrays[i].normalized,
 			(uint32_t)at[k], 0 };
 		if (stride == e) {
 			memcpy(to, from, e * vertices);
@@ -1452,7 +1452,7 @@ glDrawArrays(GLenum mode, GLint first, GLsizei count)
 	if (count <= 0 || first < 0) {
 		return;
 	}
-	draw(g, UMG_GL_DRAW_ARRAYS, mode, count, 0, NULL, 0, (uint32_t)first, (uint32_t)first + (uint32_t)count - 1,
+	draw(g, GSI_GPU_GL_DRAW_ARRAYS, mode, count, 0, NULL, 0, (uint32_t)first, (uint32_t)first + (uint32_t)count - 1,
 	    (uint32_t)first);
 }
 
@@ -1472,7 +1472,7 @@ glDrawElements(GLenum mode, GLsizei count, GLenum type, const void *indices)
 		low = v < low ? v : low;
 		high = v > high ? v : high;
 	}
-	draw(g, UMG_GL_DRAW_ELEMENTS, mode, count, type, indices, isize, low, high, 0);
+	draw(g, GSI_GPU_GL_DRAW_ELEMENTS, mode, count, type, indices, isize, low, high, 0);
 }
 
 /* --- asked of the driver ---------------------------------------------------------------------------------------- */
@@ -1481,7 +1481,7 @@ void
 glGetShaderiv(GLuint shader, GLenum pname, GLint *v)
 {
 	G;
-	words(g, UMG_GL_GET_SHADERIV, 3, shader, pname, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_GET_SHADERIV, 3, shader, pname, GSI_GPU_GLES_REPLY);
 	*v = *(const GLint *)answered(g);
 }
 
@@ -1489,7 +1489,7 @@ void
 glGetProgramiv(GLuint program, GLenum pname, GLint *v)
 {
 	G;
-	words(g, UMG_GL_GET_PROGRAMIV, 3, program, pname, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_GET_PROGRAMIV, 3, program, pname, GSI_GPU_GLES_REPLY);
 	*v = *(const GLint *)answered(g);
 }
 
@@ -1505,7 +1505,7 @@ info_log(struct darwin_gl *g, uint32_t op, GLuint object, GLsizei size, GLsizei 
 	if (size > 65536) {
 		size = 65536;
 	}
-	words(g, op, 3, object, (uint32_t)size, UMG_GLES_REPLY);
+	words(g, op, 3, object, (uint32_t)size, GSI_GPU_GLES_REPLY);
 	const uint8_t *a = answered(g);
 	GLsizei n;
 	memcpy(&n, a, 4);
@@ -1517,14 +1517,14 @@ info_log(struct darwin_gl *g, uint32_t op, GLuint object, GLsizei size, GLsizei 
 	}
 }
 
-void glGetShaderInfoLog(GLuint s, GLsizei size, GLsizei *length, GLchar *text) { G; info_log(g, UMG_GL_GET_SHADER_INFO_LOG, s, size, length, text); }
-void glGetProgramInfoLog(GLuint p, GLsizei size, GLsizei *length, GLchar *text) { G; info_log(g, UMG_GL_GET_PROGRAM_INFO_LOG, p, size, length, text); }
+void glGetShaderInfoLog(GLuint s, GLsizei size, GLsizei *length, GLchar *text) { G; info_log(g, GSI_GPU_GL_GET_SHADER_INFO_LOG, s, size, length, text); }
+void glGetProgramInfoLog(GLuint p, GLsizei size, GLsizei *length, GLchar *text) { G; info_log(g, GSI_GPU_GL_GET_PROGRAM_INFO_LOG, p, size, length, text); }
 
 GLboolean
 glIsProgram(GLuint program)
 {
 	GV(0);
-	words(g, UMG_GL_IS_PROGRAM, 2, program, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_IS_PROGRAM, 2, program, GSI_GPU_GLES_REPLY);
 	return *(const GLint *)answered(g) != 0;
 }
 
@@ -1532,7 +1532,7 @@ GLboolean
 glIsTexture(GLuint texture)
 {
 	GV(0);
-	words(g, UMG_GL_IS_TEXTURE, 2, texture, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_IS_TEXTURE, 2, texture, GSI_GPU_GLES_REPLY);
 	return *(const GLint *)answered(g) != 0;
 }
 
@@ -1540,7 +1540,7 @@ void
 glGetTexParameteriv(GLenum target, GLenum pname, GLint *v)
 {
 	G;
-	words(g, UMG_GL_GET_TEX_PARAMETER_IV, 3, target, pname, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_GET_TEX_PARAMETER_IV, 3, target, pname, GSI_GPU_GLES_REPLY);
 	*v = *(const GLint *)answered(g);
 }
 
@@ -1548,7 +1548,7 @@ void
 glGetTexLevelParameteriv(GLenum target, GLint level, GLenum pname, GLint *v)
 {
 	G;
-	words(g, UMG_GL_GET_TEX_LEVEL_PARAMETER_IV, 4, target, level, pname, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_GET_TEX_LEVEL_PARAMETER_IV, 4, target, level, pname, GSI_GPU_GLES_REPLY);
 	*v = *(const GLint *)answered(g);
 }
 
@@ -1563,7 +1563,7 @@ glGetFramebufferAttachmentParameteriv(GLenum target, GLenum attachment, GLenum p
 		*v = pname == 0x8cd1 ? (GLint)texture : texture != 0 ? 0x1702 : 0;      /* GL_TEXTURE, GL_NONE */
 		return;
 	}
-	words(g, UMG_GL_GET_FRAMEBUFFER_ATTACHMENT_PARAMETER_IV, 4, target, attachment, pname, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_GET_FRAMEBUFFER_ATTACHMENT_PARAMETER_IV, 4, target, attachment, pname, GSI_GPU_GLES_REPLY);
 	*v = *(const GLint *)answered(g);
 }
 
@@ -1580,7 +1580,7 @@ glGetVertexAttribiv(GLuint index, GLenum pname, GLint *v)
 		*v = g->arrays[index].enabled;
 		return;
 	}
-	words(g, UMG_GL_GET_VERTEX_ATTRIB_IV, 3, index, pname, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_GET_VERTEX_ATTRIB_IV, 3, index, pname, GSI_GPU_GLES_REPLY);
 	memcpy(v, answered(g), pname == 0x8626 ? 16 : 4);      /* CURRENT_VERTEX_ATTRIB: four */
 }
 
@@ -1591,7 +1591,7 @@ glGetActiveUniform(GLuint program, GLuint index, GLsizei size, GLsizei *length, 
 	if (size <= 0 || size > 4096) {
 		size = size <= 0 ? 1 : 4096;
 	}
-	words(g, UMG_GL_GET_ACTIVE_UNIFORM, 4, program, index, (uint32_t)size, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_GET_ACTIVE_UNIFORM, 4, program, index, (uint32_t)size, GSI_GPU_GLES_REPLY);
 	const uint8_t *a = answered(g);
 	GLsizei n;
 	memcpy(&n, a, 4);
@@ -1618,7 +1618,7 @@ glGetAttachedShaders(GLuint program, GLsizei most, GLsizei *count, GLuint *shade
 	if (most < 0) {
 		most = 0;
 	}
-	words(g, UMG_GL_GET_ATTACHED_SHADERS, 3, program, (uint32_t)most, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_GET_ATTACHED_SHADERS, 3, program, (uint32_t)most, GSI_GPU_GLES_REPLY);
 	const uint32_t *a = (const uint32_t *)answered(g);
 	const GLsizei n = (GLsizei)a[0] < most ? (GLsizei)a[0] : most;
 	if (count != NULL) {
@@ -1631,7 +1631,7 @@ void
 glGetUniformfv(GLuint program, GLint location, GLfloat *v)
 {
 	G;
-	words(g, UMG_GL_GET_UNIFORM_FV, 3, program, location, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_GET_UNIFORM_FV, 3, program, location, GSI_GPU_GLES_REPLY);
 	memcpy(v, answered(g), 4);      /* (the caller's size is not known: the first) */
 }
 
@@ -1639,6 +1639,6 @@ void
 glGetUniformiv(GLuint program, GLint location, GLint *v)
 {
 	G;
-	words(g, UMG_GL_GET_UNIFORM_IV, 3, program, location, UMG_GLES_REPLY);
+	words(g, GSI_GPU_GL_GET_UNIFORM_IV, 3, program, location, GSI_GPU_GLES_REPLY);
 	memcpy(v, answered(g), 4);
 }

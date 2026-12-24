@@ -14,9 +14,9 @@
 #include <sys/board/loader.h>
 
 #include "MiniDrivers.h"
-#if DARWIN_UM
+#if DARWIN_GSI
 #include <IOKit/IOUserClient.h>
-#include "../../osfmk/um/um_gpu.h"
+#include "../../osfmk/gsi/gsi_gpu.h"
 #endif
 
 /* darwin: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
@@ -38,10 +38,10 @@
  * Documentation/metal-glass.md.
  */
 
-#if DARWIN_UM
+#if DARWIN_GSI
 /*
- * arch/um: the GPU is darwin-gpud's (osfmk/um/um_gpu.h), reims-vgpu's graphics device over the phone's Vulkan driver,
- * and the plug-in reims-vgpu's (RgfxMetalDevice), whose calls on this service's user clients go to gpud (UmGpu.cpp).
+ * the GSI: the GPU is darwin-gpud's (osfmk/gsi/gsi_gpu.h), reims-vgpu's graphics device over the phone's Vulkan driver,
+ * and the plug-in reims-vgpu's (RgfxMetalDevice), whose calls on this service's user clients go to gpud (GsiGpu.cpp).
  * It is where the system image looks for ours, /System/Library/Extensions/DarwinMetal.bundle (a link into the small
  * image, /darwin/lib), which the GSI's small image has in its place (gsi/image/mkroot.sh). With metal=1, and only
  * where the launcher started gpud.
@@ -49,29 +49,29 @@
 #undef kAcceleratorPluginClassName       /* (MiniDrivers.h's: the phone's own) */
 #define kAcceleratorPluginClassName    "RgfxMetalDevice"
 /*
- * ... or, where gpud's GPU is the phone's Adreno through kgsl (bsd/dev/um/um_kgsl.c: DarwinGPU then serves it, as on a
- * phone of Darwin's own), Arcturus Engine's plug-in: in the same bundle of the small image, one bundle within the
+ * ... or, where gpud's GPU is the phone's Adreno through kgsl (bsd/dev/gsi/gsi_kgsl.c: DarwinGPU then serves it, as on
+ * a phone of Darwin's own), Arcturus Engine's plug-in: in the same bundle of the small image, one bundle within the
  * other (gsi/image/mkroot.sh), the system image having that one link alone. Metal's path of this name is
  * /System/Library/Extensions/DarwinMetal.bundle/ArcturusEngine.bundle.
  */
 #define kAcceleratorArcturusName       "DarwinMetal.bundle/ArcturusEngine"
 #define kAcceleratorArcturusClassName  "ArcturusDevice"
-static bool gAcceleratorArcturus;               /* so: darwin_um_kgsl_start() said the GPU is kgsl's */
+static bool gAcceleratorArcturus;               /* so: darwin_gsi_kgsl_start() said the GPU is kgsl's */
 /*
- * ... or, where gpud's GPU is the phone's Mali through kbase (bsd/dev/um/um_mali.c: DarwinMali then serves it),
+ * ... or, where gpud's GPU is the phone's Mali through kbase (bsd/dev/gsi/gsi_mali.c: DarwinMali then serves it),
  * Arcturus Engine's plug-in over its Mali backend (graphics/arcturus/mali, darwin/userland/arcturus-mali.sh): the
  * same plug-in's code over the other backend, one more bundle within the same one (mkroot.sh ARCTURUS_MALI=). Its
  * class has the Adreno's name, and only one of the two is ever loaded.
  */
 #define kAcceleratorMaliName           "DarwinMetal.bundle/ArcturusMali"
-static bool gAcceleratorMali;                   /* so: darwin_um_mali_start() said the GPU is kbase's */
-extern "C" uint64_t um_gpu_region_size(void);   /* osfmk/um/um_gpu.c */
-static bool gAcceleratorGLES;                   /* gpud's GPU is the phone's OpenGL ES: no Metal (um_gles.h) */
-extern "C" void darwin_um_gpu_init(void);
-extern "C" bool darwin_um_kgsl_start(void);     /* bsd/dev/um/um_kgsl.c */
-extern "C" bool darwin_um_mali_start(void);     /* bsd/dev/um/um_mali.c */
-extern "C" void UmMaliStart(void);              /* UmMali.cpp */
-IOReturn UmGpuNewUserClient(IOService * provider, task_t owningTask, void * securityID, UInt32 type,
+static bool gAcceleratorMali;                   /* so: darwin_gsi_mali_start() said the GPU is kbase's */
+extern "C" uint64_t gsi_gpu_region_size(void);  /* osfmk/gsi/gsi_gpu.c */
+static bool gAcceleratorGLES;                   /* gpud's GPU is the phone's OpenGL ES: no Metal (gsi_gles.h) */
+extern "C" void darwin_gsi_gpu_init(void);
+extern "C" bool darwin_gsi_kgsl_start(void);    /* bsd/dev/gsi/gsi_kgsl.c */
+extern "C" bool darwin_gsi_mali_start(void);    /* bsd/dev/gsi/gsi_mali.c */
+extern "C" void GsiMaliStart(void);             /* GsiMali.cpp */
+IOReturn GsiGpuNewUserClient(IOService * provider, task_t owningTask, void * securityID, UInt32 type,
     OSDictionary * properties, IOUserClient ** handler);
 #endif
 
@@ -81,7 +81,7 @@ static bool gAcceleratorTakesProperties;        /* boot-arg metal=1 or arcturus=
 static const char *
 acceleratorPluginName(void)
 {
-#if DARWIN_UM
+#if DARWIN_GSI
 	return gAcceleratorArcturus ? kAcceleratorArcturusName : gAcceleratorMali ? kAcceleratorMaliName : kAcceleratorPluginName;
 #else
 	return kAcceleratorPluginName;
@@ -91,7 +91,7 @@ acceleratorPluginName(void)
 static const char *
 acceleratorPluginClassName(void)
 {
-#if DARWIN_UM
+#if DARWIN_GSI
 	return gAcceleratorArcturus || gAcceleratorMali ? kAcceleratorArcturusClassName : kAcceleratorPluginClassName;
 #else
 	return kAcceleratorPluginClassName;
@@ -104,7 +104,7 @@ class IOAcceleratorES : public IOService
 
 public:
 	virtual IOReturn setProperties(OSObject * properties) APPLE_KEXT_OVERRIDE;
-#if DARWIN_UM
+#if DARWIN_GSI
 	virtual IOReturn newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties,
 	    IOUserClient ** handler) APPLE_KEXT_OVERRIDE;
 #endif
@@ -112,7 +112,7 @@ public:
 
 OSDefineMetaClassAndStructors(IOAcceleratorES, IOService);
 
-#if DARWIN_UM
+#if DARWIN_GSI
 IOReturn
 IOAcceleratorES::newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties,
     IOUserClient ** handler)
@@ -123,7 +123,7 @@ IOAcceleratorES::newUserClient(task_t owningTask, void * securityID, UInt32 type
 		/* (Arcturus Engine's plug-in opens DarwinGPU or DarwinMali, not this; nothing of gpud's is here) */
 		return IOService::newUserClient(owningTask, securityID, type, properties, handler);
 	}
-	r = UmGpuNewUserClient(this, owningTask, securityID, type, properties, handler);
+	r = GsiGpuNewUserClient(this, owningTask, securityID, type, properties, handler);
 	return r == kIOReturnUnsupported ? IOService::newUserClient(owningTask, securityID, type, properties, handler) : r;
 }
 #endif
@@ -253,30 +253,31 @@ MiniIOAcceleratorStart(IOService * provider)
 	}
 	renderer = onProcessor == 1 ? "processor" : onProcessor == 0 ? "GPU" : "GPU or processor";
 	gAcceleratorTakesProperties = hasMetal || hasArcturus;
-#if DARWIN_UM
-	darwin_um_gpu_init();   /* (this may come before bsd_init()'s drivers) */
-	if (gAcceleratorTakesProperties && um_gpu_region_size() == 0) {
+#if DARWIN_GSI
+	darwin_gsi_gpu_init();  /* (this may come before bsd_init()'s drivers) */
+	if (gAcceleratorTakesProperties && gsi_gpu_region_size() == 0) {
 		IOLog("IOAcceleratorES: %s=%u, but the launcher started no GPU (darwin-gpud): no Metal\n", hasArcturus ? "arcturus" : "metal",
 		    metal);
 		gAcceleratorTakesProperties = false;
 	}
-	gAcceleratorArcturus = gAcceleratorTakesProperties && darwin_um_kgsl_start();
+	gAcceleratorArcturus = gAcceleratorTakesProperties && darwin_gsi_kgsl_start();
 	/*
-	 * gpud's GPU the phone's Mali through kbase (bsd/dev/um/um_mali.c): taken (and tested, um_mali_test=1), DarwinMali
+	 * gpud's GPU the phone's Mali through kbase (bsd/dev/gsi/gsi_mali.c): taken (and tested, gsi_mali_test=1), DarwinMali
 	 * served, and with metal= or arcturus= Arcturus Engine's plug-in over its Mali backend named to Metal. What that
 	 * backend does not draw yet it leaves out by name (arcturus_engine_cb_skip_refused), as Metal's own driver runs a
 	 * frame whatever is wrong in it.
 	 */
-	if (um_gpu_region_size() != 0 && um_gpu_kind() == UMG_KIND_KBASE && darwin_um_mali_start()) {
-		UmMaliStart();                  /* (DarwinMali: the plug-in's, and that of programs that draw on it themselves) */
+	if (gsi_gpu_region_size() != 0 && gsi_gpu_kind() == GSI_GPU_KIND_KBASE && darwin_gsi_mali_start()) {
+		GsiMaliStart();                 /* (DarwinMali: the plug-in's, and that of programs that draw on it themselves) */
 		gAcceleratorMali = gAcceleratorTakesProperties;
 	}
 	/*
-	 * gpud's GPU the phone's OpenGL ES (osfmk/um/um_gles.h): Metal has no plug-in, whatever metal= says; the window
-	 * server's libdarwin.dylib sees DarwinGLES and puts libdarwin-gl.dylib behind EAGLContext, and CoreAnimation draws
-	 * with its OpenGL ES renderer, whose calls go to gpud on this service's clients (UmGpu.cpp).
+	 * gpud's GPU the phone's OpenGL ES (osfmk/gsi/gsi_gles.h): Metal has no plug-in, whatever metal= says; the
+	 * window server's libdarwin.dylib sees DarwinGLES and puts libdarwin-gl.dylib behind EAGLContext, and
+	 * CoreAnimation draws with its OpenGL ES renderer, whose calls go to gpud on this service's clients
+	 * (GsiGpu.cpp).
 	 */
-	gAcceleratorGLES = um_gpu_region_size() != 0 && um_gpu_kind() == UMG_KIND_GLES;
+	gAcceleratorGLES = gsi_gpu_region_size() != 0 && gsi_gpu_kind() == GSI_GPU_KIND_GLES;
 	if (gAcceleratorGLES) {
 		if (gAcceleratorTakesProperties) {
 			IOLog("IOAcceleratorES: %s=%u, but gpud's GPU is the phone's OpenGL ES: no Metal\n",
@@ -292,7 +293,7 @@ MiniIOAcceleratorStart(IOService * provider)
 		accelerator->setName("sgx");
 		accelerator->setProperty("ArcturusEngineVersion", "2.0-arcturus");
 		accelerator->setProperty("ArcturusRenderer", renderer);
-#if DARWIN_UM
+#if DARWIN_GSI
 		if (gAcceleratorGLES) {
 			accelerator->setProperty("DarwinGLES", "darwin-gpud");
 			IOLog("IOAcceleratorES: the phone's OpenGL ES through darwin-gpud, for CoreAnimation's renderer of it\n");

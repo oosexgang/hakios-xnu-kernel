@@ -31,6 +31,7 @@ kernel's tree, and `assemble.sh`, `export.sh`, `verify.sh` and `syntax-check.sh`
 | `include/board/`, `include/external/` | `bsd/sys/board/`, `EXTERNAL_HEADERS/` | The drivers' headers user space shares; the headers of Apple's closed parts the open tree lacks (TrustCache, CoreEntitlements). |
 | `fs/apfs/`, `fs/ramfs/` | `bsd/miscfs/apfs/`, `ramfs/` | A read/write APFS implementation and the RAM file system `/private/var` lives in. |
 | `arch/arm64/kernel/`, `arch/arm64/include/pexpert/`, `arch/arm64/configs/xnu/` | `osfmk/arm64/`, `pexpert/pexpert/arm64/`, `config/` | Platform support: PSCI and CPU bring-up, GICv3, return to the loader, profiling; the machine's header; the build configuration. |
+| `gsi/kernel/`, `gsi/drivers/`, `gsi/iokit/`, `gsi/pexpert/`, `gsi/config/` | `osfmk/gsi/`, `bsd/dev/gsi/`, `iokit/Kernel/`, `pexpert/pexpert/arm64/`, `config/` | The kernel as a Linux program, for the Android GSI ([gsi/README.md](../gsi/README.md)). In no phone's own kernel. |
 | `security/amfi/`, `crypto/` | `libkern/amfi/`, `osfmk/minicrypto/` | Code-signing policy and crypto stand-ins. |
 | `kernel/overlay/` | the same paths | What belongs to none of those: the MAC policy (`bsd/kern/kern_minimac.c`) and the pthread kext's static part. |
 

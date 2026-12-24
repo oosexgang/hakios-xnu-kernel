@@ -1,9 +1,9 @@
 /*
- * The host side of the first look at arch/um: starts a stub process, puts a piece of guest code into the guest's
+ * The host side of the first look at the GSI: starts a stub process, puts a piece of guest code into the guest's
  * "physical" memory and maps it, and answers the guest's traps: two Darwin system calls (getpid, write, exit), the
  * fault of a fresh stack page. Prints what one trap's round trip costs.
  *
- *   um-host STUB GUEST.BIN [ITERATIONS]
+ *   gsi-host STUB GUEST.BIN [ITERATIONS]
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "um_spike.h"
+#include "gsi_spike.h"
 
 #define PHYS_SIZE (64u << 20)
 #define PG 16384u                           /* Darwin's page; the host's may be 4 KB or 16 KB */
@@ -30,7 +30,7 @@
 
 static uint8_t *phys;
 static uint64_t phys_next = 0;
-static struct um_thread *T;
+static struct gsi_thread *T;
 
 /* the guest's pages: va -> offset in phys (a toy table; the kernel's pmap later) */
 #define MAXMAP 256
@@ -58,7 +58,7 @@ static uint64_t phys_alloc(void)
 {
 	uint64_t off = phys_next;
 	if (off + PG > PHYS_SIZE) {
-		fprintf(stderr, "um-host: out of guest memory\n");
+		fprintf(stderr, "gsi-host: out of guest memory\n");
 		exit(1);
 	}
 	phys_next += PG;
@@ -67,11 +67,11 @@ static uint64_t phys_alloc(void)
 
 static void map_page(uint64_t va, uint64_t off, uint32_t prot)
 {
-	if (T->nops >= UM_MAX_OPS || nmaps >= MAXMAP) {
-		fprintf(stderr, "um-host: too many map ops\n");
+	if (T->nops >= GSI_MAX_OPS || nmaps >= MAXMAP) {
+		fprintf(stderr, "gsi-host: too many map ops\n");
 		exit(1);
 	}
-	T->ops[T->nops++] = (struct um_op){ UM_OP_MAP, prot, va, PG, off };
+	T->ops[T->nops++] = (struct gsi_op){ GSI_OP_MAP, prot, va, PG, off };
 	maps[nmaps].va = va;
 	maps[nmaps].off = off;
 	nmaps++;
@@ -87,14 +87,14 @@ static void *guest_ptr(uint64_t va, uint64_t len)
 
 static void resume(void)
 {
-	__atomic_store_n(&T->state, UM_RESUME, __ATOMIC_RELEASE);
+	__atomic_store_n(&T->state, GSI_RESUME, __ATOMIC_RELEASE);
 	futex_wake(&T->state);
 }
 
 static void wait_trap(void)
 {
 	uint32_t s;
-	while ((s = __atomic_load_n(&T->state, __ATOMIC_ACQUIRE)) != UM_TRAPPED)
+	while ((s = __atomic_load_n(&T->state, __ATOMIC_ACQUIRE)) != GSI_TRAPPED)
 		futex_wait(&T->state, s);
 }
 
@@ -103,21 +103,21 @@ static void wait_trap(void)
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
-		fprintf(stderr, "usage: um-host STUB GUEST.BIN [ITERATIONS]\n");
+		fprintf(stderr, "usage: gsi-host STUB GUEST.BIN [ITERATIONS]\n");
 		return 2;
 	}
 	long iterations = argc > 3 ? atol(argv[3]) : 100000;
 	int fast = argc > 4 && strcmp(argv[4], "fast") == 0;
 
-	int fphys = (int)syscall(SYS_memfd_create, "um-phys", 0), fctl = (int)syscall(SYS_memfd_create, "um-ctl", 0);
-	if (fphys < 0 || fctl < 0 || ftruncate(fphys, PHYS_SIZE) || ftruncate(fctl, UM_CTL_SIZE)) {
-		perror("um-host: memfd");
+	int fphys = (int)syscall(SYS_memfd_create, "gsi-phys", 0), fctl = (int)syscall(SYS_memfd_create, "gsi-ctl", 0);
+	if (fphys < 0 || fctl < 0 || ftruncate(fphys, PHYS_SIZE) || ftruncate(fctl, GSI_CTL_SIZE)) {
+		perror("gsi-host: memfd");
 		return 1;
 	}
 	phys = mmap(NULL, PHYS_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fphys, 0);
-	T = mmap(NULL, UM_CTL_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fctl, 0);
+	T = mmap(NULL, GSI_CTL_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fctl, 0);
 	if (phys == MAP_FAILED || T == MAP_FAILED) {
-		perror("um-host: mmap");
+		perror("gsi-host: mmap");
 		return 1;
 	}
 
@@ -126,7 +126,7 @@ int main(int argc, char **argv)
 	uint64_t text = phys_alloc();
 	ssize_t n = fg < 0 ? -1 : read(fg, phys + text, PG);
 	if (n <= 0) {
-		perror("um-host: guest");
+		perror("gsi-host: guest");
 		return 1;
 	}
 	close(fg);
@@ -135,8 +135,8 @@ int main(int argc, char **argv)
 	if (pid == 0) {
 		/* (the two may already sit on 3 and 4 the other way round: move both out of the way first) */
 		int c = dup(fctl), p = dup(fphys);
-		dup2(c, UM_FD_CTL);
-		dup2(p, UM_FD_PHYS);
+		dup2(c, GSI_FD_CTL);
+		dup2(p, GSI_FD_PHYS);
 		for (int fd = 5; fd < 64; fd++)
 			close(fd);
 		char *av[] = { argv[1], NULL }, *ev[] = { NULL };
@@ -145,8 +145,8 @@ int main(int argc, char **argv)
 	}
 
 	wait_trap();
-	if (T->trap != UM_TRAP_START) {
-		fprintf(stderr, "um-host: the stub's first trap is %u (signal %u), not its start\n", T->trap, T->signo);
+	if (T->trap != GSI_TRAP_START) {
+		fprintf(stderr, "gsi-host: the stub's first trap is %u (signal %u), not its start\n", T->trap, T->signo);
 		return 1;
 	}
 	int64_t t0 = 0, t1 = 0;
@@ -165,8 +165,8 @@ int main(int argc, char **argv)
 	int status = 1;
 	for (;;) {
 		wait_trap();
-		struct um_regs *r = &T->regs;
-		if (T->trap == UM_TRAP_SYSCALL) {
+		struct gsi_regs *r = &T->regs;
+		if (T->trap == GSI_TRAP_SYSCALL) {
 			uint64_t nr = r->x[16];
 			r->pstate &= ~CARRY;
 			if (nr == 20) {                        /* getpid */
@@ -183,7 +183,7 @@ int main(int argc, char **argv)
 					r->pstate |= CARRY;
 				}
 			} else if (nr == 1) {                  /* exit */
-				printf("um-host: guest exit: tpidrro_el0=%#llx tpidr_el0=%#llx d8=%#llx\n",
+				printf("gsi-host: guest exit: tpidrro_el0=%#llx tpidr_el0=%#llx d8=%#llx\n",
 				    (unsigned long long)r->x[0], (unsigned long long)r->x[1], (unsigned long long)r->x[2]);
 				status = (r->x[1] == 0x1234 && r->x[2] == 0x3ff8000000000000ULL) ? 0 : 3;
 				break;
@@ -191,15 +191,15 @@ int main(int argc, char **argv)
 				r->x[0] = ENOSYS;
 				r->pstate |= CARRY;
 			}
-		} else if (T->trap == UM_TRAP_FAULT && T->fault_addr >= GUEST_STACK_LOW && T->fault_addr < GUEST_STACK_TOP) {
+		} else if (T->trap == GSI_TRAP_FAULT && T->fault_addr >= GUEST_STACK_LOW && T->fault_addr < GUEST_STACK_TOP) {
 			faults++;
 			map_page(T->fault_addr & ~(uint64_t)(PG - 1), phys_alloc(), PROT_READ | PROT_WRITE);
 		} else {
-			fprintf(stderr, "um-host: trap %u signal %u code %u at pc %#llx addr %#llx esr %#llx\n", T->trap, T->signo,
+			fprintf(stderr, "gsi-host: trap %u signal %u code %u at pc %#llx addr %#llx esr %#llx\n", T->trap, T->signo,
 			    T->code, (unsigned long long)r->pc, (unsigned long long)T->fault_addr, (unsigned long long)T->esr);
 			uint32_t *w = guest_ptr(r->pc, 8);
 			if (w)
-				fprintf(stderr, "um-host: the guest's words there: %08x %08x; op results %u\n", w[0], w[1], T->ops[0].kind);
+				fprintf(stderr, "gsi-host: the guest's words there: %08x %08x; op results %u\n", w[0], w[1], T->ops[0].kind);
 			break;
 		}
 		resume();
@@ -207,11 +207,11 @@ int main(int argc, char **argv)
 	kill(pid, SIGKILL);
 	waitpid(pid, NULL, 0);
 	if (fast)
-		printf("um-host: %ld traps, %ld faults; getpid answered in the stub: %.2f us each\n", (long)T->traps, faults,
+		printf("gsi-host: %ld traps, %ld faults; getpid answered in the stub: %.2f us each\n", (long)T->traps, faults,
 		    (double)(t1 - t0) / 1000.0 / (double)iterations);
 	else if (getpids > 1)
-		printf("um-host: %ld traps, %ld faults; one getpid round trip %.2f us\n", (long)T->traps, faults,
+		printf("gsi-host: %ld traps, %ld faults; one getpid round trip %.2f us\n", (long)T->traps, faults,
 		    (double)(t1 - t0) / 1000.0 / (double)(getpids - 1));
-	printf("um-host: %s\n", status == 0 ? "PASS" : "FAIL");
+	printf("gsi-host: %s\n", status == 0 ? "PASS" : "FAIL");
 	return status;
 }

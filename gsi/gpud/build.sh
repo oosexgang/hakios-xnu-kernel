@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Darwin arch/um: darwin-gpud, the GPU's host (gpud.cpp, with the kext's header-only rules from REIMS/guest/kext/src;
+# Darwin GSI: darwin-gpud, the GPU's host (gpud.cpp, with the kext's header-only rules from REIMS/guest/kext/src;
 # kgsl.cpp, the phone's Adreno through kgsl for Arcturus Engine, with Linux's msm_kgsl.h; kbase.cpp, the phone's Mali
 # through kbase, with kbase/mali_kbase_uapi.h), into OUT (default
 # gsi/gpud/build), over reims-vgpu's library
@@ -17,7 +17,7 @@ LIB=$REIMS/target/aarch64-linux-android/release/libreims_vgpu_c.a
 [ -f "$LIB" ] || { echo "build.sh: no $LIB: build reims-vgpu-c for aarch64-linux-android first" >&2; exit 1; }
 # shellcheck source=../sdk.sh
 source "$HERE/../sdk.sh"
-um_ndk
+gsi_ndk
 TC=$(dirname "$NDK_BIN")
 # (compiler-rt's builtins: the outline atomics SDL's C in the library asks for, which bionic's libc has not)
 RT=$(ls "$TC"/lib/clang/*/lib/linux/libclang_rt.builtins-aarch64-android.a | sort -V | tail -1)

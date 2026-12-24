@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: darwin-gpud's OpenGL ES (um_gles.h, UMG_KIND_GLES): the window server's calls of OpenGL ES, written
+ * Darwin GSI: darwin-gpud's OpenGL ES (gsi_gles.h, GSI_GPU_KIND_GLES): the window server's calls of OpenGL ES, written
  * down by its library as commands, carried out on the phone's own driver -- for a phone whose Vulkan driver is below
  * metal2vulkan's floor and whose kernel has no kgsl (a Samsung's Mali), where CoreAnimation otherwise draws on the
  * processors.
@@ -9,9 +9,9 @@
  * caller's names of textures, framebuffers, shaders, programs and syncs stand for the driver's, made the first time
  * a name is seen (as binding a name makes a texture in OpenGL ES).
  *
- * The region is UMG_GLES_CONTEXTS spans of UMG_GLES_SPAN bytes, a memfd of gpud's; a context's span is mapped into
- * the calling task when it is made (the upcalls UMG_UP_RESERVE and UMG_UP_MAP, as reims-vgpu's contexts have their
- * windows), and the caller writes its commands there. Nothing is read from the machine's memory.
+ * The region is GSI_GPU_GLES_CONTEXTS spans of GSI_GPU_GLES_SPAN bytes, a memfd of gpud's; a context's span is mapped
+ * into the calling task when it is made (the upcalls GSI_GPU_UP_RESERVE and GSI_GPU_UP_MAP, as reims-vgpu's contexts
+ * have their windows), and the caller writes its commands there. Nothing is read from the machine's memory.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -38,8 +38,8 @@
 #include <android/hardware_buffer.h>
 
 #include "gles_wire.h"
-#include "um_gles.h"
-#include "um_gpu.h"
+#include "gsi_gles.h"
+#include "gsi_gpu.h"
 
 #ifndef MFD_CLOEXEC
 #define MFD_CLOEXEC 1u
@@ -86,7 +86,7 @@ std::mutex mu;                  /* the spans, the contexts */
 char renderer[128];
 
 struct Context;
-Context *spans[UMG_GLES_CONTEXTS];
+Context *spans[GSI_GPU_GLES_CONTEXTS];
 
 /* --- a context and its thread -------------------------------------------------------------------------------- */
 
@@ -177,11 +177,11 @@ as_float(uint32_t w)
 	return f;
 }
 
-/* the strings at UMG_GLES_REPLY, each with its 0 */
+/* the strings at GSI_GPU_GLES_REPLY, each with its 0 */
 void
 write_strings(Context *c)
 {
-	char *at = (char *)c->span + UMG_GLES_REPLY, *end = (char *)c->span + UMG_GLES_SPAN;
+	char *at = (char *)c->span + GSI_GPU_GLES_REPLY, *end = (char *)c->span + GSI_GPU_GLES_SPAN;
 	const GLenum names[] = { GL_VENDOR, GL_RENDERER, GL_VERSION, GL_SHADING_LANGUAGE_VERSION, GL_EXTENSIONS };
 	for (GLenum name : names) {
 		const char *s = (const char *)glGetString(name);
@@ -244,7 +244,7 @@ unmake(Context *c)
 uint8_t *
 answer(Context *c, uint32_t at, size_t bytes)
 {
-	if (at < UMG_GLES_REPLY || at > UMG_GLES_SPAN || bytes > UMG_GLES_SPAN - at) {
+	if (at < GSI_GPU_GLES_REPLY || at > GSI_GPU_GLES_SPAN || bytes > GSI_GPU_GLES_SPAN - at) {
 		return nullptr;
 	}
 	return c->span + at;
@@ -256,15 +256,15 @@ const char *
 op_name(uint32_t op)
 {
 	switch (op) {
-	case UMG_GL_DRAW_ARRAYS: return "DrawArrays";
-	case UMG_GL_DRAW_ELEMENTS: return "DrawElements";
-	case UMG_GL_TEX_IMAGE_2D: return "TexImage2D";
-	case UMG_GL_TEX_SUB_IMAGE_2D: return "TexSubImage2D";
-	case UMG_GL_READ_PIXELS: return "ReadPixels";
-	case UMG_GL_LINK_PROGRAM: return "LinkProgram";
-	case UMG_GL_COMPILE_SHADER: return "CompileShader";
-	case UMG_GL_BIND_FRAMEBUFFER: return "BindFramebuffer";
-	case UMG_GL_FRAMEBUFFER_TEXTURE_2D: return "FramebufferTexture2D";
+	case GSI_GPU_GL_DRAW_ARRAYS: return "DrawArrays";
+	case GSI_GPU_GL_DRAW_ELEMENTS: return "DrawElements";
+	case GSI_GPU_GL_TEX_IMAGE_2D: return "TexImage2D";
+	case GSI_GPU_GL_TEX_SUB_IMAGE_2D: return "TexSubImage2D";
+	case GSI_GPU_GL_READ_PIXELS: return "ReadPixels";
+	case GSI_GPU_GL_LINK_PROGRAM: return "LinkProgram";
+	case GSI_GPU_GL_COMPILE_SHADER: return "CompileShader";
+	case GSI_GPU_GL_BIND_FRAMEBUFFER: return "BindFramebuffer";
+	case GSI_GPU_GL_FRAMEBUFFER_TEXTURE_2D: return "FramebufferTexture2D";
 	default: return "";
 	}
 }
@@ -282,7 +282,7 @@ draw(Context *c, const uint8_t *cmd, uint32_t bytes, bool elements)
 	}
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	for (uint32_t i = 0; i < d.arrays; i++) {
-		const umg_gl_array &a = d.array[i];
+		const gsi_gpu_gl_array &a = d.array[i];
 		const uint8_t *at = cmd + a.offset;
 		glVertexAttribPointer(a.index, (GLint)a.size, a.type, a.normalized ? GL_TRUE : GL_FALSE, 0, at);
 		if (a.type == gles_wire::HALF_FLOAT_OES) {
@@ -323,26 +323,26 @@ draw(Context *c, const uint8_t *cmd, uint32_t bytes, bool elements)
 bool
 run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 {
-	const uint32_t *all = (const uint32_t *)(cmd + sizeof(umg_gl_cmd));
-	const uint32_t nw = (bytes - (uint32_t)sizeof(umg_gl_cmd)) / 4;
+	const uint32_t *all = (const uint32_t *)(cmd + sizeof(gsi_gpu_gl_cmd));
+	const uint32_t nw = (bytes - (uint32_t)sizeof(gsi_gpu_gl_cmd)) / 4;
 	uint32_t w[10] = {};
 	memcpy(w, all, 4 * (size_t)(nw < 10 ? nw : 10));
 #define NEED(n) do { if (nw < (uint64_t)(n)) return false; } while (0)
 	switch (op) {
-	case UMG_GL_ACTIVE_TEXTURE: NEED(1); glActiveTexture(w[0]); break;
-	case UMG_GL_BIND_TEXTURE: NEED(2); glBindTexture(w[0], texture(c, w[1])); break;
-	case UMG_GL_BLEND_FUNC: NEED(2); glBlendFunc(w[0], w[1]); break;
-	case UMG_GL_BLEND_FUNC_SEPARATE: NEED(4); glBlendFuncSeparate(w[0], w[1], w[2], w[3]); break;
-	case UMG_GL_BLEND_EQUATION: NEED(1); glBlendEquation(w[0]); break;
-	case UMG_GL_CLEAR: NEED(1); glClear(w[0]); c->drew = true; break;
-	case UMG_GL_CLEAR_COLOR: NEED(4); glClearColor(as_float(w[0]), as_float(w[1]), as_float(w[2]), as_float(w[3])); break;
-	case UMG_GL_CLEAR_STENCIL: NEED(1); glClearStencil((GLint)w[0]); break;
-	case UMG_GL_COPY_TEX_SUB_IMAGE_2D:
+	case GSI_GPU_GL_ACTIVE_TEXTURE: NEED(1); glActiveTexture(w[0]); break;
+	case GSI_GPU_GL_BIND_TEXTURE: NEED(2); glBindTexture(w[0], texture(c, w[1])); break;
+	case GSI_GPU_GL_BLEND_FUNC: NEED(2); glBlendFunc(w[0], w[1]); break;
+	case GSI_GPU_GL_BLEND_FUNC_SEPARATE: NEED(4); glBlendFuncSeparate(w[0], w[1], w[2], w[3]); break;
+	case GSI_GPU_GL_BLEND_EQUATION: NEED(1); glBlendEquation(w[0]); break;
+	case GSI_GPU_GL_CLEAR: NEED(1); glClear(w[0]); c->drew = true; break;
+	case GSI_GPU_GL_CLEAR_COLOR: NEED(4); glClearColor(as_float(w[0]), as_float(w[1]), as_float(w[2]), as_float(w[3])); break;
+	case GSI_GPU_GL_CLEAR_STENCIL: NEED(1); glClearStencil((GLint)w[0]); break;
+	case GSI_GPU_GL_COPY_TEX_SUB_IMAGE_2D:
 		NEED(8);
 		glCopyTexSubImage2D(w[0], (GLint)w[1], (GLint)w[2], (GLint)w[3], (GLint)w[4], (GLint)w[5], (GLsizei)w[6],
 		    (GLsizei)w[7]);
 		break;
-	case UMG_GL_DELETE_TEXTURES:
+	case GSI_GPU_GL_DELETE_TEXTURES:
 		NEED(1);
 		NEED(1 + (uint64_t)w[0]);
 		for (uint32_t i = 0; i < w[0]; i++) {
@@ -354,15 +354,15 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 			}
 		}
 		break;
-	case UMG_GL_DISABLE: NEED(1); glDisable(w[0]); break;
-	case UMG_GL_ENABLE: NEED(1); glEnable(w[0]); break;
-	case UMG_GL_DISABLE_VERTEX_ATTRIB_ARRAY:
-	case UMG_GL_ENABLE_VERTEX_ATTRIB_ARRAY:
+	case GSI_GPU_GL_DISABLE: NEED(1); glDisable(w[0]); break;
+	case GSI_GPU_GL_ENABLE: NEED(1); glEnable(w[0]); break;
+	case GSI_GPU_GL_DISABLE_VERTEX_ATTRIB_ARRAY:
+	case GSI_GPU_GL_ENABLE_VERTEX_ATTRIB_ARRAY:
 		NEED(1);
 		if (w[0] >= gles_wire::ARRAYS) {
 			return false;
 		}
-		if (op == UMG_GL_ENABLE_VERTEX_ATTRIB_ARRAY) {
+		if (op == GSI_GPU_GL_ENABLE_VERTEX_ATTRIB_ARRAY) {
 			glEnableVertexAttribArray(w[0]);
 			c->attributes |= 1u << w[0];
 		} else {
@@ -370,25 +370,25 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 			c->attributes &= ~(1u << w[0]);
 		}
 		break;
-	case UMG_GL_DRAW_ARRAYS:
-	case UMG_GL_DRAW_ELEMENTS:
-		if (!draw(c, cmd, bytes, op == UMG_GL_DRAW_ELEMENTS)) {
+	case GSI_GPU_GL_DRAW_ARRAYS:
+	case GSI_GPU_GL_DRAW_ELEMENTS:
+		if (!draw(c, cmd, bytes, op == GSI_GPU_GL_DRAW_ELEMENTS)) {
 			return false;
 		}
 		break;
-	case UMG_GL_FINISH: glFinish(); break;
-	case UMG_GL_FLUSH: glFlush(); break;
-	case UMG_GL_GEN_TEXTURES:
+	case GSI_GPU_GL_FINISH: glFinish(); break;
+	case GSI_GPU_GL_FLUSH: glFlush(); break;
+	case GSI_GPU_GL_GEN_TEXTURES:
 		NEED(1);
 		NEED(1 + (uint64_t)w[0]);
 		for (uint32_t i = 0; i < w[0]; i++) {
 			(void)texture(c, all[1 + i]);
 		}
 		break;
-	case UMG_GL_SCISSOR: NEED(4); glScissor((GLint)w[0], (GLint)w[1], (GLsizei)w[2], (GLsizei)w[3]); break;
-	case UMG_GL_TEX_IMAGE_2D: {
+	case GSI_GPU_GL_SCISSOR: NEED(4); glScissor((GLint)w[0], (GLint)w[1], (GLsizei)w[2], (GLsizei)w[3]); break;
+	case GSI_GPU_GL_TEX_IMAGE_2D: {
 		NEED(9);
-		const uint32_t at = (uint32_t)sizeof(umg_gl_cmd) + 36;
+		const uint32_t at = (uint32_t)sizeof(gsi_gpu_gl_cmd) + 36;
 		if (w[8] != 0 && gles_wire::picture_bytes(w[3], w[4], w[6], w[7]) > bytes - at) {
 			return false;
 		}
@@ -397,11 +397,11 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		c->uploaded += bytes - at;
 		break;
 	}
-	case UMG_GL_TEX_PARAMETER_I: NEED(3); glTexParameteri(w[0], w[1], (GLint)w[2]); break;
-	case UMG_GL_TEX_PARAMETER_F: NEED(3); glTexParameterf(w[0], w[1], as_float(w[2])); break;
-	case UMG_GL_TEX_SUB_IMAGE_2D: {
+	case GSI_GPU_GL_TEX_PARAMETER_I: NEED(3); glTexParameteri(w[0], w[1], (GLint)w[2]); break;
+	case GSI_GPU_GL_TEX_PARAMETER_F: NEED(3); glTexParameterf(w[0], w[1], as_float(w[2])); break;
+	case GSI_GPU_GL_TEX_SUB_IMAGE_2D: {
 		NEED(8);
-		const uint32_t at = (uint32_t)sizeof(umg_gl_cmd) + 32;
+		const uint32_t at = (uint32_t)sizeof(gsi_gpu_gl_cmd) + 32;
 		if (gles_wire::picture_bytes(w[4], w[5], w[6], w[7]) > bytes - at) {
 			return false;
 		}
@@ -409,10 +409,10 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		c->uploaded += bytes - at;
 		break;
 	}
-	case UMG_GL_VIEWPORT: NEED(4); glViewport((GLint)w[0], (GLint)w[1], (GLsizei)w[2], (GLsizei)w[3]); break;
-	case UMG_GL_COMPRESSED_TEX_IMAGE_2D: {
+	case GSI_GPU_GL_VIEWPORT: NEED(4); glViewport((GLint)w[0], (GLint)w[1], (GLsizei)w[2], (GLsizei)w[3]); break;
+	case GSI_GPU_GL_COMPRESSED_TEX_IMAGE_2D: {
 		NEED(7);
-		const uint32_t at = (uint32_t)sizeof(umg_gl_cmd) + 28;
+		const uint32_t at = (uint32_t)sizeof(gsi_gpu_gl_cmd) + 28;
 		if (at + (uint64_t)w[6] > bytes) {
 			return false;
 		}
@@ -420,16 +420,16 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		    cmd + at);
 		break;
 	}
-	case UMG_GL_CREATE_SHADER: {
+	case GSI_GPU_GL_CREATE_SHADER: {
 		NEED(2);
 		GLuint s = glCreateShader(w[0]);
 		c->shaders[w[1]] = s;
 		c->shader_of[s] = w[1];
 		break;
 	}
-	case UMG_GL_SHADER_SOURCE: {
+	case GSI_GPU_GL_SHADER_SOURCE: {
 		NEED(2);
-		const uint32_t at = (uint32_t)sizeof(umg_gl_cmd) + 8;
+		const uint32_t at = (uint32_t)sizeof(gsi_gpu_gl_cmd) + 8;
 		if (at + (uint64_t)w[1] > bytes) {
 			return false;
 		}
@@ -438,12 +438,12 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		glShaderSource(shader(c, w[0]), 1, &text, &length);
 		break;
 	}
-	case UMG_GL_COMPILE_SHADER: NEED(1); glCompileShader(shader(c, w[0])); break;
-	case UMG_GL_CREATE_PROGRAM: NEED(1); c->programs[w[0]] = glCreateProgram(); break;
-	case UMG_GL_ATTACH_SHADER: NEED(2); glAttachShader(program(c, w[0]), shader(c, w[1])); break;
-	case UMG_GL_LINK_PROGRAM: NEED(1); glLinkProgram(program(c, w[0])); break;
-	case UMG_GL_USE_PROGRAM: NEED(1); glUseProgram(program(c, w[0])); break;
-	case UMG_GL_DELETE_PROGRAM: {
+	case GSI_GPU_GL_COMPILE_SHADER: NEED(1); glCompileShader(shader(c, w[0])); break;
+	case GSI_GPU_GL_CREATE_PROGRAM: NEED(1); c->programs[w[0]] = glCreateProgram(); break;
+	case GSI_GPU_GL_ATTACH_SHADER: NEED(2); glAttachShader(program(c, w[0]), shader(c, w[1])); break;
+	case GSI_GPU_GL_LINK_PROGRAM: NEED(1); glLinkProgram(program(c, w[0])); break;
+	case GSI_GPU_GL_USE_PROGRAM: NEED(1); glUseProgram(program(c, w[0])); break;
+	case GSI_GPU_GL_DELETE_PROGRAM: {
 		NEED(1);
 		auto it = c->programs.find(w[0]);
 		if (it != c->programs.end()) {
@@ -452,7 +452,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		}
 		break;
 	}
-	case UMG_GL_DELETE_SHADER: {
+	case GSI_GPU_GL_DELETE_SHADER: {
 		NEED(1);
 		auto it = c->shaders.find(w[0]);
 		if (it != c->shaders.end()) {
@@ -462,14 +462,14 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		}
 		break;
 	}
-	case UMG_GL_UNIFORM_1F: NEED(2); glUniform1f((GLint)w[0], as_float(w[1])); break;
-	case UMG_GL_UNIFORM_2F: NEED(3); glUniform2f((GLint)w[0], as_float(w[1]), as_float(w[2])); break;
-	case UMG_GL_UNIFORM_4F:
+	case GSI_GPU_GL_UNIFORM_1F: NEED(2); glUniform1f((GLint)w[0], as_float(w[1])); break;
+	case GSI_GPU_GL_UNIFORM_2F: NEED(3); glUniform2f((GLint)w[0], as_float(w[1]), as_float(w[2])); break;
+	case GSI_GPU_GL_UNIFORM_4F:
 		NEED(5);
 		glUniform4f((GLint)w[0], as_float(w[1]), as_float(w[2]), as_float(w[3]), as_float(w[4]));
 		break;
-	case UMG_GL_UNIFORM_1I: NEED(2); glUniform1i((GLint)w[0], (GLint)w[1]); break;
-	case UMG_GL_UNIFORM_FV: {
+	case GSI_GPU_GL_UNIFORM_1I: NEED(2); glUniform1i((GLint)w[0], (GLint)w[1]); break;
+	case GSI_GPU_GL_UNIFORM_FV: {
 		NEED(3);
 		const uint32_t k = w[1], n = w[2];
 		if (k > 4) {
@@ -486,13 +486,13 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		}
 		break;
 	}
-	case UMG_GL_UNIFORM_1IV: {
+	case GSI_GPU_GL_UNIFORM_1IV: {
 		NEED(2);
 		NEED(2 + (uint64_t)w[1]);
 		glUniform1iv((GLint)w[0], (GLsizei)w[1], (const GLint *)&all[2]);
 		break;
 	}
-	case UMG_GL_UNIFORM_MATRIX_FV: {
+	case GSI_GPU_GL_UNIFORM_MATRIX_FV: {
 		NEED(4);
 		const uint32_t k = w[1], n = w[2];
 		if (k > 4) {
@@ -508,17 +508,17 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		}
 		break;
 	}
-	case UMG_GL_BIND_ATTRIB_LOCATION: {
+	case GSI_GPU_GL_BIND_ATTRIB_LOCATION: {
 		NEED(3);
-		const uint32_t at = (uint32_t)sizeof(umg_gl_cmd) + 12;
+		const uint32_t at = (uint32_t)sizeof(gsi_gpu_gl_cmd) + 12;
 		if (at + (uint64_t)w[2] + 1 > bytes || cmd[at + w[2]] != 0) {
 			return false;
 		}
 		glBindAttribLocation(program(c, w[0]), w[1], (const GLchar *)(cmd + at));
 		break;
 	}
-	case UMG_GL_BIND_FRAMEBUFFER: NEED(2); glBindFramebuffer(w[0], framebuffer(c, w[1])); break;
-	case UMG_GL_DELETE_FRAMEBUFFERS:
+	case GSI_GPU_GL_BIND_FRAMEBUFFER: NEED(2); glBindFramebuffer(w[0], framebuffer(c, w[1])); break;
+	case GSI_GPU_GL_DELETE_FRAMEBUFFERS:
 		NEED(1);
 		NEED(1 + (uint64_t)w[0]);
 		for (uint32_t i = 0; i < w[0]; i++) {
@@ -530,19 +530,19 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 			}
 		}
 		break;
-	case UMG_GL_GEN_FRAMEBUFFERS:
+	case GSI_GPU_GL_GEN_FRAMEBUFFERS:
 		NEED(1);
 		NEED(1 + (uint64_t)w[0]);
 		for (uint32_t i = 0; i < w[0]; i++) {
 			(void)framebuffer(c, all[1 + i]);
 		}
 		break;
-	case UMG_GL_FRAMEBUFFER_TEXTURE_2D:
+	case GSI_GPU_GL_FRAMEBUFFER_TEXTURE_2D:
 		NEED(5);
 		glFramebufferTexture2D(w[0], w[1], w[2], texture(c, w[3]), (GLint)w[4]);
 		break;
-	case UMG_GL_GENERATE_MIPMAP: NEED(1); glGenerateMipmap(w[0]); break;
-	case UMG_GL_FENCE_SYNC: {
+	case GSI_GPU_GL_GENERATE_MIPMAP: NEED(1); glGenerateMipmap(w[0]); break;
+	case GSI_GPU_GL_FENCE_SYNC: {
 		NEED(1);
 		auto it = c->syncs.find(w[0]);
 		if (it != c->syncs.end()) {
@@ -551,7 +551,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		c->syncs[w[0]] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 		break;
 	}
-	case UMG_GL_DELETE_SYNC: {
+	case GSI_GPU_GL_DELETE_SYNC: {
 		NEED(1);
 		auto it = c->syncs.find(w[0]);
 		if (it != c->syncs.end()) {
@@ -560,34 +560,34 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		}
 		break;
 	}
-	case UMG_GL_BLIT_FRAMEBUFFER:
+	case GSI_GPU_GL_BLIT_FRAMEBUFFER:
 		c->drew = true;
 		NEED(10);
 		glBlitFramebuffer((GLint)w[0], (GLint)w[1], (GLint)w[2], (GLint)w[3], (GLint)w[4], (GLint)w[5], (GLint)w[6],
 		    (GLint)w[7], w[8], w[9]);
 		break;
-	case UMG_GL_COLOR_MASK: NEED(4); glColorMask(w[0] != 0, w[1] != 0, w[2] != 0, w[3] != 0); break;
-	case UMG_GL_STENCIL_FUNC: NEED(3); glStencilFunc(w[0], (GLint)w[1], w[2]); break;
-	case UMG_GL_STENCIL_OP: NEED(3); glStencilOp(w[0], w[1], w[2]); break;
-	case UMG_GL_STENCIL_MASK: NEED(1); glStencilMask(w[0]); break;
-	case UMG_GL_DEPTH_MASK: NEED(1); glDepthMask(w[0] != 0); break;
-	case UMG_GL_DEPTH_FUNC: NEED(1); glDepthFunc(w[0]); break;
-	case UMG_GL_LINE_WIDTH: NEED(1); glLineWidth(as_float(w[0])); break;
-	case UMG_GL_HINT: NEED(2); glHint(w[0], w[1]); break;
-	case UMG_GL_INVALIDATE_FRAMEBUFFER:
+	case GSI_GPU_GL_COLOR_MASK: NEED(4); glColorMask(w[0] != 0, w[1] != 0, w[2] != 0, w[3] != 0); break;
+	case GSI_GPU_GL_STENCIL_FUNC: NEED(3); glStencilFunc(w[0], (GLint)w[1], w[2]); break;
+	case GSI_GPU_GL_STENCIL_OP: NEED(3); glStencilOp(w[0], w[1], w[2]); break;
+	case GSI_GPU_GL_STENCIL_MASK: NEED(1); glStencilMask(w[0]); break;
+	case GSI_GPU_GL_DEPTH_MASK: NEED(1); glDepthMask(w[0] != 0); break;
+	case GSI_GPU_GL_DEPTH_FUNC: NEED(1); glDepthFunc(w[0]); break;
+	case GSI_GPU_GL_LINE_WIDTH: NEED(1); glLineWidth(as_float(w[0])); break;
+	case GSI_GPU_GL_HINT: NEED(2); glHint(w[0], w[1]); break;
+	case GSI_GPU_GL_INVALIDATE_FRAMEBUFFER:
 		NEED(2);
 		NEED(2 + (uint64_t)w[1]);
 		glInvalidateFramebuffer(w[0], (GLsizei)w[1], (const GLenum *)&all[2]);
 		break;
-	case UMG_GL_SURFACE_TEXTURE:
+	case GSI_GPU_GL_SURFACE_TEXTURE:
 		NEED(2);
 		(void)held_texture(c, w[0], w[1]);
 		break;
 
 	/* --- those that answer --- */
-	case UMG_GL_GET_UNIFORM_LOCATION: {
+	case GSI_GPU_GL_GET_UNIFORM_LOCATION: {
 		NEED(3);
-		const uint32_t at = (uint32_t)sizeof(umg_gl_cmd) + 12;
+		const uint32_t at = (uint32_t)sizeof(gsi_gpu_gl_cmd) + 12;
 		GLint *out = (GLint *)answer(c, w[2], 4);
 		if (out == nullptr || at + (uint64_t)w[1] + 1 > bytes || cmd[at + w[1]] != 0) {
 			return false;
@@ -595,7 +595,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		*out = glGetUniformLocation(program(c, w[0]), (const GLchar *)(cmd + at));
 		break;
 	}
-	case UMG_GL_GET_INTEGERV: {
+	case GSI_GPU_GL_GET_INTEGERV: {
 		NEED(2);
 		GLint *out = (GLint *)answer(c, w[1], 64);
 		if (out == nullptr) {
@@ -607,7 +607,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		memcpy(out, all_of_it, 64);
 		break;
 	}
-	case UMG_GL_GET_FLOATV: {
+	case GSI_GPU_GL_GET_FLOATV: {
 		NEED(2);
 		GLfloat *out = (GLfloat *)answer(c, w[1], 64);
 		if (out == nullptr) {
@@ -618,7 +618,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		memcpy(out, all_of_it, 64);
 		break;
 	}
-	case UMG_GL_GET_SHADERIV: {
+	case GSI_GPU_GL_GET_SHADERIV: {
 		NEED(3);
 		GLint *out = (GLint *)answer(c, w[2], 4);
 		if (out == nullptr) {
@@ -628,7 +628,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		glGetShaderiv(shader(c, w[0]), w[1], out);
 		break;
 	}
-	case UMG_GL_GET_PROGRAMIV: {
+	case GSI_GPU_GL_GET_PROGRAMIV: {
 		NEED(3);
 		GLint *out = (GLint *)answer(c, w[2], 4);
 		if (out == nullptr) {
@@ -638,15 +638,15 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		glGetProgramiv(program(c, w[0]), w[1], out);
 		break;
 	}
-	case UMG_GL_GET_SHADER_INFO_LOG:
-	case UMG_GL_GET_PROGRAM_INFO_LOG: {
+	case GSI_GPU_GL_GET_SHADER_INFO_LOG:
+	case GSI_GPU_GL_GET_PROGRAM_INFO_LOG: {
 		NEED(3);
 		uint8_t *out = answer(c, w[2], 4 + (size_t)w[1]);
 		if (out == nullptr) {
 			return false;
 		}
 		GLsizei length = 0;
-		if (op == UMG_GL_GET_SHADER_INFO_LOG) {
+		if (op == GSI_GPU_GL_GET_SHADER_INFO_LOG) {
 			glGetShaderInfoLog(shader(c, w[0]), (GLsizei)w[1], &length, (GLchar *)(out + 4));
 		} else {
 			glGetProgramInfoLog(program(c, w[0]), (GLsizei)w[1], &length, (GLchar *)(out + 4));
@@ -654,7 +654,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		memcpy(out, &length, 4);
 		break;
 	}
-	case UMG_GL_READ_PIXELS: {
+	case GSI_GPU_GL_READ_PIXELS: {
 		NEED(7);
 		const uint64_t want = gles_wire::picture_bytes(w[2], w[3], w[4], w[5]);
 		uint8_t *out = want != gles_wire::UNKNOWN ? answer(c, w[6], (size_t)want) : nullptr;
@@ -665,7 +665,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		c->read_back += want;
 		break;
 	}
-	case UMG_GL_CLIENT_WAIT_SYNC: {
+	case GSI_GPU_GL_CLIENT_WAIT_SYNC: {
 		NEED(5);
 		GLenum *out = (GLenum *)answer(c, w[4], 4);
 		if (out == nullptr) {
@@ -676,20 +676,20 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		    glClientWaitSync(it->second, w[1], (GLuint64)w[2] | (GLuint64)w[3] << 32);
 		break;
 	}
-	case UMG_GL_IS_ENABLED:
-	case UMG_GL_IS_PROGRAM:
-	case UMG_GL_IS_TEXTURE: {
+	case GSI_GPU_GL_IS_ENABLED:
+	case GSI_GPU_GL_IS_PROGRAM:
+	case GSI_GPU_GL_IS_TEXTURE: {
 		NEED(2);
 		GLint *out = (GLint *)answer(c, w[1], 4);
 		if (out == nullptr) {
 			return false;
 		}
-		*out = op == UMG_GL_IS_ENABLED ? glIsEnabled(w[0]) :
-		    op == UMG_GL_IS_PROGRAM ? (c->programs.count(w[0]) != 0 && glIsProgram(program(c, w[0]))) :
+		*out = op == GSI_GPU_GL_IS_ENABLED ? glIsEnabled(w[0]) :
+		    op == GSI_GPU_GL_IS_PROGRAM ? (c->programs.count(w[0]) != 0 && glIsProgram(program(c, w[0]))) :
 		    (c->textures.count(w[0]) != 0 && glIsTexture(texture(c, w[0])));
 		break;
 	}
-	case UMG_GL_GET_TEX_PARAMETER_IV: {
+	case GSI_GPU_GL_GET_TEX_PARAMETER_IV: {
 		NEED(3);
 		GLint *out = (GLint *)answer(c, w[2], 16);
 		if (out == nullptr) {
@@ -699,7 +699,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		glGetTexParameteriv(w[0], w[1], out);
 		break;
 	}
-	case UMG_GL_GET_TEX_LEVEL_PARAMETER_IV: {
+	case GSI_GPU_GL_GET_TEX_LEVEL_PARAMETER_IV: {
 		NEED(4);
 		GLint *out = (GLint *)answer(c, w[3], 4);
 		if (out == nullptr) {
@@ -709,7 +709,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		glGetTexLevelParameteriv(w[0], (GLint)w[1], w[2], out);
 		break;
 	}
-	case UMG_GL_GET_FRAMEBUFFER_ATTACHMENT_PARAMETER_IV: {
+	case GSI_GPU_GL_GET_FRAMEBUFFER_ATTACHMENT_PARAMETER_IV: {
 		NEED(4);
 		GLint *out = (GLint *)answer(c, w[3], 4);
 		if (out == nullptr) {
@@ -723,7 +723,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		}
 		break;
 	}
-	case UMG_GL_GET_VERTEX_ATTRIB_IV: {
+	case GSI_GPU_GL_GET_VERTEX_ATTRIB_IV: {
 		NEED(3);
 		GLint *out = (GLint *)answer(c, w[2], 16);
 		if (out == nullptr) {
@@ -733,7 +733,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		glGetVertexAttribiv(w[0], w[1], out);
 		break;
 	}
-	case UMG_GL_GET_ACTIVE_UNIFORM: {
+	case GSI_GPU_GL_GET_ACTIVE_UNIFORM: {
 		NEED(4);
 		uint8_t *out = answer(c, w[3], 12 + (size_t)w[2]);
 		if (out == nullptr) {
@@ -748,7 +748,7 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		memcpy(out + 8, &type, 4);
 		break;
 	}
-	case UMG_GL_GET_ATTACHED_SHADERS: {
+	case GSI_GPU_GL_GET_ATTACHED_SHADERS: {
 		NEED(3);
 		const uint32_t most = w[1] < 64 ? w[1] : 64;
 		uint32_t *out = (uint32_t *)answer(c, w[2], 4 + 4 * (size_t)most);
@@ -765,22 +765,22 @@ run_one(Context *c, uint32_t op, const uint8_t *cmd, uint32_t bytes)
 		}
 		break;
 	}
-	case UMG_GL_GET_UNIFORM_FV:
-	case UMG_GL_GET_UNIFORM_IV: {
+	case GSI_GPU_GL_GET_UNIFORM_FV:
+	case GSI_GPU_GL_GET_UNIFORM_IV: {
 		NEED(3);
 		uint8_t *out = answer(c, w[2], 64);
 		if (out == nullptr) {
 			return false;
 		}
 		memset(out, 0, 64);
-		if (op == UMG_GL_GET_UNIFORM_FV) {
+		if (op == GSI_GPU_GL_GET_UNIFORM_FV) {
 			glGetUniformfv(program(c, w[0]), (GLint)w[1], (GLfloat *)out);
 		} else {
 			glGetUniformiv(program(c, w[0]), (GLint)w[1], (GLint *)out);
 		}
 		break;
 	}
-	case UMG_GL_GET_ERROR: {
+	case GSI_GPU_GL_GET_ERROR: {
 		NEED(1);
 		GLenum *out = (GLenum *)answer(c, w[0], 4);
 		if (out == nullptr) {
@@ -804,10 +804,10 @@ run(Context *c)
 	const uint64_t t0 = now_ns();
 	uint32_t at = 0, done = 0;
 	GLenum first_error = GL_NO_ERROR;
-	while (at + sizeof(umg_gl_cmd) <= c->bytes) {
-		umg_gl_cmd h;
+	while (at + sizeof(gsi_gpu_gl_cmd) <= c->bytes) {
+		gsi_gpu_gl_cmd h;
 		memcpy(&h, c->span + at, sizeof(h));
-		if (h.bytes < sizeof(umg_gl_cmd) || h.bytes % 8 || h.bytes > c->bytes - at) {
+		if (h.bytes < sizeof(gsi_gpu_gl_cmd) || h.bytes % 8 || h.bytes > c->bytes - at) {
 			say("context %u: a command of %u bytes at %u of %u: the batch stops\n", c->slot, h.bytes, at, c->bytes);
 			break;
 		}
@@ -817,8 +817,8 @@ run(Context *c)
 			break;
 		}
 		/* (the driver's errors only where they are looked for: each glGetError costs) */
-		if (c->errors_said < 32 && (h.op == UMG_GL_LINK_PROGRAM || h.op == UMG_GL_TEX_IMAGE_2D ||
-		    h.op == UMG_GL_DRAW_ELEMENTS || h.op == UMG_GL_DRAW_ARRAYS || h.op == UMG_GL_FRAMEBUFFER_TEXTURE_2D)) {
+		if (c->errors_said < 32 && (h.op == GSI_GPU_GL_LINK_PROGRAM || h.op == GSI_GPU_GL_TEX_IMAGE_2D ||
+		    h.op == GSI_GPU_GL_DRAW_ELEMENTS || h.op == GSI_GPU_GL_DRAW_ARRAYS || h.op == GSI_GPU_GL_FRAMEBUFFER_TEXTURE_2D)) {
 			const GLenum e = glGetError();
 			if (e != GL_NO_ERROR) {
 				c->errors_said++;
@@ -848,7 +848,8 @@ run(Context *c)
 }
 
 /*
- * --- the window server's frames, held by the GPU (um_gles.h's SURFACE) -----------------------------------------------
+ * --- the window server's frames, held by the GPU (gsi_gles.h's SURFACE)
+ * -----------------------------------------------
  *
  * A buffer of Android's for each (AHardwareBuffer: memory the GPU draws into and the display's composer reads as it
  * is), an EGLImage of it that a texture of any context is made of, and the buffer given darwin-sfshow -- the layer on
@@ -910,7 +911,7 @@ hold(Context *c)
 	const uint32_t name = c->surface[0], surface = c->surface[1], width = c->surface[2], height = c->surface[3];
 
 	if (get_native_client_buffer == nullptr || create_image == nullptr || image_target_texture == nullptr ||
-	    fcntl(UMG_GPUD_SFSHOW_FD, F_GETFD) < 0) {
+	    fcntl(GSI_GPU_GPUD_SFSHOW_FD, F_GETFD) < 0) {
 		return kUnsupported;            /* (or no layer to give the buffers to) */
 	}
 	if (name == 0 || width == 0 || height == 0 || width > 16384 || height > 16384) {
@@ -980,10 +981,10 @@ hold(Context *c)
 	}
 	if (made) {
 		/* (the layer is given it before any frame of it: the window server has yet to draw one) */
-		umg_gles_buffer b = { UMG_GLES_CLIENT, surface, width, height };
+		gsi_gpu_gles_buffer b = { GSI_GPU_GLES_CLIENT, surface, width, height };
 		bool sent = false;
-		if (send(UMG_GPUD_SFSHOW_FD, &b, sizeof(b), MSG_NOSIGNAL) == (ssize_t)sizeof(b)) {
-			sent = AHardwareBuffer_sendHandleToUnixSocket(h.buffer, UMG_GPUD_SFSHOW_FD) == 0;
+		if (send(GSI_GPU_GPUD_SFSHOW_FD, &b, sizeof(b), MSG_NOSIGNAL) == (ssize_t)sizeof(b)) {
+			sent = AHardwareBuffer_sendHandleToUnixSocket(h.buffer, GSI_GPU_GPUD_SFSHOW_FD) == 0;
 		}
 		if (!sent) {
 			say("surface %u: its buffer not given to darwin-sfshow: %s\n", surface, strerror(errno));
@@ -1005,10 +1006,10 @@ hold(Context *c)
 
 /*
  * (the context's thread, after a batch) What it has drawn is to be on a buffer the layer shows only once the GPU has
- * done: a fence of the driver's after it (EGL_ANDROID_native_fence_sync), handed to darwin-sfshow -- a umg_gles_buffer
- * of surface 0 with the fence's descriptor -- which has SurfaceFlinger wait for it before it shows the buffer. The
- * frame's batch is run before the window server hands the frame to the display, so the fence is there before the
- * frame; the last one is waited for (the GPU does a context's work in order).
+ * done: a fence of the driver's after it (EGL_ANDROID_native_fence_sync), handed to darwin-sfshow -- a
+ * gsi_gpu_gles_buffer of surface 0 with the fence's descriptor -- which has SurfaceFlinger wait for it before it shows
+ * the buffer. The frame's batch is run before the window server hands the frame to the display, so the fence is there
+ * before the frame; the last one is waited for (the GPU does a context's work in order).
  */
 PFNEGLCREATESYNCKHRPROC create_sync;
 PFNEGLDESTROYSYNCKHRPROC destroy_sync;
@@ -1016,8 +1017,9 @@ PFNEGLDUPNATIVEFENCEFDANDROIDPROC dup_fence;
 unsigned fences_said, refused_said;
 
 /*
- * (the context's thread: UMG_GL_SURFACE_TEXTURE) The texture made the buffer of a surface this client's context made
- * one of before (SURFACE). Another's, or none: nothing (the library asks only of those it has made, and keeps them).
+ * (the context's thread: GSI_GPU_GL_SURFACE_TEXTURE) The texture made the buffer of a surface this client's context
+ * made one of before (SURFACE). Another's, or none: nothing (the library asks only of those it has made, and keeps
+ * them).
  */
 bool
 held_texture(Context *c, uint32_t name, uint32_t surface)
@@ -1050,7 +1052,7 @@ held_texture(Context *c, uint32_t name, uint32_t surface)
 bool
 fence_word(int fd, uint32_t width)
 {
-	umg_gles_buffer b = { UMG_GLES_CLIENT, 0, width, 0 };
+	gsi_gpu_gles_buffer b = { GSI_GPU_GLES_CLIENT, 0, width, 0 };
 	struct iovec io = { &b, sizeof(b) };
 	union {
 		struct cmsghdr h;
@@ -1068,7 +1070,7 @@ fence_word(int fd, uint32_t width)
 		h->cmsg_len = CMSG_LEN(sizeof(int));
 		memcpy(CMSG_DATA(h), &fd, sizeof(int));
 	}
-	return sendmsg(UMG_GPUD_SFSHOW_FD, &m, MSG_NOSIGNAL) == (ssize_t)sizeof(b);
+	return sendmsg(GSI_GPU_GPUD_SFSHOW_FD, &m, MSG_NOSIGNAL) == (ssize_t)sizeof(b);
 }
 
 /*
@@ -1083,7 +1085,7 @@ fence_coming(Context *c)
 		return false;
 	}
 	c->drew = false;
-	if (!fence_word(-1, UMG_GLES_FENCE_COMING)) {
+	if (!fence_word(-1, GSI_GPU_GLES_FENCE_COMING)) {
 		glFinish();             /* (no darwin-sfshow to tell: done before the answer) */
 		return false;
 	}
@@ -1185,17 +1187,17 @@ ask(Context *c, int job)
 int32_t
 upcall(int fd, uint32_t kind, const uint64_t *in, uint32_t nin, uint64_t *out, uint32_t nout)
 {
-	umg_msg m = {};
-	m.magic = UMG_MAGIC;
-	m.op = UMG_UPCALL;
+	gsi_gpu_msg m = {};
+	m.magic = GSI_GPU_MAGIC;
+	m.op = GSI_GPU_UPCALL;
 	m.selector = kind;
 	m.nscalars = (uint16_t)nin;
 	memcpy(m.a, in, nin * sizeof(uint64_t));
 	if (send(fd, &m, sizeof(m), MSG_NOSIGNAL) != (ssize_t)sizeof(m)) {
 		return kNotReady;
 	}
-	umg_msg r;
-	if (recv(fd, &r, sizeof(r), 0) != (ssize_t)sizeof(r) || r.magic != UMG_MAGIC || r.op != UMG_UPRET) {
+	gsi_gpu_msg r;
+	if (recv(fd, &r, sizeof(r), 0) != (ssize_t)sizeof(r) || r.magic != GSI_GPU_MAGIC || r.op != GSI_GPU_UPRET) {
 		say("upcall %u: no answer from the kernel\n", kind);
 		return kNotReady;
 	}
@@ -1220,9 +1222,9 @@ void
 drop(Context *c, int fd)
 {
 	const uint64_t in[1] = { 0 };
-	(void)upcall(fd, UMG_UP_RELEASE, in, 1, nullptr, 0);
+	(void)upcall(fd, GSI_GPU_UP_RELEASE, in, 1, nullptr, 0);
 	/* (the span's pages back to the memfd's hole: what the next context finds there is zeros) */
-	madvise(c->span, UMG_GLES_SPAN, MADV_REMOVE);
+	madvise(c->span, GSI_GPU_GLES_SPAN, MADV_REMOVE);
 	std::lock_guard<std::mutex> g(mu);
 	spans[c->slot] = nullptr;
 	delete c;
@@ -1246,12 +1248,12 @@ destroy(Client *cl, int fd)
 }
 
 int32_t
-create(Client *cl, int fd, const umg_msg &m, umg_msg &out)
+create(Client *cl, int fd, const gsi_gpu_msg &m, gsi_gpu_msg &out)
 {
 	if (cl->context != nullptr) {
 		return kBadArgument;
 	}
-	if (m.nscalars < 2 || (m.a[0] != 2 && m.a[0] != 3) || m.a[1] != UMG_GLES_VERSION) {
+	if (m.nscalars < 2 || (m.a[0] != 2 && m.a[0] != 3) || m.a[1] != GSI_GPU_GLES_VERSION) {
 		say("%s (%d): a context of OpenGL ES %llu, wire %llu: refused\n", cl->name, cl->pid,
 		    (unsigned long long)m.a[0], (unsigned long long)m.a[1]);
 		return kUnsupported;
@@ -1263,10 +1265,10 @@ create(Client *cl, int fd, const umg_msg &m, umg_msg &out)
 	{
 		std::lock_guard<std::mutex> g(mu);
 		unsigned i = 0;
-		while (i < UMG_GLES_CONTEXTS && spans[i] != nullptr) {
+		while (i < GSI_GPU_GLES_CONTEXTS && spans[i] != nullptr) {
 			i++;
 		}
-		if (i == UMG_GLES_CONTEXTS) {
+		if (i == GSI_GPU_GLES_CONTEXTS) {
 			delete c;
 			say("%s (%d): no span left for a context\n", cl->name, cl->pid);
 			return kNoMemory;
@@ -1274,14 +1276,14 @@ create(Client *cl, int fd, const umg_msg &m, umg_msg &out)
 		spans[i] = c;
 		c->slot = i;
 	}
-	c->span = region + (uint64_t)c->slot * UMG_GLES_SPAN;
+	c->span = region + (uint64_t)c->slot * GSI_GPU_GLES_SPAN;
 	/* the span into the task: a window of its size, the span over it, writable */
 	uint64_t va = 0;
-	const uint64_t rin[2] = { UMG_GLES_SPAN, 0x4000 };
-	int32_t r = upcall(fd, UMG_UP_RESERVE, rin, 2, &va, 1);
+	const uint64_t rin[2] = { GSI_GPU_GLES_SPAN, 0x4000 };
+	int32_t r = upcall(fd, GSI_GPU_UP_RESERVE, rin, 2, &va, 1);
 	if (r == kSuccess) {
-		const uint64_t min[4] = { va, (uint64_t)c->slot * UMG_GLES_SPAN, UMG_GLES_SPAN, UMG_MAP_WRITE };
-		r = upcall(fd, UMG_UP_MAP, min, 4, nullptr, 0);
+		const uint64_t min[4] = { va, (uint64_t)c->slot * GSI_GPU_GLES_SPAN, GSI_GPU_GLES_SPAN, GSI_GPU_MAP_WRITE };
+		r = upcall(fd, GSI_GPU_UP_MAP, min, 4, nullptr, 0);
 	}
 	if (r != kSuccess) {
 		say("%s (%d): its span not mapped into it: %#x\n", cl->name, cl->pid, r);
@@ -1309,7 +1311,7 @@ create(Client *cl, int fd, const umg_msg &m, umg_msg &out)
 	out.nscalars = 3;
 	out.a[0] = c->slot + 1;
 	out.a[1] = va;
-	out.a[2] = UMG_GLES_SPAN;
+	out.a[2] = GSI_GPU_GLES_SPAN;
 	say("context %u: OpenGL ES %u for %s (%d), its span at %#llx\n", c->slot, c->version, cl->name, cl->pid,
 	    (unsigned long long)va);
 	return kSuccess;
@@ -1321,27 +1323,27 @@ channel_main(void *arg)
 	const int fd = (int)(intptr_t)arg;
 	static uint8_t dummy;
 	(void)dummy;
-	uint8_t buf[sizeof(umg_msg) + 256];
+	uint8_t buf[sizeof(gsi_gpu_msg) + 256];
 	for (;;) {
 		const ssize_t n = recv(fd, buf, sizeof(buf), MSG_TRUNC);
 		if (n == 0 || (n < 0 && errno != EINTR)) {
 			return nullptr;         /* (the launcher went) */
 		}
-		if (n < (ssize_t)sizeof(umg_msg)) {
+		if (n < (ssize_t)sizeof(gsi_gpu_msg)) {
 			continue;
 		}
-		umg_msg m;
+		gsi_gpu_msg m;
 		memcpy(&m, buf, sizeof(m));
-		if (m.magic != UMG_MAGIC || m.nscalars > UMG_SCALARS) {
+		if (m.magic != GSI_GPU_MAGIC || m.nscalars > GSI_GPU_SCALARS) {
 			continue;
 		}
-		umg_msg out = {};
-		out.magic = UMG_MAGIC;
-		out.op = UMG_RETURN;
+		gsi_gpu_msg out = {};
+		out.magic = GSI_GPU_MAGIC;
+		out.op = GSI_GPU_RETURN;
 		out.client = m.client;
 		switch (m.op) {
-		case UMG_OPEN: {
-			if (m.selector != UMG_GLES_CLIENT) {
+		case GSI_GPU_OPEN: {
+			if (m.selector != GSI_GPU_GLES_CLIENT) {
 				out.ret = kUnsupported;
 				break;
 			}
@@ -1349,13 +1351,13 @@ channel_main(void *arg)
 			cl->id = m.client;
 			cl->pid = m.pid;
 			const size_t len = m.bytes < 63 ? m.bytes : 63;
-			snprintf(cl->name, sizeof(cl->name), "%.*s", (int)len, (const char *)(buf + sizeof(umg_msg)));
+			snprintf(cl->name, sizeof(cl->name), "%.*s", (int)len, (const char *)(buf + sizeof(gsi_gpu_msg)));
 			std::lock_guard<std::mutex> g(mu);
 			clients[cl->id] = cl;
 			out.ret = kSuccess;
 			break;
 		}
-		case UMG_CLOSE: {
+		case GSI_GPU_CLOSE: {
 			std::shared_ptr<Client> cl;
 			{
 				std::lock_guard<std::mutex> g(mu);
@@ -1373,7 +1375,7 @@ channel_main(void *arg)
 			out.ret = kSuccess;
 			break;
 		}
-		case UMG_CALL: {
+		case GSI_GPU_CALL: {
 			std::shared_ptr<Client> cl;
 			{
 				std::lock_guard<std::mutex> g(mu);
@@ -1388,12 +1390,12 @@ channel_main(void *arg)
 			}
 			std::lock_guard<std::mutex> one(cl->calls);
 			switch (m.selector) {
-			case UMG_GLES_CREATE:
+			case GSI_GPU_GLES_CREATE:
 				out.ret = create(cl.get(), fd, m, out);
 				break;
-			case UMG_GLES_RUN: {
+			case GSI_GPU_GLES_RUN: {
 				Context *c = cl->context;
-				if (c == nullptr || m.nscalars < 2 || m.a[0] != c->slot + 1 || m.a[1] > UMG_GLES_REPLY) {
+				if (c == nullptr || m.nscalars < 2 || m.a[0] != c->slot + 1 || m.a[1] > GSI_GPU_GLES_REPLY) {
 					out.ret = kBadArgument;
 					break;
 				}
@@ -1407,14 +1409,14 @@ channel_main(void *arg)
 				out.a[1] = c->out[1];
 				break;
 			}
-			case UMG_GLES_DESTROY:
+			case GSI_GPU_GLES_DESTROY:
 				destroy(cl.get(), fd);
 				out.ret = kSuccess;
 				break;
-			case UMG_GLES_SURFACE: {
+			case GSI_GPU_GLES_SURFACE: {
 				/* (a[4], a[5]: the surface's own size, which the kernel puts there) */
 				Context *c = cl->context;
-				if (c == nullptr || m.nscalars < 6 || m.a[0] != c->slot + 1 || m.a[1] > UMG_GLES_REPLY ||
+				if (c == nullptr || m.nscalars < 6 || m.a[0] != c->slot + 1 || m.a[1] > GSI_GPU_GLES_REPLY ||
 				    m.a[2] > UINT32_MAX || m.a[3] == 0 || m.a[3] > UINT32_MAX || m.a[4] > UINT32_MAX ||
 				    m.a[5] > UINT32_MAX) {
 					out.ret = kBadArgument;
@@ -1491,8 +1493,8 @@ gles_start(int channels)
 		Context probe;
 		probe.version = 3;
 		probe.slot = 0;
-		static uint8_t scratch[UMG_GLES_SPAN - UMG_GLES_REPLY];
-		probe.span = scratch - UMG_GLES_REPLY;
+		static uint8_t scratch[GSI_GPU_GLES_SPAN - GSI_GPU_GLES_REPLY];
+		probe.span = scratch - GSI_GPU_GLES_REPLY;
 		if (!make(&probe)) {
 			return -1;
 		}
@@ -1501,7 +1503,7 @@ gles_start(int channels)
 		unmake(&probe);
 	}
 	region_fd = memfd_create("darwin-gles", MFD_CLOEXEC);
-	const uint64_t bytes = (uint64_t)UMG_GLES_CONTEXTS * UMG_GLES_SPAN;
+	const uint64_t bytes = (uint64_t)GSI_GPU_GLES_CONTEXTS * GSI_GPU_GLES_SPAN;
 	if (region_fd < 0 || ftruncate(region_fd, (off_t)bytes) != 0) {
 		say("the region: %s\n", strerror(errno));
 		return -1;
@@ -1517,16 +1519,16 @@ gles_start(int channels)
 		pthread_attr_t attr;
 		pthread_attr_init(&attr);
 		pthread_attr_setstacksize(&attr, 256 * 1024);
-		pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(UMG_GPUD_CHANNEL_FD + i));
+		pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(GSI_GPU_GPUD_CHANNEL_FD + i));
 		pthread_attr_destroy(&attr);
 	}
 	say("the phone's OpenGL ES: %s (EGL %d.%d%s); %u contexts of %u MB\n", renderer, major, minor,
-	    surfaceless ? ", no surface" : ", a pbuffer each", UMG_GLES_CONTEXTS, UMG_GLES_SPAN >> 20);
+	    surfaceless ? ", no surface" : ", a pbuffer each", GSI_GPU_GLES_CONTEXTS, GSI_GPU_GLES_SPAN >> 20);
 	return region_fd;
 }
 
 uint64_t
 gles_region_bytes()
 {
-	return (uint64_t)UMG_GLES_CONTEXTS * UMG_GLES_SPAN;
+	return (uint64_t)GSI_GPU_GLES_CONTEXTS * GSI_GPU_GLES_SPAN;
 }

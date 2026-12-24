@@ -1,5 +1,5 @@
-; Darwin (gsi/image/darwin.cil): the domain umk and the system it runs are in. Not confined by SELinux: XNU is that
-; system's boundary, and umk is the machine (its memory, the panel, the input devices, the disks).
+; Darwin (gsi/image/darwin.cil): the domain darwin-launcher and the system it runs are in. Not confined by SELinux: XNU
+; is that system's boundary, and darwin-launcher is the machine (its memory, the panel, the input devices, the disks).
 (type darwin)
 (roletype object_r darwin)
 (typeattributeset domain (darwin))

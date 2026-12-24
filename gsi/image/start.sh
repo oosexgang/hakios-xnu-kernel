@@ -1,7 +1,7 @@
 #!/system/bin/sh
-# Darwin GSI: run by init (darwin.rc) once /data is there. The machine (umk) with the phone's panel, touch screen and
-# keys; its console is /data/local/tmp/darwin/console.log, the run before it console.1.log (adb shell can read them).
-# The system powering off powers the phone off; its restarting restarts umk; a crash of umk starts it again.
+# Darwin GSI: run by init (darwin.rc) once /data is there. The machine (darwin-launcher) with the phone's panel, touch
+# screen and keys; its console is /data/local/tmp/darwin/console.log, the run before it console.1.log (adb shell can
+# read them). The system powering off powers the phone off; its restarting restarts darwin-launcher; a crash of darwin-launcher starts it again.
 umask 022
 H=/system/darwin
 LOG=/data/local/tmp/darwin
@@ -31,11 +31,11 @@ for p in /sys/devices/system/cpu/cpufreq/policy*; do
 	echo "start.sh: ${p##*/} max $was, now $(cat $p/scaling_max_freq), of $m" >> $LOG/start.log
 done
 # What the phone's processors do while the machine starts -- their clocks against their limits, the load, the hottest
-# thermal zone, the cpuset this runs in, and at 3 minutes what takes the time, the processors umk's threads last ran on
-# and the kernel's pressure stall figures where it keeps them -- every 10 s for 10 minutes, into cpu.log: a phone on
-# which it starts much slower than on another says why there. (Nothing pins umk: on a Snapdragon 778G, umk on its four
-# big processors alone took 331 s to its first frame against 174 s on all eight, and in Android's top-app groups it
-# drew none in 5 minutes; Linux spreads its threads best.)
+# thermal zone, the cpuset this runs in, and at 3 minutes what takes the time, the processors darwin-launcher's threads
+# last ran on and the kernel's pressure stall figures where it keeps them -- every 10 s for 10 minutes, into cpu.log: a
+# phone on which it starts much slower than on another says why there. (Nothing pins darwin-launcher: on a Snapdragon
+# 778G, darwin-launcher on its four big processors alone took 331 s to its first frame against 174 s on all eight, and
+# in Android's top-app groups it drew none in 5 minutes; Linux spreads its threads best.)
 (
 	for f in /proc/self/cpuset /proc/self/cgroup; do echo "$f: $(tr '\n' ' ' < $f 2> /dev/null)"; done
 	for p in /sys/devices/system/cpu/cpufreq/policy*; do
@@ -54,7 +54,7 @@ done
 		echo "$line, hottest zone $((hot / 1000)) C"
 		if [ $n -eq 18 ]; then
 			top -b -n 1 -m 15 2> /dev/null
-			for pid in $(pidof umk darwin-gpud); do
+			for pid in $(pidof darwin-launcher darwin-gpud); do
 				echo "$pid $(cat /proc/$pid/comm): $(grep -E '^(Threads|Cpus_allowed_list)' /proc/$pid/status | tr '\t\n' '  ')"
 				echo "  threads by the processor they last ran on: $(ps -T -o PSR= -p $pid 2> /dev/null | sort -n | uniq -c | tr -s ' \n' '  ')"
 				echo "  threads by state: $(ps -T -o S= -p $pid 2> /dev/null | sort | uniq -c | tr -s ' \n' '  ')"
@@ -83,7 +83,8 @@ if [ ! -x /system/bin/darwin-gpud ]; then
 fi
 # Its Vulkan driver: the phone's own, or where that is below metal2vulkan's floor (an Adreno 740's of Android 13),
 # Mesa's Turnip from /system/lib64/ (mkgsi.sh). $LOG/gpu-turnip takes Turnip first, $LOG/gpu-vendor the phone's own
-# alone. reims-vgpu's warnings, each kind once, go to the console with umk's: the driver taken and why, what it lacks.
+# alone. reims-vgpu's warnings, each kind once, go to the console with darwin-launcher's: the driver taken and why, what
+# it lacks.
 export REIMS_VGPU_LOG=warn
 if [ -e $LOG/gpu-turnip ]; then
 	export REIMS_VGPU_RT_DRIVER=shipped
@@ -95,10 +96,10 @@ fi
 # The vibration motor: darwin-hapticd plays Darwin's haptics on the phone's (Android's vibrator HAL, or what the HAL drives),
 # from /system/bin/ too (the system's libbinder_ndk).
 haptic="-v /system/bin/darwin-hapticd"
-# The panel: a layer of SurfaceFlinger's first (umk -F auto), the vendor's composer kept running -- the camera's HAL waits
+# The panel: a layer of SurfaceFlinger's first (darwin-launcher -F auto), the vendor's composer kept running -- the camera's HAL waits
 # for its services (Qualcomm's CamX for vendor.display.config when a camera closes), and where the GPU is kgsl's the
-# frames are shown from Android's buffer with no copy, as fast as from DRM's plane (Documentation/um.md, "The display").
-# $LOG/display-drm: DRM's panel first, as before (umk stops the composer then).
+# frames are shown from Android's buffer with no copy, as fast as from DRM's plane (Documentation/gsi-internals.md, "The
+# display"). $LOG/display-drm: DRM's panel first, as before (darwin-launcher stops the composer then).
 display="-F auto"
 [ -e $LOG/display-drm ] && display=
 # The sound: darwin-audiod plays what Darwin plays and records what it listens to through Android's AAudio, which is the
@@ -114,7 +115,7 @@ sensors="-x /system/framework/darwin-sensord.dex"
 # Bluetooth: darwin-btd initialises Android's Bluetooth HAL and carries HCI's packets between it and bluetoothd.
 bt="-b /system/framework/darwin-btd.dex"
 # (boot-arg sensors=1: Darwin's side makes its HID services of the motion sensors -- CoreMotion, the orientation, the
-# compass, the proximity -- from what the kernel has; under arch/um that is darwin-sensord's, and no hub of the kernel's
+# compass, the proximity -- from what the kernel has; under the GSI that is darwin-sensord's, and no hub of the kernel's
 # own is looked for)
 sensors_arg=sensors=1
 # The Wi-Fi: darwin-wifid brings the radio up through the vendor's Wi-Fi HAL and joins what Darwin asks through the vendor's
@@ -132,13 +133,13 @@ chmod 0600 $LOG/wifi-network 2> /dev/null
 [ -f $LOG/wifi-network ] && export DARWIN_WIFI_NETWORK=$LOG/wifi-network
 # /private/var kept from one boot to the next, as on Darwin's phones (var_apfs=1, init/init.c): an APFS volume the
 # kernel writes itself (fs/apfs/apfs_rw.c: committed a second after a change, at every fsync and at a shutdown), here in
-# a file of this /data that umk gives it as /dev/ufs_darwin_var, the name init looks for (-D var:ufs_darwin_var=,
-# gsi/drivers/um_disk.c). The first boot finds no container in the file and writes the empty one the small image
-# carries (etc/var-apfs.tmpl, made by mkroot.sh at VAR_MB too); from then on iOS's data stays -- the keychain among
-# it, as the phones' volume keeps it, so the file is root's alone. In memory instead, empty at every boot, every boot a
-# first one (the lock screen after minutes, not after one), when /data has not the room for VAR_MB and VAR_ROOM_MB
-# besides, or with $LOG/var-in-memory there (adb shell touch /data/local/tmp/darwin/var-in-memory). $LOG/var-anew has
-# the next boot begin it anew (adb's shell is not root here and cannot remove the file).
+# a file of this /data that darwin-launcher gives it as /dev/ufs_darwin_var, the name init looks for (-D
+# var:ufs_darwin_var=, gsi/drivers/gsi_disk.c). The first boot finds no container in the file and writes the empty one
+# the small image carries (etc/var-apfs.tmpl, made by mkroot.sh at VAR_MB too); from then on iOS's data stays -- the
+# keychain among it, as the phones' volume keeps it, so the file is root's alone. In memory instead, empty at every
+# boot, every boot a first one (the lock screen after minutes, not after one), when /data has not the room for VAR_MB
+# and VAR_ROOM_MB besides, or with $LOG/var-in-memory there (adb shell touch /data/local/tmp/darwin/var-in-memory).
+# $LOG/var-anew has the next boot begin it anew (adb's shell is not root here and cannot remove the file).
 # The file is as big as the room this /data has -- DSU's userdata, "Userdata size" in DSU Sideloader, dsuput -u --
 # but VAR_KEEP_MB for the GSI's own, VAR_MB at least, and the kernel grows the container in it to the file as it
 # mounts it (fs/apfs/apfs_rw.c, rw_grow). Its blocks are had when it is made (fallocate), so that what iOS writes
@@ -209,7 +210,7 @@ if [ ! -e $LOG/var-in-memory ]; then
 	fi
 fi
 # Arcturus Engine (graphics/arcturus): Metal's own driver for the phone's Adreno, which darwin-gpud gives the kernel
-# through kgsl (gsi/gpud/kgsl.cpp, bsd/dev/um/um_kgsl.c), Metal's plug-in then Arcturus Engine's and the shaders
+# through kgsl (gsi/gpud/kgsl.cpp, bsd/dev/gsi/gsi_kgsl.c), Metal's plug-in then Arcturus Engine's and the shaders
 # compiled in the processes that draw -- those the small image carries compiled (mkroot.sh's ARCTURUS_SEED) not
 # compiled again. Where kgsl has not the chip, or the GPU does not answer gpud's test, reims-vgpu's device as above, by
 # itself. On redwood (a Snapdragon 778G), against reims-vgpu's: 24 frames a second while the home screen pages against
@@ -245,7 +246,7 @@ gpu_mode() {
 	fi
 	if [ $arcturus = 1 ]; then
 		export DARWIN_GPU=arcturus DARWIN_ARCTURUS_MARK=$ARC_HANGS
-		# ($LOG/kgsl-uncoherent: the GPU's memory without I/O coherence, the A610's, on any Adreno: Documentation/um.md)
+		# ($LOG/kgsl-uncoherent: the GPU's memory without I/O coherence, the A610's, on any Adreno: Documentation/gsi-internals.md)
 		[ -e $LOG/kgsl-uncoherent ] && export DARWIN_KGSL_UNCOHERENT=1
 		# (the Shader Cache sheet that has the window server read the compiled stages in at the start is not in this
 		# SpringBoard: they are read in at once)
@@ -258,9 +259,10 @@ gpu_mode() {
 # camera's capture graph throws "Output can't be nil" -- its video filter thumbnails' pipeline -- and the daemon aborts)
 metal="metal=1 metal_procs=cameracaptured"
 [ -n "$nogpu" ] && gpu=-N metal=
-# The phone's heat: umk stops the vendor's thermal daemon (redwood's held the big cores to 1651 and 1862 of 2400 MHz with
+# The phone's heat: darwin-launcher stops the vendor's thermal daemon (redwood's held the big cores to 1651 and 1862 of 2400 MHz with
 # the board at 41-44 C) and holds the cores back by the SoC's own sensors from 70 C, as Darwin on a phone of its own
-# (gsi/host/thermal.c; Documentation/um.md, "Heat"), giving it all back when it ends. $LOG/thermal-android there
+# (gsi/host/thermal.c; Documentation/gsi-internals.md, "Heat"), giving it all back when it ends. $LOG/thermal-android
+# there
 # (adb shell touch /data/local/tmp/darwin/thermal-android): Android's, as before.
 while :; do
 	[ -f $LOG/console.log ] && mv -f $LOG/console.log $LOG/console.1.log
@@ -271,11 +273,11 @@ while :; do
 	# 'echo wallpaper_raster=0 > /data/local/tmp/darwin/bootargs'; rm it for none)
 	extra=$(cat $LOG/bootargs 2> /dev/null)
 	began=$(cut -d. -f1 /proc/uptime)
-	$H/umk -c $cpus $display $gpu $haptic $audio $camera $gnss $sensors $bt $wifi -I $H/identity.idnt -r $H/flashboot.apfs -R $H/root26-ios.apfs -d system=$H/system.apfs \
-	    $var $H/kernel.um debug=0xa -v root_apfs=um_system launchd_unsecure_cache=1 $sensors_arg $metal $var_apfs $arc_args $thermal \
+	$H/darwin-launcher -c $cpus $display $gpu $haptic $audio $camera $gnss $sensors $bt $wifi -I $H/identity.idnt -r $H/flashboot.apfs -R $H/root26-ios.apfs -d system=$H/system.apfs \
+	    $var $H/kernel.gsi debug=0xa -v root_apfs=gsi_system launchd_unsecure_cache=1 $sensors_arg $metal $var_apfs $arc_args $thermal \
 	    $extra > $LOG/console.log 2>&1
 	status=$?
-	echo "start.sh: umk exited with $status" >> $LOG/console.log
+	echo "start.sh: darwin-launcher exited with $status" >> $LOG/console.log
 	# (Arcturus Engine's runs that failed early, one after the other: a run that lasted or ended as the system ended it
 	# clears the count)
 	if [ $arcturus = 1 ]; then

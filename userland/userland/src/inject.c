@@ -2334,7 +2334,7 @@ opengl_es(void)
 		}
 	}
 	/*
-	 * arch/um: the accelerator says DarwinGLES where darwin-gpud's GPU is the phone's own OpenGL ES (a Mali whose
+	 * the GSI: the accelerator says DarwinGLES where darwin-gpud's GPU is the phone's own OpenGL ES (a Mali whose
 	 * Vulkan is below Metal's needs): the library behind EAGLContext then sends its calls there (gl_gpud.c), and
 	 * Metal has no plug-in, so CoreAnimation takes its OpenGL ES renderer.
 	 */

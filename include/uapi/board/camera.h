@@ -49,7 +49,7 @@ struct darwin_camera_frame {
 };
 
 /*
- * Format 2 (arch/um, bsd/dev/um/um_camera.c): a picture Android's camera made, exposed, white balanced and focused by it
+ * Format 2 (gsi, bsd/dev/gsi/gsi_camera.c): a picture Android's camera made, exposed, white balanced and focused by it
  * -- `height' lines of luma, then height / 2 lines of interleaved Cb and Cr (full range, BT.601), all `stride' bytes
  * apart: stride * height * 3 / 2 bytes. Darwin only crops, scales and turns it; the exposure and focus commands are
  * taken and nothing comes of them, focus is DARWIN_CAMERA_NO_FOCUS and black 0.

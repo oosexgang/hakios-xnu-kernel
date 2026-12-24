@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: darwin-sfshow, the panel through Android's SurfaceFlinger (gsi/host/display.c's "sf" display).
+ * Darwin GSI: darwin-sfshow, the panel through Android's SurfaceFlinger (gsi/host/display.c's "sf" display).
  *
  * Where the launcher cannot have the panel itself -- no DRM device, or one only the vendor's composer may drive (an
  * Exynos's DECON behind fbdev: driven by its ioctls once the composer has gone, it fetches from the composer's freed
@@ -14,7 +14,7 @@
  * size to the launcher on their socket (or why there is no layer) and from then on copies each frame of the machine's
  * into the layer.
  *
- *   app_process /system/bin darwin.SfShow LIB [W H]    umk's (display.c sf_open(); its socket on fd 3); W H: the
+ *   app_process /system/bin darwin.SfShow LIB [W H]    darwin-launcher's (display.c sf_open(); its socket on fd 3); W H: the
  *                                                       size to take where SurfaceFlinger does not say one
  */
 package darwin;

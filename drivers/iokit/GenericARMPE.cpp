@@ -38,8 +38,8 @@ uint64_t ml_get_hwclock(void);
 
 /* the kernel's version string, with the date it was built (libkern/version.h, which the build makes from a template) */
 extern const char version[];
-#if DARWIN_UM
-void um_set_time(long secs);    /* osfmk/um/um_console.c: Linux's clock too */
+#if DARWIN_GSI
+void gsi_set_time(long secs);   /* osfmk/gsi/gsi_console.c: Linux's clock too */
 #endif
 }
 
@@ -481,9 +481,9 @@ GenericARMPE::setGMTTimeOfDay(long secs)
 {
 	gBootEpoch = secs - hwSeconds();
 	gBootEpochKnown = true;
-#if DARWIN_UM
-	/* (arch/um: the launcher keeps it for the next start, as Android's framework would) */
-	um_set_time(secs);
+#if DARWIN_GSI
+	/* (gsi: the launcher keeps it for the next start, as Android's framework would) */
+	gsi_set_time(secs);
 #endif
 }
 

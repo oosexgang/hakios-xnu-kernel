@@ -6,7 +6,7 @@
  *
  * The thunk ends in PACIBSP .. RETAB as JavaScriptCore's: on a processor without pointer authentication the kernel
  * does RETAB (arch/arm64/kernel/a64emu.c), reading it from a page the process may run and not read. Before that was
- * so, and before arch/um's fill let a process run an execute-only page, the first JIT compilation ended on SIGILL or
+ * so, and before the GSI's fill let a process run an execute-only page, the first JIT compilation ended on SIGILL or
  * faulted forever: a run that does not end is a failure too.
  *
  * The scripts' answers are worked out apart (a 32-bit sum of truncations, in Python), not by JavaScriptCore.

@@ -1,13 +1,13 @@
 /*
- * darwin-gnssd: the satellite navigation receiver of the phone Darwin runs on as a process of Linux (arch/um), through
- * Android's GNSS HAL (osfmk/um/um_gnss.h).
+ * darwin-gnssd: the satellite navigation receiver of the phone Darwin runs on as a process of Linux (gsi), through
+ * Android's GNSS HAL (osfmk/gsi/gsi_gnss.h).
  *
- * umk runs it with app_process (CLASSPATH its dex), its end of their socket on UMN_GNSSD_FD. Android's own location
- * service is system_server's, which the GSI does not run; this does what its GnssNative does, the HAL's half of it:
- * a callback of its own set on the HAL, a session (standalone, a fix a second) started when gpsd starts one and stopped
- * a minute after gpsd stops it (locationd's sessions are a few seconds long, and a receiver stopped between them never
- * gets the satellites), the time injected when the HAL asks for it, the position locationd knows injected too. The
- * callback's fixes and its satellites (those used in the fix, those in view) go to the kernel.
+ * darwin-launcher runs it with app_process (CLASSPATH its dex), its end of their socket on GSI_GNSS_GNSSD_FD. Android's
+ * own location service is system_server's, which the GSI does not run; this does what its GnssNative does, the HAL's
+ * half of it: a callback of its own set on the HAL, a session (standalone, a fix a second) started when gpsd starts one
+ * and stopped a minute after gpsd stops it (locationd's sessions are a few seconds long, and a receiver stopped between
+ * them never gets the satellites), the time injected when the HAL asks for it, the position locationd knows injected
+ * too. The callback's fixes and its satellites (those used in the fix, those in view) go to the kernel.
  *
  * The HAL is whichever the vendor has, tried in this order:
  *   HIDL  IGnss@1.0 over hwbinder, which every HIDL GNSS HAL serves (the 2.x ones too). Its parcels are read and written
@@ -21,7 +21,7 @@
  *         mark, then their size (itself included) and their fields. The callback is marked VINTF-stable, as a
  *         @VintfStability stub marks itself, or the vendor's HAL could not call it; it says it is version 2.
  *
- *   darwin-gnssd           (umk's)
+ *   darwin-gnssd           (darwin-launcher's)
  *   darwin-gnssd -t [SECONDS]   (by hand, as root, Android's framework stopped: a session, its fixes printed)
  */
 package darwin;
@@ -46,8 +46,8 @@ import java.nio.ByteOrder;
 import java.util.ArrayList;
 
 public final class Gnssd {
-	/* osfmk/um/um_gnss.h */
-	static final int UMN_MAGIC = 0x314e4d55, UMN_HELLO = 1, UMN_RUN = 2, UMN_HINT = 3, UMN_FIX = 4, UMN_SATS = 5;
+	/* osfmk/gsi/gsi_gnss.h */
+	static final int GSI_GNSS_MAGIC = 0x314e5347, GSI_GNSS_HELLO = 1, GSI_GNSS_RUN = 2, GSI_GNSS_HINT = 3, GSI_GNSS_FIX = 4, GSI_GNSS_SATS = 5;
 	static final int MSG = 72;
 	static final int HAS_ALT = 1, HAS_VACC = 2, HAS_SPEED = 4, HAS_COURSE = 8, HAS_UTC = 16;
 	/* GnssLocationFlags, HIDL's and AIDL's alike */
@@ -118,7 +118,7 @@ public final class Gnssd {
 			return;
 		}
 		ByteBuffer b = ByteBuffer.allocate(MSG).order(ByteOrder.LITTLE_ENDIAN);
-		b.putInt(UMN_MAGIC).putInt(op).putInt(a0).putInt(a1);
+		b.putInt(GSI_GNSS_MAGIC).putInt(op).putInt(a0).putInt(a1);
 		b.putLong(Double.doubleToRawLongBits(lat)).putLong(Double.doubleToRawLongBits(lon));
 		b.putFloat(alt).putFloat(hacc).putFloat(vacc).putFloat(speed).putFloat(course);
 		b.putInt(has).putLong(utc).putInt(0).putInt(0);
@@ -126,7 +126,7 @@ public final class Gnssd {
 			try {
 				out.write(b.array());
 			} catch (IOException e) {
-				say("umk is gone: " + e.getMessage());
+				say("darwin-launcher is gone: " + e.getMessage());
 				System.exit(0);
 			}
 		}
@@ -149,7 +149,7 @@ public final class Gnssd {
 			    testing ? String.format("%.6f %.6f", lat, lon) : "(position not logged)",
 			    (flags & LOC_HACC) != 0 ? hacc : -1.0, speed, lastUsed, lastSeen));
 		}
-		send(UMN_FIX, 0, 0, lat, lon, (float)alt, (flags & LOC_HACC) != 0 && hacc > 0 ? (float)hacc : 100f,
+		send(GSI_GNSS_FIX, 0, 0, lat, lon, (float)alt, (flags & LOC_HACC) != 0 && hacc > 0 ? (float)hacc : 100f,
 		    (flags & LOC_VACC) != 0 && vacc > 0 ? (float)vacc : 0f, (float)speed, (float)bearing, has, utc);
 	}
 
@@ -162,7 +162,7 @@ public final class Gnssd {
 		if (testing) {
 			say("satellites: " + used + " used of " + seen + " in view");
 		}
-		send(UMN_SATS, used, seen, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+		send(GSI_GNSS_SATS, used, seen, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 	}
 
 	static void requestedTime() {
@@ -598,9 +598,9 @@ public final class Gnssd {
 	}
 
 	/*
-	 * umk's socket, fd 3, kept for as long as this runs: a ParcelFileDescriptor no longer referenced closes its
-	 * descriptor when the collector finalizes it, and the next write to the kernel failed (EBADF: darwin-sensord ended
-	 * so, minutes into a run, once the events it passed on had the collector running)
+	 * darwin-launcher's socket, fd 3, kept for as long as this runs: a ParcelFileDescriptor no longer referenced
+	 * closes its descriptor when the collector finalizes it, and the next write to the kernel failed (EBADF:
+	 * darwin-sensord ended so, minutes into a run, once the events it passed on had the collector running)
 	 */
 	static ParcelFileDescriptor channel;
 
@@ -628,12 +628,12 @@ public final class Gnssd {
 		final boolean set = hal != null && hal.setCallback();
 		say(hal == null ? "no GNSS HAL (neither HIDL nor AIDL version 2 on): no receiver"
 		    : "the GNSS HAL, " + hal.name() + ": its callback " + (set ? "set" : "refused"));
-		send(UMN_HELLO, set ? hal.version() : 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+		send(GSI_GNSS_HELLO, set ? hal.version() : 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 		if (!set) {
 			if (testing) {
 				System.exit(1);
 			}
-			/* (nothing to give the kernel: kept until umk goes, so that it does not see an end it would report) */
+			/* (nothing to give the kernel: kept until darwin-launcher goes, so that it does not see an end it would report) */
 			while (in.read(new byte[MSG]) > 0) {
 			}
 			return;
@@ -668,21 +668,21 @@ public final class Gnssd {
 				continue;
 			}
 			ByteBuffer b = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN);
-			if (b.getInt(0) != UMN_MAGIC) {
+			if (b.getInt(0) != GSI_GNSS_MAGIC) {
 				continue;
 			}
 			final int op = b.getInt(4);
-			if (op == UMN_RUN && b.getInt(8) != 0) {
+			if (op == GSI_GNSS_RUN && b.getInt(8) != 0) {
 				startSession();
-			} else if (op == UMN_RUN) {
+			} else if (op == GSI_GNSS_RUN) {
 				stopAt = SystemClock.elapsedRealtime() + LINGER_MS;
-			} else if (op == UMN_HINT) {
+			} else if (op == GSI_GNSS_HINT) {
 				hal.injectLocation(Double.longBitsToDouble(b.getLong(16)), Double.longBitsToDouble(b.getLong(24)),
 				    Float.intBitsToFloat(b.getInt(36)));
 			}
 		}
 		stopSession();
-		say("umk is gone: the end");
+		say("darwin-launcher is gone: the end");
 		System.exit(0);
 	}
 }

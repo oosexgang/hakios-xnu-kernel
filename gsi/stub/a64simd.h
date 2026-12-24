@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: the SIMD instructions after ARMv8.0 that every Apple processor iOS 27 runs on has and an ARMv8.0 core
+ * Darwin GSI: the SIMD instructions after ARMv8.0 that every Apple processor iOS 27 runs on has and an ARMv8.0 core
  * lacks, besides the half-precision ones (a64fp16.h), done in the process when one traps (the stub's SIGILL, stub.c,
  * after a64fp16.h). iOS 27's dyld cache has them, and as every processor it runs on has them a library need not ask:
  *

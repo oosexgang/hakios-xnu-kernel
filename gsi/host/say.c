@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: what the launcher says -- to its console (stderr: the GSI's /data/local/tmp/darwin/console.log), and
+ * Darwin GSI: what the launcher says -- to its console (stderr: the GSI's /data/local/tmp/darwin/console.log), and
  * to the kernel's log too (/dev/kmsg): there it is in the GSI's /metadata/darwin/boot.log, which the phone's own system
  * reads afterwards, in pstore and in a bug report, on the debug image's panel -- what is read of a phone whose /data
  * the GSI's is not. Only the launcher's own lines: the kernel's console stays the console's.
@@ -20,7 +20,7 @@ say_to_kmsg(void)
 	if (kmsg >= 0) {
 		return;
 	}
-	/* (on a descriptor far above the ones umk puts its memory, console and disks on, UM_FD_*: not one of them) */
+	/* (on a descriptor far above the ones darwin-launcher puts its memory, console and disks on, GSI_FD_*: not one of them) */
 	const int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 	if (fd >= 0) {
 		kmsg = fcntl(fd, F_DUPFD_CLOEXEC, 200);

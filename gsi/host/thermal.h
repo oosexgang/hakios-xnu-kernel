@@ -1,12 +1,12 @@
 /*
- * Darwin arch/um: keeping the phone from getting hot, as native Darwin does (thermal.c).
+ * Darwin GSI: keeping the phone from getting hot, as native Darwin does (thermal.c).
  */
-#ifndef _UM_HOST_THERMAL_H_
-#define _UM_HOST_THERMAL_H_
+#ifndef _GSI_HOST_THERMAL_H_
+#define _GSI_HOST_THERMAL_H_
 
-/* umk's own process for it started, given umk's boot-args (thermal=0: none, the phone's own) */
+/* darwin-launcher's own process for it started, given darwin-launcher's boot-args (thermal=0: none, the phone's own) */
 void thermal_start(int nargs, char **args);
-/* that process: umk --thermal BOOT-ARG... */
+/* that process: darwin-launcher --thermal BOOT-ARG... */
 int thermal_main(int nargs, char **args);
 
-#endif /* _UM_HOST_THERMAL_H_ */
+#endif /* _GSI_HOST_THERMAL_H_ */

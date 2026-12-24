@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: the part of Arm's Mali kbase driver's user interface (job manager GPUs, interface 11.x: r32p1 to
+ * Darwin GSI: the part of Arm's Mali kbase driver's user interface (job manager GPUs, interface 11.x: r32p1 to
  * r38p1 and later) that kbase_drm.c uses -- the ioctls' numbers and structures as the driver's uapi headers have them
  * (include/uapi/gpu/arm/.../mali_kbase_ioctl.h, jm/mali_kbase_jm_ioctl.h, mali_base_common_kernel.h,
  * jm/mali_base_jm_kernel.h). Facts of an ABI, written out here.

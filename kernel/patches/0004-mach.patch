@@ -31,7 +31,7 @@ diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
  bool
  OSKext::iokitDaemonAvailable(void)
  {
-+#if defined(ARM64_BOARD_CONFIG_BCM2837) || defined(ARM64_BOARD_CONFIG_UM)
++#if defined(ARM64_BOARD_CONFIG_BCM2837) || defined(ARM64_BOARD_CONFIG_GSI)
 +	/*
 +	 * darwin: no kext and no dext is ever loaded here, and iOS 27 has no kernelmanagerd: nothing would ever say
 +	 * the IOKit daemon has launched (iokitDaemonLaunched), and the busy count IOKit's start adds for it
@@ -339,11 +339,11 @@ diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
  		 */
  		kernel_section_t *prelink_sect = getsectbynamefromheader(
  			xnu_mh, kPrelinkTextSegment, kPrelinkTextSection);
-+#if defined(__BUILDING_XNU_LIB_UM__)
-+		/* (Darwin arch/um: a kernel linked without kexts has no __PRELINK_TEXT: none, an empty one) */
-+		static kernel_section_t um_no_prelink_sect;
++#if defined(__BUILDING_XNU_LIB_GSI__)
++		/* (Darwin GSI: a kernel linked without kexts has no __PRELINK_TEXT: none, an empty one) */
++		static kernel_section_t gsi_no_prelink_sect;
 +		if (prelink_sect == NULL) {
-+			prelink_sect = &um_no_prelink_sect;
++			prelink_sect = &gsi_no_prelink_sect;
 +		}
 +#endif
  		assert(prelink_sect);
@@ -353,8 +353,8 @@ diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
  __kalloc_array_encode_vm(vm_address_t addr, vm_size_t size)
  {
  	addr &= (2ull << KALLOC_ARRAY_TYPE_BIT) - 1; /* keep bit */
-+#if defined(__BUILDING_XNU_LIB_UM__)
-+	/* (Darwin arch/um: the kernel's addresses are low ones, without it to keep, osfmk/um/um_boot.h) */
++#if defined(__BUILDING_XNU_LIB_GSI__)
++	/* (Darwin GSI: the kernel's addresses are low ones, without it to keep, osfmk/gsi/gsi_boot.h) */
 +	addr |= 1ull << KALLOC_ARRAY_TYPE_BIT;
 +#endif
  	addr |= size << (KALLOC_ARRAY_TYPE_BIT + 1 - PAGE_SHIFT);
@@ -499,10 +499,10 @@ diff --git a/osfmk/kern/stack.c b/osfmk/kern/stack.c
  			 * back in stack_alloc().
  			 */
  
-+#if defined(__BUILDING_XNU_LIB_UM__)
-+			/* (Darwin arch/um: the stack's Linux thread ends first, osfmk/um/um_thread.c) */
-+			extern void um_kstack_retire(vm_offset_t stack);
-+			um_kstack_retire(stack);
++#if defined(__BUILDING_XNU_LIB_GSI__)
++			/* (Darwin GSI: the stack's Linux thread ends first, osfmk/gsi/gsi_thread.c) */
++			extern void gsi_kstack_retire(vm_offset_t stack);
++			gsi_kstack_retire(stack);
 +#endif
  			stack = (vm_offset_t)vm_map_trunc_page(
  				stack,
@@ -532,9 +532,9 @@ diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
  	csm_initialize_provisioning_profiles();
  #endif
  
-+#if !defined(BCM2837) && !defined(DARWIN_UM)
++#if !defined(BCM2837) && !defined(DARWIN_GSI)
 +	/*
-+	 * darwin: the non-Apple bring-up board (and arch/um, the same kernel as a Linux process) registers no Image4 (img4if) or AMFI (amfi)
++	 * darwin: the non-Apple bring-up board (and the GSI, the same kernel as a Linux process) registers no Image4 (img4if) or AMFI (amfi)
 +	 * interface -- those come from closed AppleImage4 / AMFI kexts -- so trust_cache_runtime_init()
 +	 * would panic ("image4 interface not available", kern_trustcache.c), and there is no static
 +	 * trust cache to load.  Skip the whole trust-cache bring-up for this board, exactly as the
@@ -547,7 +547,7 @@ diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
  
  	/* Load the static and engineering trust caches */
  	load_static_trust_cache();
-+#endif /* !BCM2837 && !DARWIN_UM */
++#endif /* !BCM2837 && !DARWIN_GSI */
  
  	kernel_startup_initialize_upto(STARTUP_SUB_LOCKDOWN);
  
@@ -671,9 +671,9 @@ diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
  __header_always_inline bool
  zone_pva_is_queue(zone_pva_t page)
  {
-+#if defined(__BUILDING_XNU_LIB_UM__)
++#if defined(__BUILDING_XNU_LIB_GSI__)
 +	/*
-+	 * Darwin arch/um: the kernel's addresses are low ones (osfmk/um/um_boot.h), its pages' numbers positive. A
++	 * Darwin GSI: the kernel's addresses are low ones (osfmk/gsi/gsi_boot.h), its pages' numbers positive. A
 +	 * queue's is an index into __DATA, below the first of them.
 +	 */
 +	return page.packed_address != 0 &&

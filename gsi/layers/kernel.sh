@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Layer 1: XNU as a Linux program. The kernel this repository builds for the phones, compiled as user code
-# (MACHINE_CONFIG=UM, Apple's xnu_libraries mode), with gsi/kernel and gsi/drivers in the place of the machine:
-# kernel.um, a static Mach-O the launcher loads. One kernel for every phone.
-layer_about() { echo "XNU as a Linux program (MACHINE_CONFIG=$GSI_MACHINE): kernel.um"; }
+# (MACHINE_CONFIG=GSI, Apple's xnu_libraries mode), with gsi/kernel and gsi/drivers in the place of the machine:
+# kernel.gsi, a static Mach-O the launcher loads. One kernel for every phone.
+layer_about() { echo "XNU as a Linux program (MACHINE_CONFIG=$GSI_MACHINE): kernel.gsi"; }
 
 in_env() { # COMMAND...: with kernel/env.sh's settings (the tree, its tools)
 	(

@@ -1,6 +1,6 @@
 /*
- * Darwin arch/um: darwin-gpud's other GPU -- the phone's Adreno through Linux's kgsl, for Arcturus Engine
- * (osfmk/um/um_gpu.h, UMG_KIND_KGSL; the kernel's side is bsd/dev/um/um_kgsl.c).
+ * Darwin GSI: darwin-gpud's other GPU -- the phone's Adreno through Linux's kgsl, for Arcturus Engine
+ * (osfmk/gsi/gsi_gpu.h, GSI_GPU_KIND_KGSL; the kernel's side is bsd/dev/gsi/gsi_kgsl.c).
  *
  * What the kernel's DarwinGPU (iokit/Kernel/BoardGPU.cpp) would have bsd/dev/board/adreno.c do to the GPU itself on a
  * phone of Darwin's own, it asks this on the GPU's channels, and this does it with kgsl's requests, as Mesa's Turnip
@@ -11,7 +11,7 @@
  *     has mapped whole (RAM-FD), are mapped there a second time (mremap of an old size of 0: the same pages, no copy),
  *     and kgsl takes that memory as its user's (KGSL_USER_MEM_TYPE_ADDR) at the same address on the GPU
  *     (KGSL_MEMFLAGS_USE_CPU_MAP), I/O-coherent where kgsl gives that (its reads see what a core has in its cache);
- *     where it does not (the A610, the A680), the kernel cleans the cores' caches for the GPU (umg_kgsl_page's
+ *     where it does not (the A610, the A680), the kernel cleans the cores' caches for the GPU (gsi_gpu_kgsl_page's
  *     cleaned, import());
  *   - a submission: the kernel's command buffers, with one of ours before them (the GPU's clock read into a page of
  *     ours, the depth and colour caches invalidated, as the phones' ring does) and one after (the clock again, when
@@ -46,7 +46,7 @@
 
 #define __user
 #include "msm_kgsl.h"
-#include "um_gpu.h"
+#include "gsi_gpu.h"
 #include "kgsl_buffers.h"
 #include "kgsl_queue.h"
 
@@ -92,7 +92,7 @@ constexpr unsigned SLOT_AFTER = 32;             /* 5 words */
 constexpr unsigned SLOT_TIMES = 64;             /* the clock at the start and at the end */
 constexpr unsigned BEFORE_WORDS = 8;
 constexpr unsigned AFTER_WORDS = 5;
-constexpr unsigned MAX_IBS = UMG_KGSL_IBS + 2;  /* the kernel's and our two */
+constexpr unsigned MAX_IBS = GSI_GPU_KGSL_IBS + 2; /* the kernel's and our two */
 
 /*
  * The chips Arcturus Engine drives, by the table of Mesa's (arcturus-engine/chip.hpp): the A635 family, which the
@@ -108,14 +108,14 @@ unsigned hangs;
 int kgsl = -1;
 uint8_t *ram;                           /* the machine's memory, mapped whole */
 uint64_t ram_phys, ram_bytes;
-volatile umg_kgsl_page *page;           /* the region */
+volatile gsi_gpu_kgsl_page *page;       /* the region */
 volatile int quit;
 
 /*
  * The GPU does not see the cores' caches: kgsl took the machine's memory without I/O coherence (import()), and the
- * kernel cleans them for it (umg_kgsl_page's cleaned). DARWIN_KGSL_UNCOHERENT=1 has kgsl map the memory so on a chip
- * that has coherence too (write-combined for the GPU, which kgsl gives none: kgsl_memdesc_init()), the way to try the
- * A610's memory on a phone that has another Adreno.
+ * kernel cleans them for it (gsi_gpu_kgsl_page's cleaned). DARWIN_KGSL_UNCOHERENT=1 has kgsl map the memory so on a
+ * chip that has coherence too (write-combined for the GPU, which kgsl gives none: kgsl_memdesc_init()), the way to try
+ * the A610's memory on a phone that has another Adreno.
  */
 bool cleaned;
 bool as_uncoherent;
@@ -418,7 +418,7 @@ import(uint64_t address, uint64_t size, bool read_only, unsigned int *id)
 	 * KGSL_MMU_IO_COHERENT, a chip without ADRENO_IOCOHERENT in its adreno-gpulist.h -- the A610 of the Snapdragon 662
 	 * to 685 and the A680 among the A6XX; the A615 to A650 have it -- or a cache mode of write-combining, as_uncoherent's).
 	 * The GPU then reads memory, not what a core has yet to write back, and its writes go round the cores' caches: the
-	 * start's test cleans them for its own words, and the kernel for its (umg_kgsl_page's cleaned).
+	 * start's test cleans them for its own words, and the kernel for its (gsi_gpu_kgsl_page's cleaned).
 	 */
 	if (!(i.flags & KGSL_MEMFLAGS_IOCOHERENT) && !cleaned) {
 		cleaned = true;
@@ -488,7 +488,7 @@ struct queue_os {
 
 	/* the kernel's command buffers, with ours around them */
 	int
-	give(unsigned int context, uint32_t fence, const umg_kgsl_ib *ibs, unsigned int count, uint32_t *timestamp)
+	give(unsigned int context, uint32_t fence, const gsi_gpu_kgsl_ib *ibs, unsigned int count, uint32_t *timestamp)
 	{
 		struct kgsl_command_object cmds[MAX_IBS];
 		struct kgsl_gpu_command c;
@@ -600,7 +600,7 @@ retirer(void *)
 
 /* a submission of the kernel's (with the lock): 0, or -errno: then it is retired at its turn without having run */
 int
-submit(uint32_t fence, const umg_kgsl_ib *ibs, unsigned int count)
+submit(uint32_t fence, const gsi_gpu_kgsl_ib *ibs, unsigned int count)
 {
 	int r;
 
@@ -660,41 +660,41 @@ tell_page()
 /* ---- the kernel's calls -------------------------------------------------------------------------------------- */
 
 struct channel_buffer {
-	umg_msg m;
-	uint8_t data[UMG_STRUCT_MAX];
+	gsi_gpu_msg m;
+	uint8_t data[GSI_GPU_STRUCT_MAX];
 };
 
 int
-serve_call(const umg_msg &m, const uint8_t *data)
+serve_call(const gsi_gpu_msg &m, const uint8_t *data)
 {
 	int e;
 
 	pthread_mutex_lock(&lock);
 	switch (m.selector) {
-	case UMG_KGSL_MAP:
-		e = m.nscalars < 4 || m.bytes % sizeof(umg_kgsl_run) ? -EINVAL :
-		    buffers.map(m.a[0], m.a[1], m.a[2], (uint32_t)m.a[3], (const umg_kgsl_run *)data,
-			   m.bytes / (uint32_t)sizeof(umg_kgsl_run));
+	case GSI_GPU_KGSL_MAP:
+		e = m.nscalars < 4 || m.bytes % sizeof(gsi_gpu_kgsl_run) ? -EINVAL :
+		    buffers.map(m.a[0], m.a[1], m.a[2], (uint32_t)m.a[3], (const gsi_gpu_kgsl_run *)data,
+			   m.bytes / (uint32_t)sizeof(gsi_gpu_kgsl_run));
 		break;
-	case UMG_KGSL_UNMAP:
+	case GSI_GPU_KGSL_UNMAP:
 		e = m.nscalars < 2 ? -EINVAL : buffers.unmap(m.a[0], m.a[1]);
 		break;
-	case UMG_KGSL_SUBMIT:
-		e = m.nscalars < 2 || m.a[1] > UMG_KGSL_IBS || m.bytes != m.a[1] * sizeof(umg_kgsl_ib) ? -EINVAL :
-		    submit((uint32_t)m.a[0], (const umg_kgsl_ib *)data, (unsigned)m.a[1]);
+	case GSI_GPU_KGSL_SUBMIT:
+		e = m.nscalars < 2 || m.a[1] > GSI_GPU_KGSL_IBS || m.bytes != m.a[1] * sizeof(gsi_gpu_kgsl_ib) ? -EINVAL :
+		    submit((uint32_t)m.a[0], (const gsi_gpu_kgsl_ib *)data, (unsigned)m.a[1]);
 		break;
-	case UMG_KGSL_STOP:
+	case GSI_GPU_KGSL_STOP:
 		if (drain(1000))
 			say("the kernel is going: %u submissions still pending", queue.pending());
 		buffers.release_all();
-		__atomic_store_n(&page->state, (uint32_t)UMG_KGSL_STOPPED, __ATOMIC_RELEASE);
+		__atomic_store_n(&page->state, (uint32_t)GSI_GPU_KGSL_STOPPED, __ATOMIC_RELEASE);
 		say("the kernel is going: everything of its let go");
 		e = 0;
 		break;
 	default:
 		e = -ENOSYS;
 	}
-	if (e && m.selector != UMG_KGSL_SUBMIT)
+	if (e && m.selector != GSI_GPU_KGSL_SUBMIT)
 		say("call %#x at %#llx: %s", m.selector, (unsigned long long)m.a[0], strerror(-e));
 	tell_page();
 	pthread_mutex_unlock(&lock);
@@ -709,19 +709,19 @@ channel_main(void *arg)
 
 	for (;;) {
 		ssize_t n = recv(fd, b, sizeof(*b), 0);
-		umg_msg out;
+		gsi_gpu_msg out;
 
 		if (n < 0 && errno == EINTR)
 			continue;
 		if (n <= 0)
 			break;
 		memset(&out, 0, sizeof(out));
-		out.magic = UMG_MAGIC;
-		out.op = UMG_RETURN;
-		if ((size_t)n < sizeof(umg_msg) || b->m.magic != UMG_MAGIC || b->m.bytes > (size_t)n - sizeof(umg_msg)) {
+		out.magic = GSI_GPU_MAGIC;
+		out.op = GSI_GPU_RETURN;
+		if ((size_t)n < sizeof(gsi_gpu_msg) || b->m.magic != GSI_GPU_MAGIC || b->m.bytes > (size_t)n - sizeof(gsi_gpu_msg)) {
 			say("channel %d: a malformed message (%zd bytes)", fd, n);
 			out.ret = -EINVAL;
-		} else if (b->m.op != UMG_CALL || b->m.client != 0) {
+		} else if (b->m.op != GSI_GPU_CALL || b->m.client != 0) {
 			out.ret = (int32_t)0xe00002c7;  /* kIOReturnUnsupported: nothing of reims-vgpu's is here */
 		} else {
 			out.ret = serve_call(b->m, b->data);
@@ -743,7 +743,7 @@ first_test()
 	int m = (int)syscall(SYS_memfd_create, "darwin-kgsl-test", 0);
 	uint8_t *own;
 	uint32_t *w;
-	umg_kgsl_ib ib;
+	gsi_gpu_kgsl_ib ib;
 	unsigned bad = 0;
 	int r;
 
@@ -818,7 +818,7 @@ first_test()
 }
 
 /*
- * The display's memory (um_boot.h's struct um_display): a dma-buf of ION's the display controller fetches the window
+ * The display's memory (gsi_boot.h's struct gsi_display): a dma-buf of ION's the display controller fetches the window
  * server's frames from, the GPU's for good from here on. Not at an address of the kernel's: kgsl takes memory of a
  * user's address only where it can hold its pages (get_user_pages), and a dma-buf's mapping has none to hold (EFAULT);
  * a dma-buf it takes as itself, where it likes (KGSL_USER_MEM_TYPE_DMABUF, as Turnip imports one). The kernel is told
@@ -901,8 +901,8 @@ close_every(int fd)
  * the switch: kgsl's "Preemption Fault".) With skipsaverestore off kgsl saves and restores the whole state: none in
  * eight recordings, tiled and in sysmem, 650 to 680 switches each; the unlock's frames as fast, 60 and 64 a second
  * against 56 and 60 in the same boot (17.12). Turned off while gpud drives the GPU, given back when gpud ends after
- * umk (kgsl_end); init's "stop darwin" kills both, and then it stays off until the phone restarts, which brings kgsl's
- * default back (a gpud started with it off finds nothing to do and gives nothing back).
+ * darwin-launcher (kgsl_end); init's "stop darwin" kills both, and then it stays off until the phone restarts, which
+ * brings kgsl's default back (a gpud started with it off finds nothing to do and gives nothing back).
  */
 int skip_save_restore_was = -1;   /* what it was, where gpud turned it off; -1: untouched */
 constexpr const char *SKIP_SAVE_RESTORE = "/sys/class/kgsl/kgsl-3d0/skipsaverestore";
@@ -942,8 +942,9 @@ keep_state_across_preemption()
 
 /*
  * The GPU through kgsl, for Arcturus Engine (gpud.cpp's main(), where DARWIN_GPU=arcturus): the region's memfd (one
- * page, struct umg_kgsl_page) once kgsl has the GPU for the kernel, the channels are served, and the machine's memory
- * has no descriptor left here; -1, not so (why: on stderr) and nothing changed -- reims-vgpu's device is still the way.
+ * page, struct gsi_gpu_kgsl_page) once kgsl has the GPU for the kernel, the channels are served, and the machine's
+ * memory has no descriptor left here; -1, not so (why: on stderr) and nothing changed -- reims-vgpu's device is still
+ * the way.
  */
 int
 kgsl_start(int ram_fd, void *ram_at, uint64_t phys, uint64_t bytes, int channels, int scan_fd)
@@ -1000,14 +1001,14 @@ kgsl_start(int ram_fd, void *ram_at, uint64_t phys, uint64_t bytes, int channels
 		say("the region: %s", strerror(errno));
 		return -1;      /* (the machine's memory still has its descriptor: reims-vgpu's device may yet be made) */
 	}
-	page = (volatile umg_kgsl_page *)mmap(nullptr, REGION_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, rfd, 0);
+	page = (volatile gsi_gpu_kgsl_page *)mmap(nullptr, REGION_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, rfd, 0);
 	if (page == MAP_FAILED) {
 		say("the region not mapped: %s", strerror(errno));
 		page = nullptr;
 		close(rfd);
 		return -1;
 	}
-	page->version = UMG_KGSL_VERSION;
+	page->version = GSI_GPU_KGSL_VERSION;
 	page->pid = (uint32_t)getpid();
 	page->chip_id = gpu.chip_id;
 	page->gmem_bytes = gpu.gmem_bytes;
@@ -1034,11 +1035,11 @@ kgsl_start(int ram_fd, void *ram_at, uint64_t phys, uint64_t bytes, int channels
 
 		pthread_attr_init(&attr);
 		pthread_attr_setstacksize(&attr, 256 * 1024);
-		pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(UMG_GPUD_CHANNEL_FD + i));
+		pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(GSI_GPU_GPUD_CHANNEL_FD + i));
 		pthread_attr_destroy(&attr);
 	}
-	page->state = UMG_KGSL_READY;
-	__atomic_store_n(&page->magic, UMG_KGSL_MAGIC, __ATOMIC_RELEASE);
+	page->state = GSI_GPU_KGSL_READY;
+	__atomic_store_n(&page->magic, GSI_GPU_KGSL_MAGIC, __ATOMIC_RELEASE);
 	say("serving the kernel: %s, the GPU's addresses %#" PRIx64 "..%#" PRIx64 " are its to give", (const char *)page->name,
 	    VA_START, VA_START + VA_SIZE - 1);
 	return rfd;

@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: the phone's touch screen and keys for the kernel (bsd/dev/um/um_input.c reads them). Found among
+ * Darwin GSI: the phone's touch screen and keys for the kernel (bsd/dev/gsi/gsi_input.c reads them). Found among
  * Linux's input devices by what they can report, as Android's own InputReader classifies them: a touch screen has
  * multi-touch positions (or one contact's, with BTN_TOUCH) and is a direct input device, not a touch pad; keys are a
  * device with the power key or a volume key. Each is taken from everybody else (EVIOCGRAB): the system is Darwin's now.
@@ -103,20 +103,20 @@ enable(const char *path, const char *name)
 		}
 		if (read(fd, now, sizeof(now) - 1) > 0 && now[0] == knobs[i].off[0]) {
 			const int ok = pwrite(fd, knobs[i].on, 1, 0) == 1;
-			say("umk: input: %s (%s) was off (%s %s): %s\n", path, name, knobs[i].file, knobs[i].off,
+			say("darwin-launcher: input: %s (%s) was off (%s %s): %s\n", path, name, knobs[i].file, knobs[i].off,
 			    ok ? "on now" : strerror(errno));
 		}
 		close(fd);
 	}
 }
 
-/* the device taken from Android, out of the way of the descriptors the kernel is given by number (um_boot.h UM_FD_*) */
+/* the device taken from Android, out of the way of the descriptors the kernel is given by number (gsi_boot.h GSI_FD_*) */
 static int
 take(int fd, const char *path, const char *name)
 {
 	enable(path, name);
 	if (ioctl(fd, EVIOCGRAB, 1) != 0) {
-		say("umk: input: %s (%s): not taken from Android (%s): it sees it too\n", path, name, strerror(errno));
+		say("darwin-launcher: input: %s (%s): not taken from Android (%s): it sees it too\n", path, name, strerror(errno));
 	}
 	const int to = fcntl(fd, F_DUPFD_CLOEXEC, 64);
 	close(fd);
@@ -136,7 +136,7 @@ input_probe(struct input_dev *devs, int max, uint32_t panel_width, uint32_t pane
 	int n = 0, ntouch = 0;
 
 	if (dir == NULL || max < 1) {
-		say("umk: input: /dev/input: %s\n", dir == NULL ? strerror(errno) : "no room");
+		say("darwin-launcher: input: /dev/input: %s\n", dir == NULL ? strerror(errno) : "no room");
 		return 0;
 	}
 	while ((de = readdir(dir)) != NULL) {
@@ -190,7 +190,7 @@ input_probe(struct input_dev *devs, int max, uint32_t panel_width, uint32_t pane
 		if (d->fd < 0) {
 			continue;
 		}
-		say("umk: input: %s \"%s\": keys%s%s%s\n", path, name, HAS(key, KEY_POWER) ? " power" : "",
+		say("darwin-launcher: input: %s \"%s\": keys%s%s%s\n", path, name, HAS(key, KEY_POWER) ? " power" : "",
 		    HAS(key, KEY_VOLUMEUP) ? " volume-up" : "", HAS(key, KEY_VOLUMEDOWN) ? " volume-down" : "");
 		n++;
 	}
@@ -203,7 +203,7 @@ input_probe(struct input_dev *devs, int max, uint32_t panel_width, uint32_t pane
 		}
 	}
 	for (int i = 0; i < ntouch && ntouch > 1; i++) {
-		say("umk: input: %s \"%s\": x %d..%d, y %d..%d%s: %d points as the touch screen%s\n", touch[i].path,
+		say("darwin-launcher: input: %s \"%s\": x %d..%d, y %d..%d%s: %d points as the touch screen%s\n", touch[i].path,
 		    touch[i].name, touch[i].x_min, touch[i].x_max, touch[i].y_min, touch[i].y_max,
 		    touch[i].mt ? "" : " (one contact)", touch[i].score, &touch[i] == best ? ", the most" : "");
 	}
@@ -213,7 +213,7 @@ input_probe(struct input_dev *devs, int max, uint32_t panel_width, uint32_t pane
 		}
 	}
 	if (best == NULL) {
-		say("umk: input: no touch screen among Linux's input devices\n");
+		say("darwin-launcher: input: no touch screen among Linux's input devices\n");
 		return n;
 	}
 	struct input_dev *d = &devs[n];
@@ -225,7 +225,7 @@ input_probe(struct input_dev *devs, int max, uint32_t panel_width, uint32_t pane
 	if (d->fd < 0) {
 		return n;
 	}
-	say("umk: input: %s \"%s\": the touch screen, x %d..%d, y %d..%d%s\n", best->path, best->name, d->x_min, d->x_max,
+	say("darwin-launcher: input: %s \"%s\": the touch screen, x %d..%d, y %d..%d%s\n", best->path, best->name, d->x_min, d->x_max,
 	    d->y_min, d->y_max, best->mt ? "" : " (one contact)");
 	return n + 1;
 }

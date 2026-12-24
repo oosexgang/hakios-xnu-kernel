@@ -457,8 +457,8 @@ prof_all_thread(__unused void *arg, __unused wait_result_t wr)
 /*
  * Boot-arg darwin_threads=NAME (e.g. backboardd): every darwin_threads_secs (default 2) the log gets each thread of
  * that process -- blocked ones too, which hold no kernel stack where they block with a continuation, so a dump of the
- * processors' stacks (um's kill -QUIT) does not show them -- with its state (TH_WAIT 1, TH_SUSP 2, TH_RUN 4), its
- * priority, how long ago it last left a CPU, what it waits on (the event, and the continuation it goes on at), and
+ * processors' stacks (the launcher's kill -QUIT) does not show them -- with its state (TH_WAIT 1, TH_SUSP 2, TH_RUN 4),
+ * its priority, how long ago it last left a CPU, what it waits on (the event, and the continuation it goes on at), and
  * where it is in its own code: the PC, LR and frames up its frame pointers its last way into the kernel saved
  * ("dthreads:"). The process's images outside the shared cache, and the cache's slide, come once, as dprof's.
  */

@@ -152,8 +152,8 @@ void darwin_loc_client_close(struct darwin_loc_client *client);
 
 #ifdef KERNEL
 /*
- * A receiver other than the modem's, which kern.darwin.gnss and its kin then serve (bsd/dev/board/mpss.c): arch/um's,
- * Android's GNSS through darwin-gnssd (bsd/dev/um/um_gnss.c). fix() fills the latest report (0, or ENODEV: no
+ * A receiver other than the modem's, which kern.darwin.gnss and its kin then serve (bsd/dev/board/mpss.c): the GSI's,
+ * Android's GNSS through darwin-gnssd (bsd/dev/gsi/gsi_gnss.c). fix() fills the latest report (0, or ENODEV: no
  * receiver), run() starts (1) or stops (0) its session, hint() gives it a position known some other way.
  */
 struct darwin_gnss_source {

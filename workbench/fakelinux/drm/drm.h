@@ -1,4 +1,4 @@
-/* As much of Linux's <drm/drm.h> as umk asks for, for the build machine; the requests' numbers are this file's own */
+/* As much of Linux's <drm/drm.h> as darwin-launcher asks for, for the build machine; the requests' numbers are this file's own */
 #ifndef FAKE_DRM_DRM_H
 #define FAKE_DRM_DRM_H
 

@@ -11,7 +11,7 @@
 
 /*
  * A source of samples other than the sensor hub (bsd/dev/board/ssc.c), which kern.darwin.motion and its kin then also
- * serve: arch/um's, Android's Sensors HAL through darwin-sensord (bsd/dev/um/um_sensors.c). found(): the source has
+ * serve: the GSI's, Android's Sensors HAL through darwin-sensord (bsd/dev/gsi/gsi_sensors.c). found(): the source has
  * sensor s (DARWIN_MOTION_*), at rate_bits (Hz, float bits; 0 on change); streaming(): whether s now streams;
  * input(): a sample, in Android's frame and units as the hub's are (float bits; the proximity sensor's near as 1 and
  * far as 0, then its reading). wanted(): the sensors that are to stream now -- what Darwin's users want

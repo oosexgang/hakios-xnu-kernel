@@ -29,8 +29,8 @@ darwin_vlog(unsigned where, const char *format, va_list list)
 	/* the whole line under the log's lock (loader_return.c): a driver's own thread and a caller of it
 	 * that both say something were written a character each, interleaved -- the workbench's torch
 	 * test read "THE LIGHT IS DARWIN'S (/dev/hakiotorch: 43813.389 s: a s-torch) fregister thrat" */
-#if DARWIN_UM
-	/* (arch/um: the loader's log and the kernel's console are one, the launcher's output: once is enough) */
+#if DARWIN_GSI
+	/* (gsi: the loader's log and the kernel's console are one, the launcher's output: once is enough) */
 	if (where == DARWIN_LOG_BOTH) {
 		where = DARWIN_LOG_KERNEL;
 	}

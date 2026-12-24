@@ -1,15 +1,15 @@
 /*
- * Darwin arch/um: the launcher's display (display.c).
+ * Darwin GSI: the launcher's display (display.c).
  */
-#ifndef _UM_HOST_DISPLAY_H_
-#define _UM_HOST_DISPLAY_H_
+#ifndef _GSI_HOST_DISPLAY_H_
+#define _GSI_HOST_DISPLAY_H_
 
 #include <stdint.h>
 #include <drm/drm_mode.h>
 
 #include "fbpixel.h"
 
-struct um_display;
+struct gsi_display;
 
 struct display {
 	int fd;                         /* the DRM device's, the fbdev framebuffer's, or (sf) darwin-sfshow's socket */
@@ -19,8 +19,8 @@ struct display {
 	int sf_out[2];                  /* (sf) the buffer drawn, not yet back from it */
 	int sf_gone;                    /* (sf) it has ended: nothing is shown */
 	/* (sf) the launcher's end of the socket between darwin-gpud and darwin-sfshow, on which gpud gives the layer the
-	 * buffers its OpenGL ES draws the window server's frames into (gsi/kernel/um_gles.h), until gpud has it (-1);
-	 * and whether it has, its GPU being OpenGL ES: frames the GPU holds are then shown as they are (struct um_display's
+	 * buffers its OpenGL ES draws the window server's frames into (gsi/kernel/gsi_gles.h), until gpud has it (-1);
+	 * and whether it has, its GPU being OpenGL ES: frames the GPU holds are then shown as they are (struct gsi_display's
 	 * scan_gpu) */
 	int sf_gpu;
 	int gpu_buffers;
@@ -43,7 +43,7 @@ struct display {
 	int flips;                      /* 1: frames shown by page flips; -1: those fail, and the buffer shown is drawn into */
 	int flip_pending;
 	unsigned flipped, flips_late;   /* (counted, and said now and then) */
-	struct um_display *ctl;         /* the kernel's word on its frames */
+	struct gsi_display *ctl;        /* the kernel's word on its frames */
 	const uint8_t *pixels;          /* its framebuffer */
 	int dirty_said;                 /* (DIRTYFB's failing said) */
 	/* (DRM) the display's memory (display_memory()), its frames shown by the CRTC's plane, stretched by its scaler: the
@@ -64,7 +64,7 @@ struct display {
 	 * buffer's rows scan_row bytes, which the kernel keeps its frames to; scan_n numbers the frames said */
 	int sf_scan;
 	uint32_t scan_row, scan_n;
-	uint32_t bl_seen;               /* struct um_display's backlight_seq last put on the panel */
+	uint32_t bl_seen;               /* struct gsi_display's backlight_seq last put on the panel */
 	uint32_t scan_offset, scan_width, scan_height, scan_stride;     /* ... that one */
 	unsigned scanned;               /* (frames so shown, said now and then) */
 };
@@ -72,13 +72,13 @@ struct display {
 /* the ways tried, in this order */
 #define DISPLAY_DRM     1       /* the DRM device's (path) first connected panel at its preferred mode, its buffer black */
 #define DISPLAY_SF      2       /* a layer of SurfaceFlinger's, above all others (darwin-sfshow, gsi/daemons/sfshow) */
-#define DISPLAY_SF_FIRST 8      /* ... tried before DRM, not after it (umk -F auto) */
+#define DISPLAY_SF_FIRST 8      /* ... tried before DRM, not after it (darwin-launcher -F auto) */
 #define DISPLAY_FBDEV   4       /* the fbdev framebuffer (/dev/graphics/fb0, /dev/fb0), unless one only the vendor's
                                  * composer may drive */
 /* the panel, the first of `ways` there is: 0, or -1 (said why) */
 int display_open(struct display *d, const char *path, int ways);
 /* the thread that shows the kernel's frames: 0, or -1 */
-int display_start(struct display *d, struct um_display *ctl, const uint8_t *pixels);
+int display_start(struct display *d, struct gsi_display *ctl, const uint8_t *pixels);
 /* what was drawn into d->map shown, at the panel's next refresh (a page flip: a commit, which a command-mode panel and
  * one a driver idles need to be sent a frame); d->map is then the other buffer, to draw the next frame into whole */
 void display_flush(struct display *d);
@@ -93,23 +93,23 @@ display_bytes(const struct display *d)
 	return d->px_way == FBPIXEL_EACH ? d->px.bytes : 4;
 }
 /*
- * The display's memory (um_boot.h's struct um_display): `bytes` of Android's (a dma-buf of ION's system heap, not cached)
+ * The display's memory (gsi_boot.h's struct gsi_display): `bytes` of Android's (a dma-buf of ION's system heap, not cached)
  * that the panel's plane can show, stretched to the panel -- tried once, as the kernel's frames will want it, before
- * the memory is said to be there. Its descriptor (close-on-exec, out of the way of UM_FD_*), or -1 (said why).
+ * the memory is said to be there. Its descriptor (close-on-exec, out of the way of GSI_FD_*), or -1 (said why).
  */
 int display_memory(struct display *d, uint64_t bytes);
 /*
  * (sf) The display's memory as one buffer of Android's, made by darwin-sfshow (sfshow.h's struct sfshow_scan) -- bytes
  * at least, its rows the panel's width at least -- whose frames the layer shows as parts of it, nothing copied: its
- * descriptor (a dma-buf, for UM_FD_SCANOUT and the GPU), or -1 if there is none.
+ * descriptor (a dma-buf, for GSI_FD_SCANOUT and the GPU), or -1 if there is none.
  */
 int display_memory_sf(struct display *d, uint64_t bytes);
 /* ... and given back (the GPU's host could not take it: the frames are copied) */
 void display_memory_drop(struct display *d);
-/* the picture on the panel now, as the framebuffer's rows have it (struct um_display's width, height, stride), into
+/* the picture on the panel now, as the framebuffer's rows have it (struct gsi_display's width, height, stride), into
  * out: the framebuffer's, or the frame of the display's memory shown, stretched as the panel shows it */
 void display_picture(struct display *d, uint8_t *out);
 /* the panel let go: the buffer gone, the device closed (its master with it), for another to take */
 void display_close(struct display *d);
 
-#endif /* _UM_HOST_DISPLAY_H_ */
+#endif /* _GSI_HOST_DISPLAY_H_ */

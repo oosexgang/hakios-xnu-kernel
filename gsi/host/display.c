@@ -1,12 +1,13 @@
 /*
- * Darwin arch/um: the display, as Android's recovery has one (minui's DRM backend): the first connected connector of
+ * Darwin GSI: the display, as Android's recovery has one (minui's DRM backend): the first connected connector of
  * the DRM device and its preferred mode, on a CRTC its encoder can drive, showing a buffer of the device's own (a
  * "dumb" one). The kernel draws into its framebuffer -- memory of the memory file past the machine's, a phone's boot
- * framebuffer to it -- and says when a frame is done (struct um_display in um_boot.h); a thread of the launcher's then
- * copies it into the buffer the panel shows. Nothing else may hold the device: SurfaceFlinger, the boot animation and
- * the vendor's composer (whose names have "composer" or "hwc" in them) are stopped first, through init (ctl.stop), and
- * the backlight is turned on if it is off. One that init starts again later (a vendor's service asking servicemanager for
- * the composer starts the composer) is stopped again, and what it did to the panel undone: the mode is set again.
+ * framebuffer to it -- and says when a frame is done (struct gsi_display in gsi_boot.h); a thread of the launcher's
+ * then copies it into the buffer the panel shows. Nothing else may hold the device: SurfaceFlinger, the boot animation
+ * and the vendor's composer (whose names have "composer" or "hwc" in them) are stopped first, through init (ctl.stop),
+ * and the backlight is turned on if it is off. One that init starts again later (a vendor's service asking
+ * servicemanager for the composer starts the composer) is stopped again, and what it did to the panel undone: the mode
+ * is set again.
  *
  * A frame is shown as minui shows one: drawn into a buffer the panel does not show, then a page flip to it, waited for.
  * The flip is a commit: without one a command-mode panel is sent nothing, and MediaTek's driver, idle a moment after
@@ -50,7 +51,7 @@
 #include <drm/drm_mode.h>
 #include <linux/fb.h>
 
-#include "um_boot.h"
+#include "gsi_boot.h"
 #include "display.h"
 #include "say.h"
 #include "../daemons/sfshow/sfshow.h"
@@ -147,7 +148,7 @@ release_panel(int quiet)
 		char prop[128], state[PROP_VALUE_MAX] = "";
 
 		if (!quiet) {
-			say("umk: display: stopping %s, which has the panel\n", h.name[i]);
+			say("darwin-launcher: display: stopping %s, which has the panel\n", h.name[i]);
 		}
 		__system_property_set("ctl.stop", h.name[i]);
 		snprintf(prop, sizeof(prop), "init.svc.%s", h.name[i]);
@@ -218,7 +219,7 @@ backlight_on(int quiet)
 				write_u32(path, max / 2 ? max / 2 : 1);
 			}
 			if (!quiet) {
-				say("umk: display: backlight %s: %u of %u\n", de->d_name, read_u32(path), max);
+				say("darwin-launcher: display: backlight %s: %u of %u\n", de->d_name, read_u32(path), max);
 			}
 		}
 		closedir(dir);
@@ -243,7 +244,7 @@ set_mode(struct display *d)
 	return 0;
 }
 
-/* a descriptor out of the way of those the kernel is given by number (um_boot.h UM_FD_*: the launcher puts the
+/* a descriptor out of the way of those the kernel is given by number (gsi_boot.h GSI_FD_*: the launcher puts the
  * machine's memory and log there after the panel is opened, over whatever was): -1 if none */
 static int
 out_of_the_way(int fd)
@@ -263,7 +264,7 @@ make_buffer(struct display *d, int i)
 	struct drm_mode_create_dumb cd = { .width = d->width, .height = d->height, .bpp = 32 };
 
 	if (drm_ioctl(d->fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd) != 0) {
-		say("umk: display: a %ux%u buffer: %s\n", d->width, d->height, strerror(errno));
+		say("darwin-launcher: display: a %ux%u buffer: %s\n", d->width, d->height, strerror(errno));
 		return -1;
 	}
 	d->handles[i] = cd.handle;
@@ -271,12 +272,12 @@ make_buffer(struct display *d, int i)
 	d->size = cd.size;
 	struct drm_mode_map_dumb md = { .handle = cd.handle };
 	if (drm_ioctl(d->fd, DRM_IOCTL_MODE_MAP_DUMB, &md) != 0) {
-		say("umk: display: mapping a buffer: %s\n", strerror(errno));
+		say("darwin-launcher: display: mapping a buffer: %s\n", strerror(errno));
 		return -1;
 	}
 	void *m = mmap(NULL, d->size, PROT_READ | PROT_WRITE, MAP_SHARED, d->fd, (off_t)md.offset);
 	if (m == MAP_FAILED) {
-		say("umk: display: mapping a buffer: %s\n", strerror(errno));
+		say("darwin-launcher: display: mapping a buffer: %s\n", strerror(errno));
 		return -1;
 	}
 	d->maps[i] = m;
@@ -285,7 +286,7 @@ make_buffer(struct display *d, int i)
 		.width = d->width, .height = d->height, .pitch = d->pitch, .bpp = 32, .depth = 24, .handle = cd.handle,
 	};
 	if (drm_ioctl(d->fd, DRM_IOCTL_MODE_ADDFB, &fb) != 0) {
-		say("umk: display: a buffer as a framebuffer: %s\n", strerror(errno));
+		say("darwin-launcher: display: a buffer as a framebuffer: %s\n", strerror(errno));
 		return -1;
 	}
 	d->fbs[i] = fb.fb_id;
@@ -303,7 +304,7 @@ drm_open(struct display *d, const char *path)
 	for (int tries = 0;; tries++) {
 		d->fd = out_of_the_way(open(path, O_RDWR | O_CLOEXEC));
 		if (d->fd < 0) {
-			say("umk: display: %s: %s\n", path, strerror(errno));
+			say("darwin-launcher: display: %s: %s\n", path, strerror(errno));
 			d->fd = -1;
 			return -1;
 		}
@@ -318,7 +319,7 @@ drm_open(struct display *d, const char *path)
 		}
 		/* (a holder that was starting a moment ago, or one whose master goes with its last descriptor) */
 		if (tries == 10) {
-			say("umk: display: %s: not its master (%s): something else holds the panel\n", path,
+			say("darwin-launcher: display: %s: not its master (%s): something else holds the panel\n", path,
 			    strerror(err));
 			return -1;
 		}
@@ -327,7 +328,7 @@ drm_open(struct display *d, const char *path)
 	}
 	memset(&res, 0, sizeof(res));
 	if (drm_ioctl(d->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) != 0 || res.count_connectors == 0 || res.count_crtcs == 0) {
-		say("umk: display: %s: no connectors or CRTCs (%s)\n", path, strerror(errno));
+		say("darwin-launcher: display: %s: no connectors or CRTCs (%s)\n", path, strerror(errno));
 		goto fail;
 	}
 	uint32_t ncrtc = res.count_crtcs, nconn = res.count_connectors;
@@ -339,7 +340,7 @@ drm_open(struct display *d, const char *path)
 	res.count_connectors = nconn;
 	res.connector_id_ptr = (uint64_t)(uintptr_t)conns;
 	if (drm_ioctl(d->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) != 0) {
-		say("umk: display: %s: resources: %s\n", path, strerror(errno));
+		say("darwin-launcher: display: %s: resources: %s\n", path, strerror(errno));
 		goto fail;
 	}
 	ncrtc = res.count_crtcs < ncrtc ? res.count_crtcs : ncrtc;
@@ -396,7 +397,7 @@ drm_open(struct display *d, const char *path)
 		}
 	}
 	if (d->conn == 0 || d->crtc == 0) {
-		say("umk: display: %s: no connected panel with a CRTC\n", path);
+		say("darwin-launcher: display: %s: no connected panel with a CRTC\n", path);
 		goto fail;
 	}
 	d->width = d->mode.hdisplay;
@@ -417,10 +418,10 @@ drm_open(struct display *d, const char *path)
 	d->map = d->maps[d->back];
 	const int err = set_mode(d);
 	if (err != 0) {
-		say("umk: display: setting the mode %ux%u on CRTC %u: %s\n", d->width, d->height, d->crtc, strerror(err));
+		say("darwin-launcher: display: setting the mode %ux%u on CRTC %u: %s\n", d->width, d->height, d->crtc, strerror(err));
 		goto fail;
 	}
-	say("umk: display: %s: connector %u (type %u), CRTC %u, %ux%u at %u Hz, buffer pitch %u\n", path, d->conn,
+	say("darwin-launcher: display: %s: connector %u (type %u), CRTC %u, %ux%u at %u Hz, buffer pitch %u\n", path, d->conn,
 	    d->conn_type, d->crtc, d->width, d->height, d->mode.vrefresh, d->pitch);
 	backlight_on(0);
 	free(crtcs);
@@ -478,7 +479,7 @@ fbdev_open(struct display *d, const char *path)
 	memset(d, 0, sizeof(*d));
 	d->fd = -1;
 	if (fbdev_composer_only(path, driver, sizeof(driver))) {
-		say("umk: display: %s: fbdev of %s, which only the vendor's composer may drive (its windows fetch from the "
+		say("darwin-launcher: display: %s: fbdev of %s, which only the vendor's composer may drive (its windows fetch from the "
 		    "composer's buffers: freed, the System MMU's fault panics the phone) -- not used\n", path, driver);
 		return -1;
 	}
@@ -488,14 +489,14 @@ fbdev_open(struct display *d, const char *path)
 		return -1;
 	}
 	if (ioctl(d->fd, FBIOGET_VSCREENINFO, &var) != 0 || ioctl(d->fd, FBIOGET_FSCREENINFO, &fix) != 0) {
-		say("umk: display: %s: not a framebuffer (%s)\n", path, strerror(errno));
+		say("darwin-launcher: display: %s: not a framebuffer (%s)\n", path, strerror(errno));
 		goto fail;
 	}
 	const uint32_t off[4] = { var.red.offset, var.green.offset, var.blue.offset, var.transp.offset };
 	const uint32_t len[4] = { var.red.length, var.green.length, var.blue.length, var.transp.length };
 	const int way = var.xres != 0 && var.yres != 0 ? fbpixel_of(&d->px, var.bits_per_pixel, off, len) : -1;
 	if (way < 0) {
-		say("umk: display: %s: %ux%u at %u bits a pixel (red %u+%u, green %u+%u, blue %u+%u): not a format shown "
+		say("darwin-launcher: display: %s: %ux%u at %u bits a pixel (red %u+%u, green %u+%u, blue %u+%u): not a format shown "
 		    "(16, 24 or 32 bits)\n", path, var.xres, var.yres, var.bits_per_pixel, off[0], len[0], off[1], len[1],
 		    off[2], len[2]);
 		goto fail;
@@ -509,7 +510,7 @@ fbdev_open(struct display *d, const char *path)
 	d->map = mmap(NULL, d->size, PROT_READ | PROT_WRITE, MAP_SHARED, d->fd, 0);
 	if (d->map == MAP_FAILED) {
 		d->map = NULL;
-		say("umk: display: %s: mapping it: %s\n", path, strerror(errno));
+		say("darwin-launcher: display: %s: mapping it: %s\n", path, strerror(errno));
 		goto fail;
 	}
 	(void)ioctl(d->fd, FBIOBLANK, FB_BLANK_UNBLANK);
@@ -520,7 +521,7 @@ fbdev_open(struct display *d, const char *path)
 	_Static_assert(sizeof(d->var) >= sizeof(var), "struct display's var holds a struct fb_var_screeninfo");
 	memcpy(d->var, &var, sizeof(var));
 	memset(d->map, 0, (size_t)d->pitch * d->height);
-	say("umk: display: %s: fbdev %ux%u, %u bits a pixel (red %u+%u, green %u+%u, blue %u+%u: %s), %u bytes a row\n",
+	say("darwin-launcher: display: %s: fbdev %ux%u, %u bits a pixel (red %u+%u, green %u+%u, blue %u+%u: %s), %u bytes a row\n",
 	    path, d->width, d->height, var.bits_per_pixel, off[0], len[0], off[1], len[1], off[2], len[2],
 	    way == FBPIXEL_COPY ? "the kernel's" : way == FBPIXEL_SWAP_RB ? "red and blue swapped" : "a pixel at a time",
 	    d->pitch);
@@ -628,17 +629,17 @@ sf_open(struct display *d)
 		snprintf(lib, sizeof(lib), "/system/lib64/libdarwin-sfshow.so");
 	}
 	if (access(dex, R_OK) != 0 || access(lib, R_OK) != 0 || access("/system/bin/app_process", X_OK) != 0) {
-		say("umk: display: no layer of SurfaceFlinger's: darwin-sfshow.dex, libdarwin-sfshow.so (beside umk, or in "
+		say("darwin-launcher: display: no layer of SurfaceFlinger's: darwin-sfshow.dex, libdarwin-sfshow.so (beside darwin-launcher, or in "
 		    "/system/framework/ and /system/lib64/) or app_process is not there\n");
 		return -1;
 	}
 	/* (the GSI's SurfaceFlinger is disabled, started only for this: init has said nothing of it yet) */
 	__system_property_get("init.svc.surfaceflinger", state);
 	if (strcmp(state, "running") != 0) {
-		say("umk: display: starting SurfaceFlinger (%s)\n", state[0] != 0 ? state : "not started yet");
+		say("darwin-launcher: display: starting SurfaceFlinger (%s)\n", state[0] != 0 ? state : "not started yet");
 		__system_property_set("ctl.start", "surfaceflinger");
 		if (!service_wait("surfaceflinger", "running", 10000)) {
-			say("umk: display: no layer of SurfaceFlinger's: init did not start it (has it one?)\n");
+			say("darwin-launcher: display: no layer of SurfaceFlinger's: init did not start it (has it one?)\n");
 			return -1;
 		}
 	}
@@ -732,15 +733,15 @@ sf_open(struct display *d)
 	if (got != (ssize_t)sizeof(h) || h.magic != SFSHOW_MAGIC || h.width == 0 || h.height == 0) {
 		if (got == (ssize_t)sizeof(h) && h.magic == SFSHOW_MAGIC) {
 			h.error[sizeof(h.error) - 1] = 0;
-			say("umk: display: no layer of SurfaceFlinger's: %s\n", h.error);
+			say("darwin-launcher: display: no layer of SurfaceFlinger's: %s\n", h.error);
 		} else if (got == 0) {
 			int status = 0;
 			(void)waitpid(pid, &status, 0);
 			d->sf_pid = 0;
-			say("umk: display: no layer of SurfaceFlinger's: darwin-sfshow ended without a word (%s %d)\n",
+			say("darwin-launcher: display: no layer of SurfaceFlinger's: darwin-sfshow ended without a word (%s %d)\n",
 			    WIFEXITED(status) ? "exit" : "signal", WIFEXITED(status) ? WEXITSTATUS(status) : WTERMSIG(status));
 		} else {
-			say("umk: display: no layer of SurfaceFlinger's: darwin-sfshow %s\n",
+			say("darwin-launcher: display: no layer of SurfaceFlinger's: darwin-sfshow %s\n",
 			    got < 0 ? strerror(errno) : "said what it should not");
 		}
 		goto fail;
@@ -755,7 +756,7 @@ sf_open(struct display *d)
 	/* the two buffers, given it */
 	const int mfd = (int)syscall(SYS_memfd_create, "darwin-sfshow", MFD_CLOEXEC);
 	if (mfd < 0 || ftruncate(mfd, (off_t)(2 * d->size)) != 0) {
-		say("umk: display: the layer's buffers: %s\n", strerror(errno));
+		say("darwin-launcher: display: the layer's buffers: %s\n", strerror(errno));
 		if (mfd >= 0) {
 			close(mfd);
 		}
@@ -763,7 +764,7 @@ sf_open(struct display *d)
 	}
 	uint8_t *m = mmap(NULL, 2 * d->size, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
 	if (m == MAP_FAILED) {
-		say("umk: display: the layer's buffers: %s\n", strerror(errno));
+		say("darwin-launcher: display: the layer's buffers: %s\n", strerror(errno));
 		close(mfd);
 		goto fail;
 	}
@@ -787,7 +788,7 @@ sf_open(struct display *d)
 	const ssize_t sent = sendmsg(d->fd, &msg, MSG_NOSIGNAL);
 	close(mfd);
 	if (sent != (ssize_t)sizeof(b)) {
-		say("umk: display: the layer's buffers to darwin-sfshow: %s\n", strerror(errno));
+		say("darwin-launcher: display: the layer's buffers to darwin-sfshow: %s\n", strerror(errno));
 		goto fail;
 	}
 	/* the boot animation, which would draw under the layer for nothing, stopped; the composer and SurfaceFlinger not */
@@ -795,7 +796,7 @@ sf_open(struct display *d)
 	if (strcmp(state, "running") == 0) {
 		__system_property_set("ctl.stop", "bootanim");
 	}
-	say("umk: display: a layer of SurfaceFlinger's, %ux%u at %u.%03u Hz (darwin-sfshow, pid %d)\n", d->width,
+	say("darwin-launcher: display: a layer of SurfaceFlinger's, %ux%u at %u.%03u Hz (darwin-sfshow, pid %d)\n", d->width,
 	    d->height, h.millihertz / 1000, h.millihertz % 1000, pid);
 	/*
 	 * (darwin-sfshow has lit the panel through SurfaceFlinger, at the light the kernel's backlight starts with, which
@@ -824,7 +825,7 @@ display_memory_sf(struct display *d, uint64_t bytes)
 
 	if (!d->sf || d->sf_gone || send(d->fd, &ask, sizeof(ask), MSG_NOSIGNAL) != (ssize_t)sizeof(ask) ||
 	    sf_recv(d, &back, sizeof(back), 5000) != (ssize_t)sizeof(back) || back.word != SFSHOW_SCAN || back.height == 0) {
-		say("umk: display: darwin-sfshow made no buffer for the display's memory: the frames are copied\n");
+		say("darwin-launcher: display: darwin-sfshow made no buffer for the display's memory: the frames are copied\n");
 		return -1;
 	}
 	/* (the buffer itself: AHardwareBuffer_sendHandleToUnixSocket's message, whose first descriptor is its memory) */
@@ -857,7 +858,7 @@ display_memory_sf(struct display *d, uint64_t bytes)
 	fd = fd >= 0 ? out_of_the_way(fd) : -1;
 	uint8_t *map = fd >= 0 ? mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
 	if (map == MAP_FAILED) {
-		say("umk: display: darwin-sfshow's buffer for the display's memory not had (%s): the frames are copied\n",
+		say("darwin-launcher: display: darwin-sfshow's buffer for the display's memory not had (%s): the frames are copied\n",
 		    fd < 0 ? "no descriptor came" : strerror(errno));
 		if (fd >= 0) {
 			close(fd);
@@ -869,7 +870,7 @@ display_memory_sf(struct display *d, uint64_t bytes)
 	d->scan_bytes = size;
 	d->scan_row = back.width * 4;
 	d->sf_scan = 1;
-	say("umk: display: its memory darwin-sfshow's buffer, %u rows of %u bytes (%llu KB): the GPU's frames shown as parts "
+	say("darwin-launcher: display: its memory darwin-sfshow's buffer, %u rows of %u bytes (%llu KB): the GPU's frames shown as parts "
 	    "of it, not copied\n", back.height, d->scan_row, (unsigned long long)(size >> 10));
 	return fd;
 }
@@ -891,7 +892,7 @@ sf_scan_show(struct display *d, uint32_t offset, uint32_t width, uint32_t height
 		.stride = stride };
 
 	if (send(d->fd, &f, sizeof(f), MSG_NOSIGNAL) != (ssize_t)sizeof(f)) {
-		say("umk: display: darwin-sfshow: %s: nothing is shown any more\n", strerror(errno));
+		say("darwin-launcher: display: darwin-sfshow: %s: nothing is shown any more\n", strerror(errno));
 		sf_end(d);
 		return 0;
 	}
@@ -914,16 +915,16 @@ sf_scan_show(struct display *d, uint32_t offset, uint32_t width, uint32_t height
 		}
 		if (got < 0 && errno == ETIMEDOUT) {
 			if (d->gpu_late++ < 4) {
-				say("umk: display: darwin-sfshow has not said a frame of the display's memory shown in 500 ms\n");
+				say("darwin-launcher: display: darwin-sfshow has not said a frame of the display's memory shown in 500 ms\n");
 			}
 			break;
 		}
-		say("umk: display: darwin-sfshow %s: nothing is shown any more\n", got == 0 ? "ended" : strerror(errno));
+		say("darwin-launcher: display: darwin-sfshow %s: nothing is shown any more\n", got == 0 ? "ended" : strerror(errno));
 		sf_end(d);
 		return 0;
 	}
 	if (d->gpu_frames++ == 0) {
-		say("umk: display: the first frame of the display's memory shown as a part of darwin-sfshow's buffer\n");
+		say("darwin-launcher: display: the first frame of the display's memory shown as a part of darwin-sfshow's buffer\n");
 	}
 	return 0;
 }
@@ -939,7 +940,7 @@ sf_flush(struct display *d)
 		return;
 	}
 	if (send(d->fd, &i, sizeof(i), MSG_NOSIGNAL) != (ssize_t)sizeof(i)) {
-		say("umk: display: darwin-sfshow: %s: nothing is shown any more\n", strerror(errno));
+		say("darwin-launcher: display: darwin-sfshow: %s: nothing is shown any more\n", strerror(errno));
 		sf_end(d);
 		return;
 	}
@@ -959,13 +960,13 @@ sf_flush(struct display *d)
 		if (got < 0 && errno == ETIMEDOUT && !slow_said) {
 			/* (SurfaceFlinger's buffers all held a while: the composer busy, or the display off) */
 			slow_said = 1;
-			say("umk: display: darwin-sfshow has not given a buffer back in 2 s\n");
+			say("darwin-launcher: display: darwin-sfshow has not given a buffer back in 2 s\n");
 			continue;
 		}
 		if (got < 0 && errno == ETIMEDOUT) {
 			continue;
 		}
-		say("umk: display: darwin-sfshow %s: nothing is shown any more\n", got == 0 ? "ended" : strerror(errno));
+		say("darwin-launcher: display: darwin-sfshow %s: nothing is shown any more\n", got == 0 ? "ended" : strerror(errno));
 		sf_end(d);
 		return;
 	}
@@ -978,7 +979,7 @@ display_open(struct display *d, const char *path, int ways)
 
 	/*
 	 * (-F auto: SurfaceFlinger's layer first, and the vendor's composer kept -- the camera's HAL waits for the composer's
-	 * services (Documentation/um.md, "The cameras"), and Arcturus Engine's frames are shown from Android's buffer as fast
+	 * services (Documentation/gsi-internals.md, "The cameras"), and Arcturus Engine's frames are shown from Android's buffer as fast
 	 * as from DRM's plane; DRM only where there is no layer)
 	 */
 	if ((ways & DISPLAY_SF_FIRST) && (ways & DISPLAY_SF) && sf_open(d) == 0) {
@@ -996,7 +997,7 @@ display_open(struct display *d, const char *path, int ways)
 			return 0;
 		}
 	}
-	say("umk: display: no panel: %s%s%s\n", (ways & DISPLAY_DRM) ? "no DRM device's, " : "",
+	say("darwin-launcher: display: no panel: %s%s%s\n", (ways & DISPLAY_DRM) ? "no DRM device's, " : "",
 	    (ways & DISPLAY_SF) ? "no layer of SurfaceFlinger's, " : "", (ways & DISPLAY_FBDEV) ? "no fbdev's" : "");
 	return -1;
 }
@@ -1005,7 +1006,7 @@ display_open(struct display *d, const char *path, int ways)
 static void
 present(struct display *d)
 {
-	const struct um_display *ctl = d->ctl;
+	const struct gsi_display *ctl = d->ctl;
 	const uint32_t rows = ctl->height < d->height ? ctl->height : d->height;
 	const uint32_t cols = ctl->width < d->width ? ctl->width : d->width;
 
@@ -1068,7 +1069,7 @@ flip_wait(struct display *d, int ms)
 	return 1;
 }
 
-/* --- the display's memory (um_boot.h's struct um_display) ---------------------------------------------------------- */
+/* --- the display's memory (gsi_boot.h's struct gsi_display) ---------------------------------------------------------- */
 
 /* ION's requests (Linux 4.12's on: the heaps asked for, a dma-buf's descriptor given) */
 struct ion_allocation_data {
@@ -1163,7 +1164,7 @@ scan_fb(struct display *d, uint32_t offset, uint32_t width, uint32_t height, uin
 	f.pitches[0] = stride;
 	f.offsets[0] = offset;
 	if (drm_ioctl(d->fd, DRM_IOCTL_MODE_ADDFB2, &f) != 0) {
-		say("umk: display: a %ux%u frame at %u of the display's memory as a framebuffer: %s\n", width, height, offset,
+		say("darwin-launcher: display: a %ux%u frame at %u of the display's memory as a framebuffer: %s\n", width, height, offset,
 		    strerror(errno));
 		return 0;
 	}
@@ -1194,7 +1195,7 @@ display_memory(struct display *d, uint64_t bytes)
 	}
 	ion = open("/dev/ion", O_RDWR | O_CLOEXEC);
 	if (ion < 0 || drm_ioctl(ion, ION_IOC_HEAP_QUERY, &q) != 0) {
-		say("umk: display: no memory of its own (/dev/ion: %s): the frames are copied\n", strerror(errno));
+		say("darwin-launcher: display: no memory of its own (/dev/ion: %s): the frames are copied\n", strerror(errno));
 		goto fail;
 	}
 	for (uint32_t i = 0; i < q.cnt && i < 32; i++) {
@@ -1203,12 +1204,12 @@ display_memory(struct display *d, uint64_t bytes)
 		}
 	}
 	if (heap == UINT32_MAX) {
-		say("umk: display: no memory of its own (ION has no system heap): the frames are copied\n");
+		say("darwin-launcher: display: no memory of its own (ION has no system heap): the frames are copied\n");
 		goto fail;
 	}
 	struct ion_allocation_data a = { .len = bytes, .heap_id_mask = 1u << heap, .flags = 0 };
 	if (drm_ioctl(ion, ION_IOC_ALLOC, &a) != 0) {
-		say("umk: display: no memory of its own (%llu KB of ION's: %s): the frames are copied\n",
+		say("darwin-launcher: display: no memory of its own (%llu KB of ION's: %s): the frames are copied\n",
 		    (unsigned long long)(bytes >> 10), strerror(errno));
 		goto fail;
 	}
@@ -1219,7 +1220,7 @@ display_memory(struct display *d, uint64_t bytes)
 	d->scan_map = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (d->scan_map == MAP_FAILED) {
 		d->scan_map = NULL;
-		say("umk: display: its memory not mapped: %s: the frames are copied\n", strerror(errno));
+		say("darwin-launcher: display: its memory not mapped: %s: the frames are copied\n", strerror(errno));
 		goto fail;
 	}
 	memset(d->scan_map, 0, bytes);
@@ -1227,11 +1228,11 @@ display_memory(struct display *d, uint64_t bytes)
 	struct drm_prime_handle h = { .fd = fd };
 	if (drm_ioctl(d->fd, DRM_IOCTL_SET_CLIENT_CAP, &cap) != 0 ||
 	    (cap.capability = DRM_CLIENT_CAP_ATOMIC, drm_ioctl(d->fd, DRM_IOCTL_SET_CLIENT_CAP, &cap)) != 0) {
-		say("umk: display: no atomic commits (%s): the frames are copied\n", strerror(errno));
+		say("darwin-launcher: display: no atomic commits (%s): the frames are copied\n", strerror(errno));
 		goto fail;
 	}
 	if (drm_ioctl(d->fd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &h) != 0) {
-		say("umk: display: its memory not taken by the device (PRIME: %s): the frames are copied\n", strerror(errno));
+		say("darwin-launcher: display: its memory not taken by the device (PRIME: %s): the frames are copied\n", strerror(errno));
 		goto fail;
 	}
 	d->scan_handle = h.handle;
@@ -1263,7 +1264,7 @@ display_memory(struct display *d, uint64_t bytes)
 	}
 	if (d->plane == 0 || !d->p_fb || !d->p_crtc || !d->p_sx || !d->p_sy || !d->p_sw || !d->p_sh || !d->p_cx || !d->p_cy ||
 	    !d->p_cw || !d->p_ch) {
-		say("umk: display: no plane of CRTC %u with the properties to show its memory: the frames are copied\n", d->crtc);
+		say("darwin-launcher: display: no plane of CRTC %u with the properties to show its memory: the frames are copied\n", d->crtc);
 		d->plane = 0;
 		goto fail;
 	}
@@ -1272,12 +1273,12 @@ display_memory(struct display *d, uint64_t bytes)
 	const uint32_t test = scan_fb(d, 0, tw, th, ts);
 	const int err = test != 0 ? plane_commit(d, test, tw, th, DRM_MODE_ATOMIC_TEST_ONLY) : EINVAL;
 	if (err != 0) {
-		say("umk: display: plane %u does not stretch a %ux%u frame to %ux%u (%s): the frames are copied\n", d->plane, tw,
+		say("darwin-launcher: display: plane %u does not stretch a %ux%u frame to %ux%u (%s): the frames are copied\n", d->plane, tw,
 		    th, d->width, d->height, strerror(err));
 		d->plane = 0;
 		goto fail;
 	}
-	say("umk: display: %llu KB of memory of its own (ION's heap %u), the window server's frames shown from it by plane %u, "
+	say("darwin-launcher: display: %llu KB of memory of its own (ION's heap %u), the window server's frames shown from it by plane %u, "
 	    "stretched to the panel\n", (unsigned long long)(bytes >> 10), heap, d->plane);
 	return fd;
 
@@ -1377,7 +1378,7 @@ scan_show(struct display *d, uint32_t offset, uint32_t width, uint32_t height, u
 		d->scan_height = height;
 		d->scan_stride = stride;
 		if (++d->scanned == 1 || d->scanned == 1000) {
-			say("umk: display: %u frames of the window server's shown from the display's memory (%ux%u, stretched)\n",
+			say("darwin-launcher: display: %u frames of the window server's shown from the display's memory (%ux%u, stretched)\n",
 			    d->scanned, width, height);
 		}
 	}
@@ -1388,7 +1389,7 @@ scan_show(struct display *d, uint32_t offset, uint32_t width, uint32_t height, u
 void
 display_picture(struct display *d, uint8_t *out)
 {
-	const struct um_display *ctl = d->ctl;
+	const struct gsi_display *ctl = d->ctl;
 
 	if (d->scan_on && d->scan_map != NULL &&
 	    (uint64_t)d->scan_offset + (uint64_t)d->scan_stride * d->scan_height <= d->scan_bytes && d->scan_width != 0) {
@@ -1443,7 +1444,7 @@ flip(struct display *d)
 	d->flipped++;
 	d->flips_late += !done;
 	if (d->flips == 0 || d->flipped == 100 || d->flipped == 1000 || (!done && d->flips_late == 1)) {
-		say("umk: display: %u frames shown by page flips (%d buffers), %u not done in 100 ms; the last %s in %ld us\n",
+		say("darwin-launcher: display: %u frames shown by page flips (%d buffers), %u not done in 100 ms; the last %s in %ld us\n",
 		    d->flipped, d->nbuf, d->flips_late, done ? "done" : "still not done",
 		    (long)((t1.tv_sec - t0.tv_sec) * 1000000 + (t1.tv_nsec - t0.tv_nsec) / 1000));
 	}
@@ -1471,12 +1472,12 @@ display_flush(struct display *d)
 			return;
 		}
 		d->flips = -1;
-		say("umk: display: page flips: %s; the buffer shown is drawn into\n", strerror(err));
+		say("darwin-launcher: display: page flips: %s; the buffer shown is drawn into\n", strerror(err));
 		if (d->nbuf == 2 || d->scan_on) {
 			d->fb = d->fbs[d->back];
 			const int e = set_mode(d);
 			if (e != 0) {
-				say("umk: display: showing the buffer drawn into: %s\n", strerror(e));
+				say("darwin-launcher: display: showing the buffer drawn into: %s\n", strerror(e));
 			}
 		}
 	}
@@ -1484,7 +1485,7 @@ display_flush(struct display *d)
 	if (drm_ioctl(d->fd, DRM_IOCTL_MODE_DIRTYFB, &dirty) != 0 && !d->dirty_said) {
 		/* (a panel in video mode shows the buffer as it is written; one in command mode, not without this) */
 		d->dirty_said = 1;
-		say("umk: display: telling the panel of a frame (DIRTYFB): %s\n", strerror(errno));
+		say("darwin-launcher: display: telling the panel of a frame (DIRTYFB): %s\n", strerror(errno));
 	}
 	pthread_mutex_unlock(&flip_lock);
 }
@@ -1535,7 +1536,7 @@ holders_main(void *arg)
 		}
 		const int quiet = ++times > 10;
 		if (!quiet) {
-			say("umk: display: %s started again (%u. time)%s\n", h.name[0], times,
+			say("darwin-launcher: display: %s started again (%u. time)%s\n", h.name[0], times,
 			    times == 10 ? "; not said any more" : "");
 		}
 		(void)release_panel(quiet);
@@ -1544,7 +1545,7 @@ holders_main(void *arg)
 		const int err = set_mode(d);
 		pthread_mutex_unlock(&flip_lock);
 		if (!quiet) {
-			say("umk: display: the mode set again: %s\n", err == 0 ? "done" : strerror(err));
+			say("darwin-launcher: display: the mode set again: %s\n", err == 0 ? "done" : strerror(err));
 		}
 		backlight_on(quiet);
 	}
@@ -1558,7 +1559,7 @@ holders_main(void *arg)
 static void sf_gpu_show(struct display *d, uint32_t surface);
 
 /*
- * The panel's light, as the kernel's backlight driver asks (struct um_display's backlight: 1 to 1000 of the panel's
+ * The panel's light, as the kernel's backlight driver asks (struct gsi_display's backlight: 1 to 1000 of the panel's
  * range, linear; 0 dark): where the picture is a layer of SurfaceFlinger's, SurfaceFlinger's brightness through
  * darwin-sfshow (the composer then sets the panel, as it does for Android's own slider); else every backlight's sysfs,
  * as backlight_on() found them.
@@ -1573,7 +1574,7 @@ display_backlight(struct display *d, uint32_t permille)
 	/* (said when it has moved by a twentieth since last said, or gone dark: not each of a fade's steps) */
 	if (said == ~0u || permille == 0 || (permille > said ? permille - said : said - permille) >= 50) {
 		said = permille;
-		say("umk: display: the panel's light %u of 1000 (%s)\n", permille, d->sf ? "SurfaceFlinger" : "sysfs");
+		say("darwin-launcher: display: the panel's light %u of 1000 (%s)\n", permille, d->sf ? "SurfaceFlinger" : "sysfs");
 	}
 	if (d->sf) {
 		const uint32_t w = SFSHOW_BRIGHTNESS | permille;
@@ -1614,7 +1615,7 @@ static void *
 display_main(void *arg)
 {
 	struct display *d = arg;
-	struct um_display *ctl = d->ctl;
+	struct gsi_display *ctl = d->ctl;
 	uint32_t seen = 0;
 
 	for (;;) {
@@ -1657,7 +1658,7 @@ display_main(void *arg)
 			sf_gpu_show(d, gpu);
 		} else if (stride != 0 && d->sf && d->sf_scan) {
 			if (sf_scan_show(d, offset, width, height, stride) != 0 && !ctl->scan_refused) {
-				say("umk: display: a %ux%u frame of the display's memory not shown by darwin-sfshow: the frames are "
+				say("darwin-launcher: display: a %ux%u frame of the display's memory not shown by darwin-sfshow: the frames are "
 				    "drawn again\n", width, height);
 				__atomic_store_n(&ctl->scan_refused, 1, __ATOMIC_RELEASE);
 			}
@@ -1666,7 +1667,7 @@ display_main(void *arg)
 		} else if (scan_show(d, offset, width, height, stride) != 0) {
 			/* (shown all the same, stretched by the processor; and the kernel told to draw the frames again) */
 			if (!ctl->scan_refused) {
-				say("umk: display: a %ux%u frame of the display's memory not shown by plane %u: the frames are drawn "
+				say("darwin-launcher: display: a %ux%u frame of the display's memory not shown by plane %u: the frames are drawn "
 				    "again\n", width, height, d->plane);
 				__atomic_store_n(&ctl->scan_refused, 1, __ATOMIC_RELEASE);
 			}
@@ -1695,7 +1696,7 @@ sf_gpu_show(struct display *d, uint32_t surface)
 		return;
 	}
 	if (send(d->fd, &m, sizeof(m), MSG_NOSIGNAL) != (ssize_t)sizeof(m)) {
-		say("umk: display: darwin-sfshow: %s: nothing is shown any more\n", strerror(errno));
+		say("darwin-launcher: display: darwin-sfshow: %s: nothing is shown any more\n", strerror(errno));
 		sf_end(d);
 		return;
 	}
@@ -1716,21 +1717,21 @@ sf_gpu_show(struct display *d, uint32_t surface)
 		if (got < 0 && errno == ETIMEDOUT) {
 			/* (the display off, or SurfaceFlinger slow: the window server not held up for it) */
 			if (d->gpu_late++ < 4) {
-				say("umk: display: darwin-sfshow has not said surface %u shown in 500 ms\n", surface);
+				say("darwin-launcher: display: darwin-sfshow has not said surface %u shown in 500 ms\n", surface);
 			}
 			break;
 		}
-		say("umk: display: darwin-sfshow %s: nothing is shown any more\n", got == 0 ? "ended" : strerror(errno));
+		say("darwin-launcher: display: darwin-sfshow %s: nothing is shown any more\n", got == 0 ? "ended" : strerror(errno));
 		sf_end(d);
 		return;
 	}
 	if (d->gpu_frames++ == 0) {
-		say("umk: display: the first frame the GPU holds (surface %u) shown as it is, by its own buffer\n", surface);
+		say("darwin-launcher: display: the first frame the GPU holds (surface %u) shown as it is, by its own buffer\n", surface);
 	}
 }
 
 int
-display_start(struct display *d, struct um_display *ctl, const uint8_t *pixels)
+display_start(struct display *d, struct gsi_display *ctl, const uint8_t *pixels)
 {
 	pthread_t t;
 	pthread_attr_t attr;
@@ -1752,13 +1753,13 @@ display_start(struct display *d, struct um_display *ctl, const uint8_t *pixels)
 		const int w = pthread_create(&t, &attr, holders_main, d);
 		if (w != 0) {
 			/* (the panel's frames go on without it) */
-			say("umk: display: the thread watching for the composer: %s\n", strerror(w));
+			say("darwin-launcher: display: the thread watching for the composer: %s\n", strerror(w));
 		}
 	}
 	pthread_sigmask(SIG_SETMASK, &old, NULL);
 	if (r != 0) {
 		ctl->panel = 0;
-		say("umk: display: the thread: %s\n", strerror(r));
+		say("darwin-launcher: display: the thread: %s\n", strerror(r));
 		return -1;
 	}
 	return 0;

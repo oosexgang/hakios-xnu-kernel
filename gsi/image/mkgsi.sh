@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Darwin arch/um: a GSI that DSU installs (Documentation/um.md, "The GSI"). Google's Android GSI with the machine added:
-# init starts umk (darwin.rc) and not Android's framework, whose zygote and boot animation are taken out, and whose
-# SurfaceFlinger is kept disabled: umk starts it, for a layer that shows the machine's display, only on a phone without
-# a DRM device (gsi/host/display.c, gsi/daemons/sfshow).
+# Darwin GSI: a GSI that DSU installs (Documentation/gsi-internals.md, "The GSI"). Google's Android GSI with the machine
+# added: init starts darwin-launcher (darwin.rc) and not Android's framework, whose zygote and boot animation are taken
+# out, and whose SurfaceFlinger is kept disabled: darwin-launcher starts it, for a layer that shows the machine's
+# display, only on a phone without a DRM device (gsi/host/display.c, gsi/daemons/sfshow).
 #
 #   gsi/image/mkgsi.sh BASE OUT DIR
 #
@@ -15,14 +15,14 @@
 # blocks unshared, and at the end signed again -- a hashtree footer under AVB_KEY (a key made for the build if none is
 # given), with the build properties of Google's. First-stage init mounts a DSU's system through that footer's vbmeta
 # alone: without one, a phone whose dm-verity is on does not mount it at all, while an unlocked bootloader takes a key
-# it does not know (Documentation/um.md, "The GSI"). Every file gets the owner, mode and SELinux label
+# it does not know (Documentation/gsi-internals.md, "The GSI"). Every file gets the owner, mode and SELinux label
 # Android's file_contexts would give it. The SELinux domain darwin is added to plat_sepolicy.cil, which init then
 # compiles with the vendor's policy at boot -- with secilc.c in place of Android's compiler (secilc.aosp now), so that
 # what a vendor's policy names and this system lacks does not stop the boot.
 #
 # DARWIN_DEBUG=1: for a phone tried by someone without a root shell on it, who reports back (for a while; not for a
-# release): the kernel's log on the panel from early in the boot until umk takes it, and again when init reboots the
-# phone; into pstore at that reboot (`adb bugreport` from the phone's own system takes it); and a copy in
+# release): the kernel's log on the panel from early in the boot until darwin-launcher takes it, and again when init
+# reboots the phone; into pstore at that reboot (`adb bugreport` from the phone's own system takes it); and a copy in
 # /data/local/tmp/darwin/boot.log that adb's shell reads (klog.c -s -p -m).
 #
 # UPDATE=1: BASE is an image this script made, and OUT that image with DIR's machine in it again -- each machine file
@@ -31,7 +31,7 @@
 # only, not of the whole image again (system.apfs alone is gigabytes); and what changed between the two images is those
 # files' blocks and the footer (gsi/image/mkpatch.py). An image made before SurfaceFlinger was kept has no
 # surfaceflinger.rc, and a phone without a DRM device no picture from it: GOOGLE=system.img, Google's image it was made
-# from, gives it back as a new image has it (disabled, umk starting it).
+# from, gives it back as a new image has it (disabled, darwin-launcher starting it).
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 die() { echo "mkgsi.sh: $*" >&2; exit 1; }
@@ -92,11 +92,11 @@ sif $2 gid $5
 ea_set -f $work/label.$6 $2 security.selinux
 EOF
 }
-# surfaceflinger.rc as the image has it: disabled -- init does not start SurfaceFlinger with its class, umk does where
-# the phone has no DRM device
+# surfaceflinger.rc as the image has it: disabled -- init does not start SurfaceFlinger with its class, darwin-launcher
+# does where the phone has no DRM device
 sf_rc() { # RC IMAGE
 	[ "$(grep -c '^service surfaceflinger ' "$1")" = 1 ] || die "$2: its surfaceflinger.rc has no single service"
-	edit "$1" -e 's{^(service surfaceflinger .*)$}{$1\n    # Darwin: started by umk only where the phone has no DRM device (gsi/host/display.c)\n    disabled}'
+	edit "$1" -e 's{^(service surfaceflinger .*)$}{$1\n    # Darwin: started by darwin-launcher only where the phone has no DRM device (gsi/host/display.c)\n disabled}'
 }
 # build.prop's adb: without a key (the bootloader is unlocked: adbd honours ro.adb.secure then), and as root --
 # ro.secure 0, so that adbd keeps root and takes its root_seclabel, su (darwin.cil lets it, the user build's policy
@@ -188,8 +188,9 @@ EOF
 	exit 0
 fi
 
-# grown by what is added and 256 MB, in steps of 512 MB: a new build of the kernel or umk leaves the image's size, and
-# where everything is in it, as they were -- what changed between two images is a few blocks (Documentation/um.md)
+# grown by what is added and 256 MB, in steps of 512 MB: a new build of the kernel or darwin-launcher leaves the image's
+# size, and where everything is in it, as they were -- what changed between two images is a few blocks
+# (Documentation/gsi-internals.md)
 bytes=0
 for f in "${FILES[@]}"; do bytes=$((bytes + $(size_of "$DIR/$f"))); done
 add=$(( (bytes / 1048576 + 256 + 511) / 512 * 512 ))

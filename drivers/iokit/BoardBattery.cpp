@@ -18,7 +18,7 @@
  * MaxCapacity 100); the charges in mAh are AppleRawCurrentCapacity, AppleRawMaxCapacity (what the
  * gauge has learnt a full charge to be), NominalChargeCapacity and DesignCapacity.
  *
- * Readings come every 5 s (the loader's cache, arch/um's), and each one handed on had every client of the service
+ * Readings come every 5 s (the loader's cache, the GSI's), and each one handed on had every client of the service
  * told (updateStatus(), which messages them when a property changed: the voltage changes at every reading). About a
  * dozen of them -- SpringBoard, powerd, locationd, UserEventAgent, dasd, safetyalertsd and more -- then read its
  * properties again, some one at a time: under the GSI about 40 reads every 5 s, the most of the kernel's IORegistry

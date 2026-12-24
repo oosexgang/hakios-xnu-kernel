@@ -2,7 +2,7 @@
 
 A system image that Android's DSU installs on an unlocked arm64 phone, with iOS 27's user space in it and nothing of the
 phone's own replaced: the kernel is this repository's XNU, compiled as a Linux program (`gsi/kernel/`), running on the Linux
-the phone already has. [um.md](um.md) says how that works and what the image does on a phone. This page is how to build it.
+the phone already has. [gsi-internals.md](gsi-internals.md) says how that works and what the image does on a phone. This page is how to build it.
 
 Where it stands: the parts come from [hakios-gsi](https://github.com/oosexgang/hakios-gsi), where such images ran on
 phones. In this tree the kernel has been built and linked for it, and the image's script has been run over stand-ins
@@ -14,8 +14,8 @@ phones. In this tree the kernel has been built and linked for it, and the image'
   5  image    darwin-gsi.img: all of it in Google's image, signed, for DSU
   4  darwin   system.apfs, root26-ios.apfs, flashboot.apfs, identity.idnt: iOS, out of your IPSW
   3  gpu      darwin-gpud and a Metal plug-in (may be left out: the processors draw)
-  2  host     umk, um-stub and a daemon for each device: Android's side
-  1  kernel   kernel.um: XNU as a Linux program
+  2  host     darwin-launcher, darwin-stub and a daemon for each device: Android's side
+  1  kernel   kernel.gsi: XNU as a Linux program
   0  base     Google's Android GSI, given: init, adb, the services the vendor's HALs need
   ---------------------------------------------------------------------------------------
      the phone's own: bootloader, boot image and Linux, vendor partition. Not touched.
@@ -51,8 +51,8 @@ The files end up so:
 
 ```
 build/gsi/
-  1-kernel/kernel.um
-  2-host/       umk um-stub secilc klog dsuput darwin-*d darwin-*.dex libdarwin-sfshow.so
+  1-kernel/kernel.gsi
+  2-host/       darwin-launcher darwin-stub secilc klog dsuput darwin-*d darwin-*.dex libdarwin-sfshow.so
   3-gpu/        darwin-gpud reims-graphics [libvulkan_freedreno.so] [arcturus-engine/]
   4-darwin/     system.apfs root26-ios.apfs flashboot.apfs identity.idnt; ios/ is its workplace
   machine/      links to all of these: what mkgsi.sh is given
@@ -73,15 +73,15 @@ they are.
 | `gsi/files.list` | Every file the image gets, its layer, path, mode, owner and label. The one place a file is added |
 | `gsi/image/mkgsi.sh`, `mkroot.sh` | Google's image changed; our small image made the GSI's |
 | `gsi/image/start.sh`, `darwin.rc`, `darwin.cil`, `secilc.c`, `klog.c` | What runs on the phone at boot |
-| `gsi/image/dsuput.c` | Installs the image where gsid will not ([um.md](um.md#without-gsid-dsuput)) |
+| `gsi/image/dsuput.c` | Installs the image where gsid will not ([gsi-internals.md](gsi-internals.md#without-gsid-dsuput)) |
 | `gsi/sdk.sh` | Finds the NDK and the SDK, on Linux and on a Mac |
-| `gsi/kernel/`, `gsi/drivers/` | Layer 1's own code; the rest of it is the kernel every phone has |
-| `gsi/host/`, `stub/`, `hapticd/` ... | Layer 2 |
+| `gsi/kernel/`, `drivers/`, `iokit/`, `pexpert/`, `config/` | Layer 1's own code; the rest of it is the kernel every phone has |
+| `gsi/host/`, `gsi/stub/`, `gsi/daemons/` | Layer 2: the launcher, the stub every process starts as, a daemon for each device |
 | `gsi/gpud/` | Layer 3 |
 
 ## Adding to it
 
-- A daemon for another device: its directory in `gsi/`, a line in `gsi/host/build.sh`, a line in `files.list`, and
+- A daemon for another device: its directory in `gsi/daemons/`, a line in `gsi/host/build.sh`, a line in `files.list`, and
   what starts it in `start.sh`. The test says which of these was forgotten.
 - A layer: a file in `layers/`, its name in `build.sh`'s `LAYERS`.
 
@@ -96,6 +96,10 @@ family (Snapdragon 778G and 7c+ Gen 3).
 
 Apple's files, Google's image and vendors' firmware are never in this repository: the first two you give, the third stays
 on the phone. An image holds Apple's system, so it is for your own use; `build/` is not committed.
+
+In hakios-gsi these parts are in a directory `um` beside the processors', and their names begin with that: the launcher is
+`umk` there, the kernel `kernel.um`, a boot argument `um_...`. Here all of it is `gsi`, so a file of one does not work with the other's: build the layers
+from one tree.
 
 These parts of hakios-gsi are not here: its FairPlay and App Store additions, and its graphics engine's Mali backend
 and A7XX and A8XX streams, which belong to an engine that has since gone another way than ours.

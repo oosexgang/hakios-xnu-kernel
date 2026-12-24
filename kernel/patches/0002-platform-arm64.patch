@@ -286,8 +286,8 @@ diff --git a/osfmk/arm/commpage/commpage.c b/osfmk/arm/commpage/commpage.c
  {
  	uint64_t bits = 0;
  	uint64_t isar1 = __builtin_arm_rsr64("ID_AA64ISAR1_EL1");
-+#if DARWIN_UM
-+	uint64_t sctlr = 0;     /* arch/um: Linux's SCTLR_EL1, which says EnRCTX only if it allows it at EL0 */
++#if DARWIN_GSI
++	uint64_t sctlr = 0;     /* the GSI: Linux's SCTLR_EL1, which says EnRCTX only if it allows it at EL0 */
 +#else
  	uint64_t sctlr = __builtin_arm_rsr64("SCTLR_EL1");
 +#endif
@@ -301,8 +301,8 @@ diff --git a/osfmk/arm/cpu_data.h b/osfmk/arm/cpu_data.h
  	 * and ignores the "attribute const", so do it the "dumb" way.
  	 */
  	unsigned long result;
-+#if DARWIN_UM
-+	/* arch/um: TPIDR_EL0 is the thread's while it is in the kernel (Documentation/um.md) */
++#if DARWIN_GSI
++	/* the GSI: TPIDR_EL0 is the thread's while it is in the kernel (Documentation/gsi-internals.md) */
 +	__asm__ ("mrs %0, TPIDR_EL0" : "=r" (result));
 +#else
  	__asm__ ("mrs %0, TPIDR_EL1" : "=r" (result));
@@ -314,7 +314,7 @@ diff --git a/osfmk/arm/cpu_data.h b/osfmk/arm/cpu_data.h
  	 */
  #if defined(__arm64__)
  	unsigned long result;
-+#if DARWIN_UM
++#if DARWIN_GSI
 +	__asm__ volatile ("mrs %0, TPIDR_EL0" : "=r" (result));
 +#else
  	__asm__ volatile ("mrs %0, TPIDR_EL1" : "=r" (result));
@@ -326,10 +326,10 @@ diff --git a/osfmk/arm/cpu_data.h b/osfmk/arm/cpu_data.h
  exception_stack_pointer(void)
  {
  	vm_offset_t result = 0;
-+#if DARWIN_UM
-+	/* arch/um: one stack pointer; the exception stack is the processor's, where it is (cpu_data) */
-+	extern vm_offset_t um_exception_stack_pointer(void);
-+	return um_exception_stack_pointer();
++#if DARWIN_GSI
++	/* the GSI: one stack pointer; the exception stack is the processor's, where it is (cpu_data) */
++	extern vm_offset_t gsi_exception_stack_pointer(void);
++	return gsi_exception_stack_pointer();
 +#endif
  	__asm__ volatile (
                   "msr		SPSel, #1  \n"
@@ -338,16 +338,16 @@ diff --git a/osfmk/arm/cpu_data.h b/osfmk/arm/cpu_data.h
  
  #endif /* defined(__arm64__) */
  
-+#if DARWIN_UM
-+/* arch/um: the machine's interrupt mask, timer and idle (osfmk/um/um_cpu.c) */
-+extern uint64_t um_daif_read(void);     /* as MRS DAIF: DAIF_STANDARD_DISABLE when masked, DAIF_DEBUGF always */
-+extern void um_daif_set(void);          /* as MSR DAIFSet, DAIFSC_STANDARD_DISABLE */
-+extern void um_daif_clr(void);          /* as MSR DAIFClr, DAIFSC_STANDARD_DISABLE: and what is pending is taken */
-+extern void um_daif_write(uint64_t daif);
-+extern void um_cpu_idle(void);
-+extern boolean_t um_timer_pending(void);
-+extern boolean_t um_interrupt_pending(void);
-+extern uint32_t um_cpu_phys_id(void);
++#if DARWIN_GSI
++/* the GSI: the machine's interrupt mask, timer and idle (osfmk/gsi/gsi_cpu.c) */
++extern uint64_t gsi_daif_read(void);    /* as MRS DAIF: DAIF_STANDARD_DISABLE when masked, DAIF_DEBUGF always */
++extern void gsi_daif_set(void);         /* as MSR DAIFSet, DAIFSC_STANDARD_DISABLE */
++extern void gsi_daif_clr(void);         /* as MSR DAIFClr, DAIFSC_STANDARD_DISABLE: and what is pending is taken */
++extern void gsi_daif_write(uint64_t daif);
++extern void gsi_cpu_idle(void);
++extern boolean_t gsi_timer_pending(void);
++extern boolean_t gsi_interrupt_pending(void);
++extern uint32_t gsi_cpu_phys_id(void);
 +#endif
 +
  #define getCpuDatap()            current_thread()->machine.CpuDatap
@@ -360,16 +360,16 @@ diff --git a/osfmk/arm/cpu_data_internal.h b/osfmk/arm/cpu_data_internal.h
  	uint64_t mte_rgsr_el1_seed;
  #endif
  
-+#if DARWIN_UM
-+	/* arch/um: the processor's interrupts, which the host's signals and futexes carry (osfmk/um/um_cpu.c) */
-+	volatile uint32_t       um_pending;             /* raised and not yet taken (UM_IRQ_*) */
-+	volatile uint32_t       um_idle;                /* waiting in machine_idle(): to be woken by a futex, not a signal */
-+	volatile int32_t        um_tid;                 /* the Linux thread running on this processor now, and its process */
-+	volatile int32_t        um_tgid;
-+	volatile uint64_t       um_deadline;            /* the decrementer's: when the timer's interrupt is due (timebase) */
-+	uint32_t                um_taking;              /* what the interrupt being taken is (UM_IRQ_*) */
-+	uint64_t                um_ttb;                 /* TTBR0_EL1's: the processes' pmap set here (osfmk/um/um_mmu.c) */
-+	volatile uint64_t       um_user;                /* while a thread is in user mode here: its stub's (tgid << 32 | tid), for the kick (osfmk/um/um_user.c) */
++#if DARWIN_GSI
++	/* the GSI: the processor's interrupts, which the host's signals and futexes carry (osfmk/gsi/gsi_cpu.c) */
++	volatile uint32_t       gsi_pending;            /* raised and not yet taken (GSI_IRQ_*) */
++	volatile uint32_t       gsi_idle;               /* waiting in machine_idle(): to be woken by a futex, not a signal */
++	volatile int32_t        gsi_tid;                /* the Linux thread running on this processor now, and its process */
++	volatile int32_t        gsi_tgid;
++	volatile uint64_t       gsi_deadline;           /* the decrementer's: when the timer's interrupt is due (timebase) */
++	uint32_t                gsi_taking;             /* what the interrupt being taken is (GSI_IRQ_*) */
++	uint64_t                gsi_ttb;                /* TTBR0_EL1's: the processes' pmap set here (osfmk/gsi/gsi_mmu.c) */
++	volatile uint64_t       gsi_user;               /* while a thread is in user mode here: its stub's (tgid << 32 | tid), for the kick (osfmk/gsi/gsi_user.c) */
 +#endif
 +
  } cpu_data_t;
@@ -382,8 +382,8 @@ diff --git a/osfmk/arm/machdep_call.c b/osfmk/arm/machdep_call.c
  
  extern kern_return_t kern_invalid(void);
  
-+#if DARWIN_UM
-+/* arch/um: the user's TSD is the thread's, set in TPIDR_EL0 on the way back to the user (osfmk/um/um_thread.c) */
++#if DARWIN_GSI
++/* the GSI: the user's TSD is the thread's, set in TPIDR_EL0 on the way back to the user (osfmk/gsi/gsi_thread.c) */
 +uintptr_t
 +get_tpidrro(void)
 +{
@@ -414,12 +414,12 @@ diff --git a/osfmk/arm/machine_cpuid.c b/osfmk/arm/machine_cpuid.c
  	return (uint32_t)midr;
  }
  
-+#if DARWIN_UM
++#if DARWIN_GSI
 +/*
-+ * arch/um: the caches' geometry is EL1's to read. What the kernel uses of it is the line size (64 bytes on every
++ * the GSI: the caches' geometry is EL1's to read. What the kernel uses of it is the line size (64 bytes on every
 + * core Darwin runs on: CTR_EL0, which EL0 reads, says the same); the rest is a plain two-level hierarchy.
 + */
-+static uint64_t um_csselr;
++static uint64_t gsi_csselr;
 +
 +uint32_t
 +machine_read_clidr(void)
@@ -431,13 +431,13 @@ diff --git a/osfmk/arm/machine_cpuid.c b/osfmk/arm/machine_cpuid.c
 +machine_read_ccsidr(void)
 +{
 +	/* 64-byte lines (LineSize 2), 4 ways, 256 sets for L1, 1024 for L2 */
-+	return (um_csselr >> 1) == 0 ? (255u << 13) | (3u << 3) | 2 : (1023u << 13) | (7u << 3) | 2;
++	return (gsi_csselr >> 1) == 0 ? (255u << 13) | (3u << 3) | 2 : (1023u << 13) | (7u << 3) | 2;
 +}
 +
 +void
 +machine_write_csselr(csselr_cache_level level, csselr_cache_type type)
 +{
-+	um_csselr = (uint64_t)level | (uint64_t)type;
++	gsi_csselr = (uint64_t)level | (uint64_t)type;
 +}
 +#else
  uint32_t
@@ -479,8 +479,8 @@ diff --git a/osfmk/arm/machine_routines_common.c b/osfmk/arm/machine_routines_co
  
  	thread = current_thread();
  
-+#if DARWIN_UM
-+	state = um_daif_read();
++#if DARWIN_GSI
++	state = gsi_daif_read();
 +#else
  	state = __builtin_arm_rsr("DAIF");
 +#endif
@@ -491,15 +491,15 @@ diff --git a/osfmk/arm/machine_routines_common.c b/osfmk/arm/machine_routines_co
  #endif
  			}
  		}
-+#if DARWIN_UM
-+		um_daif_clr();
++#if DARWIN_GSI
++		gsi_daif_clr();
 +#else
  		__builtin_arm_wsr("DAIFClr", DAIFSC_STANDARD_DISABLE);
 +#endif
  	} else if (!enable && ((state & DAIF_STANDARD_DISABLE) != DAIF_STANDARD_DISABLE)) {
  		assert3u(state & DAIF_STANDARD_DISABLE, ==, 0);
-+#if DARWIN_UM
-+		um_daif_set();
++#if DARWIN_GSI
++		gsi_daif_set();
 +#else
  		__builtin_arm_wsr("DAIFSet", DAIFSC_STANDARD_DISABLE);
 +#endif
@@ -524,7 +524,7 @@ diff --git a/osfmk/arm/model_dep.c b/osfmk/arm/model_dep.c
  panic_display_tpidrs(void)
  {
 -#if defined(__arm64__)
-+#if DARWIN_UM
++#if DARWIN_GSI
 +	paniclog_append_noflush("TPIDR_EL0 (the thread) = 0x%016llx\n", __builtin_arm_rsr64("TPIDR_EL0"));
 +#elif defined(__arm64__)
  	paniclog_append_noflush("TPIDRx_ELy = {1: 0x%016llx  0: 0x%016llx  0ro: 0x%016llx }\n",
@@ -572,34 +572,34 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
   *            in this value will automatically be incremented for each PTE
   *            write.
   */
-+#if DARWIN_UM
++#if DARWIN_GSI
 +/*
-+ * arch/um: the kernel's descriptors are its host mappings, which follow every write of one at once
-+ * (osfmk/um/um_mmu.c). A process's are made on its faults, and follow its TLB's invalidations.
++ * the GSI: the kernel's descriptors are its host mappings, which follow every write of one at once
++ * (osfmk/gsi/gsi_mmu.c). A process's are made on its faults, and follow its TLB's invalidations.
 + */
-+extern void um_kernel_pte(vm_map_address_t va, pt_entry_t pte, unsigned int count);
++extern void gsi_kernel_pte(vm_map_address_t va, pt_entry_t pte, unsigned int count);
 +
-+extern void um_user_pte(pmap_t pmap, vm_map_address_t va, uint64_t old, uint64_t pte, unsigned int count);
++extern void gsi_user_pte(pmap_t pmap, vm_map_address_t va, uint64_t old, uint64_t pte, unsigned int count);
 +
-+/* (old: what the descriptor was before; a process's text pages go by it, osfmk/um/um_user.c's um_text) */
++/* (old: what the descriptor was before; a process's text pages go by it, osfmk/gsi/gsi_user.c's gsi_text) */
 +static inline void
-+um_pte_written(pt_entry_t *ptep, pt_entry_t old, pt_entry_t pte, unsigned int count)
++gsi_pte_written(pt_entry_t *ptep, pt_entry_t old, pt_entry_t pte, unsigned int count)
 +{
 +	pmap_t pmap = ptep_get_pmap(ptep);
 +
 +	if (pmap == kernel_pmap) {
-+		um_kernel_pte(ptep_get_va(ptep), pte, count);
++		gsi_kernel_pte(ptep_get_va(ptep), pte, count);
 +	} else if (pmap != NULL) {
-+		um_user_pte(pmap, ptep_get_va(ptep), old, pte, count);
++		gsi_user_pte(pmap, ptep_get_va(ptep), old, pte, count);
 +	}
 +}
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
 +
  static void
  write_pte_fast(pt_entry_t *ptep, pt_entry_t pte)
  {
-+#if DARWIN_UM
-+	const pt_entry_t um_old = *ptep;
++#if DARWIN_GSI
++	const pt_entry_t gsi_old = *ptep;
 +#endif
  	/**
  	 * The PAGE_SHIFT (and in turn, the PAGE_RATIO) can be a variable on some
@@ -608,8 +608,8 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  		*ptep = pte;
  	}
  	__unreachable_ok_pop
-+#if DARWIN_UM
-+	um_pte_written(ptep, um_old, pte, TEST_PAGE_RATIO_4 ? 4 : 1);
++#if DARWIN_GSI
++	gsi_pte_written(ptep, gsi_old, pte, TEST_PAGE_RATIO_4 ? 4 : 1);
 +#endif
  }
  
@@ -619,7 +619,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  	void *arg), PHYS_ATTRIBUTE_CLEAR_INDEX);
  
 -#if __ARM_RANGE_TLBI__
-+#if __ARM_RANGE_TLBI__ || DARWIN_UM
++#if __ARM_RANGE_TLBI__ || DARWIN_GSI
  PMAP_SUPPORT_PROTOTYPES(
  	vm_map_address_t,
  	phys_attribute_clear_range, (pmap_t pmap,
@@ -628,7 +628,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  	[PMAP_AUTH_USER_PTR] = pmap_auth_user_ptr_internal,
  #endif /* HAS_APPLE_PAC */
 -#if __ARM_RANGE_TLBI__
-+#if __ARM_RANGE_TLBI__ || DARWIN_UM
++#if __ARM_RANGE_TLBI__ || DARWIN_GSI
  	[PHYS_ATTRIBUTE_CLEAR_RANGE_INDEX] = phys_attribute_clear_range_internal,
  #endif /* __ARM_RANGE_TLBI__ */
  #if __has_feature(ptrauth_calls) && (defined(XNU_TARGET_OS_OSX) || (DEVELOPMENT || DEBUG))
@@ -636,8 +636,8 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  #endif /* HAS_APPLE_PAC */
  	kernel_pmap->tte = cpu_tte;
  	kernel_pmap->ttep = cpu_ttep;
-+#if DARWIN_UM
-+	/* (arch/um: the kernel's addresses are a Linux process's, in the low half) */
++#if DARWIN_GSI
++	/* (gsi: the kernel's addresses are a Linux process's, in the low half) */
 +	kernel_pmap->min = VM_MIN_KERNEL_ADDRESS;
 +	kernel_pmap->max = VM_MAX_KERNEL_ADDRESS + 1;
 +#else
@@ -651,11 +651,11 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  		}
  	}
  #endif
-+#if DARWIN_UM
-+	/* arch/um: the process of this address space ends (osfmk/um/um_user.c) */
-+	extern void um_user_pmap_destroy(pmap_t pmap);
-+	um_user_pmap_destroy(pmap);
-+#endif /* DARWIN_UM */
++#if DARWIN_GSI
++	/* the GSI: the process of this address space ends (osfmk/gsi/gsi_user.c) */
++	extern void gsi_user_pmap_destroy(pmap_t pmap);
++	gsi_user_pmap_destroy(pmap);
++#endif /* DARWIN_GSI */
  	pmap_unmap_commpage(pmap);
  
  	pmap_simple_lock(&pmaps_lock);
@@ -663,15 +663,15 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  
  	*ttep = (tt_entry_t) 0;
  	FLUSH_PTE_STRONG();
-+#if DARWIN_UM
++#if DARWIN_GSI
 +	{
-+		extern void um_user_tte_removed(pmap_t pmap, uint64_t base, uint64_t size, uint64_t va_start,
++		extern void gsi_user_tte_removed(pmap_t pmap, uint64_t base, uint64_t size, uint64_t va_start,
 +		    uint64_t va_end, unsigned level, const uint64_t *table);
 +		const uint64_t tsize = pt_attr_ln_size(pt_attr, level);
-+		um_user_tte_removed(pmap, va_start & ~(tsize - 1), tsize, va_start, va_end, level,
++		gsi_user_tte_removed(pmap, va_start & ~(tsize - 1), tsize, va_start, va_end, level,
 +		    level == pt_attr_twig_level(pt_attr) ? (const uint64_t *)ttetokv(tte) : NULL);
 +	}
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
  	// If given a VA range, we're being asked to flush the TLB before the table in ttep is freed.
  	if (va_end > va_start) {
  		PMAP_UPDATE_TLBS(pmap, va_start, va_end, need_strong_sync, false);
@@ -690,9 +690,9 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  		}
  	} else {
  		success = os_atomic_cmpxchgv(pte_p, *old_pte, new_pte, old_pte, acq_rel);
-+#if DARWIN_UM
++#if DARWIN_GSI
 +		if (success) {
-+			um_pte_written(pte_p, *old_pte, new_pte, 1);
++			gsi_pte_written(pte_p, *old_pte, new_pte, 1);
 +		}
 +#endif
  	}
@@ -715,16 +715,16 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  	return pa;
  }
  
-+#if DARWIN_UM
++#if DARWIN_GSI
 +/*
-+ * arch/um's MMU (osfmk/um/um_mmu.c): the walk the hardware's would make for an access to va in pmap. The
++ * the GSI's MMU (osfmk/gsi/gsi_mmu.c): the walk the hardware's would make for an access to va in pmap. The
 + * physical address it finds, and in *descp the leaf's descriptor (a page's or a block's: the same permission
 + * bits), for the host's mapping; 0 if there is no valid one. pmap_vtophys()'s walk, without its lock or its
 + * bounds: the caller is a fault's handler, which cannot wait, and which a flush of the TLB keeps in step with
-+ * the tables (um_mmu.c).
++ * the tables (gsi_mmu.c).
 + */
 +pmap_paddr_t
-+pmap_um_walk(pmap_t pmap, vm_map_address_t va, uint64_t *descp)
++pmap_gsi_walk(pmap_t pmap, vm_map_address_t va, uint64_t *descp)
 +{
 +	const pt_attr_t * const pt_attr = pmap_get_pt_attr(pmap);
 +	tt_entry_t *ttp = pmap->tte;
@@ -746,16 +746,16 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
 +	return 0;
 +}
 +
-+/* arch/um (osfmk/um/um_user.c): the size of pmap's pages, which its process's mappings are made in */
++/* the GSI (osfmk/gsi/gsi_user.c): the size of pmap's pages, which its process's mappings are made in */
 +uint64_t
-+pmap_um_page_size(pmap_t pmap)
++pmap_gsi_page_size(pmap_t pmap)
 +{
 +	return pt_attr_page_size(pmap_get_pt_attr(pmap));
 +}
 +
-+/* arch/um: pmap's process (reserved0), proc if it had none; the one it has, which the caller then uses */
++/* the GSI: pmap's process (reserved0), proc if it had none; the one it has, which the caller then uses */
 +void *
-+pmap_um_set_proc(pmap_t pmap, void *proc)
++pmap_gsi_set_proc(pmap_t pmap, void *proc)
 +{
 +	void *had;
 +
@@ -771,7 +771,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
 +
 +/* (what the descriptor lets a process's own access do: the kernel's copy acts for the process) */
 +static bool
-+pmap_um_el0_allows(uint64_t desc, bool write)
++pmap_gsi_el0_allows(uint64_t desc, bool write)
 +{
 +	const uint64_t ap = desc & ARM_PTE_APMASK;
 +
@@ -782,23 +782,23 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
 +}
 +
 +/*
-+ * arch/um's copyio (osfmk/um/um_copyio.c): the kernel's access to a process's memory, which is not mapped in
++ * the GSI's copyio (osfmk/gsi/gsi_copyio.c): the kernel's access to a process's memory, which is not mapped in
 + * the kernel's process. The page's address in the physical aperture if pmap's descriptor for va allows the
 + * access, as the process's own would be allowed; else 0, and the caller faults, as the access would have.
-+ * The page stays pinned until pmap_um_unpin(): the pmap's lock is held shared and the page's pv head locked,
++ * The page stays pinned until pmap_gsi_unpin(): the pmap's lock is held shared and the page's pv head locked,
 + * so it is neither unmapped, made read-only nor freed while the copy is in flight -- what a processor's access
 + * has of a TLB shootdown, which waits for the accesses that hold the old translation.
 + */
 +vm_map_address_t
-+pmap_um_pin(pmap_t pmap, vm_map_address_t va, bool write, unsigned int *pinp)
++pmap_gsi_pin(pmap_t pmap, vm_map_address_t va, bool write, unsigned int *pinp)
 +{
 +	uint64_t desc = 0;
 +	pmap_paddr_t pa;
 +
 +	pmap_lock(pmap, PMAP_LOCK_SHARED);
 +	for (;;) {
-+		pa = pmap_um_walk(pmap, va, &desc);
-+		if (pa == 0 || !pmap_um_el0_allows(desc, write)) {
++		pa = pmap_gsi_walk(pmap, va, &desc);
++		if (pa == 0 || !pmap_gsi_el0_allows(desc, write)) {
 +			pmap_unlock(pmap, PMAP_LOCK_SHARED);
 +			return 0;
 +		}
@@ -808,7 +808,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
 +		}
 +		pvh_lock(pa_index(pa));
 +		/* (again, under the pv head's lock: every change of a mapping of the page takes it) */
-+		if (pmap_um_walk(pmap, va, &desc) == pa && pmap_um_el0_allows(desc, write)) {
++		if (pmap_gsi_walk(pmap, va, &desc) == pa && pmap_gsi_el0_allows(desc, write)) {
 +			*pinp = pa_index(pa) + 1;
 +			return phystokv(pa);
 +		}
@@ -817,14 +817,14 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
 +}
 +
 +void
-+pmap_um_unpin(pmap_t pmap, unsigned int pin)
++pmap_gsi_unpin(pmap_t pmap, unsigned int pin)
 +{
 +	if (pin != 0) {
 +		pvh_unlock(pin - 1);
 +	}
 +	pmap_unlock(pmap, PMAP_LOCK_SHARED);
 +}
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
 +
  /*
   *	pmap_init_pte_page - Initialize a page table page.
@@ -844,7 +844,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  }
  
 -#if __ARM_RANGE_TLBI__
-+#if __ARM_RANGE_TLBI__ || DARWIN_UM
++#if __ARM_RANGE_TLBI__ || DARWIN_GSI
  MARK_AS_PMAP_TEXT static vm_map_address_t
  phys_attribute_clear_twig_internal(
  	pmap_t pmap,
@@ -852,9 +852,9 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
   * If this function returns false, the operation is not supported and
   * nothing has been modified in the pmap.
   */
-+#if DARWIN_UM
-+static TUNABLE(bool, um_refmod_range, "um_refmod_range", true);
-+#endif /* DARWIN_UM */
++#if DARWIN_GSI
++static TUNABLE(bool, gsi_refmod_range, "gsi_refmod_range", true);
++#endif /* DARWIN_GSI */
 +
  bool
  pmap_clear_refmod_range_options(
@@ -864,17 +864,17 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  	unsigned int options __unused)
  {
 -#if __ARM_RANGE_TLBI__
-+#if DARWIN_UM
++#if DARWIN_GSI
 +	/*
-+	 * (arch/um: no ranged TLBI, but a range's flush is one request to the process, where a flush a page is one
++	 * (gsi: no ranged TLBI, but a range's flush is one request to the process, where a flush a page is one
 +	 * each: vm_object_deactivate_pages(), malloc giving back its free pages (MADV_FREE_REUSABLE), made one a 4 KB
-+	 * page of them, some 2500 a second on the phone. Boot-arg um_refmod_range=0: a page at a time.)
++	 * page of them, some 2500 a second on the phone. Boot-arg gsi_refmod_range=0: a page at a time.)
 +	 */
-+	if (!um_refmod_range) {
++	if (!gsi_refmod_range) {
 +		return false;
 +	}
-+#endif /* DARWIN_UM */
-+#if __ARM_RANGE_TLBI__ || DARWIN_UM
++#endif /* DARWIN_GSI */
++#if __ARM_RANGE_TLBI__ || DARWIN_GSI
  	unsigned int    bits;
  	bits = pmap_clear_refmod_mask_to_modified_bits(mask);
  	phys_attribute_clear_range(pmap, start, end, bits, options);
@@ -882,8 +882,8 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
   *		Clear pending force fault for all mappings for this page based on
   *		the observed fault type, update ref/modify bits.
   */
-+#if DARWIN_UM
-+static TUNABLE(bool, um_cff_flush, "um_cff_flush", false);
++#if DARWIN_GSI
++static TUNABLE(bool, gsi_cff_flush, "gsi_cff_flush", false);
 +#endif
 +
  MARK_AS_PMAP_TEXT static boolean_t
@@ -895,15 +895,15 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  		if (spte != tmplate) {
 -			if ((spte & (~ARM_PTE_WRITEABLE)) != (tmplate & (~ARM_PTE_WRITEABLE))) {
 +			if ((spte & (~ARM_PTE_WRITEABLE)) != (tmplate & (~ARM_PTE_WRITEABLE))
-+#if DARWIN_UM
++#if DARWIN_GSI
 +			    /*
-+			     * (um: what is done here only gives access, the access flag or the write a mapping was
++			     * (gsi: what is done here only gives access, the access flag or the write a mapping was
 +			     * kept from; a process that still has the page without it faults again, and its fault,
-+			     * the tables allowing it now, is a fill with them (osfmk/um/um_user.c's um_user_fault()).
-+			     * A flush is a request to the process, and a nested pmap's to every process: with boot-arg
-+			     * um_cff_flush=1 as on a processor.)
++			     * the tables allowing it now, is a fill with them (osfmk/gsi/gsi_user.c's
++			     * gsi_user_fault()). A flush is a request to the process, and a nested pmap's to every
++			     * process: with boot-arg gsi_cff_flush=1 as on a processor.)
 +			     */
-+			    && um_cff_flush
++			    && gsi_cff_flush
 +#endif
 +			    ) {
  #ifdef ARM_PTE_FF_MARKER
@@ -913,9 +913,9 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  {
  	pt_entry_t      *ptep, pte;
  
-+#if DARWIN_UM
++#if DARWIN_GSI
 +	/*
-+	 * (arch/um: the alias is for a debugger that reads the machine's memory at a fixed address, which there is
++	 * (gsi: the alias is for a debugger that reads the machine's memory at a fixed address, which there is
 +	 * none of; and the alias's address is the image's, at the static region's start, LOW_GLOBAL_BASE_ADDRESS)
 +	 */
 +	return;
@@ -928,12 +928,12 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  	bool last_level_only __unused,
  	bool strong __unused)
  {
-+#if DARWIN_UM
-+	/* arch/um: the kernel's mappings follow its tables at once; a process's are taken away in it (osfmk/um/um_user.c) */
-+	extern void um_user_flush(pmap_t pmap, vm_map_address_t va, vm_map_size_t len);
-+	um_user_flush(pmap, va, length);
++#if DARWIN_GSI
++	/* the GSI: the kernel's mappings follow its tables at once; a process's are taken away in it (osfmk/gsi/gsi_user.c) */
++	extern void gsi_user_flush(pmap_t pmap, vm_map_address_t va, vm_map_size_t len);
++	gsi_user_flush(pmap, va, length);
 +	return;
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
  	unsigned long pmap_page_shift = pt_attr_leaf_shift(pmap_get_pt_attr(pmap));
  	const uint64_t pmap_page_size = 1ULL << pmap_page_shift;
  	size_t npages = length >> pmap_page_shift;
@@ -941,11 +941,11 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  MARK_AS_PMAP_TEXT static void
  flush_mmu_tlb_full_asid_async(pmap_t pmap)
  {
-+#if DARWIN_UM
-+	extern void um_user_flush(pmap_t pmap, vm_map_address_t va, vm_map_size_t len);
-+	um_user_flush(pmap, 0, VM_MAX_ADDRESS);
++#if DARWIN_GSI
++	extern void gsi_user_flush(pmap_t pmap, vm_map_address_t va, vm_map_size_t len);
++	gsi_user_flush(pmap, 0, VM_MAX_ADDRESS);
 +	return;
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
  	flush_mmu_tlb_asid_async((uint64_t)(pmap->hw_asid) << TLBI_ASID_SHIFT, false);
  }
  
@@ -992,8 +992,8 @@ diff --git a/osfmk/arm/pmap/pmap.h b/osfmk/arm/pmap/pmap.h
  
  /* Base address for low globals. */
 -#if defined(ARM_LARGE_MEMORY)
-+#if DARWIN_UM
-+/* (arch/um: the static region's first page, gVirtBase; below it the physical aperture, osfmk/um/um_boot.h) */
++#if DARWIN_GSI
++/* (gsi: the static region's first page, gVirtBase; below it the physical aperture, osfmk/gsi/gsi_boot.h) */
 +#define LOW_GLOBAL_BASE_ADDRESS 0x2000000000ULL
 +#elif defined(ARM_LARGE_MEMORY)
  #define LOW_GLOBAL_BASE_ADDRESS 0xfffffe0000000000ULL
@@ -1008,10 +1008,10 @@ diff --git a/osfmk/arm/pmap/pmap_data.h b/osfmk/arm/pmap/pmap_data.h
  
 +/**
 + * The bits a pointer read back from the pv_head_table gets in place of the flags (which it loses): a kernel
-+ * pointer's top bits, which the flags took over. (Darwin arch/um: the kernel's addresses are low ones, osfmk/um/um_boot.h,
++ * pointer's top bits, which the flags took over. (Darwin GSI: the kernel's addresses are low ones, osfmk/gsi/gsi_boot.h,
 + * whose top bits are 0.)
 + */
-+#if DARWIN_UM
++#if DARWIN_GSI
 +#define PVH_POINTER_HIGH_BITS 0ULL
 +#define PVH_POINTER_SIGN_BIT 0ULL
 +#else
@@ -1065,8 +1065,8 @@ diff --git a/osfmk/arm/preemption_disable.c b/osfmk/arm/preemption_disable.c
  	uint64_t state;
  
  	/* If interrupts are masked, we can't take an AST here */
-+#if DARWIN_UM
-+	state = um_daif_read();
++#if DARWIN_GSI
++	state = gsi_daif_read();
 +#else
  	state = __builtin_arm_rsr64("DAIF");
 +#endif
@@ -1075,8 +1075,8 @@ diff --git a/osfmk/arm/preemption_disable.c b/osfmk/arm/preemption_disable.c
  	}
  
  	/* disable interrupts (IRQ FIQ ASYNCF) */
-+#if DARWIN_UM
-+	um_daif_set();
++#if DARWIN_GSI
++	gsi_daif_set();
 +#else
  	__builtin_arm_wsr64("DAIFSet", DAIFSC_STANDARD_DISABLE);
 +#endif
@@ -1087,8 +1087,8 @@ diff --git a/osfmk/arm/preemption_disable.c b/osfmk/arm/preemption_disable.c
  	}
  
  	/* restore the original interrupt mask */
-+#if DARWIN_UM
-+	um_daif_write(state);
++#if DARWIN_GSI
++	gsi_daif_write(state);
 +#else
  	__builtin_arm_wsr64("DAIF", state);
 +#endif
@@ -1119,10 +1119,10 @@ diff --git a/osfmk/arm/thread.h b/osfmk/arm/thread.h
  
  	uint32_t                  arm_machine_flags;       /* thread flags (arm64/machine_machdep.h) */
  	arm_context_t *           contextData;             /* allocated user context */
-+#if DARWIN_UM
-+	uint32_t                  um_masked;               /* arch/um: the virtual PSTATE.{A,I,F}, interrupts masked (osfmk/um/um_cpu.c) */
-+	struct um_host *          um_host;                 /* arch/um: the Linux thread that is this thread (osfmk/um/um_thread.c) */
-+	struct um_kthread *       um_user;                 /* arch/um: its Linux thread in its process, for user mode (osfmk/um/um_user.c) */
++#if DARWIN_GSI
++	uint32_t                  gsi_masked;              /* the GSI: the virtual PSTATE.{A,I,F}, interrupts masked (osfmk/gsi/gsi_cpu.c) */
++	struct gsi_host *         gsi_host;                /* the GSI: the Linux thread that is this thread (osfmk/gsi/gsi_thread.c) */
++	struct gsi_kthread *      gsi_user;                /* the GSI: its Linux thread in its process, for user mode (osfmk/gsi/gsi_user.c) */
 +#endif
  	arm_saved_state_t *       XNU_PTRAUTH_SIGNED_PTR("machine_thread.upcb") upcb;   /* pointer to user GPR state */
  	arm_neon_saved_state_t *  XNU_PTRAUTH_SIGNED_PTR("machine_thread.uNeon") uNeon; /* pointer to user VFP state */
@@ -1145,8 +1145,8 @@ diff --git a/osfmk/arm64/bzero.s b/osfmk/arm64/bzero.s
      add     x4,      x3, #64  // end of first cacheline to zero
      subs    x2,      x2, x4   // if the end of the buffer comes first, jump
      b.ls    1f                //    directly to the cleanup pass.
-+#if DARWIN_UM
-+//  (arch/um: whatever machine this is, dc zva's block is its own -- DCZID_EL0, readable at EL0 -- and is 64
++#if DARWIN_GSI
++//  (gsi: whatever machine this is, dc zva's block is its own -- DCZID_EL0, readable at EL0 -- and is 64
 +//  bytes only on most. Another size, or dc zva prohibited (DZP, bit 4), and the cachelines are stored to.)
 +    mrs     x5,      DCZID_EL0
 +    and     x5,      x5, #0x1f
@@ -1171,11 +1171,11 @@ diff --git a/osfmk/arm64/copyio.c b/osfmk/arm64/copyio.c
  static user_addr_t
  copy_ensure_address_space_spec(vm_map_t map, const user_addr_t addr)
  {
-+#if defined(__BUILDING_XNU_LIB_UM__)
++#if defined(__BUILDING_XNU_LIB_GSI__)
 +	/*
-+	 * arch/um: the kernel's addresses are not the upper half's (Documentation/um.md), so bit 55 does not tell
-+	 * the two apart, and nothing speculates across them: a process's memory is not mapped in the kernel's
-+	 * process at all (osfmk/um/um_copyio.c).
++	 * the GSI: the kernel's addresses are not the upper half's (Documentation/gsi-internals.md), so bit 55 does not
++	 * tell the two apart, and nothing speculates across them: a process's memory is not mapped in the kernel's
++	 * process at all (osfmk/gsi/gsi_copyio.c).
 +	 */
 +	(void)map;
 +	return addr;
@@ -1187,7 +1187,7 @@ diff --git a/osfmk/arm64/copyio.c b/osfmk/arm64/copyio.c
  	}
  
  	return new_addr;
-+#endif /* __BUILDING_XNU_LIB_UM__ */
++#endif /* __BUILDING_XNU_LIB_GSI__ */
  }
  
  static int
@@ -1210,8 +1210,8 @@ diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
  bool
  cpu_interrupt_is_pending(void)
  {
-+#if DARWIN_UM
-+	return um_interrupt_pending();
++#if DARWIN_GSI
++	return gsi_interrupt_pending();
 +#else
  	uint64_t isr_value;
  	isr_value = __builtin_arm_rsr64("ISR_EL1");
@@ -1224,8 +1224,8 @@ diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
  		 * interrupts.
  		 */
  		irqc = nirqc = os_atomic_load(&cdp->cpu_stat.irq_ex_cnt_wake, relaxed);
-+#if DARWIN_UM
-+		um_daif_clr();
++#if DARWIN_GSI
++		gsi_daif_clr();
 +#else
  		__builtin_arm_wsr("DAIFClr", DAIFSC_STANDARD_DISABLE);
 +#endif
@@ -1236,8 +1236,8 @@ diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
  	}
  
  	if (unmask) {
-+#if DARWIN_UM
-+		um_daif_set();
++#if DARWIN_GSI
++		gsi_daif_set();
 +#else
  		__builtin_arm_wsr64("DAIFSet", DAIFSC_STANDARD_DISABLE);
 +#endif
@@ -1911,8 +1911,8 @@ diff --git a/osfmk/arm64/loose_ends.c b/osfmk/arm64/loose_ends.c
  {
  	assert((buf & PAGE_MASK) == 0);
  
-+#if DARWIN_UM
-+	/* (arch/um: dc zva's block is the machine's, not always 64 bytes: bzero() asks, bzero.s) */
++#if DARWIN_GSI
++	/* (gsi: dc zva's block is the machine's, not always 64 bytes: bzero() asks, bzero.s) */
 +	bzero((void *)buf, PAGE_SIZE);
 +	return;
 +#endif
@@ -1936,10 +1936,10 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  void
  machine_idle(void)
  {
-+#if DARWIN_UM
-+	/* arch/um: a futex waits for the processor's next interrupt (osfmk/um/um_cpu.c), then it is taken */
-+	um_cpu_idle();
-+	um_daif_clr();
++#if DARWIN_GSI
++	/* the GSI: a futex waits for the processor's next interrupt (osfmk/gsi/gsi_cpu.c), then it is taken */
++	gsi_cpu_idle();
++	gsi_daif_clr();
 +	return;
 +#endif
  	/* Interrupts are expected to be masked on entry or re-entry via
@@ -1949,8 +1949,8 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	__builtin_arm_dsb(DSB_SY);
  }
  
-+#if DARWIN_UM
-+/* arch/um: no system registers of EL1 (what they would say: Linux's, at EL0) */
++#if DARWIN_GSI
++/* the GSI: no system registers of EL1 (what they would say: Linux's, at EL0) */
 +uint64_t
 +get_aux_control(void)
 +{
@@ -1983,8 +1983,8 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  {
  	uint64_t        value;
  
-+#if DARWIN_UM
-+	value = um_daif_read();
++#if DARWIN_GSI
++	value = gsi_daif_read();
 +#else
  	MRS(value, "DAIF");
 +#endif
@@ -1995,8 +1995,8 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  {
  	pmap_paddr_t    value;
  
-+#if DARWIN_UM
-+	value = getCpuDatap()->um_ttb;
++#if DARWIN_GSI
++	value = getCpuDatap()->gsi_ttb;
 +#else
  	MRS(value, "TTBR0_EL1");
 +#endif
@@ -2007,7 +2007,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  {
  	uint64_t aidr_el1_value = 0;
  
-+#if !DARWIN_UM
++#if !DARWIN_GSI
  	MRS(aidr_el1_value, "AIDR_EL1");
 +#endif
  
@@ -2017,10 +2017,10 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  		printf("CPU halted\n");
  		PEHaltRestart(kPEHaltCPU);
  	}
-+#if DARWIN_UM
-+	/* arch/um: the machine's end is the launcher's, with an exit status that says which (osfmk/um/um_rt.c) */
-+	extern void um_power_off(bool reboot) __dead2;
-+	um_power_off(reboot);
++#if DARWIN_GSI
++	/* the GSI: the machine's end is the launcher's, with an exit status that says which (osfmk/gsi/gsi_rt.c) */
++	extern void gsi_power_off(bool reboot) __dead2;
++	gsi_power_off(reboot);
 +#endif
 +	/* No platform driver powers the machine off: hand control (and the log) back to the loader. */
 +	darwin_drivers_stop();
@@ -2120,7 +2120,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	 * cores, this is done in start.s (start_cpu) using the per-cpu
  	 * data object.
  	 */
-+#if !DARWIN_UM /* arch/um: TPIDR_EL0 is the current thread's in the kernel; the user's CPU number is the commpage's */
++#if !DARWIN_GSI /* the GSI: TPIDR_EL0 is the current thread's in the kernel; the user's CPU number is the commpage's */
  	ml_topology_cpu_t *boot_cpu = topology_info.boot_cpu;
  	uint64_t tpidr_el0 = ((boot_cpu->cpu_id << MACHDEP_TPIDR_CPUNUM_SHIFT) & MACHDEP_TPIDR_CPUNUM_MASK) | \
  	    ((boot_cpu->cluster_id << MACHDEP_TPIDR_CLUSTERID_SHIFT) & MACHDEP_TPIDR_CLUSTERID_MASK);
@@ -2145,9 +2145,9 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	unsigned cpu_id;
  
  	/* We identify the CPU based on the constant bits of MPIDR_EL1. */
-+#if DARWIN_UM
-+	/* arch/um: no MPIDR; the processor is the one the current thread holds */
-+	mpidr_el1_value = um_cpu_phys_id();
++#if DARWIN_GSI
++	/* the GSI: no MPIDR; the processor is the one the current thread holds */
++	mpidr_el1_value = gsi_cpu_phys_id();
 +#else
  	MRS(mpidr_el1_value, "MPIDR_EL1");
 +#endif
@@ -2158,8 +2158,8 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	unsigned cluster_id;
  
  	/* We identify the cluster based on the constant bits of MPIDR_EL1. */
-+#if DARWIN_UM
-+	mpidr_el1_value = um_cpu_phys_id();
++#if DARWIN_GSI
++	mpidr_el1_value = gsi_cpu_phys_id();
 +#else
  	MRS(mpidr_el1_value, "MPIDR_EL1");
 +#endif
@@ -2184,13 +2184,13 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	vm_prot_t new_prot __unused)
  {
 -#if CONFIG_SPTM
-+#if DARWIN_UM
-+	/* (arch/um: the static region's TLB is the host's protection of it, osfmk/um/um_mmu.c) */
-+	extern kern_return_t um_static_protect(vm_offset_t, vm_size_t, vm_prot_t);
++#if DARWIN_GSI
++	/* (gsi: the static region's TLB is the host's protection of it, osfmk/gsi/gsi_mmu.c) */
++	extern kern_return_t gsi_static_protect(vm_offset_t, vm_size_t, vm_prot_t);
 +	if ((new_prot & VM_PROT_WRITE) && (new_prot & VM_PROT_EXECUTE)) {
 +		panic("ml_static_protect(): WX request on %p", (void *) vaddr);
 +	}
-+	return um_static_protect(vaddr, size, new_prot);
++	return gsi_static_protect(vaddr, size, new_prot);
 +#elif CONFIG_SPTM
  	/**
  	 * Retype any frames that may be passed to the VM to XNU_DEFAULT.
@@ -2208,15 +2208,15 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 + */
 +extern bool darwin_timebase_24;
 +uint64_t darwin_tb_emulated;
-+#if DARWIN_UM
-+/* (arch/um: num/den of any host's counter, pexpert/arm/pe_identify_machine.c; the stub's answers the same) */
++#if DARWIN_GSI
++/* (gsi: num/den of any host's counter, pexpert/arm/pe_identify_machine.c; the stub's answers the same) */
 +extern uint64_t darwin_tb_num, darwin_tb_den;
 +#endif
 +
 +static inline uint64_t
 +darwin_timebase(uint64_t hw)
 +{
-+#if DARWIN_UM
++#if DARWIN_GSI
 +	return __probable(darwin_timebase_24) ?
 +	       (hw / darwin_tb_den) * darwin_tb_num + (hw % darwin_tb_den) * darwin_tb_num / darwin_tb_den : hw;
 +#else
@@ -2233,7 +2233,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  
 +	/* darwin: the kernel's ticks are 24 MHz ones, the decrementer counts the 19.2 MHz crystal (rounded up: never early) */
 +	if (darwin_timebase_24) {
-+#if DARWIN_UM
++#if DARWIN_GSI
 +		const uint64_t host = ((uint64_t)dec_value * darwin_tb_den + darwin_tb_num - 1) / darwin_tb_num;
 +		dec_value = host > UINT32_MAX ? UINT32_MAX : (uint32_t)host;
 +#else
@@ -2244,10 +2244,10 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	if (cdp->cpu_set_decrementer_func) {
  		cdp->cpu_set_decrementer_func(dec_value);
  	} else {
-+#if DARWIN_UM
-+		/* (arch/um's timer, which a processor has from its start, as a core has its register: osfmk/um/um_cpu.c) */
-+		extern void um_set_decrementer(uint32_t dec);
-+		um_set_decrementer(dec_value);
++#if DARWIN_GSI
++		/* (gsi's timer, which a processor has from its start, as a core has its register: osfmk/gsi/gsi_cpu.c) */
++		extern void gsi_set_decrementer(uint32_t dec);
++		gsi_set_decrementer(dec_value);
 +#else
  		__builtin_arm_wsr64(KERNEL_CNTV_TVAL_EL0, (uint64_t)dec_value);
 +#endif
@@ -2276,9 +2276,9 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  	if (cdp->cpu_get_decrementer_func) {
  		dec = cdp->cpu_get_decrementer_func();
  	} else {
-+#if DARWIN_UM
-+		extern uint32_t um_get_decrementer(void);
-+		dec = um_get_decrementer();
++#if DARWIN_GSI
++		extern uint32_t gsi_get_decrementer(void);
++		dec = gsi_get_decrementer();
 +#else
  		uint64_t wide_val;
  
@@ -2290,7 +2290,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 +
 +	/* darwin: back to the kernel's 24 MHz ticks (what is left; an expired, negative one as it is) */
 +	if (darwin_timebase_24 && (int32_t)dec > 0) {
-+#if DARWIN_UM
++#if DARWIN_GSI
 +		const uint64_t k = (uint64_t)dec * darwin_tb_num / darwin_tb_den;
 +		dec = k > INT32_MAX ? INT32_MAX : (uint32_t)k;
 +#else
@@ -2303,8 +2303,8 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  boolean_t
  ml_get_timer_pending(void)
  {
-+#if DARWIN_UM
-+	return um_timer_pending();
++#if DARWIN_GSI
++	return gsi_timer_pending();
 +#endif
  	uint64_t cntv_ctl = __builtin_arm_rsr64(KERNEL_CNTV_CTL_EL0);
  	return ((cntv_ctl & CNTV_CTL_EL0_ISTATUS) != 0) ? TRUE : FALSE;
@@ -2355,7 +2355,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  {
  	/* Interrupts still disabled. */
  	assert(ml_get_interrupts_enabled() == FALSE);
-+#if !DARWIN_UM
++#if !DARWIN_GSI
  	_enable_virtual_timer();
 +#endif
  }
@@ -2363,7 +2363,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
  void
  wfe_timeout_init(void)
  {
-+#if !DARWIN_UM
++#if !DARWIN_GSI
  	_enable_timebase_event_stream(arm64_eventi);
 +#endif
  }
@@ -2526,16 +2526,16 @@ diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
  static inline void
  machine_switch_cpu_data(thread_t old, thread_t new)
  {
-+#if DARWIN_UM
++#if DARWIN_GSI
 +	/*
-+	 * (arch/um: TPIDR_EL0 is the kernel's current thread, its threads' own, in the launcher's process; a
-+	 * process's TPIDR_EL0 is its host thread's, set there, osfmk/um)
++	 * (gsi: TPIDR_EL0 is the kernel's current thread, its threads' own, in the launcher's process; a
++	 * process's TPIDR_EL0 is its host thread's, set there, osfmk/gsi)
 +	 */
 +	machine_thread_switch_cpu_data(old, new);
-+	/* (arch/um: a thread of a process's off its processor, its trap not answered: its stub sleeps, osfmk/um/um_user.c) */
-+	extern void um_user_off_cpu(thread_t old);
-+	um_user_off_cpu(old);
-+#else /* !DARWIN_UM */
++	/* (gsi: a thread of a process's off its processor, its trap not answered: its stub sleeps, osfmk/gsi/gsi_user.c) */
++	extern void gsi_user_off_cpu(thread_t old);
++	gsi_user_off_cpu(old);
++#else /* !DARWIN_GSI */
  #if !__ARM_KERNEL_PROTECT__
  	/*
  	 * If the old thread was entitled for x18 preservation, save away
@@ -2543,7 +2543,7 @@ diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
  	 */
  	new_tpidr |= new->machine.CpuDatap->cpu_tpidr_el0 & MACHDEP_TPIDR_CPU_DATA_MASK;
  	__builtin_arm_wsr64("TPIDR_EL0", new_tpidr);
-+#endif /* !DARWIN_UM */
++#endif /* !DARWIN_GSI */
  }
  
  /**
@@ -2551,11 +2551,11 @@ diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
  {
  	arm_context_t *thread_user_ss;
  
-+#if DARWIN_UM
-+	/* arch/um: its Linux thread in its process ends (osfmk/um/um_user.c) */
-+	extern void um_user_thread_destroy(thread_t thread);
-+	um_user_thread_destroy(thread);
-+#endif /* DARWIN_UM */
++#if DARWIN_GSI
++	/* the GSI: its Linux thread in its process ends (osfmk/gsi/gsi_user.c) */
++	extern void gsi_user_thread_destroy(thread_t thread);
++	gsi_user_thread_destroy(thread);
++#endif /* DARWIN_GSI */
 +
  	if (thread->machine.contextData) {
  		/* Disassociate the user save state from the thread before we free it. */
@@ -2564,7 +2564,7 @@ diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
  
  	machine_stack_attach_kprintf("kstackptr: %lx\n", (vm_address_t)kstackptr);
  
-+#if DARWIN_UM
++#if DARWIN_GSI
 +	current_el = 1;         /* (EL1's: CurrentEL is not EL0's to read, nor anything here to tell) */
 +#else
  	current_el = (uint32_t) __builtin_arm_rsr64("CurrentEL");
@@ -2576,9 +2576,9 @@ diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
  #endif /* defined(HAS_APPLE_PAC) */
  	neon_savestate = &context->ns;
  	neon_savestate->fpcr = FPCR_DEFAULT;
-+#if DARWIN_UM
-+	/* (arch/um: whichever Linux thread the stack is starts what runs on it afresh, osfmk/um/um_thread.c) */
-+	context->um.fresh = 1;
++#if DARWIN_GSI
++	/* (gsi: whichever Linux thread the stack is starts what runs on it afresh, osfmk/gsi/gsi_thread.c) */
++	context->gsi.fresh = 1;
 +#endif
  	machine_stack_attach_kprintf("thread = %p pc = %llx, sp = %llx\n", thread, savestate->lr, savestate->sp);
  }
@@ -2587,10 +2587,10 @@ diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
  	arm_debug_state_t  *cpu_debug;
  	uint64_t           all_ctrls = 0;
  
-+#if DARWIN_UM
-+	/* (arch/um: the processor's debug registers are EL1's; a process's watchpoints would be its host thread's) */
-+	extern bool um_has_debug_registers(void);
-+	if (!um_has_debug_registers()) {
++#if DARWIN_GSI
++	/* (gsi: the processor's debug registers are EL1's; a process's watchpoints would be its host thread's) */
++	extern bool gsi_has_debug_registers(void);
++	if (!gsi_has_debug_registers()) {
 +		return;
 +	}
 +#endif
@@ -2601,10 +2601,10 @@ diff --git a/osfmk/arm64/pcb.c b/osfmk/arm64/pcb.c
  	arm_debug_state_t  *cpu_debug;
  	uint64_t           all_ctrls = 0;
  
-+#if DARWIN_UM
-+	/* (arch/um: the processor's debug registers are EL1's; a process's watchpoints would be its host thread's) */
-+	extern bool um_has_debug_registers(void);
-+	if (!um_has_debug_registers()) {
++#if DARWIN_GSI
++	/* (gsi: the processor's debug registers are EL1's; a process's watchpoints would be its host thread's) */
++	extern bool gsi_has_debug_registers(void);
++	if (!gsi_has_debug_registers()) {
 +		return;
 +	}
 +#endif
@@ -2638,9 +2638,9 @@ diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
  /* D-Cache. */
  #define MMU_CLINE   6
  
-+#elif defined (BCM2837) || defined (DARWIN_UM)
++#elif defined (BCM2837) || defined (DARWIN_GSI)
 +
-+/* Generic ARMv8.2+/ARMv9 (Cortex-A, QEMU virt; the host's under arch/um): 64-byte cache lines. */
++/* Generic ARMv8.2+/ARMv9 (Cortex-A, QEMU virt; the host's under the GSI): 64-byte cache lines. */
 +#define MMU_I_CLINE 6
 +#define MMU_CLINE   6
 +
@@ -2730,7 +2730,7 @@ diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
  #endif /* HAS_MTE */
  
 -static void
-+#if !defined(__BUILDING_XNU_LIB_UM__)  /* (arch/um's copyio faults as this file's handler does: osfmk/um/um_copyio.c) */
++#if !defined(__BUILDING_XNU_LIB_GSI__) /* (gsi's copyio faults as this file's handler does: osfmk/gsi/gsi_copyio.c) */
 +static
 +#endif
 +void
@@ -3158,8 +3158,8 @@ diff --git a/osfmk/arm64/static_if.c b/osfmk/arm64/static_if.c
  MARK_AS_FIXUP_TEXT void
  ml_static_if_flush_icache(void)
  {
-+#if DARWIN_UM
-+	/* arch/um: each patch point's line was invalidated to the point of unification already (ic ivau, above) */
++#if DARWIN_GSI
++	/* the GSI: each patch point's line was invalidated to the point of unification already (ic ivau, above) */
 +	asm volatile ("dsb ish\n\tisb" ::: "memory");   /* (a newline: a ';' would begin a comment) */
 +	return;
 +#endif
@@ -3180,36 +3180,36 @@ diff --git a/osfmk/arm64/tlb.h b/osfmk/arm64/tlb.h
  #define tlbi_addr(x) ((((x) >> 12) & TLBI_ADDR_MASK) << TLBI_ADDR_SHIFT)
  #define tlbi_asid(x) (((uintptr_t)(x) & TLBI_ASID_MASK) << TLBI_ASID_SHIFT)
  
-+#if DARWIN_UM
++#if DARWIN_GSI
 +/*
-+ * arch/um: there is no TLB but the host's mappings of the pages (osfmk/um/um_mmu.c). The kernel's follow its
++ * the GSI: there is no TLB but the host's mappings of the pages (osfmk/gsi/gsi_mmu.c). The kernel's follow its
 + * tables at once; a process's are made on its faults, from its pmap's tables as they are then, and an
 + * invalidation takes them away from the process the ASID is, to be made again at the next access. Each is
 + * done when asked: the synchronization has nothing left to wait for. The operands are the instructions'
 + * ((ASID << 48) | VA >> 12).
 + */
 +__BEGIN_DECLS
-+extern void um_tlb_flush_all(void);
-+extern void um_tlb_flush_asid(uint64_t asid);
-+extern void um_tlb_flush_va(uint64_t asid, bool all_asids, uint64_t start_va, uint64_t end_va);
++extern void gsi_tlb_flush_all(void);
++extern void gsi_tlb_flush_asid(uint64_t asid);
++extern void gsi_tlb_flush_va(uint64_t asid, bool all_asids, uint64_t start_va, uint64_t end_va);
 +__END_DECLS
 +
-+#define UM_TLBI_VA(op)          (((op) & TLBI_ADDR_MASK) << 12)
-+#define UM_TLBI_ASID(op)        ((op) >> TLBI_ASID_SHIFT)
++#define GSI_TLBI_VA(op)         (((op) & TLBI_ADDR_MASK) << 12)
++#define GSI_TLBI_ASID(op)       ((op) >> TLBI_ASID_SHIFT)
 +
 +static inline void sync_tlb_flush(void) { __builtin_arm_dsb(DSB_ISH); }
 +static inline void sync_tlb_flush_local(void) { __builtin_arm_dsb(DSB_ISH); }
 +static inline void arm64_sync_tlb(bool strong __unused) { }
-+static inline void flush_mmu_tlb_async(void) { um_tlb_flush_all(); }
-+static inline void flush_mmu_tlb(void) { um_tlb_flush_all(); }
-+static inline void flush_core_tlb_async(void) { um_tlb_flush_all(); }
-+static inline void flush_core_tlb(void) { um_tlb_flush_all(); }
++static inline void flush_mmu_tlb_async(void) { gsi_tlb_flush_all(); }
++static inline void flush_mmu_tlb(void) { gsi_tlb_flush_all(); }
++static inline void flush_core_tlb_async(void) { gsi_tlb_flush_all(); }
++static inline void flush_core_tlb(void) { gsi_tlb_flush_all(); }
 +
 +static inline void
 +flush_mmu_tlb_allentries_async(uint64_t start, uint64_t end, uint64_t pmap_page_size __unused,
 +    bool last_level_only __unused, bool strong __unused)
 +{
-+	um_tlb_flush_va(0, true, UM_TLBI_VA(start), UM_TLBI_VA(end));
++	gsi_tlb_flush_va(0, true, GSI_TLBI_VA(start), GSI_TLBI_VA(end));
 +}
 +
 +static inline void
@@ -3222,7 +3222,7 @@ diff --git a/osfmk/arm64/tlb.h b/osfmk/arm64/tlb.h
 +flush_mmu_tlb_entries_async(uint64_t start, uint64_t end, uint64_t pmap_page_size __unused,
 +    bool last_level_only __unused, bool strong __unused)
 +{
-+	um_tlb_flush_va(UM_TLBI_ASID(start), false, UM_TLBI_VA(start), UM_TLBI_VA(end));
++	gsi_tlb_flush_va(GSI_TLBI_ASID(start), false, GSI_TLBI_VA(start), GSI_TLBI_VA(end));
 +}
 +
 +static inline void
@@ -3231,12 +3231,12 @@ diff --git a/osfmk/arm64/tlb.h b/osfmk/arm64/tlb.h
 +	flush_mmu_tlb_entries_async(start, end, pmap_page_size, last_level_only, strong);
 +}
 +
-+static inline void flush_mmu_tlb_asid_async(uint64_t val, bool strong __unused) { um_tlb_flush_asid(UM_TLBI_ASID(val)); }
-+static inline void flush_mmu_tlb_asid(uint64_t val, bool strong __unused) { um_tlb_flush_asid(UM_TLBI_ASID(val)); }
-+static inline void flush_core_tlb_asid_async(uint64_t val) { um_tlb_flush_asid(UM_TLBI_ASID(val)); }
-+static inline void flush_core_tlb_asid(uint64_t val) { um_tlb_flush_asid(UM_TLBI_ASID(val)); }
++static inline void flush_mmu_tlb_asid_async(uint64_t val, bool strong __unused) { gsi_tlb_flush_asid(GSI_TLBI_ASID(val)); }
++static inline void flush_mmu_tlb_asid(uint64_t val, bool strong __unused) { gsi_tlb_flush_asid(GSI_TLBI_ASID(val)); }
++static inline void flush_core_tlb_asid_async(uint64_t val) { gsi_tlb_flush_asid(GSI_TLBI_ASID(val)); }
++static inline void flush_core_tlb_asid(uint64_t val) { gsi_tlb_flush_asid(GSI_TLBI_ASID(val)); }
 +
-+#else /* !DARWIN_UM */
++#else /* !DARWIN_GSI */
 +
  #if __ARM_KERNEL_PROTECT__
  /*
@@ -3245,7 +3245,7 @@ diff --git a/osfmk/arm64/tlb.h b/osfmk/arm64/tlb.h
  
  #endif // __ARM_RANGE_TLBI__
  
-+#endif /* !DARWIN_UM */
++#endif /* !DARWIN_GSI */
 diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
 --- a/osfmk/console/serial_console.c
 +++ b/osfmk/console/serial_console.c
@@ -3277,11 +3277,11 @@ diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
  	}
  }
  
-+#if DARWIN_UM
-+/* arch/um: what the ring still holds, out at once (the run's end: osfmk/um/um_rt.c's loader_return()) */
-+void um_console_drain(void);
++#if DARWIN_GSI
++/* the GSI: what the ring still holds, out at once (the run's end: osfmk/gsi/gsi_rt.c's loader_return()) */
++void gsi_console_drain(void);
 +void
-+um_console_drain(void)
++gsi_console_drain(void)
 +{
 +	while (console_ring.used > 0) {
 +		const int before_wrap = (int)((console_ring.buffer + console_ring.len) - console_ring.read_ptr);
@@ -3292,7 +3292,7 @@ diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
 +		console_ring.used -= n;
 +	}
 +}
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
 +
  /**
   * Output a character directly to the underlying console (either video or serial).
@@ -3525,7 +3525,7 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  		} else {
  			if (makeMapping) {
 -#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
-+#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(BCM2837) || defined(DARWIN_UM)
++#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(BCM2837) || defined(DARWIN_GSI)
  				/*
 +				 * (Generic ARM boards too: scrolling reads the framebuffer
 +				 * back, and as device memory that is one bus access per
@@ -3599,14 +3599,14 @@ diff --git a/pexpert/arm/pe_fiq.c b/pexpert/arm/pe_fiq.c
  	__builtin_arm_wsr64("ICC_IGRPEN0_EL1", 1);
  	__builtin_arm_isb(ISB_SY);
  }
-+#elif DARWIN_UM
-+/* arch/um: the processor's interrupts are the host's signals and futexes (osfmk/um/um_cpu.c) */
-+extern void um_irq_cpu_init(void);
++#elif DARWIN_GSI
++/* the GSI: the processor's interrupts are the host's signals and futexes (osfmk/gsi/gsi_cpu.c) */
++extern void gsi_irq_cpu_init(void);
 +
 +void
 +pe_init_fiq()
 +{
-+	um_irq_cpu_init();
++	gsi_irq_cpu_init();
 +}
 +#elif defined(GENERIC_GIC_V3_IRQ)
 +/* Generic boards: Group 1 IRQs through a GICv3, see osfmk/arm64/gic_v3_irq.c */
@@ -3628,7 +3628,7 @@ diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine
  
 +/* darwin: the kernel's absolute time is 5/4 of the 19.2 MHz counter (see pe_identify_machine) */
 +bool darwin_timebase_24 = false;
-+/* (arch/um: of any host's counter, num/den of it, floor(counter * num / den): 5/4 for 19.2 MHz) */
++/* (gsi: of any host's counter, num/den of it, floor(counter * num / den): 5/4 for 19.2 MHz) */
 +uint64_t darwin_tb_num = 1, darwin_tb_den = 1;
 +
  /*
@@ -3655,12 +3655,12 @@ diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine
 +	 * tb24=0: the timebase stays the counter's own 19.2 MHz (mach_timebase_info 625/12) and EL0 reads
 +	 * the counter itself, as before; the default on a 19.2 MHz board, 1, gives iOS an iPhone's 24 MHz.
 +	 */
-+#if DARWIN_UM
++#if DARWIN_GSI
 +	/*
-+	 * arch/um: the same 24 MHz over any host's counter (19.2, 26, 25 MHz, the 1 GHz of ARMv8.6...), num/den of it
++	 * the GSI: the same 24 MHz over any host's counter (19.2, 26, 25 MHz, the 1 GHz of ARMv8.6...), num/den of it
 +	 * with the fraction reduced. A process's own reads of the counter, which Linux lets it make and the kernel
-+	 * cannot take away, are made the stub's by osfmk/um/um_user.c (um_user_patch_text()), which answers them with
-+	 * the same floor(counter * num / den) (arch/um/stub/stub.c).
++	 * cannot take away, are made the stub's by osfmk/gsi/gsi_user.c (gsi_user_patch_text()), which answers them
++	 * with the same floor(counter * num / den) (arch/gsi/stub/stub.c).
 +	 */
 +	if (gPEClockFrequencyInfo.timebase_frequency_hz != 0 && gPEClockFrequencyInfo.timebase_frequency_hz != 24000000) {
 +		uint32_t tb24 = 1;
@@ -3689,7 +3689,7 @@ diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine
 +			gPEClockFrequencyInfo.timebase_frequency_hz = 24000000;
 +		}
 +	}
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
 +
  	/* Set the num / den pairs form the hz values. */
  	gPEClockFrequencyInfo.bus_clock_rate_num = gPEClockFrequencyInfo.bus_clock_rate_hz;
@@ -3768,69 +3768,69 @@ diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
  
  /*****************************************************************************/
  
-+#if DARWIN_UM
++#if DARWIN_GSI
 +
 +/*
-+ * Darwin arch/um: the console is the launcher's descriptor UM_FD_LOG, what Linux gives the kernel for its serial
-+ * line (osfmk/um/um_console.c). Output goes out a line at a time; input is the launcher's standard input.
++ * Darwin GSI: the console is the launcher's descriptor GSI_FD_LOG, what Linux gives the kernel for its serial
++ * line (osfmk/gsi/gsi_console.c). Output goes out a line at a time; input is the launcher's standard input.
 + */
-+extern void um_console_putc(uint8_t c);
-+extern int um_console_getc(void);       /* -1: nothing waiting */
++extern void gsi_console_putc(uint8_t c);
++extern int gsi_console_getc(void);      /* -1: nothing waiting */
 +
-+static int um_console_pending = -1;
++static int gsi_console_pending = -1;
 +
 +static void
-+um_console_init(void)
++gsi_console_init(void)
 +{
 +}
 +
 +static unsigned int
-+um_console_transmit_ready(void)
++gsi_console_transmit_ready(void)
 +{
 +	return 1;
 +}
 +
 +static void
-+um_console_transmit_data(uint8_t c)
++gsi_console_transmit_data(uint8_t c)
 +{
-+	um_console_putc(c);
++	gsi_console_putc(c);
 +}
 +
 +static unsigned int
-+um_console_receive_ready(void)
++gsi_console_receive_ready(void)
 +{
-+	if (um_console_pending < 0) {
-+		um_console_pending = um_console_getc();
++	if (gsi_console_pending < 0) {
++		gsi_console_pending = gsi_console_getc();
 +	}
-+	return um_console_pending >= 0;
++	return gsi_console_pending >= 0;
 +}
 +
 +static uint8_t
-+um_console_receive_data(void)
++gsi_console_receive_data(void)
 +{
-+	int c = um_console_pending;
++	int c = gsi_console_pending;
 +
-+	um_console_pending = -1;
++	gsi_console_pending = -1;
 +	return (uint8_t)c;
 +}
 +
-+SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) um_console_serial_functions =
++SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) gsi_console_serial_functions =
 +{
-+	.init = um_console_init,
-+	.transmit_ready = um_console_transmit_ready,
-+	.transmit_data = um_console_transmit_data,
-+	.receive_ready = um_console_receive_ready,
-+	.receive_data = um_console_receive_data,
++	.init = gsi_console_init,
++	.transmit_ready = gsi_console_transmit_ready,
++	.transmit_data = gsi_console_transmit_data,
++	.receive_ready = gsi_console_receive_ready,
++	.receive_data = gsi_console_receive_data,
 +	.device = SERIAL_PL011_UART
 +};
 +
 +static void
-+um_console_setup(__unused const DeviceTreeNode *const devicetree_node)
++gsi_console_setup(__unused const DeviceTreeNode *const devicetree_node)
 +{
-+	register_serial_functions(&um_console_serial_functions);
++	register_serial_functions(&gsi_console_serial_functions);
 +}
 +
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
 +
 +/*****************************************************************************/
 +
@@ -3841,8 +3841,8 @@ diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
  #ifdef PL011_UART
  	{ .compatible = "arm,pl011", .setup = pl011_uart_setup },
  #endif // PL011_UART
-+#if DARWIN_UM
-+	{ .compatible = "darwin,um-console", .setup = um_console_setup },
++#if DARWIN_GSI
++	{ .compatible = "darwin,gsi-console", .setup = gsi_console_setup },
 +#endif
  };
  
@@ -3851,15 +3851,15 @@ diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
  
  	soc_base = pe_arm_get_soc_base_phys();
  
-+#if DARWIN_UM
-+	/* (arch/um: no SoC, no registers -- the console is a descriptor, and kprintf() and printf() go out on it) */
++#if DARWIN_GSI
++	/* (gsi: no SoC, no registers -- the console is a descriptor, and kprintf() and printf() go out on it) */
 +	(void)soc_base;
 +#else
  	if (soc_base == 0) {
  		uart_initted = true;
  		return 0;
  	}
-+#endif /* DARWIN_UM */
++#endif /* DARWIN_GSI */
  
  	PE_parse_boot_argn("disable-uart-irq", &disable_uart_irq, sizeof(disable_uart_irq));
  
@@ -3882,14 +3882,14 @@ diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_
 +#define CORE_NCTRS                     8 /* Placeholder; KPC is not enabled for this target */
 +#endif  /* ARM64_BOARD_CONFIG_BCM2837 */
 +
-+#ifdef ARM64_BOARD_CONFIG_UM
-+#include <pexpert/arm64/UM.h>
++#ifdef ARM64_BOARD_CONFIG_GSI
++#include <pexpert/arm64/GSI.h>
 +
 +#define MAX_L2_CLINE                   6
 +#define MAX_CPUS                       16 /* the host's processors, as many as a phone has */
 +#define MAX_CPU_CLUSTERS               4
 +#define CORE_NCTRS                     8 /* no counters */
-+#endif  /* ARM64_BOARD_CONFIG_UM */
++#endif  /* ARM64_BOARD_CONFIG_GSI */
 +
 +
  #ifdef ARM64_BOARD_CONFIG_VMAPPLE

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Darwin arch/um: Mesa's Turnip, the Vulkan driver of Adreno GPUs over KGSL, into OUT (default gsi/gpud/build) as
+# Darwin GSI: Mesa's Turnip, the Vulkan driver of Adreno GPUs over KGSL, into OUT (default gsi/gpud/build) as
 # libvulkan_freedreno.so, which mkgsi.sh puts in /system/lib64/: darwin-gpud's driver on a phone whose own Adreno driver
 # is below metal2vulkan's floor (reims-vgpu takes it then: crates/reims-vgpu-vulkan/src/os/linux/rt_driver.rs). An
 # Adreno 740 under its Android 13 vendor's driver lacks shaderInt64, shaderOutputLayer, shaderOutputViewportIndex and
@@ -20,7 +20,7 @@ MESA_SRC=$(cd "${MESA_SRC:?MESA_SRC: the source of Mesa 26.3, from https://archi
 [ -n "${PYTHON:-}" ] && PATH=$(dirname "$PYTHON"):$PATH
 # shellcheck source=../sdk.sh
 source "$HERE/../sdk.sh"
-um_ndk
+gsi_ndk
 TC=$NDK_BIN
 B=$MESA_SRC/build-darwin-android
 

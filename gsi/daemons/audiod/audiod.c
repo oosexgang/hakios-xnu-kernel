@@ -1,25 +1,26 @@
 /*
- * darwin-audiod: the sound of the phone Darwin runs on as a process of Linux (arch/um), played and recorded through
- * Android (osfmk/um/um_audio.h).
+ * darwin-audiod: the sound of the phone Darwin runs on as a process of Linux (gsi), played and recorded through
+ * Android (osfmk/gsi/gsi_audio.h).
  *
- * umk starts it before the kernel, with its end of their socket on UMA_AUDIOD_FD, and it says at once what it can do
- * (UMA_HELLO): play and listen, through AAudio -- Android's sound server and the vendor's audio HAL under it, whatever
- * their version, so any phone's speakers, headphones and microphones, routed as Android routes them. Nothing is
- * opened until it is needed:
+ * darwin-launcher starts it before the kernel, with its end of their socket on GSI_AUDIO_AUDIOD_FD, and it says at once
+ * what it can do
+ * (GSI_AUDIO_HELLO): play and listen, through AAudio -- Android's sound server and the vendor's audio HAL under it,
+ * whatever their version, so any phone's speakers, headphones and microphones, routed as Android routes them. Nothing
+ * is opened until it is needed:
  *
- *   playing    the first UMA_PLAY opens an output stream (48 kHz, 16-bit stereo, low latency) and starts it; what the
- *              kernel sends goes into a ring at Darwin's volume (UMA_VOLUME: so many dB under the loudest, or muted),
- *              and AAudio's callback takes it from there, kept 40 ms behind what has come -- enough for the kernel's
- *              writes, which come in bursts of 10 to 20 ms by the clock of Darwin's audio server, not by the
+ *   playing    the first GSI_AUDIO_PLAY opens an output stream (48 kHz, 16-bit stereo, low latency) and starts it; what the
+ *              kernel sends goes into a ring at Darwin's volume (GSI_AUDIO_VOLUME: so many dB under the loudest, or
+ *              muted), and AAudio's callback takes it from there, kept 40 ms behind what has come -- enough for the
+ *              kernel's writes, which come in bursts of 10 to 20 ms by the clock of Darwin's audio server, not by the
  *              speakers'. Where more than 200 ms is waiting (the two clocks drift apart, or the stream was late to
  *              start) the oldest is skipped down to 40 ms; where it runs dry, silence until 40 ms have come again.
  *              Three seconds without sound and the stream is closed, so that Android may let its audio path sleep.
- *   listening  UMA_LISTEN opens an input stream (48 kHz, 16-bit mono, the preset for voice recognition: the vendor's
+ *   listening  GSI_AUDIO_LISTEN opens an input stream (48 kHz, 16-bit mono, the preset for voice recognition: the vendor's
  *              light processing, not a call's); its callback sends what it hears to the kernel as it comes
- *              (UMA_HEARD, 20 ms at most a message). UMA_DEAF closes it.
+ *              (GSI_AUDIO_HEARD, 20 ms at most a message). GSI_AUDIO_DEAF closes it.
  *
  * A stream Android takes away (a device unplugged, the audio server restarted) is opened again by the next sound. When
- * umk's end of the socket goes, the streams are closed and it ends.
+ * darwin-launcher's end of the socket goes, the streams are closed and it ends.
  *
  * Android's volumes, where its framework does not run (the GSI): AudioService gives the audio server's policy each
  * stream's range of indexes as it starts (AudioSystem::initStreamVolume), then their indexes. Without it every range
@@ -31,7 +32,7 @@
  * loudest; Darwin's own volume is in the samples. Through the platform's AudioSystem (libaudiobase from Android 17,
  * libaudioclient before; its C++ names), as root: the policy's MODIFY_AUDIO_SETTINGS check lets root through.
  *
- *   darwin-audiod                      (umk's)
+ *   darwin-audiod                      (darwin-launcher's)
  *   darwin-audiod -t [SECONDS]         (by hand, as root: both streams opened and run for SECONDS (3), silence played;
  *                                       what they are, how they ran and how loud the microphone was, said)
  *   darwin-audiod -t -T [SECONDS]      (the same with a quiet tone, -30 dB of full scale at 440 Hz: it is heard)
@@ -55,7 +56,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "um_audio.h"
+#include "gsi_audio.h"
 
 #define say(...)                fprintf(stderr, "darwin-audiod: " __VA_ARGS__)
 
@@ -64,7 +65,7 @@
 #define MOST_FRAMES             9600            /* 200 ms: more than this waiting, and the oldest is skipped */
 #define IDLE_MS                 3000            /* no sound for this long: the output stream closed */
 
-static int sock = UMA_AUDIOD_FD;
+static int sock = GSI_AUDIO_AUDIOD_FD;
 
 /* --- playing ----------------------------------------------------------------------------------------------------- */
 
@@ -171,7 +172,7 @@ open_stream(bool input, AAudioStream_dataCallback callback, _Atomic bool *gone, 
 		return NULL;
 	}
 	AAudioStreamBuilder_setDirection(b, input ? AAUDIO_DIRECTION_INPUT : AAUDIO_DIRECTION_OUTPUT);
-	AAudioStreamBuilder_setSampleRate(b, UMA_RATE);
+	AAudioStreamBuilder_setSampleRate(b, GSI_AUDIO_RATE);
 	AAudioStreamBuilder_setChannelCount(b, input ? 1 : 2);
 	AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
 	AAudioStreamBuilder_setSharingMode(b, AAUDIO_SHARING_MODE_SHARED);
@@ -193,7 +194,7 @@ open_stream(bool input, AAudioStream_dataCallback callback, _Atomic bool *gone, 
 	}
 	const int rate = AAudioStream_getSampleRate(s), channels = AAudioStream_getChannelCount(s);
 	const int format = AAudioStream_getFormat(s);
-	if (rate != UMA_RATE || channels < 1 || (format != AAUDIO_FORMAT_PCM_I16 && format != AAUDIO_FORMAT_PCM_FLOAT)) {
+	if (rate != GSI_AUDIO_RATE || channels < 1 || (format != AAUDIO_FORMAT_PCM_I16 && format != AAUDIO_FORMAT_PCM_FLOAT)) {
 		say("the %s stream is %d Hz, %d channels, format %d: not of use\n", input ? "input" : "output", rate, channels,
 		    format);
 		AAudioStream_close(s);
@@ -288,11 +289,11 @@ out_close(const char *why)
 	}
 	say("the output stream closed (%s): %llu.%02llu s came, %llu.%02llu s of it sound, peak %d of 32768%s; %d underruns "
 	    "of Android's; %llu ms skipped, %llu callbacks short, %llu ms lost to a full ring\n", why,
-	    (unsigned long long)(came / UMA_RATE), (unsigned long long)(came % UMA_RATE * 100 / UMA_RATE),
-	    (unsigned long long)(came_sound / UMA_RATE), (unsigned long long)(came_sound % UMA_RATE * 100 / UMA_RATE),
+	    (unsigned long long)(came / GSI_AUDIO_RATE), (unsigned long long)(came % GSI_AUDIO_RATE * 100 / GSI_AUDIO_RATE),
+	    (unsigned long long)(came_sound / GSI_AUDIO_RATE), (unsigned long long)(came_sound % GSI_AUDIO_RATE * 100 / GSI_AUDIO_RATE),
 	    came_peak, quiet ? " (played as silence)" : "", AAudioStream_getXRunCount(out),
-	    (unsigned long long)(atomic_load(&ring_skipped) * 1000 / UMA_RATE), (unsigned long long)atomic_load(&ring_dry),
-	    (unsigned long long)(ring_full * 1000 / UMA_RATE));
+	    (unsigned long long)(atomic_load(&ring_skipped) * 1000 / GSI_AUDIO_RATE), (unsigned long long)atomic_load(&ring_dry),
+	    (unsigned long long)(ring_full * 1000 / GSI_AUDIO_RATE));
 	AAudioStream_requestStop(out);
 	AAudioStream_close(out);
 	out = NULL;
@@ -403,13 +404,13 @@ hear(AAudioStream *stream, void *user, void *data, int32_t frames)
 	(void)stream;
 	(void)user;
 	struct {
-		struct uma_msg m;
-		int16_t samples[UMA_HEARD_MOST];
+		struct gsi_audio_msg m;
+		int16_t samples[GSI_AUDIO_HEARD_MOST];
 	} msg;
 	int peak = atomic_load_explicit(&heard_peak, memory_order_relaxed);
 
 	for (int32_t done = 0; done < frames;) {
-		const int32_t n = frames - done < UMA_HEARD_MOST ? frames - done : UMA_HEARD_MOST;
+		const int32_t n = frames - done < GSI_AUDIO_HEARD_MOST ? frames - done : GSI_AUDIO_HEARD_MOST;
 
 		for (int32_t i = 0; i < n; i++) {
 			int32_t v = 0;
@@ -425,7 +426,7 @@ hear(AAudioStream *stream, void *user, void *data, int32_t frames)
 			msg.samples[i] = (int16_t)v;
 			peak = abs(v) > peak ? abs(v) : peak;
 		}
-		msg.m = (struct uma_msg){ .magic = UMA_MAGIC, .op = UMA_HEARD, .a = { (uint32_t)n, 0, 0, 0 } };
+		msg.m = (struct gsi_audio_msg){ .magic = GSI_AUDIO_MAGIC, .op = GSI_AUDIO_HEARD, .a = { (uint32_t)n, 0, 0, 0 } };
 		if (sock >= 0 && send(sock, &msg, sizeof(msg.m) + (size_t)n * 2, MSG_DONTWAIT | MSG_NOSIGNAL) < 0) {
 			atomic_fetch_add_explicit(&heard_lost, (uint64_t)n, memory_order_relaxed);
 		}
@@ -443,9 +444,9 @@ in_close(const char *why)
 		return;
 	}
 	say("the input stream closed (%s): %llu.%02llu s heard, peak %d of 32768, %llu ms not taken by the kernel, %d "
-	    "overruns of Android's\n", why, (unsigned long long)(atomic_load(&heard) / UMA_RATE),
-	    (unsigned long long)(atomic_load(&heard) % UMA_RATE * 100 / UMA_RATE), atomic_load(&heard_peak),
-	    (unsigned long long)(atomic_load(&heard_lost) * 1000 / UMA_RATE), AAudioStream_getXRunCount(in));
+	    "overruns of Android's\n", why, (unsigned long long)(atomic_load(&heard) / GSI_AUDIO_RATE),
+	    (unsigned long long)(atomic_load(&heard) % GSI_AUDIO_RATE * 100 / GSI_AUDIO_RATE), atomic_load(&heard_peak),
+	    (unsigned long long)(atomic_load(&heard_lost) * 1000 / GSI_AUDIO_RATE), AAudioStream_getXRunCount(in));
 	AAudioStream_requestStop(in);
 	AAudioStream_close(in);
 	in = NULL;
@@ -490,7 +491,7 @@ test(int seconds, bool tone)
 		for (int f = 0; f < 480; f++) {
 			const int16_t v = tone ? (int16_t)(1036.0 * sin(phase)) : 0;
 
-			phase += 2.0 * M_PI * 440.0 / UMA_RATE;
+			phase += 2.0 * M_PI * 440.0 / GSI_AUDIO_RATE;
 			burst[f * 2] = burst[f * 2 + 1] = v;
 		}
 		put(burst, 480);
@@ -508,8 +509,8 @@ int
 main(int argc, char **argv)
 {
 	struct {
-		struct uma_msg m;
-		int16_t samples[UMA_PLAY_MOST * 2];
+		struct gsi_audio_msg m;
+		int16_t samples[GSI_AUDIO_PLAY_MOST * 2];
 	} msg;
 
 	signal(SIGPIPE, SIG_IGN);
@@ -524,12 +525,12 @@ main(int argc, char **argv)
 		return test(seconds > 0 ? seconds : 3, tone);
 	}
 	if (argc != 1) {
-		fprintf(stderr, "usage: darwin-audiod (umk's) | darwin-audiod -t [-T] [SECONDS]\n");
+		fprintf(stderr, "usage: darwin-audiod (darwin-launcher's) | darwin-audiod -t [-T] [SECONDS]\n");
 		return 2;
 	}
-	struct uma_msg hello = { .magic = UMA_MAGIC, .op = UMA_HELLO, .a = { UMA_CAN_PLAY | UMA_CAN_LISTEN, 0, 0, 0 } };
+	struct gsi_audio_msg hello = { .magic = GSI_AUDIO_MAGIC, .op = GSI_AUDIO_HELLO, .a = { GSI_AUDIO_CAN_PLAY | GSI_AUDIO_CAN_LISTEN, 0, 0, 0 } };
 	if (send(sock, &hello, sizeof(hello), MSG_NOSIGNAL) != (ssize_t)sizeof(hello)) {
-		say("no umk: %s\n", strerror(errno));
+		say("no darwin-launcher: %s\n", strerror(errno));
 		return 1;
 	}
 	for (;;) {
@@ -557,12 +558,12 @@ main(int argc, char **argv)
 		if (got <= 0) {
 			break;
 		}
-		if ((size_t)got < sizeof(msg.m) || msg.m.magic != UMA_MAGIC) {
+		if ((size_t)got < sizeof(msg.m) || msg.m.magic != GSI_AUDIO_MAGIC) {
 			continue;
 		}
 		switch (msg.m.op) {
-		case UMA_PLAY:
-			if (msg.m.a[0] > UMA_PLAY_MOST || (size_t)got != sizeof(msg.m) + (size_t)msg.m.a[0] * 4) {
+		case GSI_AUDIO_PLAY:
+			if (msg.m.a[0] > GSI_AUDIO_PLAY_MOST || (size_t)got != sizeof(msg.m) + (size_t)msg.m.a[0] * 4) {
 				break;
 			}
 			clock_gettime(CLOCK_MONOTONIC, &last_sound);
@@ -571,22 +572,22 @@ main(int argc, char **argv)
 			}
 			put(msg.samples, msg.m.a[0]);
 			break;
-		case UMA_VOLUME:
+		case GSI_AUDIO_VOLUME:
 			gain = msg.m.a[1] ? 0.0f : powf(10.0f, -(float)msg.m.a[0] / 160.0f);
 			break;
-		case UMA_LISTEN:
+		case GSI_AUDIO_LISTEN:
 			listening = true;
 			in_again = (struct retry){ 0 };
 			in_retry();
 			break;
-		case UMA_DEAF:
+		case GSI_AUDIO_DEAF:
 			listening = false;
 			in_close("Darwin stopped listening");
 			break;
 		}
 	}
-	out_close("umk is gone");
-	in_close("umk is gone");
-	say("umk is gone: %llu output streams were opened\n", (unsigned long long)out_opened);
+	out_close("darwin-launcher is gone");
+	in_close("darwin-launcher is gone");
+	say("darwin-launcher is gone: %llu output streams were opened\n", (unsigned long long)out_opened);
 	return 0;
 }

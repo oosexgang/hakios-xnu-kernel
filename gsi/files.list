@@ -18,8 +18,8 @@
 darwin   flashboot.apfs          /system/darwin/flashboot.apfs              0100644 0   0    system must
 darwin   system.apfs             /system/darwin/system.apfs                 0100644 0   0    system must
 darwin   root26-ios.apfs         /system/darwin/root26-ios.apfs             0100644 0   0    system must
-host     umk                     /system/darwin/umk                         0100755 0   2000 system must
-host     um-stub                 /system/darwin/um-stub                     0100755 0   2000 system must
+host     darwin-launcher         /system/darwin/darwin-launcher             0100755 0   2000 system must
+host     darwin-stub             /system/darwin/darwin-stub                 0100755 0   2000 system must
 # the GPU's host, and Turnip, which it loads from ../lib64/ where the phone's Adreno driver is below metal2vulkan's floor
 gpu      darwin-gpud             /system/bin/darwin-gpud                    0100755 0   2000 system may
 gpu      libvulkan_freedreno.so  /system/lib64/libvulkan_freedreno.so       0100644 0   0    lib    may
@@ -37,7 +37,7 @@ host     darwin-sensord.dex      /system/framework/darwin-sensord.dex       0100
 host     darwin-btd.dex          /system/framework/darwin-btd.dex           0100644 0   0    system must
 # (app_process's class loader loads it from where the linker lets it)
 host     libdarwin-sfshow.so     /system/lib64/libdarwin-sfshow.so          0100644 0   0    lib    must
-kernel   kernel.um               /system/darwin/kernel.um                   0100644 0   0    system must
+kernel   kernel.gsi              /system/darwin/kernel.gsi                  0100644 0   0    system must
 darwin   identity.idnt           /system/darwin/identity.idnt               0100644 0   0    system must
 # (the image's own secilc stays beside it as secilc.aosp, which this one runs)
 host     secilc                  /system/bin/secilc                         0100700 0   0    system must

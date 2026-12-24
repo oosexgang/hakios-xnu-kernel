@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: which memory a phone's kbase Mali takes without a copy, and what its GPU's writes there show the
+ * Darwin GSI: which memory a phone's kbase Mali takes without a copy, and what its GPU's writes there show the
  * processors. Run as root on a phone with /dev/mali0 (a job manager kbase, interface 11):
  *
  *   kbase-probe [-m MB] [SOURCE...]        (no SOURCE: every one the phone has)

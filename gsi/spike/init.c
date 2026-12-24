@@ -11,8 +11,8 @@ int main(void)
 	printf("init: uname says");
 	fflush(stdout);
 	char *runs[][5] = {
-		{ "/um-host", "/stub", "/guest.bin", "1000", NULL },
-		{ "/um-host", "/stub", "/guest.bin", "200000", NULL },
+		{ "/gsi-host", "/stub", "/guest.bin", "1000", NULL },
+		{ "/gsi-host", "/stub", "/guest.bin", "200000", NULL },
 	};
 	for (unsigned i = 0; i < sizeof runs / sizeof runs[0]; i++) {
 		pid_t p = fork();

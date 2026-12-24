@@ -230,7 +230,7 @@ extern struct block adreno_gmu, adreno_gbif, adreno_cx_misc, adreno_rscc, adreno
 extern struct block adreno_core;        /* the 3D core's registers: they answer once step 17 has given it power */
 extern struct gpu_space adreno_gmu_space;       /* what the GMU's firmware reaches of our memory */
 /*
- * The GPU elsewhere (darwin_gpu_elsewhere(): a Linux under this kernel drives it, arch/um): its calls, or NULL where
+ * The GPU elsewhere (darwin_gpu_elsewhere(): a Linux under this kernel drives it, the GSI): its calls, or NULL where
  * this kernel has the GPU itself. adreno_far_range(): the addresses that one gives, for the client's own space.
  */
 extern const struct darwin_gpu_far *adreno_far;

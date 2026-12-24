@@ -1,12 +1,13 @@
 /*
- * Darwin arch/um: keeping the phone from getting hot, as Darwin keeps a phone of its own (drivers/power/thermal.c), in
- * place of the vendor's daemon (Documentation/um.md, "Heat").
+ * Darwin GSI: keeping the phone from getting hot, as Darwin keeps a phone of its own (drivers/power/thermal.c), in
+ * place of the vendor's daemon (Documentation/gsi-internals.md, "Heat").
  *
  * Android holds a phone back by its skin: redwood's vendor daemon (mi_thermald) had the big cores at 1651 and 1862 of
  * 2400 MHz and the GPU at 450 of 550 with the board at 41-44 C, through the kernel's cooling devices. Darwin on a phone
  * of its own holds it back by the SoC's own sensors, at 70 C, and the SoC's limits hardware has the last word: so here.
- * A process of its own (umk --thermal, started by thermal_start()), so that whatever ends umk -- its end, a crash,
- * SIGKILL -- gives the phone back to Android: it waits on a pipe umk holds the other end of.
+ * A process of its own (darwin-launcher --thermal, started by thermal_start()), so that whatever ends darwin-launcher
+ * -- its end, a crash, SIGKILL -- gives the phone back to Android: it waits on a pipe darwin-launcher holds the other
+ * end of.
  *
  *   - the vendor's daemons stopped: init's services that are running and have "thermal" in their name, not a HAL's
  *     and not the one-shot that makes the thermal HAL's links (ctl.stop), and started again at the end (ctl.start);
@@ -21,10 +22,10 @@
  *     redwood the rows native Darwin's board file gives, 1000, 1100 and 1100 MHz). Its scaling_max_freq is written,
  *     Linux's own limit for a user; and the panel's light held to 60% of what Darwin asks when every group is at its floor.
  *
- * Boot-args (among umk's, as native Darwin has them): thermal=0 the phone's own, nothing stopped or written; thermal=1
- * the vendor's daemons stopped and the sensors read, nothing held back (native Darwin's default, its SoC's limits
- * hardware alone); thermal=2 (the default here) held back as above. th_trip=N, th_clear=N, th_critical=N in tenths of
- * a degree (700, 620, 950), th_period_ms=N (1000).
+ * Boot-args (among darwin-launcher's, as native Darwin has them): thermal=0 the phone's own, nothing stopped or
+ * written; thermal=1 the vendor's daemons stopped and the sensors read, nothing held back (native Darwin's default, its
+ * SoC's limits hardware alone); thermal=2 (the default here) held back as above. th_trip=N, th_clear=N, th_critical=N
+ * in tenths of a degree (700, 620, 950), th_period_ms=N (1000).
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -44,7 +45,7 @@
 #include "say.h"
 #include "thermal.h"
 
-#define TH_FD           3               /* the child's end of the pipe: its read gives 0 once umk is gone */
+#define TH_FD           3               /* the child's end of the pipe: its read gives 0 once darwin-launcher is gone */
 #define GROUPS          8
 #define ROWS            48
 #define NO_ROW          UINT32_MAX
@@ -83,13 +84,13 @@ settings_from(struct settings *s, int n, char **args)
 	}
 	if (s->policy.clear < 0 || s->policy.clear >= s->policy.trip || s->policy.trip >= s->policy.critical ||
 	    s->policy.critical > 1250) {
-		say("umk: thermal: 0 <= th_clear < th_trip < th_critical <= 1250 does not hold (%d, %d, %d): the defaults\n",
+		say("darwin-launcher: thermal: 0 <= th_clear < th_trip < th_critical <= 1250 does not hold (%d, %d, %d): the defaults\n",
 		    s->policy.clear, s->policy.trip, s->policy.critical);
 		s->policy = (struct th_policy){ 700, 620, 950 };
 	}
 }
 
-/* whether a process umk-thermal of an earlier umk is there */
+/* whether a process gsi-thermal of an earlier darwin-launcher is there */
 static bool
 earlier_running(void)
 {
@@ -111,7 +112,7 @@ earlier_running(void)
 		const ssize_t n = read(fd, comm, sizeof(comm) - 1);
 		close(fd);
 		comm[n > 0 ? n : 0] = 0;
-		found = strncmp(comm, "umk-thermal", 11) == 0;
+		found = strncmp(comm, "gsi-thermal", 11) == 0;
 	}
 	if (dir != NULL) {
 		closedir(dir);
@@ -127,23 +128,23 @@ thermal_start(int nargs, char **args)
 
 	settings_from(&s, nargs, args);
 	if (s.mode == 0) {
-		say("umk: thermal: the phone's own (thermal=0)\n");
+		say("darwin-launcher: thermal: the phone's own (thermal=0)\n");
 		return;
 	}
 	/*
-	 * An earlier umk's, still giving the phone back (starting the vendor's daemons again), waited for: started
-	 * meanwhile, this one would find the daemons not yet running and leave them be (5 s at most)
+	 * An earlier darwin-launcher's, still giving the phone back (starting the vendor's daemons again), waited for:
+	 * started meanwhile, this one would find the daemons not yet running and leave them be (5 s at most)
 	 */
 	for (int tries = 0; tries < 50 && earlier_running(); tries++) {
 		usleep(100000);
 	}
 	if (pipe2(fds, O_CLOEXEC) != 0) {
-		say("umk: thermal: the phone's own (pipe: %s)\n", strerror(errno));
+		say("darwin-launcher: thermal: the phone's own (pipe: %s)\n", strerror(errno));
 		return;
 	}
 	const pid_t pid = fork();
 	if (pid < 0) {
-		say("umk: thermal: the phone's own (fork: %s)\n", strerror(errno));
+		say("darwin-launcher: thermal: the phone's own (fork: %s)\n", strerror(errno));
 		close(fds[0]);
 		close(fds[1]);
 		return;
@@ -164,7 +165,7 @@ thermal_start(int nargs, char **args)
 		if (argv == NULL) {
 			_exit(127);
 		}
-		argv[0] = "umk-thermal";
+		argv[0] = "gsi-thermal";
 		argv[1] = "--thermal";
 		for (int i = 0; i < nargs; i++) {
 			argv[i + 2] = args[i];
@@ -173,9 +174,9 @@ thermal_start(int nargs, char **args)
 		_exit(127);
 	}
 	close(fds[0]);
-	/* (umk's end: held until umk is gone, by no other process -- every child of umk's execs, and it is close-on-exec) */
+	/* (darwin-launcher's end: held until darwin-launcher is gone, by no other process -- every child of darwin-launcher's execs, and it is close-on-exec) */
 	if (fcntl(fds[1], F_DUPFD_CLOEXEC, 200) < 0) {
-		say("umk: thermal: the pipe's end: %s\n", strerror(errno));
+		say("darwin-launcher: thermal: the pipe's end: %s\n", strerror(errno));
 	}
 	close(fds[1]);
 }
@@ -264,7 +265,7 @@ groups_find(void)
 		snprintf(g->name, sizeof(g->name), "%s", de->d_name);
 		snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpufreq/%s/scaling_available_frequencies", de->d_name);
 		if (read_text(path, text, sizeof(text)) != 0) {
-			say("umk: thermal: %s has no table of frequencies: never held back\n", de->d_name);
+			say("darwin-launcher: thermal: %s has no table of frequencies: never held back\n", de->d_name);
 			continue;
 		}
 		g->rows = 0;
@@ -294,7 +295,7 @@ groups_find(void)
 		snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpufreq/%s/scaling_max_freq", de->d_name);
 		g->max_fd = open(path, O_WRONLY | O_CLOEXEC);
 		if (g->max_fd < 0) {
-			say("umk: thermal: %s: %s: never held back\n", path, strerror(errno));
+			say("darwin-launcher: thermal: %s: %s: never held back\n", path, strerror(errno));
 			continue;
 		}
 		g->row = NO_ROW;
@@ -521,9 +522,9 @@ light_set(uint32_t cap)
  * init's services that hold the phone back: running, "thermal" in the name, not a HAL's -- and not a Pixel's
  * vendor.thermal.symlinks, the one-shot that links /dev/thermal/{tz,cdev}-by-name and then sets
  * vendor.thermal.link_ready=1, on which alone init starts the thermal HAL (vendor.thermal-hal, which declares no
- * interface to be started by). Caught running as umk started (the Pixel 7, 20.12: "vendor.thermal.symlinks stopped"
- * at both boots) it never finished: no IThermal all boot, the USB HAL's main thread waiting for it ("Waited one second
- * for android.hardware.thermal.IThermal/default"), the audio HAL's thermal tuning without it.
+ * interface to be started by). Caught running as darwin-launcher started (the Pixel 7, 20.12: "vendor.thermal.symlinks
+ * stopped" at both boots) it never finished: no IThermal all boot, the USB HAL's main thread waiting for it ("Waited
+ * one second for android.hardware.thermal.IThermal/default"), the audio HAL's thermal tuning without it.
  */
 static char daemons[DAEMONS][PROP_NAME_MAX];
 static unsigned ndaemons;
@@ -599,7 +600,7 @@ cooling_given_back(void)
 		closedir(dir);
 	}
 	if (given[0] != 0) {
-		say("umk: thermal: given back:%s\n", given);
+		say("darwin-launcher: thermal: given back:%s\n", given);
 	}
 }
 
@@ -626,7 +627,7 @@ cores_given_back(void)
 		}
 	}
 	if (online[0] != 0) {
-		say("umk: thermal: cores online again:%s\n", online);
+		say("darwin-launcher: thermal: cores online again:%s\n", online);
 	}
 }
 
@@ -677,7 +678,7 @@ vendor_limits_given_back(void)
 			}
 		}
 		if (now < gr->khz[gr->top]) {
-			say("umk: thermal: %s held at %u MHz by something else (Xiaomi's cpu_limits, the kernel's)\n", gr->name,
+			say("darwin-launcher: thermal: %s held at %u MHz by something else (Xiaomi's cpu_limits, the kernel's)\n", gr->name,
 			    now / 1000);
 		}
 	}
@@ -718,14 +719,14 @@ thermal_main(int nargs, char **args)
 	char text[160], degrees[16];
 
 	/* (its name, which earlier_running() looks for: exec'd as /proc/self/exe it would be "exe") */
-	prctl(PR_SET_NAME, "umk-thermal", 0, 0, 0);
+	prctl(PR_SET_NAME, "gsi-thermal", 0, 0, 0);
 	say_to_kmsg();
 	settings_from(&s, nargs, args);
 	signal(SIGTERM, on_end);
 	signal(SIGINT, on_end);
 	signal(SIGHUP, on_end);
 	signal(SIGPIPE, SIG_IGN);
-	/* (umk gone before this was started: nothing to do) */
+	/* (darwin-launcher gone before this was started: nothing to do) */
 	if (getppid() == 1) {
 		return 0;
 	}
@@ -735,7 +736,7 @@ thermal_main(int nargs, char **args)
 	}
 	for (unsigned i = 0; i < ndaemons; i++) {
 		const bool stopped = service_wait(daemons[i], "stopped");
-		say("umk: thermal: %s %s\n", daemons[i], stopped ? "stopped" : "not stopped in 3 s");
+		say("darwin-launcher: thermal: %s %s\n", daemons[i], stopped ? "stopped" : "not stopped in 3 s");
 	}
 	cooling_given_back();
 	cores_given_back();
@@ -755,7 +756,7 @@ thermal_main(int nargs, char **args)
 			a += (size_t)snprintf(tops + a, sizeof(tops) - a, "%s%u", g ? " " : "", groups[g].khz[groups[g].top] / 1000);
 			b += (size_t)snprintf(floors + b, sizeof(floors) - b, "%s%u", g ? " " : "", groups[g].khz[groups[g].floor] / 1000);
 		}
-		say("umk: thermal: %u sensors of the SoC, %u groups of cores at %s MHz (floors %s); trip %d.%d C, clear %d.%d C, "
+		say("darwin-launcher: thermal: %u sensors of the SoC, %u groups of cores at %s MHz (floors %s); trip %d.%d C, clear %d.%d C, "
 		    "critical %d.%d C%s\n", nsensors, ngroups, tops, floors, s.policy.trip / 10, s.policy.trip % 10,
 		    s.policy.clear / 10, s.policy.clear % 10, s.policy.critical / 10, s.policy.critical % 10,
 		    s.mode >= 2 ? "" : " (thermal=1: looking only)");
@@ -770,7 +771,7 @@ thermal_main(int nargs, char **args)
 			/* (as native Darwin: nothing given back while a sensor that answered before is silent -- it may be the hot one) */
 			if (silent != 0 && next < step) {
 				if (!held_for_silence) {
-					say("umk: thermal: %u sensors that answered before are silent: held back %u of %u, nothing given back "
+					say("darwin-launcher: thermal: %u sensors that answered before are silent: held back %u of %u, nothing given back "
 					    "until every one answers again\n", silent, step, most);
 				}
 				held_for_silence = true;
@@ -785,13 +786,13 @@ thermal_main(int nargs, char **args)
 			}
 			light_set(th_backlight_cap(step, most, 600));
 			if (step != said_step) {
-				say("umk: thermal: %s C (%s): held back %u of %u, %s MHz\n", tenths_text(t, degrees, sizeof(degrees)),
+				say("darwin-launcher: thermal: %s C (%s): held back %u of %u, %s MHz\n", tenths_text(t, degrees, sizeof(degrees)),
 				    nsensors ? sensors[which].name : "-", step, most, groups_text(text, sizeof(text)));
 				said_step = step;
 			}
 		}
 		if (looks++ % 60 == 0) {
-			say("umk: thermal: hottest %s C (%s), held back %u of %u, %s MHz\n", tenths_text(t, degrees, sizeof(degrees)),
+			say("darwin-launcher: thermal: hottest %s C (%s), held back %u of %u, %s MHz\n", tenths_text(t, degrees, sizeof(degrees)),
 			    nsensors ? sensors[which].name : "-", step, most, groups_text(text, sizeof(text)));
 		}
 		struct pollfd p = { .fd = TH_FD, .events = POLLIN };
@@ -799,7 +800,7 @@ thermal_main(int nargs, char **args)
 		if (r > 0) {
 			char c;
 			if (read(TH_FD, &c, 1) <= 0) {
-				break;          /* (umk gone) */
+				break;          /* (darwin-launcher gone) */
 			}
 		}
 	}
@@ -811,7 +812,7 @@ thermal_main(int nargs, char **args)
 	for (unsigned i = 0; i < ndaemons; i++) {
 		(void)__system_property_set("ctl.start", daemons[i]);
 	}
-	say("umk: thermal: the phone given back to Android%s%s\n", ndaemons ? ": started again " : "",
+	say("darwin-launcher: thermal: the phone given back to Android%s%s\n", ndaemons ? ": started again " : "",
 	    ndaemons ? daemons[0] : "");
 	return 0;
 }

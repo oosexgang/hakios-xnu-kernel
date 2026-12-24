@@ -43,7 +43,7 @@ static struct darwin_loc_state gnss_seen;               /* the last that the rec
 static volatile bool gnss_wanted;                       /* gpsd has a session */
 static volatile uint64_t gnss_linger_until;             /* now_us(): the receiver is kept on until then */
 static volatile bool gnss_poke;                         /* darwin_gnss_advance() is wanted now */
-/* a receiver other than the modem's, where there is one (sys/board/loc.h; arch/um's: bsd/dev/um/um_gnss.c) */
+/* a receiver other than the modem's, where there is one (sys/board/loc.h; the GSI's: bsd/dev/gsi/gsi_gnss.c) */
 static const struct darwin_gnss_source *gnss_source;
 
 void

@@ -1,25 +1,25 @@
 /*
- * Darwin arch/um: the kernel's image (kernel.um, linked by ld64, which has no --fix-cortex-a53-843419) kept off the
- * Cortex-A53's errata 843419 and 835769, as Android's toolchain keeps umk, the stub and gpud (lld's
+ * Darwin GSI: the kernel's image (kernel.gsi, linked by ld64, which has no --fix-cortex-a53-843419) kept off the
+ * Cortex-A53's errata 843419 and 835769, as Android's toolchain keeps darwin-launcher, the stub and gpud (lld's
  * --fix-cortex-a53-843419, clang's -mfix-cortex-a53-835769: the NDK's clang turns both on): the kernel runs on the
  * phone's processors, an A53 among them on the Snapdragon 4xx and 6xx and the 835's silver cores. Run by build.sh on
  * the linked image, whatever phone it is for (a few hundred instructions moved: nothing a processor without the errata
  * would notice).
  *
- * The same code as the kernel's for the shared cache (gsi/kernel/um_lse.h): each 843419 ADRP and each 835769
- * multiply-accumulate of the image's code -- its sections of instructions, but __um_gate, whose system calls are the
+ * The same code as the kernel's for the shared cache (gsi/kernel/gsi_lse.h): each 843419 ADRP and each 835769
+ * multiply-accumulate of the image's code -- its sections of instructions, but __gsi_gate, whose system calls are the
  * kernel's alone -- becomes a branch to a trampoline of it (the ADRP's immediate made from the trampoline's page) and
  * a branch back, in the section the link left for them, zeros (__TEXT_EXEC,__a53fix). The sites are found in the
  * image as linked, before any is changed: a section's whole code is seen, no page's end.
  *
- *   a53fix kernel.um            in place; exit 1 if the section is missing or too small, 0 if done (or done before)
+ *   a53fix kernel.gsi           in place; exit 1 if the section is missing or too small, 0 if done (or done before)
  */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "../kernel/um_lse.h"
+#include "../kernel/gsi_lse.h"
 
 #define MH_MAGIC_64             0xfeedfacfu
 #define LC_SEGMENT_64           0x19u
@@ -42,7 +42,7 @@ int
 main(int argc, char **argv)
 {
 	if (argc != 2) {
-		fprintf(stderr, "usage: a53fix kernel.um\n");
+		fprintf(stderr, "usage: a53fix kernel.gsi\n");
 		return 2;
 	}
 	FILE *f = fopen(argv[1], "rb");
@@ -85,7 +85,7 @@ main(int argc, char **argv)
 				if (strcmp(s.seg, "__TEXT_EXEC") == 0 && strcmp(s.name, "__a53fix") == 0) {
 					fix = s;
 				} else if ((s.flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS)) != 0 &&
-				    strcmp(s.name, "__um_gate") != 0 && nsecs < 64) {
+				    strcmp(s.name, "__gsi_gate") != 0 && nsecs < 64) {
 					secs[nsecs++] = s;
 				}
 			}
@@ -118,25 +118,25 @@ main(int argc, char **argv)
 		}
 		memcpy(w, image + secs[s].off, n * 4);
 		for (uint64_t i = 0; i < n; i++) {
-			site[i] = um_lse_a53_site(w, (unsigned)i, (unsigned)n, secs[s].addr + 4 * i);
+			site[i] = gsi_lse_a53_site(w, (unsigned)i, (unsigned)n, secs[s].addr + 4 * i);
 		}
 		for (uint64_t i = 0; i < n; i++) {
 			if (!site[i]) {
 				continue;
 			}
 			const uint64_t at = secs[s].addr + 4 * i, to = fix.addr + used;
-			uint32_t t[UM_LSE_WORDS];
-			const unsigned k = um_lse_moved(w[i], at, to, t);
+			uint32_t t[GSI_LSE_WORDS];
+			const unsigned k = gsi_lse_moved(w[i], at, to, t);
 			if (k == 0 || used + 4 * k > fix.size) {
 				fprintf(stderr, "a53fix: %s: %s at %#llx: %s\n", argv[1], k == 0 ? "no trampoline" : "no room",
 				    (unsigned long long)at, k == 0 ? "out of reach" : "__a53fix is too small");
 				return 1;
 			}
 			memcpy(image + fix.off + used, t, 4 * k);
-			const uint32_t b = um_lse_b(at, to);
+			const uint32_t b = gsi_lse_b(at, to);
 			memcpy(image + secs[s].off + 4 * i, &b, 4);
 			used += 4 * k;
-			if (um_lse_is_adrp(w[i])) {
+			if (gsi_lse_is_adrp(w[i])) {
 				adrps++;
 			} else {
 				macs++;

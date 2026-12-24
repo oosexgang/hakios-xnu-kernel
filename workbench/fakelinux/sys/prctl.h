@@ -1,4 +1,4 @@
-/* As much of Linux's <sys/prctl.h> as umk's processes ask for, for the build machine */
+/* As much of Linux's <sys/prctl.h> as darwin-launcher's processes ask for, for the build machine */
 #ifndef FAKE_SYS_PRCTL_H
 #define FAKE_SYS_PRCTL_H
 

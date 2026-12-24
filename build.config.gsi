@@ -13,8 +13,8 @@ export GSI_OUT=${GSI_OUT:-$DARWIN_TREE/build/gsi}
 export GSI_BASE=${GSI_BASE:-}
 
 # layer 1: the kernel's machine configuration, and Apple's mode that builds it as a library
-export GSI_MACHINE=UM
-export GSI_KERNEL_MAKE="RC_ProjectName=xnu_libraries XNU_LibAllFiles=1 XNU_LibFlavour=UM"
+export GSI_MACHINE=GSI
+export GSI_KERNEL_MAKE="RC_ProjectName=xnu_libraries XNU_LibAllFiles=1 XNU_LibFlavour=GSI"
 
 # layer 2: Android's NDK and SDK; unset, they are looked for where Android Studio and sdkmanager put them
 # (gsi/sdk.sh: ANDROID_NDK, ANDROID_HOME, ~/Android/Sdk, ~/Library/Android/sdk)

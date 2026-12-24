@@ -32,24 +32,25 @@
 
 #include "BoardGPU.h"
 
-#if DARWIN_UM
-extern "C" bool darwin_um_kgsl_cleaned(void);
+#if DARWIN_GSI
+extern "C" bool darwin_gsi_kgsl_cleaned(void);
 #endif
 
 /*
  * Whether this processor's caches are cleaned for the GPU for the buffers it does not see as the kernel's (gemNew's, a
- * program's own pages): under arch/um, where every mapping is of ordinary cached memory -- the write-combining gemNew
- * asks for is not had, um_user.c maps the memory file as it is -- with a GPU kgsl gave no I/O coherence
- * (darwin_um_kgsl_cleaned(): the A610, the A680). Then every page a core may have written goes out of the caches before
- * a submission that names it, and what the GPU wrote into one the program sees is dropped from them once it is done
+ * program's own pages): under the GSI, where every mapping is of ordinary cached memory -- the write-combining gemNew
+ * asks for is not had, gsi_user.c maps the memory file as it is -- with a GPU kgsl gave no I/O coherence
+ * (darwin_gsi_kgsl_cleaned(): the A610, the A680). Then every page a core may have written goes out of the caches
+ * before a submission that names it, and what the GPU wrote into one the program sees is dropped from them once it is
+ * done
  * (dropWritten()): a core fetches ahead what it may read, and the lines it has would be read in place of the GPU's.
  * Asked once the GPU is there (DarwinGPUStart() comes after it).
  */
 bool
 gpuCleaned(void)
 {
-#if DARWIN_UM
-	return darwin_um_kgsl_cleaned();
+#if DARWIN_GSI
+	return darwin_gsi_kgsl_cleaned();
 #else
 	return false;
 #endif
@@ -246,9 +247,9 @@ MiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds)
 	uint32_t fence = surface->drawn;
 	bool done = true;
 
-#if DARWIN_UM
-	/* (no GPU of BoardGPU's here: darwin-gpud's, whose writes retire through UmGpu.cpp, or the Mali's: UmMali.cpp) */
-	if (!UmGpuSurfaceWritten(surface, milliseconds) || !UmMaliSurfaceDrawn(surface, milliseconds)) {
+#if DARWIN_GSI
+	/* (no GPU of BoardGPU's here: darwin-gpud's, whose writes retire through GsiGpu.cpp, or the Mali's: GsiMali.cpp) */
+	if (!GsiGpuSurfaceWritten(surface, milliseconds) || !GsiMaliSurfaceDrawn(surface, milliseconds)) {
 		return false;
 	}
 #endif
@@ -571,7 +572,7 @@ spareThread(void * parameter __unused, wait_result_t result __unused)
 
 			mapped = phys != 0 && darwin_gpu_map(address + offset, phys, false);
 			if (mapped && ((offset >> 12) + 1) % GPU_SPARE_RUN == 0 && offset + 4096 < size) {
-				/* (the lock let go: the GPU elsewhere, arch/um, takes what has come so far as a buffer of its own) */
+				/* (the lock let go: the GPU elsewhere, the GSI, takes what has come so far as a buffer of its own) */
 				mapped = darwin_gpu_mapped();
 				IOLockUnlock(gGPULock);
 				IOLockLock(gGPULock);
@@ -1312,7 +1313,7 @@ DarwinGPUUserClient::newBuffer(IOMemoryDescriptor * memory, uint64_t from, uint6
 		}
 	}
 	/*
-	 * Memory the GPU has for good (arch/um: the display's memory, where the window server's frames are made --
+	 * Memory the GPU has for good (gsi: the display's memory, where the window server's frames are made --
 	 * MiniIOSurfaceSetScanout()): at the address it has there, in one piece, nothing entered or given back
 	 * (darwin_gpu_fixed()). The pages past `length` are the memory's own that follow, not the last one again.
 	 */
@@ -1708,7 +1709,7 @@ DarwinGPUUserClient::surfaceBuffer(struct darwin_surface * request)
 		MiniIOSurfaceDrop(s);
 	} else if ((b = newBuffer(s->memory, PAGE_SIZE, mapped, 0, &request->handle, 0, size)) != NULL) {
 		b->memory = memory;
-		/* (a frame in the display's memory, arch/um: not cached anywhere -- nothing to push out of the cache for the GPU) */
+		/* (a frame in the display's memory, the GSI: not cached anywhere -- nothing to push out of the cache for the GPU) */
 		b->kernel = s->scanoutPhys != 0 && darwin_gpu_fixed(s->scanoutPhys + PAGE_SIZE, size) != 0 ? NULL : s->kbase + PAGE_SIZE;
 		b->flushSize = size;
 		b->surface = s;

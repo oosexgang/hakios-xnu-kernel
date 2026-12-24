@@ -23,5 +23,5 @@ _start:
 	mov	x16, #1
 	svc	#0x80
 	brk	#1
-msg:	.ascii	"um-guest: hello from the guest\n"
+msg:	.ascii	"gsi-guest: hello from the guest\n"
 msg_end:

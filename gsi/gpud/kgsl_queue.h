@@ -1,5 +1,5 @@
 /*
- * Darwin arch/um: the submissions kgsl has been given and has not done, for darwin-gpud (kgsl.cpp), apart from how kgsl is asked,
+ * Darwin GSI: the submissions kgsl has been given and has not done, for darwin-gpud (kgsl.cpp), apart from how kgsl is asked,
  * so that the build machine can try it (workbench/kgsl_queue_test.cpp).
  *
  * The kernel numbers its submissions (fences) and is told each is retired, in their order, whether it ran or was lost. kgsl
@@ -11,18 +11,18 @@
  * OS is what does the work:
  *   int create(unsigned int *context)                          a context; 0 or -errno
  *   void destroy(unsigned int context)
- *   int give(unsigned int context, uint32_t fence, const umg_kgsl_ib *ibs, unsigned int count, uint32_t *timestamp)
+ *   int give(unsigned int context, uint32_t fence, const gsi_gpu_kgsl_ib *ibs, unsigned int count, uint32_t *timestamp)
  *   int retired(unsigned int context, uint32_t *timestamp)     the last it has done
  *   void finished(uint32_t fence, uint64_t given_us, bool ran) a submission is retired
  *   void lost(uint32_t fence, int why, unsigned int count)     the GPU hung: so many submissions are, from fence on
  */
-#ifndef _UM_GPUD_KGSL_QUEUE_H_
-#define _UM_GPUD_KGSL_QUEUE_H_
+#ifndef _GSI_GPUD_KGSL_QUEUE_H_
+#define _GSI_GPUD_KGSL_QUEUE_H_
 
 #include <errno.h>
 #include <stdint.h>
 
-#include "um_gpu.h"
+#include "gsi_gpu.h"
 
 template <typename OS, unsigned SLOTS>
 class kgsl_queue {
@@ -35,10 +35,10 @@ public:
 
 	/* a submission, not full(): 0, or -errno: then it is retired at its turn without having run */
 	int
-	submit(uint32_t fence, const umg_kgsl_ib *ibs, unsigned int n, uint64_t now_us)
+	submit(uint32_t fence, const gsi_gpu_kgsl_ib *ibs, unsigned int n, uint64_t now_us)
 	{
 		uint32_t timestamp = 0;
-		int r = n > UMG_KGSL_IBS ? -E2BIG : context() ? 0 : make();
+		int r = n > GSI_GPU_KGSL_IBS ? -E2BIG : context() ? 0 : make();
 
 		for (int attempt = 0; !r; attempt++) {
 			r = os.give(id, fence, ibs, n, &timestamp);
@@ -164,4 +164,4 @@ private:
 	}
 };
 
-#endif /* _UM_GPUD_KGSL_QUEUE_H_ */
+#endif /* _GSI_GPUD_KGSL_QUEUE_H_ */
