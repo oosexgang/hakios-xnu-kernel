@@ -1505,7 +1505,21 @@ public final class Sensord {
 		    : "on or off") : "no camera says it has a flash: the first that takes it"));
 	}
 
-	static synchronized void torch(int level) {
+	/*
+	 * The level asked for, set by one thread: a thread for each passed the others, and the torch could stay on after it was
+	 * switched off, or at another level than the slider's last. Levels that came while one was being set are not made up for.
+	 */
+	static final java.util.concurrent.atomic.AtomicInteger torchWanted = new java.util.concurrent.atomic.AtomicInteger();
+	static final java.util.concurrent.ExecutorService torchThread = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+	static void torchAsked(int level) {
+		/* (the same one again too: the camera server may not have been there before) */
+		torchWanted.set(level);
+		torchThread.execute(() -> torch(torchWanted.get()));
+	}
+
+	/* (by one thread; without the sensors' lock: the LED is waited for, half a second at worst) */
+	static void torch(int level) {
 		final boolean on = level > 0;
 		/* (on already, without the camera server's levels: the level on the LEDs) */
 		if (on && torchOn && torchMax <= 1) {
@@ -1701,8 +1715,7 @@ public final class Sensord {
 			if (n == MSG && b.getInt(0) == UMS_MAGIC && b.getInt(4) == UMS_WANT && sensors) {
 				follow(b.getInt(8));
 			} else if (n == MSG && b.getInt(0) == UMS_MAGIC && b.getInt(4) == UMS_TORCH) {
-				final int level = b.getInt(8);
-				new Thread(() -> torch(level)).start();
+				torchAsked(b.getInt(8));
 			}
 		}
 		say("umk is gone: the end");
