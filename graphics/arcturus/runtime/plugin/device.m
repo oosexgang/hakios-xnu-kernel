@@ -40,9 +40,7 @@ static arcturus_engine_device *
 hm_open_device(void)
 {
 	static atomic_bool on_gpu;       /* what this process has compiled is the GPU's: it takes no other device later */
-	char args[1024] = "";
-	size_t size = sizeof(args) - 1;
-	const int choice = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 ? arcturus_engine_processor_choice(args) : -1;
+	const int choice = arcturus_engine_processor_choice(hm_boot_args());
 
 #if TARGET_OS_OSX
 	/* (the plug-in's test on a Mac: the engine's fake GPU, which runs the packets it is given) */
@@ -67,7 +65,7 @@ hm_open_device(void)
 		    "software road until the next boot\n", getprogname());
 		return NULL;
 	}
-	(void)arcturus_engine_processor_threads(args);
+	(void)arcturus_engine_processor_threads(hm_boot_args());
 	return arcturus_engine_open_processor();
 }
 
@@ -254,15 +252,12 @@ HM_REFUSES_OUT_LOUD
 	static long asked = -2;
 
 	if (asked == -2) {
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
-		const char *name = getprogname(), *at;
+		const char *name = getprogname(), *at = hm_boot_arg("metal_profile=");
 
 		asked = -1;
-		if (name != NULL && sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && (at = strstr(args, "metal_profile=")) != NULL) {
+		if (name != NULL && at != NULL) {
 			size_t length = strlen(name);
 
-			at += strlen("metal_profile=");
 			if (strncmp(at, name, length) == 0 && at[length] == ':') {
 				asked = strtol(at + length + 1, NULL, 10);
 				HM_ONCE("%s is given feature profile %ld (metal_profile=)\n", name, asked);
@@ -276,26 +271,18 @@ HM_REFUSES_OUT_LOUD
  * Argument buffers: the base class answers Tier1 from the profile's limits. What is served here is more than that --
  * a draw or dispatch reads the buffer's words when it is recorded and binds the textures, samplers and buffers they name
  * by gpuResourceID / address (ArcturusArgumentEncoder, arcturus-engine's bindArgumentBuffers) -- and Weather's VFX will
- * not load its scene below Tier2. Boot-arg metal_argbuf=NAME answers Tier2 to that one process, to see what it then asks.
+ * not load its scene below Tier2. Boot-arg metal_argbuf=NAME[,NAME...] answers Tier2 to those processes, to see what they then ask.
  */
 - (MTLArgumentBuffersTier)argumentBuffersSupport
 {
 	static int tier2 = -1;
 
 	if (tier2 < 0) {
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
-		const char *name = getprogname(), *at;
+		const char *name = getprogname(), *at = hm_boot_arg("metal_argbuf=");
 
-		tier2 = 0;
-		if (name != NULL && sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && (at = strstr(args, "metal_argbuf=")) != NULL) {
-			size_t length = strlen(name);
-
-			at += strlen("metal_argbuf=");
-			tier2 = strncmp(at, name, length) == 0 && (at[length] == ' ' || at[length] == ',' || at[length] == 0);
-			if (tier2) {
-				HM_ONCE("%s is told argument buffers Tier2 (metal_argbuf=)\n", name);
-			}
+		tier2 = name != NULL && at != NULL && hm_listed(at, name);
+		if (tier2) {
+			HM_ONCE("%s is told argument buffers Tier2 (metal_argbuf=)\n", name);
 		}
 	}
 	return tier2 ? MTLArgumentBuffersTier2 : MTLArgumentBuffersTier1;

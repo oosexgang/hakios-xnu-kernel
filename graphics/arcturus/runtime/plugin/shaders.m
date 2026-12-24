@@ -324,25 +324,15 @@ hm_bitcode_for(id function, NSString *pipeline, BOOL vertex)
 void
 hm_dump_function(const char *label, id function, const char *key, const arcturus_engine_constant *constants, unsigned count)
 {
-	char args[1024] = {0};
-	size_t size = sizeof(args) - 1;
-	const char *at;
+	const char *at = hm_boot_arg(key);
 
-	if (function == nil || sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 || (at = strstr(args, key)) == NULL ||
-	    ![function respondsToSelector:sel_getUid("bitcodeData")]) {
+	if (function == nil || at == NULL || ![function respondsToSelector:sel_getUid("bitcodeData")]) {
 		return;
 	}
-	at += strlen(key);
 	if (*at == ':') {
 		const char *name = [[function name] UTF8String];
-		bool listed = false;
 
-		for (const char *p = at + 1; name != NULL && *p != '\0' && *p != ' ' && !listed; p += strcspn(p, ", ") + (p[strcspn(p, ", ")] == ',')) {
-			size_t len = strcspn(p, ", ");
-
-			listed = strlen(name) == len && strncmp(p, name, len) == 0;
-		}
-		if (!listed) {
+		if (name == NULL || !hm_listed(at + 1, name)) {
 			return;
 		}
 	}
@@ -371,10 +361,7 @@ hm_air_dump_bytes(const uint8_t *bytes, size_t length)
 	uint64_t fnv = 0xcbf29ce484222325ull;
 
 	if (dump < 0) {
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
-
-		dump = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_air_dump=1") != NULL;
+		dump = hm_boot_arg_set("metal_air_dump=1");
 	}
 	if (!dump || bytes == NULL) {
 		return;

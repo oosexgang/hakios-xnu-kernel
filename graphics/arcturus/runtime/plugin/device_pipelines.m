@@ -543,11 +543,9 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, arcturus_engine_li
 			/* boot-arg metal_dump=FNV (a diagnostic): that module's bytes into the log in hex, for the host's own
 			 * front end and compiler to take apart. What it prints is the system's code: it stays in the log. */
 			{
-				char args[1024] = {0}, *at;
-				size_t size = sizeof(args) - 1;
+				const char *at = hm_boot_arg("metal_dump=");
 
-				if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && (at = strstr(args, "metal_dump=")) != NULL &&
-				    (uint32_t)strtoul(at + 11, NULL, 16) == h) {
+				if (at != NULL && (uint32_t)strtoul(at, NULL, 16) == h) {
 					for (NSUInteger o = 0; o < [air length]; o += 64) {
 						char line[160];
 						size_t n = 0;

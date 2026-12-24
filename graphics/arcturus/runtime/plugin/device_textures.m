@@ -54,14 +54,7 @@ hm_target_samples(NSUInteger asked)
 		return asked;
 	}
 	if (boot < 0) {
-		char args[1024] = {0};
-		size_t size = sizeof(args) - 1;
-		const char *at;
-
-		boot = 2;
-		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && (at = strstr(args, "metal_max_samples=")) != NULL) {
-			boot = atoi(at + strlen("metal_max_samples="));
-		}
+		boot = hm_boot_arg_int("metal_max_samples=", 2);
 	}
 	int most = boot;
 	char word[8] = {0};
@@ -79,10 +72,7 @@ hm_compress_ok(void)
 	static int off = -1;
 
 	if (off < 0) {
-		char args[1024] = {0};
-		size_t size = sizeof(args) - 1;
-
-		off = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_noubwc") != NULL;
+		off = hm_boot_arg_set("metal_noubwc");
 	}
 	return !off;
 }

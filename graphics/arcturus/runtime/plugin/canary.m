@@ -46,10 +46,7 @@ hm_canary_on(void)
 	static BOOL file;
 
 	if (boot < 0) {
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
-
-		boot = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_canary=1") != NULL;
+		boot = hm_boot_arg_set("metal_canary=1");
 	}
 	if (boot) return YES;
 	if ((__atomic_fetch_add(&polls, 1, __ATOMIC_RELAXED) & 2047u) == 0) {

@@ -13,10 +13,7 @@ hm_paths_on(void)
 	static int on = -1;
 
 	if (on < 0) {
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
-
-		on = !(sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_paths=0") != NULL);
+		on = !hm_boot_arg_set("metal_paths=0");
 	}
 	return on == 1;
 }

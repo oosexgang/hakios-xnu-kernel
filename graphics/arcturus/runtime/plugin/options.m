@@ -28,10 +28,7 @@ hm_strict(void)
 		return strcmp(env, "1") == 0;
 	}
 	if (strict < 0) {
-		char args[1024] = {0};
-		size_t size = sizeof(args) - 1;
-
-		strict = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_strict") != NULL;
+		strict = hm_boot_arg_set("metal_strict");
 	}
 	return strict != 0;
 }
@@ -51,7 +48,7 @@ hm_window_server(void)
 }
 
 /* whether NAME is one of the comma-separated words of LIST (ending at space or NUL) */
-static bool
+bool
 hm_listed(const char *list, const char *name)
 {
 	size_t length = strlen(name), word;
@@ -81,8 +78,6 @@ hm_owner_app(void)
 bool
 hm_shown(const char *name)
 {
-	char args[1024] = "";
-	size_t size = sizeof(args) - 1;
 	const char *at;
 
 	if (name == NULL) {
@@ -91,64 +86,101 @@ hm_shown(const char *name)
 	if (strcmp(name, "backboardd") == 0) {
 		return true;
 	}
-	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0) {
-		args[0] = 0;
-	}
-	if ((at = strstr(args, "metal_not=")) != NULL && hm_listed(at + 10, name)) {
+	if ((at = hm_boot_arg("metal_not=")) != NULL && hm_listed(at, name)) {
 		return false;
 	}
-	if ((at = strstr(args, "arcturus_not=")) != NULL && hm_listed(at + 13, name)) {
-		return false;
-	}
-	if (strstr(args, "metal_all=1") != NULL || strstr(args, "arcturus_all=1") != NULL || hm_listed(HM_SHOWN, name)) {
+	if (hm_boot_arg_set("metal_all=1") || hm_listed(HM_SHOWN, name)) {
 		return true;
 	}
-	if ((at = strstr(args, "metal_procs=")) != NULL && hm_listed(at + 12, name)) {
+	if ((at = hm_boot_arg("metal_procs=")) != NULL && hm_listed(at, name)) {
 		return true;
 	}
-	if ((at = strstr(args, "arcturus_procs=")) != NULL && hm_listed(at + 15, name)) {
-		return true;
-	}
-	return strstr(args, "metal_apps=0") == NULL && strstr(args, "arcturus_apps=0") == NULL && hm_owner_app();
+	return !hm_boot_arg_set("metal_apps=0") && hm_owner_app();
 }
 
+/* the kernel's boot arguments, read once: they do not change while a process lives */
+const char *
+hm_boot_args(void)
+{
+	static char args[1024];
+	static dispatch_once_t once;
+
+	dispatch_once(&once, ^{
+		size_t size = sizeof(args) - 1;
+
+		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0) args[0] = 0;
+	});
+	return args;
+}
+
+/* where in ARGS a word starts with WHAT: past it, or NULL. A WHAT without a '=' is a flag, a word of its own: set as
+ * "flag" and "flag=anything" but not as "flag=0". */
+static const char *
+hm_boot_word(const char *args, const char *what)
+{
+	const size_t length = strlen(what);
+	const bool flag = strchr(what, '=') == NULL;
+
+	for (const char *at = args; (at = strstr(at, what)) != NULL; at += length) {
+		const char *end = at + length;
+
+		if (at != args && at[-1] != ' ' && at[-1] != '\t') continue;
+		if (!flag || *end == 0 || strchr(" \t\r\n", *end) != NULL) return end;
+		if (*end == '=' && !(end[1] == '0' && (end[2] == 0 || end[2] == ' '))) return end;
+	}
+	return NULL;
+}
+
+/* What follows WHAT ("metal_gmem=") in ARGS, or NULL when it is not there. Every argument of this plug-in's called
+ * metal_X may be given as arcturus_X too. */
+const char *
+hm_boot_arg_in(const char *args, const char *what)
+{
+	const char *at = hm_boot_word(args, what);
+	char other[96];
+
+	if (at == NULL && strncmp(what, "metal_", 6) == 0) {
+		snprintf(other, sizeof(other), "arcturus_%s", what + 6);
+		at = hm_boot_word(args, other);
+	}
+	return at;
+}
+
+const char *
+hm_boot_arg(const char *what)
+{
+	return hm_boot_arg_in(hm_boot_args(), what);
+}
+
+/* the same up to the word's end, into OUT; false when it was not given */
 bool
 hm_boot_arg_value(const char *what, char *out, size_t outCap)
 {
-	char args[1024] = "";
-	size_t size = sizeof(args) - 1;
-	const char *at = NULL;
-	size_t prefixLen = 0;
+	const char *v = hm_boot_arg(what);
+	size_t n;
 
-	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0) {
+	if (v == NULL) {
 		return false;
 	}
-	if ((at = strstr(args, what)) != NULL) {
-		prefixLen = strlen(what);
-	} else if (strncmp(what, "metal_", 6) == 0) {
-		char alt[96];
-		snprintf(alt, sizeof(alt), "arcturus_%s", what + 6);
-		if ((at = strstr(args, alt)) != NULL) {
-			prefixLen = strlen(alt);
-		}
-	}
-	if (at == NULL) {
-		return false;
-	}
-	if (out != NULL && outCap > 0) {
-		const char *v = at + prefixLen;
-		size_t n = strcspn(v, " \t\r\n");
-		if (n >= outCap) n = outCap - 1;
-		memcpy(out, v, n);
-		out[n] = '\0';
-	}
+	n = MIN(strcspn(v, " \t\r\n"), outCap - 1);
+	memcpy(out, v, n);
+	out[n] = 0;
 	return true;
+}
+
+/* a number, or ELSEWISE when the argument was not given */
+int
+hm_boot_arg_int(const char *what, int elsewise)
+{
+	const char *v = hm_boot_arg(what);
+
+	return v != NULL ? atoi(v) : elsewise;
 }
 
 bool
 hm_boot_arg_set(const char *what)
 {
-	return hm_boot_arg_value(what, NULL, 0);
+	return hm_boot_arg(what) != NULL;
 }
 
 /*

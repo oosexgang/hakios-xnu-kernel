@@ -387,6 +387,23 @@ samplers(id<MTLDevice> device)
 	[sampler release];
 }
 
+const char *hm_boot_arg_in(const char *args, const char *what);
+
+/* the kernel's line of arguments: an argument is a word of it, by either of its names */
+static void
+boot_args(void)
+{
+	static const char line[] = "nometal_strict metal_gmem=6 xmetal_skip=a metal_skip=b_c arcturus_paths=0 metal_noubwc=0 metal_trace_release metal_fps=draws";
+	const char *skip = hm_boot_arg_in(line, "metal_skip="), *gmem = hm_boot_arg_in(line, "metal_gmem=");
+
+	check("an argument is found where a word starts", skip != NULL && strncmp(skip, "b_c ", 4) == 0 && hm_boot_arg_in(line, "metal_strict") == NULL);
+	check("... with its value", gmem != NULL && atoi(gmem) == 6);
+	check("... by its arcturus_ name", hm_boot_arg_in(line, "metal_paths=0") != NULL);
+	check("a flag is set as a word or with a value, not with =0", hm_boot_arg_in(line, "metal_trace_release") != NULL &&
+		       hm_boot_arg_in(line, "metal_fps") != NULL && hm_boot_arg_in(line, "metal_noubwc") == NULL);
+	check("... and is not the start of a longer one", hm_boot_arg_in(line, "metal_trace") == NULL && hm_boot_arg_in("", "metal_fps") == NULL);
+}
+
 /* a texture's bytes staged ahead of it (ImageIO does): rows of blocks, a level after another, and nothing past a level */
 @protocol Layout
 - (NSUInteger)size;
@@ -740,6 +757,7 @@ main(void)
 		views(device, queue);
 		samplers(device);
 		argument_buffers(device);
+		boot_args();
 		layouts(device);
 		refusals();
 		drawables();

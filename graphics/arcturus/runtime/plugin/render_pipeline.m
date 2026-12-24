@@ -49,9 +49,7 @@ hm_vs_bytes(arcturus_engine_buffer *const *vs, const uint64_t *offsets, unsigned
 	static int traced = -1;
 
 	if (traced < 0) {
-		char args[1024] = {0};
-		size_t size = sizeof(args) - 1;
-		traced = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_trace_release") != NULL;
+		traced = hm_boot_arg_set("metal_trace_release");
 	}
 	if (traced && [self retainCount] == 1) {
 		char what[128];
@@ -344,9 +342,7 @@ HM_REFUSES_OUT_LOUD
 				static uint64_t dumped[8];
 				static int dump = -1;
 				if (dump < 0) {
-					char args[1024] = "";
-					size_t size = sizeof(args) - 1;
-					dump = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_air_dump=1") != NULL;
+					dump = hm_boot_arg_set("metal_air_dump=1");
 				}
 				for (unsigned d = 0; dump && d < 8; d++) {
 					if (dumped[d] == fnv) break;

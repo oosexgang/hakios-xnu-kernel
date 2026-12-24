@@ -34,10 +34,7 @@ hm_tracing(void)
 	static int on = -1;
 
 	if (on < 0) {
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
-
-		on = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_trace=1") != NULL;
+		on = hm_boot_arg_set("metal_trace=1");
 	}
 	return on == 1;
 }
@@ -51,15 +48,10 @@ hm_skip_word(void)
 	static int read;
 
 	if (!read) {
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
-		const char *at;
-
 		read = 1;
-		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && (at = strstr(args, "metal_skip=")) != NULL) {
-			at += strlen("metal_skip=");
-			for (size_t i = 0; i + 1 < sizeof(word) && at[i] != '\0' && at[i] != ' '; i++) {
-				word[i] = at[i] == '_' ? ' ' : at[i];
+		if (hm_boot_arg_value("metal_skip=", word, sizeof(word))) {
+			for (char *c = word; *c != 0; c++) {
+				if (*c == '_') *c = ' ';
 			}
 		}
 	}
@@ -77,14 +69,8 @@ hm_dump_config(const char *program, arcturus_engine_buffer *const *buffers, cons
 	static NSMutableSet *seen;
 
 	if (state < 0) {
-		char args[1024] = {0};
-		size_t size = sizeof(args) - 1;
-		const char *at;
-
 		state = 0;
-		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && (at = strstr(args, "metal_dump=cfg:")) != NULL) {
-			at += strlen("metal_dump=cfg:");
-			for (size_t i = 0; i + 1 < sizeof(name) && at[i] != '\0' && at[i] != ' '; i++) name[i] = at[i];
+		if (hm_boot_arg_value("metal_dump=cfg:", name, sizeof(name))) {
 			state = name[0] != '\0';
 			seen = [[NSMutableSet alloc] init];
 		}
@@ -125,10 +111,7 @@ hm_luma_boost_left_out(const char *program)
 		return NO;
 	}
 	if (keep < 0) {
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
-
-		keep = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_luma_boost=1") != NULL;
+		keep = hm_boot_arg_set("metal_luma_boost=1");
 		HM_ONCE("luma_boost: %s (metal_luma_boost=1 draws it)\n", keep ? "drawn" : "left out, the picture as it is");
 	}
 	return !keep;
@@ -156,15 +139,8 @@ hm_geom(const char *program, arcturus_engine_buffer *const *vs, const uint64_t *
 	static unsigned said;
 
 	if (from == -2) {
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
-		const char *at;
-
-		from = -1;
-		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && (at = strstr(args, "metal_geom=")) != NULL) {
-			from = atoi(at + strlen("metal_geom="));
-			start = hm_now();
-		}
+		from = hm_boot_arg_int("metal_geom=", -1);
+		start = hm_now();
 	}
 	if (from < 0 || said >= 400 || hm_now() - start < from || program == NULL) return;
 	said++;

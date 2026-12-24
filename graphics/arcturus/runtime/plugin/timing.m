@@ -173,14 +173,11 @@ ca_prof_start(void)
 	static dispatch_once_t once;
 
 	dispatch_once(&once, ^{
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
-		const char *at;
+		const int us = hm_boot_arg_int("ca_prof=", 0);
 		pthread_t sampler;
 
-		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 || (at = strstr(args, "ca_prof=")) == NULL) return;
-		ca_prof_us = (unsigned)atoi(at + 8);
-		if (ca_prof_us == 0) return;
+		if (us <= 0) return;
+		ca_prof_us = (unsigned)us;
 		pthread_create(&sampler, NULL, ca_prof_main, NULL);
 		hm_print("ca-prof: every thread looked at every %u us\n", ca_prof_us);
 	});
