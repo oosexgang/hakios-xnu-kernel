@@ -3873,6 +3873,17 @@ TEST(a_draw_tests_and_writes_depth_through_its_attachment) {
     Encoded early(r, kills, pass, dr);
     CHECK_EQ(early.reg(REG_A6XX_RB_DEPTH_PLANE_CNTL), uint32_t(A6XX_EARLY_Z));
     CHECK_EQ(early.reg(REG_A6XX_GRAS_SU_DEPTH_PLANE_CNTL), uint32_t(A6XX_EARLY_Z));
+    // so is one whose alpha is its coverage: SP and RB both told, and the alpha of 1 the RB's alone (turnip's tu6_emit_blend)
+    Program covers = flatProgram();
+    covers.alphaToCoverage = true;
+    Encoded coverage(r, covers, pass, dr);
+    CHECK_EQ(coverage.reg(REG_A6XX_RB_DEPTH_PLANE_CNTL), uint32_t(A6XX_LATE_Z));
+    CHECK_EQ(coverage.reg(REG_A6XX_SP_BLEND_CNTL), 0x500u);
+    CHECK_EQ(coverage.reg(REG_A6XX_RB_BLEND_CNTL), 0xffff0500u);
+    covers.alphaToCoverage = false, covers.alphaToOne = true;
+    Encoded one(r, covers, pass, dr);
+    CHECK_EQ(one.reg(REG_A6XX_SP_BLEND_CNTL), 0x100u);
+    CHECK_EQ(one.reg(REG_A6XX_RB_BLEND_CNTL), 0xffff0900u);
     // a pass that only clears the depth (the colour loads): a pass of its own
     RenderPass depthOnly = pass;
     depthOnly.load = LoadAction::kLoad;
@@ -3919,6 +3930,16 @@ TEST(a_pass_of_depth_alone_draws_depth) {
     CHECK(cb->status() == CommandBuffer::kCompleted);
     if (cb->status() != CommandBuffer::kCompleted) std::printf("       %s | %s\n", cb->error().c_str(), r.fake->stats().lastFault.c_str());
     CHECK_EQ(r.fake->stats().lastDraw.depthBase, d->gpuAddress());
+    CHECK_EQ(r.fake->stats().faults, 0u);
+    // a shadow of leaves: the colour nobody keeps is still handed over, for its alpha is the coverage
+    Program covers = flatProgram();
+    covers.alphaToCoverage = true;
+    Encoded leaves(r, covers, pass, dr);
+    CHECK_EQ(e.reg(REG_A6XX_SP_FS_RENDER_COMPONENTS), 0u);
+    CHECK_EQ(leaves.reg(REG_A6XX_SP_FS_RENDER_COMPONENTS), 0xfu);
+    CHECK_EQ(leaves.reg(REG_A6XX_SP_FS_OUTPUT_REG), c.reg(REG_A6XX_SP_FS_OUTPUT_REG));
+    CHECK_EQ(leaves.reg(REG_A6XX_RB_MRT_CONTROL), 0u);
+    CHECK(drawOnce(r, covers, pass, dr)->status() == CommandBuffer::kCompleted);
     CHECK_EQ(r.fake->stats().faults, 0u);
     // with no attachment at all there is nothing to draw into
     RenderPass none;

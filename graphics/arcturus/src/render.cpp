@@ -756,9 +756,6 @@ bool blendWords(const ColorBlend& b, const FormatInfo& f, BlendWords* out, std::
     return true;
 }
 
-// gl_frag_result / gl_varying_slot numbers the Stage tables carry (Mesa shader_enums.h:987): FRAG_RESULT_DATA0 is 4
-constexpr uint8_t kFragResultData0 = 4;
-
 // A draw, either WHOLE (its own pass: the batch start, the pass begin, the clears, the draw, the tail) or inside a pass
 // encodeBegin opened (the draw's state and the draw alone: TABLE is then the draw's own, holding only its descriptors;
 // the pass's table, which the batch start pointed the border colours at and the tail writes, is the pass's)
@@ -928,6 +925,14 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     if (whole && !clearsOf(pass, clears, why)) {
         return false;
     }
+    // the alpha of [[color(0)]] as coverage: its register goes to the RB with no attachment 0 as well, as turnip's does
+    // (tu6_emit_blend: "alpha-to-coverage is enabled but there are no color attachments")
+    bool floats0 = fs.colorRegid[0] != kRegidNone;
+    for (uint32_t k = 0; k < fs.numOutputs && k < kMaxStageOutputs; k++) {
+        if (fs.outputs[k].slot == kFragResultData0 && fs.outputs[k].pad != kElemFloat) floats0 = false;
+    }
+    const bool toCoverage = program.alphaToCoverage && floats0, toOne = program.alphaToOne && floats0;
+    const uint32_t handedMask = activeColorMask | (toCoverage ? 1u : 0u);
     BlendWords blends[kMaxColorOutputs] = {};
     uint32_t blendMask = 0;
     for (uint32_t i = 0; i < numRt; i++) {
@@ -1521,7 +1526,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // (the components of a slot drawn as unwritten -- no attachment for it in this pass -- taken out of the link's)
         uint32_t components = link.mrtComponents;
         for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-            if ((activeColorMask & (1u << i)) == 0) components &= ~(0xfu << (4 * i));
+            if ((handedMask & (1u << i)) == 0) components &= ~(0xfu << (4 * i));
         }
         // (a depth written by the stage, into a pass with a depth attachment: its register, and FRAG_WRITES_Z, as
         // tu6_emit_fs_outputs sets them for a stage writing FRAG_RESULT_DEPTH)
@@ -1530,7 +1535,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
                                               A6XX_SP_FS_OUTPUT_CNTL1_MRT(numRt)};
         uint32_t outCount = 3;
         for (uint32_t i = 0; i < numOut && i < kMaxColorOutputs; i++) {
-            const uint32_t regid = (activeColorMask & (1u << i)) != 0 ? fs.colorRegid[i] : kRegidNone;
+            const uint32_t regid = (handedMask & (1u << i)) != 0 ? fs.colorRegid[i] : kRegidNone;
             out[outCount++] = spFsOutputReg(regid, fs.colorHalf[i] != 0);
         }
         sFsOutputs.registers(REG_A6XX_SP_FS_RENDER_COMPONENTS, out, outCount);
@@ -1600,9 +1605,11 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     if (o.blendZsa) {
         // (ENABLE_BLEND is a mask of the targets that blend, one bit each; RB_MRT_CONTROL / BLEND_CONTROL per target)
         reg(stream, REG_A6XX_SP_BLEND_CNTL,
-            A6XX_SP_BLEND_CNTL_ENABLE_BLEND(blendMask) | A6XX_SP_BLEND_CNTL_UNK8 | (dual ? A6XX_SP_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u));
+            A6XX_SP_BLEND_CNTL_ENABLE_BLEND(blendMask) | A6XX_SP_BLEND_CNTL_UNK8 | (dual ? A6XX_SP_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u) |
+                (toCoverage ? A6XX_SP_BLEND_CNTL_ALPHA_TO_COVERAGE : 0u));
         reg(stream, REG_A6XX_RB_BLEND_CNTL,
-            rbBlendCntl(true) | A6XX_RB_BLEND_CNTL_ENABLE_BLEND(blendMask) | (dual ? A6XX_RB_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u));
+            rbBlendCntl(true) | A6XX_RB_BLEND_CNTL_ENABLE_BLEND(blendMask) | (dual ? A6XX_RB_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u) |
+                (toCoverage ? A6XX_RB_BLEND_CNTL_ALPHA_TO_COVERAGE : 0u) | (toOne ? A6XX_RB_BLEND_CNTL_ALPHA_TO_ONE : 0u));
         for (uint32_t i = 0; i < numRt; i++) {
             regs(stream, regRbMrt(REG_A6XX_RB_MRT_CONTROL, i), {blends[i].mrtControl, blends[i].mrtBlendControl});
         }
@@ -1610,12 +1617,12 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         regs(stream, REG_A6XX_RB_BLEND_RED_F32, {fui(draw.blendColor[0]), fui(draw.blendColor[1]), fui(draw.blendColor[2]), fui(draw.blendColor[3]), 0});
         // the depth test (tu6_emit_depth_stencil, tu_pipeline.cc:3300-3332: Z_READ with the test, Z_WRITE only with it)
         // and the Z mode (tu6_build_depth_plane_z_mode, tu_cmd_buffer.cc:5538-5583: LATE_Z with the test off or a kill
-        // that writes depth, EARLY_Z otherwise); with no depth attachment r3d's zeros and EARLY_Z, as measured
+        // that writes depth, or alpha to coverage, which is as good as one; EARLY_Z otherwise); with no depth attachment r3d's zeros and EARLY_Z, as measured
         const bool stencilWrites = st.enabled && (st.front.writeMask != 0 || st.back.writeMask != 0);
         // (a stage declared [[early_fragment_tests]] is tested first whatever it does: a fragment it discards has written
         // its depth -- "User defined early tests take precedence above all else")
         const a6xx_ztest_mode zmode = pass.depth == nullptr || fs.earlyTests != 0 ? A6XX_EARLY_Z
-                                      : (!depthTest && !st.enabled) || (fs.hasKill && (draw.depth.write || stencilWrites)) || fs.depthRegid != kRegidNone
+                                      : (!depthTest && !st.enabled) || toCoverage || (fs.hasKill && (draw.depth.write || stencilWrites)) || fs.depthRegid != kRegidNone
                                           ? A6XX_LATE_Z
                                           : A6XX_EARLY_Z;
         const uint32_t depthCntl = pass.depth == nullptr ? 0u

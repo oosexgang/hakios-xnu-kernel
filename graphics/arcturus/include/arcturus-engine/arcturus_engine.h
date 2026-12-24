@@ -430,7 +430,10 @@ void arcturus_engine_program_set_blend(arcturus_engine_program *program, int ena
  * -1 for any other count. A fragment function that reads its target was compiled for the count it was made with
  * (arcturus_engine_program_new_bitcode_samples): a draw of it into a target of another count is refused by name */
 int arcturus_engine_program_set_samples(arcturus_engine_program *program, unsigned samples);
-/* ...the same for colour attachment INDEX (0 to 7; 0 is the call above): -1 past 7 */
+/* MTLRenderPipelineDescriptor.alphaToCoverageEnabled and alphaToOneEnabled (both 0 until this is called): the alpha of
+ * [[color(0)]] says how many of a pixel's samples are drawn, and every float colour is then written with an alpha of 1 */
+void arcturus_engine_program_set_alpha(arcturus_engine_program *program, int to_coverage, int to_one);
+/* the blending of colour attachment INDEX (0 to 7; 0 is arcturus_engine_program_set_blend): -1 past 7 */
 int arcturus_engine_program_set_blend_at(arcturus_engine_program *program, unsigned index, int enabled, unsigned rgb_op, unsigned alpha_op,
     unsigned src_rgb, unsigned dst_rgb, unsigned src_alpha, unsigned dst_alpha, unsigned write_mask);
 

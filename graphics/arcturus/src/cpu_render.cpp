@@ -584,6 +584,8 @@ struct DrawJob {
     uint32_t stride = 0;           // the words of a vertex's varyings kept: as far as the fragment stage reads
     uint8_t clips = 0;             // the clip distances the vertex stage writes
     bool pointSize = false, dual = false, writesDepth = false, writesMask = false, early = false, fetchesTarget = false, perSample = false;
+    bool toCoverage = false;      // the alpha of colour 0 says how many of a pixel's samples are drawn
+    uint32_t toOne = 0;           // the colours written with an alpha of 1, a bit each
     uint32_t sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;   // the scissor and the viewport, inside the window
     uint64_t serial = 0;
     // what lies under it in the pass's colours is not seen again (a bit a colour), and it leaves nothing but colours
@@ -1468,7 +1470,7 @@ private:
         // whether a triangle of one colour may be laid down as one: nothing is asked of a pixel but that it is covered
         const Draw& a = d->d;
         tests_ = (a.stencil.enabled && p_.stencil.data != nullptr) || (p_.depth.data != nullptr && (a.depth.compare != 7 || a.depth.write));
-        washes_ = short_ && d->fs->steady && p_.samples == 1 && d->counter == nullptr && !d->dual && !d->writesDepth && !d->writesMask && !tests_;
+        washes_ = short_ && d->fs->steady && p_.samples == 1 && d->counter == nullptr && !d->dual && !d->writesDepth && !d->writesMask && !d->toCoverage && d->toOne == 0 && !tests_;
         for (uint32_t k = 0; k < kMaxColorOutputs && washes_; k++) {
             wash_[k].made = false;
             if (writes(k)) washes_ = washes(p_.color[k], d->blend[k]);
@@ -1838,6 +1840,17 @@ private:
                 LANES keep |= (outputs_[kOutSampleMask][i] >> s & 1) << i;
                 cover[s] &= keep;
             }
+            if (d.toCoverage) {
+                // (sample S is one of the round(alpha x samples) drawn; an alpha that is no number draws none)
+                const f32* alpha = reinterpret_cast<const f32*>(outputs_[kOutColors + 3]);
+                uint32_t keep = 0;
+                LANES keep |= uint32_t(alpha[i] * float(p_.samples) >= float(s) + 0.5f) << i;
+                cover[s] &= keep;
+            }
+        }
+        for (uint32_t m = d.toOne; m != 0; m &= m - 1) {
+            f32* alpha = reinterpret_cast<f32*>(outputs_[kOutColors + 4 * uint32_t(__builtin_ctz(m)) + 3]);
+            LANES alpha[i] = 1.0f;
         }
         if (!d.early) {
             alignas(64) float z[kLanes] = {};
@@ -2390,11 +2403,20 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
     j->writesMask = (fh.flags & kWritesSampleMask) != 0;
     j->fetchesTarget = (fh.flags & kReadsTarget) != 0;
     j->perSample = p->samples > 1 && (fh.flags & kPerSample) != 0;
+    // (a colour's class is the stage's own word for it: 0, floats; the alpha of integers is no share of anything)
+    uint32_t integers = 0;
+    for (uint32_t k = 0; k < fs.numOutputs && k < kMaxStageOutputs; k++) {
+        const uint32_t slot = fs.outputs[k].slot;
+        if (slot >= kFragResultData0 && slot < kFragResultData0 + kMaxColorOutputs && fs.outputs[k].pad != 0) integers |= 1u << (slot - kFragResultData0);
+    }
+    j->toCoverage = program.alphaToCoverage && fs.colorRegid[0] != a6xx::kRegidNone && (integers & 1) == 0;
+    j->toOne = program.alphaToOne ? j->written & ~integers : 0;
     // tested before the stage runs when that cannot be told from after: or when the stage asks for it
-    j->early = (fh.flags & kEarlyTests) != 0 || (fh.flags & (kHasKill | kHasStores | kWritesDepth | kWritesSampleMask)) == 0;
+    j->early = (fh.flags & kEarlyTests) != 0 ||
+               ((fh.flags & (kHasKill | kHasStores | kWritesDepth | kWritesSampleMask)) == 0 && !j->toCoverage);
     const bool tested = (d.stencil.enabled && p->stencil.data != nullptr) || (p->depth.data != nullptr && (d.depth.compare != 7 || d.depth.write));
     j->onlyColours = !tested && !j->writesDepth && (fh.flags & kHasStores) == 0 && j->counter == nullptr;
-    if (j->onlyColours && !j->writesMask && !j->fetchesTarget && !j->dual && (fh.flags & kHasKill) == 0) {
+    if (j->onlyColours && !j->writesMask && !j->toCoverage && !j->fetchesTarget && !j->dual && (fh.flags & kHasKill) == 0) {
         for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
             if ((j->written >> i & 1) && !j->blend[i].on && j->blend[i].channels == 0xf) j->hides |= 1u << i;
         }

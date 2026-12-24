@@ -1617,6 +1617,10 @@ void arcturus_engine_program_set_blend(arcturus_engine_program* p, int enabled, 
     arcturus_engine_program_set_blend_at(p, 0, enabled, rgbOp, alphaOp, srcRgb, dstRgb, srcAlpha, dstAlpha, writeMask);
 }
 
+void arcturus_engine_program_set_alpha(arcturus_engine_program* p, int toCoverage, int toOne) {
+    p->program->program.alphaToCoverage = toCoverage != 0;
+    p->program->program.alphaToOne = toOne != 0;
+}
 int arcturus_engine_program_set_samples(arcturus_engine_program* p, unsigned samples) {
     if (samples != 1 && samples != 2 && samples != 4) {
         failed("rasterSampleCount " + std::to_string(samples) + ": 1, 2 or 4 are served");

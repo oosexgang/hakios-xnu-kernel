@@ -626,6 +626,45 @@ TEST(processor_resolves_samples) {
     }
 }
 
+// alphaToCoverageEnabled: of a pixel's samples as many as the alpha says, and those alone reach the depth and the counter;
+// alphaToOneEnabled: what is written has an alpha of 1, which the coverage has not seen
+TEST(processor_takes_alpha_as_coverage) {
+    Device d;
+    const uint32_t W = 32, H = 16;
+    for (uint32_t samples : {1u, 2u, 4u}) {
+        for (uint32_t quarter = 0; quarter <= 4; quarter++) {
+            for (bool one : {false, true}) {
+                Scene s(d, PixelFormat::kRGBA32Float, W, H, samples, PixelFormat::kDepth32Float);
+                auto flat = d.texture(PixelFormat::kRGBA32Float, W, H);
+                auto counter = d.buffer(nullptr, 8);
+                if (samples > 1) s.pass.resolve = flat.get();
+                s.pass.clearDepth = 1;
+                s.draw.depth.compare = 1, s.draw.depth.write = true;   // Less
+                s.draw.visibility = counter.get(), s.draw.visibilityMode = 2, s.draw.visibilityReset = true;
+                std::vector<Vertex> v = {at(0, 0, W, H, 0.5f), at(2.0f * W, 0, W, H, 0.5f), at(0, 2.0f * H, W, H, 0.5f)};
+                for (Vertex& x : v) color(x, 1, 1, 1, float(quarter) / 4);
+                Pipeline p;
+                p.p.alphaToCoverage = true, p.p.alphaToOne = one;
+                s.add(p, v);
+                // behind it: what the samples left out still let through
+                s.draw.visibilityMode = 0;
+                std::vector<Vertex> behind = v;
+                for (Vertex& x : behind) x.p[2] = 0.75f, color(x, 0, 4, 0, 0);
+                Pipeline plain;
+                s.add(plain, behind);
+                finished(s.cb);
+                const uint32_t drawn = (quarter * samples + 2) / 4;   // round(alpha x samples)
+                const float share = float(drawn) / float(samples), alpha = one ? 1.0f : float(quarter) / 4;
+                const auto out = s.pixels<float>(samples > 1 ? flat : s.color);
+                uint32_t wrong = 0;
+                for (uint32_t i = 0; i < W * H; i++) wrong += out[4 * i] != share || out[4 * i + 1] != share + 4 * (1 - share) || out[4 * i + 3] != share * alpha;
+                CHECK_EQ(wrong, 0u);
+                CHECK_EQ(*static_cast<const uint64_t*>(counter->contents()), uint64_t(W) * H * drawn);
+            }
+        }
+    }
+}
+
 TEST(processor_culls_by_winding) {
     Device d;
     const uint32_t W = 32, H = 32;

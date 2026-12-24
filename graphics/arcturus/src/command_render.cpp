@@ -830,7 +830,8 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         const size_t baseLen = 2 * sizeof(void*) + 3 * sizeof(uint32_t) + sizeof program.blend + sizeof program.moreBlend + sizeof encodeOptions;
         staticKey.resize(baseLen);
         const void* ptrs[2] = {program.vs.k.words, program.fs.k.words};
-        const uint32_t sizes[3] = {program.vs.k.numWords, program.fs.k.numWords, program.samples};
+        const uint32_t sizes[3] = {program.vs.k.numWords, program.fs.k.numWords,
+                                   program.samples | (program.alphaToCoverage ? 0x100u : 0u) | (program.alphaToOne ? 0x200u : 0u)};
         uint8_t* dst = staticKey.data();
         std::memcpy(dst, ptrs, sizeof ptrs); dst += sizeof ptrs;
         std::memcpy(dst, sizes, sizeof sizes); dst += sizeof sizes;

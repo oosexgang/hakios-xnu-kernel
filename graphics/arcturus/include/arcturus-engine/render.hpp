@@ -71,6 +71,8 @@ struct StageInput {
     uint8_t flat;       // FS: INTERP_FLAT in VPC_VARYING_INTERP_MODE
     uint8_t half;
 };
+// FRAG_RESULT_DATA0: the slot of a fragment stage's [[color(0)]] (Mesa's shader_enums.h)
+inline constexpr uint8_t kFragResultData0 = 4;
 // one entry of ir3_shader_variant::outputs
 struct StageOutput {
     uint8_t slot;       // VARYING_SLOT_POS / VARYING_SLOT_VAR0 + k for a VS; FRAG_RESULT_DATA0 + n for an FS
@@ -247,6 +249,10 @@ struct Program {
     uint32_t fsIboBase = 0;
     // MTLRenderPipelineDescriptor.rasterSampleCount: 1, or the 2 or 4 samples of the multisample attachments it draws into
     uint32_t samples = 1;
+    // MTLRenderPipelineDescriptor.alphaToCoverageEnabled and alphaToOneEnabled: of a pixel's samples, as many are drawn as
+    // the alpha of [[color(0)]] says, whether or not there is an attachment 0; and every float colour is written with an
+    // alpha of 1 (which the coverage does not see). A colour of integers has no such alpha, and is drawn as it is.
+    bool alphaToCoverage = false, alphaToOne = false;
     // whether each stage stores to or does atomics on its device buffers (bit 0 the VS, bit 1 the FS), as the compiler
     // found in the NIR: a stage that only reads them may be replayed tile by tile (gmemDrawOk). A program not made by
     // linkProgram says all: unknown is taken as writing.
