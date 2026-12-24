@@ -1056,7 +1056,7 @@ void sample(const TextureView& t, const SamplerDesc& given, const TexCall& call,
 
     Coordinates c;
     coordinatesOf(t, call.x, call.y, dim == kTexDim3D || dim == kTexDimCube ? call.z : nullptr, call.layer, dim, &c);
-    const bool shadow = (call.flags & kTexShadow) && s.compareFunction != 0;
+    const bool shadow = (call.flags & kTexShadow) != 0 && call.reference != nullptr;
     if (op < kTexFetch && t.levels == 1 && s.minFilter == s.magFilter && s.minFilter < 2 && dim == kTexDim2D && !shadow && call.offset[0] == nullptr &&
         call.offset[1] == nullptr && shortWays() && sampleBytes(t, s, c, mask, out)) {
         return applySwizzle(t, mask, false, out);

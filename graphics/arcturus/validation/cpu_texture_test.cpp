@@ -113,3 +113,27 @@ TEST(processor_takes_a_cubes_gradients_as_the_directions) {
         }
     }
 }
+
+// Metal's sampler compares with Never unless it is told otherwise: nothing passes, and the depth itself is not the answer.
+TEST(processor_compares_with_never) {
+    float depth = 0.5f;
+    cpu::TextureView t;
+    t.data = reinterpret_cast<uint8_t*>(&depth), t.format = PixelFormat::kDepth32Float, t.sliceBytes = 4;
+    t.level[0].pitch = 4, t.level[0].width = t.level[0].height = 1;
+    Lanes half, reference;
+    half.all(0.5f), reference.all(0.25f);
+    for (uint32_t function = 0; function < 8; function++) {
+        const float passes[8] = {0, 1, 0, 1, 0, 1, 0, 1};      // (0.25 against 0.5)
+        SamplerDesc s;
+        s.compareFunction = function;
+        for (const uint32_t op : {uint32_t(cpu::kTexSample), uint32_t(cpu::kTexGather)}) {
+            cpu::TexCall c{};
+            c.flags = flagsOf(op, kTexDim2D) | cpu::kTexShadow, c.x = half.v, c.y = half.v, c.reference = reference.v;
+            uint32_t out[4][kLanes];
+            cpu::sample(t, s, c, ~0u, out);
+            float f;
+            memcpy(&f, &out[0][0], 4);
+            CHECK_EQ(f, passes[function]);
+        }
+    }
+}
