@@ -261,6 +261,79 @@ slices(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	[b release];
 }
 
+/* what a pass resolves: colour, by a pass and by a parallel one; depth not, which must not cost the pass its colour */
+static void
+resolves(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:16 height:16 mipmapped:NO];
+	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+	id<MTLTexture> flat = [device newTextureWithDescriptor:d];
+	d.usage = MTLTextureUsageRenderTarget;
+	d.storageMode = MTLStorageModePrivate;
+	d.textureType = MTLTextureType2DMultisample;
+	d.sampleCount = 4;
+	id<MTLTexture> samples = [device newTextureWithDescriptor:d];
+	d.pixelFormat = MTLPixelFormatDepth32Float;
+	id<MTLTexture> depth = [device newTextureWithDescriptor:d];
+	d.textureType = MTLTextureType2D;
+	d.sampleCount = 1;
+	id<MTLTexture> flatDepth = [device newTextureWithDescriptor:d];
+	const char *strict = getenv("ARCTURUS_ENGINE_STRICT");
+	char kept[8] = "";
+
+	check("4x colour and depth, and the textures they resolve into", flat != nil && samples != nil && depth != nil && flatDepth != nil);
+	if (strict != NULL) {
+		strlcpy(kept, strict, sizeof(kept));
+	}
+	for (int parallel = 0; parallel < 2; parallel++) {
+		for (int asked = 0; asked < 2; asked++) {
+			const uint32_t want = parallel ? 0xff00ff00u : 0xff0000ffu;     /* green, red */
+			uint32_t zero[256] = { 0 }, seen = 0;
+
+			setenv("ARCTURUS_ENGINE_STRICT", asked ? "1" : "0", 1);
+			[flat replaceRegion:MTLRegionMake2D(0, 0, 16, 16) mipmapLevel:0 withBytes:zero bytesPerRow:64];
+			const MTLCommandBufferStatus ended = run(queue, ^(id<MTLCommandBuffer> cb) {
+				MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+
+				pass.colorAttachments[0].texture = samples;
+				pass.colorAttachments[0].resolveTexture = flat;
+				pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+				pass.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+				pass.colorAttachments[0].clearColor = parallel ? MTLClearColorMake(0, 1, 0, 1) : MTLClearColorMake(1, 0, 0, 1);
+				pass.depthAttachment.texture = depth;
+				pass.depthAttachment.resolveTexture = flatDepth;
+				pass.depthAttachment.loadAction = MTLLoadActionClear;
+				pass.depthAttachment.storeAction = MTLStoreActionMultisampleResolve;
+				if (parallel) {
+					id<MTLParallelRenderCommandEncoder> p = [cb parallelRenderCommandEncoderWithDescriptor:pass];
+					id<MTLRenderCommandEncoder> one = [p renderCommandEncoder], two = [p renderCommandEncoder];
+					[two endEncoding];
+					[one endEncoding];
+					[p endEncoding];
+				} else {
+					[[cb renderCommandEncoderWithDescriptor:pass] endEncoding];
+				}
+			});
+			[flat getBytes:&seen bytesPerRow:64 fromRegion:MTLRegionMake2D(15, 15, 1, 1) mipmapLevel:0];
+			if (asked == 0) {
+				check(parallel ? "a parallel pass with a depth resolve is drawn, and its colour resolved" :
+				    "a pass with a depth resolve is drawn, and its colour resolved", ended == MTLCommandBufferStatusCompleted && seen == want);
+			} else if (parallel == 0) {
+				check("... and is an error where refusals are to be", ended == MTLCommandBufferStatusError);
+			}
+		}
+	}
+	if (strict != NULL) {
+		setenv("ARCTURUS_ENGINE_STRICT", kept, 1);
+	} else {
+		unsetenv("ARCTURUS_ENGINE_STRICT");
+	}
+	[flat release];
+	[samples release];
+	[depth release];
+	[flatDepth release];
+}
+
 /* views, and textures over a surface */
 static void
 views(id<MTLDevice> device, id<MTLCommandQueue> queue)
@@ -785,6 +858,7 @@ main(void)
 		buffers(device, queue);
 		pictures(device, queue);
 		slices(device, queue);
+		resolves(device, queue);
 		views(device, queue);
 		samplers(device);
 		argument_buffers(device);

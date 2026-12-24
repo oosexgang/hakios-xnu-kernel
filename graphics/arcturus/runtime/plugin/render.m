@@ -585,7 +585,7 @@
 		HM_ONCE("a depth store action (%lu) was set on a pass with no depth attachment; nothing to store\n", (unsigned long)action);
 		return;
 	}
-	_pass.depth_store_action = action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
+	_pass.depth_store_action = hm_depth_store(action);
 }
 
 - (void)setStencilStoreAction:(MTLStoreAction)action
@@ -598,7 +598,7 @@
 		HM_ONCE("a stencil store action (%lu) was set on a pass with no stencil attachment; nothing to store\n", (unsigned long)action);
 		return;
 	}
-	_pass.stencil_store_action = action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
+	_pass.stencil_store_action = hm_depth_store(action);
 }
 
 - (void)setColorStoreActionOptions:(MTLStoreActionOptions)options atIndex:(NSUInteger)index

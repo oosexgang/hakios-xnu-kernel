@@ -993,6 +993,7 @@ extern unsigned hm_reuse_checked, hm_reuse_racing;
 
 /* render_pass.m */
 BOOL hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pass *pass, ArcturusTexture **texture, char *why, size_t size);
+unsigned hm_depth_store(MTLStoreAction action);
 BOOL hm_owes_clear(const struct arcturus_engine_render_pass *pass);
 void hm_spend_clears(struct arcturus_engine_render_pass *pass);
 void hm_shadow_target(id texture, id<MTLCommandBuffer> cb);     /* CB writes the texture: a surface behind a copy gets it */

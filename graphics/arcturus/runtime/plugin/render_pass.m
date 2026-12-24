@@ -46,6 +46,22 @@ hm_store_of(MTLRenderPassColorAttachmentDescriptor *c, NSUInteger i, unsigned *s
 	return YES;
 }
 
+/*
+ * A depth or stencil attachment's store action as the core takes it: Unknown is a Store until -setDepthStoreAction: says
+ * otherwise, as for colour. A resolve of depth is not served, and is left out as any refused work is: the pass is drawn,
+ * its resolveTexture stays as it was. Handed on, the action had the core refuse each draw of the pass, its colours too --
+ * which is what metal_strict=1 still asks for.
+ */
+unsigned
+hm_depth_store(MTLStoreAction action)
+{
+	if ((action == MTLStoreActionMultisampleResolve || action == MTLStoreActionStoreAndMultisampleResolve) && !hm_strict()) {
+		HM_ONCE("refused: a depth or stencil resolve (store action %lu); its pass is drawn, its resolveTexture is not written\n", (unsigned long)action);
+		return (unsigned)(action == MTLStoreActionMultisampleResolve ? MTLStoreActionDontCare : MTLStoreActionStore);
+	}
+	return action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
+}
+
 BOOL
 hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pass *pass, ArcturusTexture **texture, char *why, size_t size)
 {
@@ -206,8 +222,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 	pass->clear_color[2] = clear.blue;
 	pass->clear_color[3] = clear.alpha;
 	if (depth != nil) {
-		/* the depth attachment: Metal's actions passed through (Unknown, 4, is a store until -setDepthStoreAction: says
-		 * otherwise, as for colour), the clear depth read only for a Clear; arcturus-engine judges the format and size */
+		/* the depth attachment: the clear depth read only for a Clear; arcturus-engine judges the format and size */
 		MTLRenderPassDepthAttachmentDescriptor *da = [d depthAttachment];
 
 		pass->depth = [(ArcturusTexture *)depth darwinTexture];
@@ -216,7 +231,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 		pass->depth_level = (unsigned)[da level];   /* the core refuses one past the texture's */
 		pass->depth_slice = (unsigned)[da slice];   /* a depth 2D array's layer (a shadow cascade); the core refuses one past them */
 		pass->depth_load_action = (unsigned)[da loadAction];
-		pass->depth_store_action = [da storeAction] == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)[da storeAction];
+		pass->depth_store_action = hm_depth_store([da storeAction]);
 		/* (a memoryless depth is not kept past its pass, whatever its store action: in tiles it lives in its bin alone) */
 		if ([(ArcturusTexture *)depth darwinMemoryless] && (hm_gmem_off() & 4096) == 0) pass->depth_store_action = (unsigned)MTLStoreActionDontCare;
 		pass->clear_depth = [da clearDepth];
@@ -226,7 +241,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 
 		pass->stencil = [(ArcturusTexture *)stencil darwinTexture];
 		pass->stencil_load_action = (unsigned)[sa loadAction];
-		pass->stencil_store_action = [sa storeAction] == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)[sa storeAction];
+		pass->stencil_store_action = hm_depth_store([sa storeAction]);
 		if ([(ArcturusTexture *)stencil darwinMemoryless] && (hm_gmem_off() & 4096) == 0) pass->stencil_store_action = (unsigned)MTLStoreActionDontCare;
 		pass->clear_stencil = [sa clearStencil] & 0xff;
 	}
