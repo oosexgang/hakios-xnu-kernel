@@ -215,7 +215,7 @@ def main(argv=None) -> int:
         if src.is_file():
             staged_files.append(copy_artifact(src, product_dir / dst_name))
 
-    helper_bin = ROOT / 'graphics/arcturus/helper/target/release/arcturus-helper'
+    helper_bin = ROOT / 'arcturus/helper/target/release/arcturus-helper'
     if helper_bin.is_file():
         staged_files.append(copy_artifact(helper_bin, product_dir / 'system/bin/arcturus-helper'))
 

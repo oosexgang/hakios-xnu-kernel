@@ -10,7 +10,7 @@
   `xnu-deps/`.
 - `userland/components/`: each file keeps the licence of where it came from. What came from `userland/` and `userland/darwin/`
   (the Metal device and its compiler's tests, the camera's capture device, the audio plug-in, the libraries put
-  into Darwin's programs) keeps HackiOS's, as above; `graphics/arcturus/` (Arcturus
+  into Darwin's programs) keeps HackiOS's, as above; `arcturus/` (Arcturus
   Engine: its `LICENSE` and `NOTICE`) and the files with an `SPDX-License-Identifier` say their own.
 - `tools/`, `tests/`, `pexpert/boards/`, `SETUP/` of this repository and the documentation written
   for it: MIT (`LICENSE`).

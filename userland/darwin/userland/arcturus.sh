@@ -3,10 +3,10 @@
 # the executable of ArcturusEngine.bundle, which root26-darwin.sh puts into /darwin/lib/ArcturusEngine.bundle
 # (and symlinks DarwinMetal.bundle -> ArcturusEngine.bundle for flashed system volume compatibility).
 #
-# Built from graphics/arcturus/runtime/plugin/*.m and runtime/ca_paths.c over out/ios/libarcturus-engine.a
-# (make ios MESA=1) and Mesa's compiler archives (graphics/arcturus/tools/mk-mesa.sh).
+# Built from arcturus/metal/plugin/*.m and metal/ca_paths.c over out/ios/libarcturus-engine.a
+# (make ios MESA=1) and Mesa's compiler archives (arcturus/tools/mk-mesa.sh).
 #
-# RUST=1: with the parts of the engine's core that are in Rust so far (graphics/arcturus/rust/README.md). No phone has run
+# RUST=1: with the parts of the engine's core that are in Rust so far (arcturus/rust/README.md). No phone has run
 # one yet, so without it the C++ they came from is built, as before.
 #
 # ARCTURUS_IMAGE_ROOT: where the small image is mounted when that is not /darwin (a tree made before
@@ -15,7 +15,7 @@ set -e
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=env.sh
 source "$RN/userland/env.sh"
-M=$IOS_REPO/graphics/arcturus
+M=$IOS_REPO/arcturus
 export IOS_ARCH=arm64e
 mkdir -p "$OBJ"
 "$M/tools/mk-mesa.sh" > "$OBJ/mk-mesa.log" 2>&1 || { tail -20 "$OBJ/mk-mesa.log" >&2; exit 1; }
@@ -31,9 +31,9 @@ trap 'rm -rf "$TMPMK" "$PARTS"' EXIT
 ROOT_DEF=()
 [ -z "${ARCTURUS_IMAGE_ROOT:-}" ] || ROOT_DEF=("-DHM_IMAGE_ROOT=\"$ARCTURUS_IMAGE_ROOT\"")
 pids=()
-for part in "$M"/runtime/plugin/*.m "$M/runtime/ca_paths.c"; do
+for part in "$M"/metal/plugin/*.m "$M/metal/ca_paths.c"; do
 	# shellcheck disable=SC2086
-	$DYN "${ROOT_DEF[@]}" -I"$M/include" -I"$M/runtime" -c -o "$PARTS/$(basename "$part").o" "$part" &
+	$DYN "${ROOT_DEF[@]}" -I"$M/include" -I"$M/metal" -c -o "$PARTS/$(basename "$part").o" "$part" &
 	pids+=($!)
 	while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do sleep 0.05; done
 done

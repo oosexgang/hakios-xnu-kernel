@@ -11,14 +11,14 @@ words a line: "gpu hang: ADDRESS AT/WORDS w0 ... w7". A report written again (th
 other) gives the same buffers: each line is taken once. Lines another message cut in two are left out, and the words
 they had are shown as deadbeef.
 
-The names of the packets, registers and events are those of graphics/arcturus/include/arcturus-engine (a6xx.hpp,
+The names of the packets, registers and events are those of arcturus/include/arcturus-engine (a6xx.hpp,
 pm4.hpp); what they do not name is shown by number.
 """
 import re
 import sys
 from pathlib import Path
 
-HEADERS = Path(__file__).resolve().parents[1] / 'graphics/arcturus/include/arcturus-engine'
+HEADERS = Path(__file__).resolve().parents[1] / 'arcturus/include/arcturus-engine'
 LINE = re.compile(r'gpu hang: ([0-9a-f]+) ([0-9a-f]{5})/([0-9a-f]{5}) ((?:[0-9a-f]{8} ){7}[0-9a-f]{8})\s*$')
 
 

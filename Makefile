@@ -34,7 +34,7 @@ help:
 	@echo "make package DEVICE=NAME [MODE=auto|open|full]   build product package in out/target/product/NAME/"
 	@echo "make bootimage DEVICE=NAME   build OpenCore EFI + OpenDuet boot.img into out/target/product/NAME/"
 	@echo "make opencore [CMD=\"...\"]   run embedded Darwin OpenCore (boot/opencore)"
-	@echo "make arcturus       build and test graphics/arcturus + arcturus-helper"
+	@echo "make arcturus       build and test arcturus + arcturus-helper"
 	@echo "make clean-out      remove out/target packaging outputs"
 	@echo "make kernel         build the kernel (makedefs/build.sh; doc/building/building.md says what it needs)"
 	@echo "make gsi            iOS as an Android GSI, a layer at a time (gsi/build.sh; doc/gsi/gsi.md)"
@@ -206,7 +206,7 @@ opencore:
 	tools/opencore.sh $(CMD)
 
 arcturus:
-	$(MAKE) -C graphics/arcturus check helper-test helper
+	$(MAKE) -C arcturus check helper-test helper
 
 clean-out:
 	rm -rf out

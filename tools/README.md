@@ -16,7 +16,7 @@ first lines; `make` lists the common ones.
 | `qemu-root.sh OUT.img` | A root for the kernel in QEMU made of nothing of Apple's: an APFS image with `/dev`, `/mnt`, `/tmp` and `/sbin/launchd`, which is `qemu-init/` built as a static program. The kernel runs it as its first process; it says what the kernel says of itself, then is a shell whose commands try the rest of the kernel. |
 | `analyze-userland.sh [--why]` | clang's static analyzer on the Darwin side's libraries and programs (`userland/userland/src`, `userland/darwin/userland`) against the SDK; what it finds is listed for a person to judge. The kernel's side is `makedefs/syntax-check.sh --analyze [--why]`. |
 | `bootargs.py` | Finds every boot argument the kernel reads, with the comment that describes it, and writes `doc/boot/boot-args.md` (`--write`; `--check` says whether it is current). |
-| `gpuhang.py` | Takes apart the command buffers the kernel writes into its log when the GPU does not answer (boot-arg `gpu_hang_dump=1`): packet by packet, with the names of `graphics/arcturus`'s headers. |
+| `gpuhang.py` | Takes apart the command buffers the kernel writes into its log when the GPU does not answer (boot-arg `gpu_hang_dump=1`): packet by packet, with the names of `arcturus`'s headers. |
 | `components.py` | Checks that `components` pins what the fetching scripts pin. |
 | `check-links.py` | Checks that every link and every repository path in the documentation points at something. |
 | `check-patches.py` | Checks that every hunk of `makedefs/patches` has the lines its header counts, and that `series` names the patches there are: a merge can break the first without a conflict. |

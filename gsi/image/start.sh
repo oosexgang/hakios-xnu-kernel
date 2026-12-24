@@ -209,7 +209,7 @@ if [ ! -e $LOG/var-in-memory ]; then
 		var_apfs=var_apfs=1
 	fi
 fi
-# Arcturus Engine (graphics/arcturus): Metal's own driver for the phone's Adreno, which darwin-gpud gives the kernel
+# Arcturus Engine (arcturus): Metal's own driver for the phone's Adreno, which darwin-gpud gives the kernel
 # through kgsl (gsi/gpud/kgsl.cpp, bsd/dev/gsi/gsi_kgsl.c), Metal's plug-in then Arcturus Engine's and the shaders
 # compiled in the processes that draw -- those the small image carries compiled (mkroot.sh's ARCTURUS_SEED) not
 # compiled again. Where kgsl has not the chip, or the GPU does not answer gpud's test, reims-vgpu's device as above, by
@@ -219,7 +219,7 @@ fi
 # (adb shell touch /data/local/tmp/darwin/noarcturus): reims-vgpu's always. Two runs with it in a row that ended in
 # under 5 minutes, not by the system's own restart or power-off, and the next ones are reims-vgpu's until
 # $LOG/arcturus-failed goes (adb shell rm, as root; or $LOG/arcturus-anew, which the next start takes away with it).
-# Every A6XX Adreno is Arcturus Engine's (graphics/arcturus/include/arcturus-engine/chip.hpp, Mesa's table): the
+# Every A6XX Adreno is Arcturus Engine's (arcturus/include/arcturus-engine/chip.hpp, Mesa's table): the
 # A635 family of redwood's 642L verified, the others experimental -- gpud's log (console.log) says which the phone's
 # is. On an experimental one, three hangs of the GPU in a run have gpud make $LOG/arcturus-hangs, and the next runs
 # are reims-vgpu's until it goes as $LOG/arcturus-failed does. A chip of no row, or of the A7XX's, is reims-vgpu's.

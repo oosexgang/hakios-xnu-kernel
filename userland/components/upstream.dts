@@ -106,7 +106,7 @@
 		what = "freedreno and the AIR-to-NIR shader frontend patches, for OpenGL ES and Metal on the Adreno";
 		source = "https://archive.mesa3d.org/";
 		pins = "25.0.7", "592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6";
-		pinned-in = "graphics/arcturus/tools/mk-mesa.sh";
+		pinned-in = "arcturus/tools/mk-mesa.sh";
 		used-for = "the shader compiler of Arcturus Engine";
 		licence = "MIT";
 	};

@@ -4,7 +4,7 @@
  * via /private/var/tmp/arcturus_warmup.go, while passing all touches/swipes outside buttons through.
  * Disable via boot-arg arcturus_hud=0.
  *
- * Shown only once Arcturus Engine (backboardd's, graphics/arcturus/runtime/ArcturusEngineCA.m) has said in this boot
+ * Shown only once Arcturus Engine (backboardd's, arcturus/metal/plugin/folds.m) has said in this boot
  * that it has stages to read in and waits for Start: a phone whose GPU is not Arcturus Engine's (reims-vgpu's device,
  * or none at all) has nothing for it to do, and gets no sheet.
  */

@@ -16,6 +16,12 @@ tags yet, so the current work is one section.
   the same. What moved commands: `kernel/build.sh` is `makedefs/build.sh`, `./bench` is `tools/bench`, `./envsetup.sh` is
   `SETUP/envsetup.sh`. The whole table is in [migrating.md](building/migrating.md).
 
+- **The graphics engine has a place of its own.** `graphics/arcturus/` is `arcturus/`, and its sources lie by what they are
+  for: `core/`, `compiler/`, and an executor each in `adreno/` and `cpu/`. Its tests with the shader compiler in, and the
+  comparison with a Mac's GPU, now run on a Mac, and found shaders that were compiled wrong: `clz`, `ctz`, `popcount`,
+  `reverse_bits` and the bit-field functions of anything but a 32-bit integer. A phone compiles its shaders again once.
+  **Not seen on a phone yet.** What went where: [migrating.md](building/migrating.md).
+
 - **iOS as an Android GSI, built in layers.** The kernel can be compiled as a Linux program and run on the Linux an Android
   phone already has: a system image DSU installs, the phone's own boot image and vendor partition untouched, the hardware
   driven through Android's HALs. It comes from hakios-gsi (vcvkk). `gsi/build.sh` makes it in six layers (Google's
@@ -38,9 +44,9 @@ tags yet, so the current work is one section.
   bit but for sRGB's curve and 5-bit targets, which that GPU has more coarsely. **Not seen on a phone yet.**
 
 - **The graphics engine begins to move to Rust.** The reader of Apple's shader libraries, the cutting of command
-  streams, the lists of the GPU's memory, the layout of its tiles and of textures, the link of two stages, the packets around a pass's draws and of the 2D engine's copies, and the PVRTC decoder are in `graphics/arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
+  streams, the lists of the GPU's memory, the layout of its tiles and of textures, the link of two stages, the packets around a pass's draws and of the 2D engine's copies, and the PVRTC decoder are in `arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
   the same bytes in the tests and have to give the same answer. It makes nothing faster to look at: what it is for is that a
-  spoiled file cannot make the engine read outside it. **Not seen on a phone yet.** ([the crate's README](../graphics/arcturus/rust/README.md))
+  spoiled file cannot make the engine read outside it. **Not seen on a phone yet.** ([the crate's README](../arcturus/rust/README.md))
 
 - **The GSI's drivers, tried without a phone.** Disks, touch, sound, sensors, cameras, positions and Wi-Fi of the kernel that
   runs as a Linux program had no test; a Linux played by the build machine found twelve faults, now mended. A write that had
@@ -122,7 +128,7 @@ tags yet, so the current work is one section.
   `metal_cpu=1` asks for the processor anywhere and `metal_cpu=0` forbids it. It runs the same shaders and passes and is
   slower than a GPU. Against a Mac's real GPU 177 comparisons of shaders, textures and pictures agree. On the POCO X5 Pro
   with its GPU off iOS starts and draws this way, at 10 to 20 frames a second: usable, not smooth. Mali and other GPUs
-  still have no driver of their own; where one goes is in [the engine's README](../graphics/arcturus/README.md). The
+  still have no driver of their own; where one goes is in [the engine's README](../arcturus/README.md). The
   Adreno's machine code is what it was, on the 3398 iOS shaders compared before and after.
 - **Metal, nearer to what Apple's does.** A buffer copy or fill past the end is left out like any other refused work, and no longer
   takes the frame it was in with it; nor does a depth resolve, which is not served, take its pass. Kernels store into 1D
@@ -411,7 +417,7 @@ tags yet, so the current work is one section.
   takes the answer of the device's cache flush after a write (`ufs_service.c`): a failed flush and a read back from the
   cache said "written" of blocks not on the flash. A review of the whole write path found nothing that could write
   outside the darwin partition or at the wrong block.
-- The Metal plug-in (`graphics/arcturus`, five new tests): a draw into another slice or depth layer of the same
+- The Metal plug-in (`arcturus`, five new tests): a draw into another slice or depth layer of the same
   texture joined the open pass and landed on the first slice; a mip level past the texture's made the default viewport
   loop four billion times; a fragment shader with enough varyings wrote past the link's mask into the position's
   location; and a command buffer, or a tile pass's draws, longer than an indirect buffer's 2^20 words was handed to the
@@ -711,7 +717,7 @@ tags yet, so the current work is one section.
   pixel types were read as 16-bit; the Metal drawable's first use on two threads at once gave one of them no GPU; a
   PosterBoard dictionary leaked on every retried check.
 
-- The Metal driver's core (`graphics/arcturus`), all found in review before a phone has run it: an indirect
+- The Metal driver's core (`arcturus`), all found in review before a phone has run it: an indirect
   draw's, an indirect dispatch's, a visibility result's and an argument-buffer member's offset were each added to a
   size and the sum could wrap past the buffer and still pass the bounds test, so the GPU read or wrote just before a
   buffer (one client's memory is every client's); a surface wrapped again while its `Buffer` was being destroyed
@@ -769,7 +775,7 @@ tags yet, so the current work is one section.
 - **The graphics engine's renderer in four files.** `render.cpp` had 4790 lines; a pass's layout in tiles is now
   `render_gmem.cpp`, its start, clears, tail and copies `render_pass.cpp`, joining draws into one pass
   `command_render.cpp`, and the packets every encoder writes `packets.hpp`.
-  Code moved, not changed. `make -C graphics/arcturus check` ends again on macOS 27, where programs with the address
+  Code moved, not changed. `make -C arcturus check` ends again on macOS 27, where programs with the address
   sanitizer hang.
 - `Kconfig`, `tools/kconfig.py` (check, list, config, header, savedefconfig) and the fragments of
   `SETUP/configs/kconfig/`: every driver described, common to every Snapdragon or of a particular part; `make

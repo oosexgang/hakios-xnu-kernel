@@ -1,0 +1,237 @@
+// The C++ interfaces of the parts that are in Rust (rust/): the vectors and strings the rest of the engine takes, made of
+// what core_rs.hpp's calls give. Empty in a build without RUST=1.
+//
+// SPDX-License-Identifier: MIT
+#include "core/core_rs.hpp"
+
+#ifdef ARCTURUS_ENGINE_RUST
+
+#include <cstdlib>
+
+#include "adreno/a6xx.hpp"
+#include "core/gpu.hpp"
+#include "core/metallib.hpp"
+#include "adreno/pm4.hpp"
+#include "adreno/gmem_tiles.hpp"
+#include "core/gpu_lists.hpp"
+#include "core/layout.hpp"
+#include "compiler/link.hpp"
+#include "adreno/pass_packets.hpp"
+#include "core/pvrtc.hpp"
+#include "core/rows.hpp"
+
+namespace arcturus::engine {
+
+bool MetalLibrary::parseRust(const uint8_t* data, size_t size) {
+    functions_.clear();
+    why_.clear();
+    size_t slice = 0, sliceSize = 0;
+    arcturus_rs_library library;
+    int32_t r = arcturus_rs_metallib_open(data, size, &slice, &sliceSize, &library);
+    if (r != 0) return refuse(arcturus_rs_metallib_why(r));
+    data_ = data + slice;
+    size_ = sliceSize;
+    version_[0] = library.version[0];
+    version_[1] = library.version[1];
+    arcturus_rs_function f;
+    while ((r = arcturus_rs_metallib_next(data_, size_, &library, &f)) == 0) {
+        MetalFunction& to = functions_.emplace_back();
+        to.name.assign(reinterpret_cast<const char*>(f.name), f.name_size);
+        to.type = f.kind;
+        for (int i = 0; i < 4; i++) to.air[i] = f.air[i];
+        to.moduleOffset = f.module_offset;
+        to.moduleSize = f.module_size;
+    }
+    return r < 0 || refuse(arcturus_rs_metallib_why(r));
+}
+
+bool MetalLibrary::bitcodeRust(const MetalFunction& f, const uint8_t** bytes, uint64_t* length) const {
+    uint64_t at = 0;
+    if (!arcturus_rs_metallib_bitcode(data_, size_, f.moduleOffset, f.moduleSize, &at, length)) return false;
+    *bytes = data_ + at;
+    return true;
+}
+
+namespace pm4 {
+
+std::vector<std::pair<uint32_t, uint32_t>> ibRunsRust(const std::vector<uint32_t>& words, uint32_t max) {
+    std::vector<std::pair<uint32_t, uint32_t>> runs;
+    for (size_t start = 0; start < words.size();) {
+        const size_t end = arcturus_rs_pm4_run_end(words.data(), words.size(), start, max);
+        runs.emplace_back(uint32_t(start), uint32_t(end - start));
+        start = end;
+    }
+    return runs;
+}
+
+}  // namespace pm4
+
+namespace gpu_lists {
+
+static_assert(sizeof(PooledBo) == 32 && offsetof(PooledBo, size) == 8 && offsetof(PooledBo, iova) == 16, "rust/src/gpu_lists.rs");
+static_assert(sizeof(MsmSubmitBo) == 16 && offsetof(MsmSubmitBo, handle) == 4 && offsetof(MsmSubmitBo, presumed) == 8, "rust/src/gpu_lists.rs");
+
+size_t pickRust(const std::vector<PooledBo>& pool, uint64_t want, uint32_t flags) {
+    return arcturus_rs_pool_pick(pool.data(), pool.size(), want, flags);
+}
+
+size_t surplusRust(const std::vector<PooledBo>& pool, uint64_t bytes, uint64_t mostBytes, size_t most) {
+    return arcturus_rs_pool_surplus(pool.data(), pool.size(), bytes, mostBytes, most);
+}
+
+void mergeRust(std::vector<MsmSubmitBo>& bos) {
+    uint32_t few[256] = {};           // (most submissions': no memory is asked for)
+    std::vector<uint32_t> many;
+    size_t slots = 16;
+    while (slots < 2 * bos.size()) slots *= 2;
+    if (slots > 256) many.resize(slots);
+    bos.resize(arcturus_rs_submit_merge(bos.data(), bos.size(), many.empty() ? few : many.data(), slots));
+}
+
+}  // namespace gpu_lists
+
+namespace render {
+namespace {
+
+static_assert(kMaxColorOutputs == 8 && a6xx::kTileAlignW == 32 && a6xx::kTileAlignH == 16 && a6xx::kTileMaxW == 1024 && a6xx::kTileMaxH == 1008,
+              "rust/src/tiles.rs");
+
+arcturus_rs_plan planOf(const GmemPlan& p) {
+    arcturus_rs_plan r{};
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) r.colour[i] = {p.base[i], p.room[i], p.bpp[i]};
+    r.depth = {p.depthBase, p.depthRoom, p.depthBpp};
+    r.stencil = {p.stencilBase, p.stencilRoom, p.stencilBpp};
+    r.unplanned = p.unplanned, r.square = p.square, r.x0 = p.x0, r.y0 = p.y0;
+    r.bin_w = p.binW, r.bin_h = p.binH, r.cols = p.cols, r.rows = p.rows;
+    return r;
+}
+
+}  // namespace
+
+static_assert(sizeof(Linkage) == 228 && offsetof(Linkage, cnt) == 128 && offsetof(Linkage, varmask) == 136 && offsetof(Linkage, positionLoc) == 152 &&
+                  offsetof(Linkage, interpMode) == 156 && offsetof(Linkage, mrtComponents) == 220 && offsetof(Linkage, psizeLoc) == 224 &&
+                  sizeof(StageInput) == 8 && sizeof(StageOutput) == 4 && kMaxStageOutputs == 32 && a6xx::kRegidNone == 0xfc,
+              "rust/src/link.rs");
+
+LinkRefusal linkRust(const Stage& vs, const Stage& fs, Linkage* out) {
+    const arcturus_rs_stages stages = {vs.outputs,
+                                       fs.inputs,
+                                       fs.colorRegid,
+                                       std::min(vs.numOutputs, kMaxStageOutputs),
+                                       std::min(fs.numInputs, kMaxStageInputs),
+                                       std::min(fs.numColorOutputs, kMaxColorOutputs),
+                                       fs.totalIn,
+                                       vs.positionRegid,
+                                       vs.pointSizeRegid};
+    uint32_t refused[3];
+    arcturus_rs_link(&stages, out, refused);
+    return {LinkRefusal::Why(refused[0]), refused[1], refused[2]};
+}
+
+bool gmemTilesRust(GmemPlan* plan, const uint32_t area[4]) {
+    arcturus_rs_plan r = planOf(*plan);
+    if (!arcturus_rs_gmem_tile(&r, area)) return false;
+    plan->x0 = r.x0, plan->y0 = r.y0;
+    plan->binW = r.bin_w, plan->binH = r.bin_h, plan->cols = r.cols, plan->rows = r.rows;
+    for (int k = 0; k < 4; k++) plan->area[k] = area[k];
+    return true;
+}
+
+bool gmemShareRust(GmemPlan* plan, uint32_t touched) {
+    arcturus_rs_plan r = planOf(*plan);
+    if (!arcturus_rs_gmem_share(&r, touched, a6xx::kGmemCcuColorOffset & ~0x3fffu)) return false;
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) plan->room[i] = r.colour[i].room, plan->bpp[i] = r.colour[i].bpp;
+    return true;
+}
+
+}  // namespace render
+
+namespace layout {
+namespace {
+arcturus_rs_format of(const FormatInfo& f) { return {f.bytesPerPixel, f.blockW, f.blockH, f.depth, f.stencil}; }
+TextureLevel of(const arcturus_rs_level& l) { return {l.offset, l.pitch, l.width, l.height}; }
+Plane of(const arcturus_rs_plane& p) { return {p.pitch, p.bytes}; }
+}  // namespace
+
+uint64_t pitchRust(const FormatInfo& format, uint32_t width) { return arcturus_rs_layout_pitch(of(format), width); }
+TextureLevel levelRust(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t levels, uint32_t level) {
+    return of(arcturus_rs_layout_level(of(format), width, height, levels, level));
+}
+TextureLevel depthLevelRust(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t level) {
+    return of(arcturus_rs_layout_depth_level(of(format), width, height, level));
+}
+uint64_t bytesRust(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t levels) { return arcturus_rs_layout_bytes(of(format), width, height, levels); }
+Plane depthPlaneRust(uint32_t bytesPerPixel, uint32_t width, uint32_t height, uint32_t samples) {
+    return of(arcturus_rs_layout_depth_plane(bytesPerPixel, width, height, samples));
+}
+Plane stencilPlaneRust(uint32_t width, uint32_t height, uint32_t samples) { return of(arcturus_rs_layout_stencil_plane(width, height, samples)); }
+bool reachRust(uint64_t rows, uint64_t row, uint64_t bytesPerRow, uint64_t images, uint64_t bytesPerImage, uint64_t* out) {
+    return arcturus_rs_layout_reach(rows, row, bytesPerRow, images, bytesPerImage, out);
+}
+
+}  // namespace layout
+
+namespace rows {
+
+static_assert(sizeof(Cut) == 64 && offsetof(Cut, height) == 48 && sizeof(Piece) == 48 && offsetof(Piece, fromX) == 16 && kSide == 0x4000, "rust/src/rows.rs");
+
+Cut cutRust(const render::Rows& r) {
+    Cut c;
+    arcturus_rs_rows_cut(r.from, r.to, r.fromPitch, r.toPitch, r.width, r.height, r.bytes, &c);
+    return c;
+}
+bool nextRust(Cut* cut, Piece* out) { return arcturus_rs_rows_next(cut, out); }
+
+}  // namespace rows
+
+namespace pass_packets {
+namespace {
+
+static_assert(sizeof(Surface) == 40 && offsetof(Surface, format) == 16 && sizeof(Settle) == 24 && sizeof(Fill) == 72 && offsetof(Fill, value) == 40 &&
+                  sizeof(Copy) == 144 && offsetof(Copy, read) == 80 && offsetof(Copy, between) == 120 && sizeof(render::Rows) == 48 &&
+                  offsetof(render::Rows, height) == 40 && sizeof(arcturus_rs_rows_at) == 80,
+              "rust/src/pass_packets.rs");
+static_assert(render::kTableTimestampsAt == 0 && render::kTableDepthFlushAt == 16 && render::kDepthFlushValue == 5, "rust/src/pass_packets.rs: tail");
+
+// the packets WRITE puts into the words it is given, at the stream's end
+template <typename Write>
+void append(pm4::Stream& stream, Write write) {
+    uint32_t words[kMostWords] = {};
+    const size_t count = write(words, kMostWords);
+    if (count > kMostWords) abort();   // (a test holds every one of them to that many)
+    stream.appendWords(words, count);
+}
+
+}  // namespace
+
+void startRust(pm4::Stream& stream, uint32_t w, uint32_t h, uint64_t border, uint32_t what) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_pass_start(to, room, w, h, border, what); });
+}
+void tailRust(pm4::Stream& stream, uint64_t table, uint32_t what) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_pass_tail(to, room, table, what); });
+}
+void flushRust(pm4::Stream& stream, uint64_t table, bool cache) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_pass_flush(to, room, table, cache); });
+}
+void settleRust(pm4::Stream& stream, const Settle& s) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_settle(to, room, &s); });
+}
+void fillRust(pm4::Stream& stream, const Fill& f, const Settle& after) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_fill(to, room, &f, &after); });
+}
+void copyRust(pm4::Stream& stream, const Copy& c, const Settle& after) {
+    append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_copy(to, room, &c, &after); });
+}
+void rowsRust(pm4::Stream& stream, const render::Rows* copies, size_t count) {
+    arcturus_rs_rows_at at = {};
+    for (bool more = true; more;) append(stream, [&](uint32_t* to, size_t room) { return arcturus_rs_rows(to, room, copies, count, &at, &more); });
+}
+
+}  // namespace pass_packets
+
+void pvrtc::decodeRust(const uint8_t* data, uint32_t w, uint32_t h, uint32_t bpp, uint8_t* rgba) {
+    (void)arcturus_rs_pvrtc_decode(data, arcturus_rs_pvrtc_blocks_reached(w, h, bpp), w, h, bpp, rgba, size_t(w) * h);
+}
+}  // namespace arcturus::engine
+
+#endif

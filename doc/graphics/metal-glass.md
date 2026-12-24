@@ -1,10 +1,10 @@
 # Metal for Liquid Glass on Renoir (Darwin 27): state and plan
 
 <!-- paths of the old layout -->
-This is the record of the first driver, `components/metal/`, which Arcturus Engine (`graphics/arcturus/`,
+This is the record of the first driver, `components/metal/`, which Arcturus Engine (`arcturus/`,
 [metal-plugin.md](metal-plugin.md)) has replaced: its sources and the checks named here are in the history
 (`git log -- components/metal`), no longer in the tree. The compiler's front end went on into
-`graphics/arcturus/tools/mesa/air/`.
+`arcturus/compiler/air/`.
 
 Liquid Glass, CASDF shapes and the large lock-screen clock are drawn by CoreAnimation's **Metal** renderer, in
 backboardd. Darwin 27 has no OpenGL renderer left, and its software renderer skips these effects. That is why the
@@ -52,7 +52,7 @@ week before these were 20 frames a second everywhere and 31–36 ms for the home
 | --- | --- | --- |
 | Adreno 642 bring-up, Renoir profile (chip 0x06060010, 285–490 MHz, zap shader via TrustZone) | `drivers/gpu/adreno.c`; the profile is `gpu { }` of the renoir package's board file (`renoir/board.dts` on the `devices` branch) | `gpu=1` started it on 2026-11-07: GPU clock measured at 490,001,684 Hz |
 | GPU service for user space (msm-shaped GEM/submit through IOKit) | `drivers/iokit/BoardGPU.cpp` | Mesa's shim and the Metal device both use it |
-| AIR → NIR → ir3 compiler (Mesa frontend) | `graphics/arcturus/tools/mesa/air/`, `air-*.patch` | 321/321 entry points of the Darwin 16 corpus compile; 255 numerically identical to LLVM; 30 ran on an Adreno (`components/metal/docs/air.md`) |
+| AIR → NIR → ir3 compiler (Mesa frontend) | `arcturus/compiler/air/`, `air-*.patch` | 321/321 entry points of the Darwin 16 corpus compile; 255 numerically identical to LLVM; 30 ran on an Adreno (`components/metal/docs/air.md`) |
 | Metal device plug-in (`_MTLDevice` subclass, buffers, textures, render/compute, depth/stencil, argument buffers) | `components/metal/src/metal_driver.m` | Written and measured against Darwin 16 and 26's Metal; not packaged for Darwin 27 |
 | Liquid Glass validation: QuartzCore's own pipelines drawn by Apple's GPU and by ours, compared pixel by pixel | `components/metal/tools/air/glassref.m`, `glasscase.c`, `glasscases.sh` | Built for Darwin 26's `default.metallib`; needs a Mac with an Apple GPU to record cases |
 | MetalPerformanceShaders for CA's blurs (`productName` = "Paravirtual device") | `metal_driver.m` | Darwin 26 |
@@ -99,7 +99,7 @@ With Darwin 27.2's files at hand (24B119, `darwin/tools/aea.py`), step 4 started
 - **The host build is Mesa 26.2.5.** `components/metal/tools/air/mk-host.sh` now builds the release and the patch the
   phone's library is built from (`components/metal/tools/mesa26/darwin.patch`); it had stayed on Mesa 25.0.7, whose NIR the
   frontend no longer compiles against. It needs `libdrm-dev` on Ubuntu for freedreno's DRM layer.
-- **`graphics/arcturus/tools/mesa/air/nir_air.h` was missing** from the repository (every frontend source includes it). It is
+- **`arcturus/compiler/air/nir_air.h` was missing** from the repository (every frontend source includes it). It is
   written again from what the sources use: the sampler word's fields and enumerations, the argument-buffer
   and raster-order-group fields of a resource, vertex attributes, notes, linked functions and four-word
   function constants.

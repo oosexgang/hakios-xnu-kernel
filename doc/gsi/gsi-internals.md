@@ -351,7 +351,7 @@ finger dragged slowly on the lock screen, the command processor read them at 0 (
 skipped the command and gave the context up after three faults, and frames came without the clock, the date and the
 buttons -- 43 and 52 faults in two 15-second drags, 23 such frames among 331, none with kgsl's preemption off. The
 plug-in now sets a preamble the command processor runs on coming back (`CP_SET_AMBLE`, `render::binPreamble` in
-graphics/arcturus: the static registers outside the banks, `RB_CCU_CNTL`, the bins' `VSC_STATE`), gives each tile its
+arcturus: the static registers outside the banks, `RB_CCU_CNTL`, the bins' `VSC_STATE`), gives each tile its
 streams by address, and clears the preamble after the pass: three drags, 116 to 511 preemptions each, without a fault,
 and none of 293 frames without the clock, the date and the buttons; the same image booted with `metal_bin_preamble=0`
 (the plug-in as before): 2 and 61 faults, 13 contexts given up. That count looked at whole layers; looked at block by
@@ -509,7 +509,7 @@ where the linker gives it the system's libraries. It says HELLO on the launcher'
   (`DarwinMetal.bundle/reims-graphics` of the small image) into rings, run by metal2vulkan on the vendor's Vulkan driver, or on
   Mesa's Turnip. Its region is views of the machine's memory; the kernel's side is `GsiGpu.cpp`.
 - **Arcturus Engine's** (`GSI_GPU_KIND_KGSL`): the GPU taken through Linux's kgsl as Darwin's own phones take it through
-  their driver (`bsd/dev/board/gpu/adreno.c`). The plug-in, `graphics/arcturus`, compiles Metal's shaders into Adreno's
+  their driver (`bsd/dev/board/gpu/adreno.c`). The plug-in, `arcturus`, compiles Metal's shaders into Adreno's
   code in the process that draws and writes the command streams itself. gpud only maps memory and submits
   (`kgsl.cpp`, from darwin-quest2's `q2gpud`).
 - **The phone's OpenGL ES** (`GSI_GPU_KIND_GLES`), where there is neither: no Metal, but CoreAnimation's OpenGL ES
@@ -663,7 +663,7 @@ from Mesa 25.0.7's `freedreno_devices.py`; its A8XX rows are Mesa 26.3.2's). A c
 | The other generations' rows, or no row (A308, A418) | Unsupported | reims-vgpu's (`DARWIN_GPU_ANY_CHIP=1` as above) |
 
 This is narrower than in hakios-gsi, whose engine reads each chip's values from the table: the whole A6XX, with the
-A7XX's and the A8XX's streams under way. The engine of this tree writes the A635's (`graphics/arcturus/`), so no other
+A7XX's and the A8XX's streams under way. The engine of this tree writes the A635's (`arcturus/`), so no other
 chip is given to it unasked.
 
 ### A GPU that does not see the caches
@@ -1005,7 +1005,7 @@ seed moves, and a GPU's write left the seed where it was (1), so what was on the
 in turn. A submission that writes a surface now moves its seed (`BoardGPU.cpp`), counted apart from the processors' own
 writes, which are what a buffer is taken out of the cache for (`MiniIOSurface.h`, `cpuSeed()`). The conversion, now made
 for every picture, left the display at 14 frames a second while it worked pixel by pixel in float; with NEON
-(`graphics/arcturus/runtime/ycbcr_rows.c`) it takes 4.5 ms a picture, and the display shows 30 to 53.
+(hakios-gsi's `ycbcr_rows.c`) it takes 4.5 ms a picture, and the display shows 30 to 53.
 
 The preview's shape: the Preview Scaler makes the whole frame 828x1792, whatever its own proportions, and Camera's
 picture layer showed that over the whole screen, a 3:4 photograph's frame 1.62 times too tall. The picture now goes over
@@ -1020,7 +1020,7 @@ With the camera open the machine ran short of memory (2304 MB): cameracaptured s
 of the camera's '420f' frames as Metal's format 540, and Arcturus Engine read each through an RGBA8 copy of its own --
 64 of about 8 MB, 507 MB of the GPU's memory, at the camera's first start -- until the kernel ended backboardd for
 vm-page shortage. 540 is now read where the frame lies, the GPU's NV12 format with its channels swizzled
-(`graphics/arcturus/runtime/ArcturusEngineCA.m`; boot-arg `metal_ycbcr_copy=1` goes back to the copy), the kernel
+(`arcturus/metal/plugin/texture.m`; boot-arg `metal_ycbcr_copy=1` goes back to the copy), the kernel
 describing a two-plane surface by its first plane's rows (`BoardGPU.cpp`'s `describePixels()`: CoreVideo's 1654x1240
 '420f' says 2516 bytes a row, its planes have 1664). redwood, the same first start from a fresh boot on each: through
 the copy jetsam ended 250 processes, 45 of them for vm-page shortage, backboardd and cameracaptured among them; read in

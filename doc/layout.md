@@ -39,7 +39,7 @@ their paths in the tree for the host's tests. A `README.md` and a `Kconfig` in t
 | `userland/darwin/` | Darwin's user space: the tools that unpack an IPSW and build the images from it (`tools/`), and the inserted libraries (`userland/`). [userland/darwin/README.md](../userland/darwin/README.md). |
 | `userland/components/` | The parts that make a subsystem of Darwin work, a directory each; `upstream.dts`, everything taken from elsewhere. |
 | `userland/userland/`, `userland/tools/` | The small image's own programs and libraries and the script that builds it, with the phone's firmware it takes from `../fw-*`. [userland/README.md](../userland/README.md). |
-| `graphics/arcturus/` | Arcturus Engine: the Metal driver, its compiler, and the part of it that is in Rust. |
+| `arcturus/` | Arcturus Engine: Metal on the phone's GPU or its processor. `core/`, `compiler/`, `adreno/`, `cpu/`, the plug-in in `metal/`, the parts in Rust in `rust/`. [arcturus/README.md](../arcturus/README.md). |
 | `gsi/` | iOS as an Android GSI ([gsi.md](gsi/gsi.md)). The kernel's part: `kernel/` is `osfmk/gsi/` in the tree, `drivers/` is `bsd/dev/gsi/`, `iokit/`, `pexpert/` and `config/` go beside the others of theirs. Android's side: `host/`, `stub/`, `gpud/`, `daemons/`. The image's build: `build.sh`, `layers/`, `files.list`, `image/`. |
 | `firmware/` | A phone's own files, never committed. [firmware/README.md](../firmware/README.md) says which. |
 | `tools/` | What the builds and the checks run, and what a person does: boards, devices, images, logs, QEMU, setting a machine up, a release. `bench` is the phone on the bench; `arm64/` has `pacstrip` (arm64e made to run without pointer authentication); `samples/`, starting points to copy. [tools/README.md](../tools/README.md). |

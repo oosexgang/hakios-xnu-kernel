@@ -29,6 +29,24 @@ best merged with `git merge -X find-renames=40%`, which carries its changes to w
 
 <!-- end -->
 
+## The graphics engine
+
+`graphics/` had one thing in it, and is gone: Arcturus Engine is `arcturus/`, and what was all in its `src/` lies by what it
+is for.
+
+<!-- paths of the old layout -->
+
+| Before | Now |
+| --- | --- |
+| `graphics/arcturus/` | `arcturus/` |
+| its `src/` | `core/`, `compiler/`, `adreno/`, `cpu/` (`src/cpu_exec.cpp` is `cpu/exec.cpp`, `src/compile_adreno.cpp` is `adreno/compile.cpp`) |
+| its `include/arcturus-engine/*.hpp` | beside the sources they belong to: `#include "core/texture.hpp"`. The C interface, `arcturus_engine.h`, stays |
+| its `runtime/`, `runtime/validation/` | `metal/`, `tests/plugin/` |
+| its `validation/`, `tools/kernels/` | `tests/`, `tests/shaders/` |
+| its `tools/mesa/air/`, `tools/mesa/` | `compiler/air/`, `compiler/mesa/` |
+
+<!-- end -->
+
 ## Where things went before that
 
 <!-- paths of the old layout -->

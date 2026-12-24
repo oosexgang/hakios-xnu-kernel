@@ -38,7 +38,7 @@ What Apple's tree has no place for:
 
   * `boot` - The loader that starts the kernel from UEFI (`loader`) and the OpenCore kit (`opencore`)
   * `userland` - Darwin's user space: the image builders, the libraries put into its programs, its first programs
-  * `graphics` - Arcturus Engine, the Metal driver
+  * `arcturus` - Arcturus Engine: Metal on the phone's GPU, or on its processor
   * `gsi` - iOS as an Android GSI: the kernel as a Linux program, Android's side of it, the image's build
   * `firmware` - Where your phone's own files go. None are in the repository
 

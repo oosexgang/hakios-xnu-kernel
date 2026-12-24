@@ -2,10 +2,10 @@
 # Layer 3, which an image can be without (GSI_GPU=none, the default): Metal on the phone's GPU. darwin-gpud answers the
 # kernel's GPU with the phone's own driver, and the plug-in is what Metal loads in iOS's processes:
 #
-#   GSI_GPU=arcturus  darwin-gpud on the Adreno's own kgsl, and this tree's Metal engine (graphics/arcturus,
+#   GSI_GPU=arcturus  darwin-gpud on the Adreno's own kgsl, and this tree's Metal engine (arcturus,
 #                   userland/darwin/userland/arcturus.sh), for the Adreno it knows: the A635 family (gsi/gpud/kgsl.cpp asks
 #                   chip.hpp). Another phone's GPU: its OpenGL ES, for CoreAnimation alone. Nothing but this repository
-#                   and Mesa's shader compiler, which graphics/arcturus/tools/mk-mesa.sh gets
+#                   and Mesa's shader compiler, which arcturus/tools/mk-mesa.sh gets
 #   GSI_GPU=gpud    darwin-gpud over reims-vgpu (REIMS=its checkout, built for aarch64-linux-android; not part of this
 #                   repository) on the phone's Vulkan, with its Metal plug-in (MACOS_SDK=a macOS 26.5 SDK)
 #   MESA_SRC=DIR    Mesa 26.3's Turnip too, for an Adreno whose own driver lacks what reims-vgpu wants

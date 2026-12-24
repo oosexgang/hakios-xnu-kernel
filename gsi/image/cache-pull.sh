@@ -7,7 +7,7 @@
 #                                          file is the kernel's while it runs); or in Android, of a machine tried there
 #
 # The window server keeps each stage it compiles in /private/var/db/arcturus-engine-cache/UID (or the other places
-# graphics/arcturus/runtime/ArcturusEngineCA.m falls back to), in the data volume: a file of the GSI's /data (start.sh's
+# arcturus/metal/plugin/plugin.h falls back to), in the data volume: a file of the GSI's /data (start.sh's
 # VAR_FILE, /data/darwin/var.apfs by default) -- DSU's userdata, which Android's own /data does not show, and which a
 # boot of another image's plug-in would take the stages out of (its window server keeps its own compiler's only).
 # adb as root: the GSI's is (ro.secure=0); in Android, through su. tools/apfs/apfs.py reads the stages out of it where it lies, through adb

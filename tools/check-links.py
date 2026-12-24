@@ -34,7 +34,7 @@ def made(target, outputs):
     return any(fnmatch.fnmatchcase(target, p) or target.startswith(p + '/') for p in outputs)
 LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)\)')
 # a path in backticks: starts at one of the repository's top-level directories and names a file or a directory
-TOP = ('boot', 'gsi', 'devices', 'makedefs', 'SETUP', 'tests', 'tools', 'doc', 'userland', 'libsyscall', 'pexpert/boards', 'docs',
+TOP = ('arcturus', 'boot', 'gsi', 'devices', 'makedefs', 'SETUP', 'tests', 'tools', 'doc', 'userland', 'libsyscall', 'pexpert/boards', 'docs',
        # (of the kernel's, the directories that have nothing of Apple's in them)
        'bsd/dev/board/[a-z]+', 'bsd/sys/board', 'bsd/miscfs/apfs', 'bsd/miscfs/ramfs', 'osfmk/minicrypto', 'libkern/amfi')
 PATH = re.compile(r'`((?:' + '|'.join(TOP) + r')/[A-Za-z0-9_./-]+)`')
@@ -111,8 +111,8 @@ def main():
                 # placeholders (NAME, SOC, …) and globs are not paths
                 if re.search(r'NAME|SOC|[*…]|\.\.\.', target):
                     continue
-                # (from the repository's top, or from the document's own directory: graphics/arcturus/README.md names graphics/arcturus/'s
-                # files as graphics/arcturus/ itself does, tools/ and tests/ of its own)
+                # (from the repository's top, or from the document's own directory: arcturus/README.md names arcturus/'s
+                # files as arcturus/ itself does, tools/ and tests/ of its own)
                 # (or from the top of the component the document is in: userland/components/metal/docs/air.md names tools/air/ as
                 # userland/components/metal's scripts are run, from userland/components/metal)
                 parts = Path(name).parts

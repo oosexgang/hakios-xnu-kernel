@@ -42,11 +42,11 @@ week before these were 20 frames a second everywhere and 31–36 ms for the home
 | --- | --- | --- |
 | GPU service | `iokit/Kernel/BoardGPU.cpp`, `bsd/dev/board/gpu/adreno.c` | msm-shaped buffers, submissions and fences through IOKit; an IOSurface's memory or a program's own pages as a GPU buffer (requests 0x7e, 0x7d); recovery after a hang (`gpu_recover`) |
 | The plug-in's name | `IOAcceleratorES` in `MiniIOMobileFramebuffer.cpp` | with `metal=1`: `MetalPluginName` = DarwinMetal, `MetalPluginClassName` = DarwinMetalDevice. User space may remove them (an empty string) to go back to the software renderer without a reboot |
-| The driver | `graphics/arcturus/` (darwin-metal, with its history) | Metal's command model on the Adreno: blits, compute, the render pass, textures, IOSurface textures. Its tests run against a fake GPU; `make test` |
-| The compiler | `graphics/arcturus/tools/mesa/air` and `graphics/arcturus/src/compiler.cpp` | Apple's AIR to NIR (our front end), NIR to ir3 (Mesa), inside the driver, at pipeline creation |
-| The plug-in | `graphics/arcturus/runtime/plugin/` | the `MTLDevice` and its objects as Metal's private base classes want them, over the driver; the one that serves CoreAnimation |
-| Mesa for the phone | `graphics/arcturus/tools/mk-mesa.sh` | Mesa 25.0.7's compiler archives, cross-built arm64e |
-| Mesa for this machine | `graphics/arcturus/tools/mk-mesa-host.sh` | the same with the front end, for `make test MESA=1` and `make sweep MESA=1` |
+| The driver | `arcturus/` (darwin-metal, with its history) | Metal's command model on the Adreno: blits, compute, the render pass, textures, IOSurface textures. Its tests run against a fake GPU; `make test` |
+| The compiler | `arcturus/compiler/air` and `arcturus/compiler/compiler.cpp` | Apple's AIR to NIR (our front end), NIR to ir3 (Mesa), inside the driver, at pipeline creation |
+| The plug-in | `arcturus/metal/plugin/` | the `MTLDevice` and its objects as Metal's private base classes want them, over the driver; the one that serves CoreAnimation |
+| Mesa for the phone | `arcturus/tools/mk-mesa.sh` | Mesa 25.0.7's compiler archives, cross-built arm64e |
+| Mesa for this machine | `arcturus/tools/mk-mesa-host.sh` | the same with the front end, for `make test MESA=1` and `make sweep MESA=1` |
 | The bundle | `userland/darwin/userland/arcturus.sh` | the plug-in over the driver and Mesa, arm64e, pacstrip, ldid → `$OBJ/DarwinMetal` |
 | The images | `userland/darwin/userland/root26-darwin.sh`, `userland/darwin/tools/mkimage26.py --metal` | the bundle in the small image (`/darwin/lib/DarwinMetal.bundle`); in the system image the link `/System/Library/Extensions/DarwinMetal.bundle` to it, and the system's `.metallib` files |
 
@@ -95,9 +95,9 @@ in the log).
 occur, in seconds:
 
 ```sh
-graphics/arcturus/tools/mk-mesa-host.sh
-make -C graphics/arcturus sweep MESA=1
-graphics/arcturus/out/host-mesa/sweep "$IOS/rootfs/System/Library/Frameworks/QuartzCore.framework/default.metallib"
+arcturus/tools/mk-mesa-host.sh
+make -C arcturus sweep MESA=1
+arcturus/out/host-mesa/sweep "$IOS/rootfs/System/Library/Frameworks/QuartzCore.framework/default.metallib"
 ```
 
 For iOS 27.2's QuartzCore (249 functions):
@@ -150,7 +150,7 @@ What made the frames faster, in the order it was found (each commit has its meas
 
 To measure: `metal_fps=1` (every two seconds), `metal_fps=timeline` (a heavy frame's passes), `metal_fps=draws`
 (each draw of a sysmem pass timed), `gpu_log=1 touch_lat=1` with `frames.py`. To reproduce a specialisation on
-this machine: `metal_air_dump=1`, `graphics/arcturus/tools/airdump.py`, `sweep -a MODULE.air -k 0=HEX -c ...`
+this machine: `metal_air_dump=1`, `arcturus/tools/airdump.py`, `sweep -a MODULE.air -k 0=HEX -c ...`
 (`ARCTURUS_ENGINE_PHASES=1` times each phase).
 
 ## What is next
@@ -195,7 +195,7 @@ this machine: `metal_air_dump=1`, `graphics/arcturus/tools/airdump.py`, `sweep -
 ## The first generation
 
 <!-- paths of the old layout -->
-`components/metal/src/metal_driver.m` and `graphics/arcturus/tools/mesa/air` are the Gallium-based plug-in and its front end
+`components/metal/src/metal_driver.m` and `arcturus/compiler/air` are the Gallium-based plug-in and its front end
 of the iOS 16/26 work. That plug-in found most of what iOS 26 asks (items 1, 2 and 4 above came from it). Neither
 is built for iOS 27. The glass validation tools are with them: `components/metal/tools/air/glassref.m`, `glasscase.c`.
 <!-- end -->

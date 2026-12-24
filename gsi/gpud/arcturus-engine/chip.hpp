@@ -48,7 +48,7 @@ struct ChipRow {
 
 #include "arcturus-engine/chip_table.inc"
 
-// How far Arcturus Engine as it is in this tree (graphics/arcturus) has gone with a chip: kVerified, the chip it is
+// How far Arcturus Engine as it is in this tree (arcturus) has gone with a chip: kVerified, the chip it is
 // written for and measured on (the A635 family: the phone's Adreno 642L, chip id 0x06030500); kExperimental, the rest of
 // the A6XX generation, whose rows differ from it in values and not in the registers, but whose values the engine here
 // does not read from a table yet: it writes the A635's; kUnsupported, every other generation.

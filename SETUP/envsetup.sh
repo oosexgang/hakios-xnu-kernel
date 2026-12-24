@@ -49,7 +49,7 @@ mka() {
 		make -C "$DARWIN_TOP" package DEVICE="${TARGET_DEVICE:-redwood}" VARIANT="${TARGET_BUILD_VARIANT:-userdebug}" "$@"
 		;;
 	arcturus)
-		make -C "$DARWIN_TOP/graphics/arcturus" check helper-test helper "$@"
+		make -C "$DARWIN_TOP/arcturus" check helper-test helper "$@"
 		;;
 	*)
 		make -C "$DARWIN_TOP" "$target" "$@"
