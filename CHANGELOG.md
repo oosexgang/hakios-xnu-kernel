@@ -18,8 +18,8 @@ tags yet, so the current work is one section.
   one back and compares it with what went in; **no phone has booted one yet**. All of it is in `gsi/`, under names of its own: in hakios-gsi they begin with `um`,
   and boot arguments, `/dev` names and images of the one are not the other's. ([gsi.md](Documentation/gsi.md), [gsi-internals.md](Documentation/gsi-internals.md))
 
-- **The graphics engine begins to move to Rust.** The reader of Apple's shader libraries and the cutting of command streams
-  are in `graphics/arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
+- **The graphics engine begins to move to Rust.** The reader of Apple's shader libraries, the cutting of command
+  streams and the lists of the GPU's memory are in `graphics/arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
   the same bytes in the tests and have to give the same answer. It makes nothing faster to look at: what it is for is that a
   spoiled file cannot make the engine read outside it. **Not seen on a phone yet.** ([the crate's README](graphics/arcturus/rust/README.md))
 

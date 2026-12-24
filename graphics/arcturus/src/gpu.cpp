@@ -1,5 +1,6 @@
 #include "arcturus-engine/gpu.hpp"
 #include "arcturus-engine/pm4.hpp"
+#include "gpu_lists.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -19,6 +20,8 @@ MsmTimespec deadline(Transport& t, int64_t ns) {
     int64_t at = t.nowNs() + ns;
     return MsmTimespec{at / 1000000000, at % 1000000000};
 }
+
+MsmSubmitBo useOf(const BoUse& u) { return MsmSubmitBo{u.write ? kSubmitBoWrite : kSubmitBoRead, u.bo->handle(), u.bo->gpuAddress()}; }
 }  // namespace
 
 int Gpu::param(uint32_t which, uint64_t* value) {
@@ -55,19 +58,7 @@ std::unique_ptr<Bo> Gpu::newBo(uint64_t size, uint32_t flags, int* error, bool z
         bool hit = false;
         {
             std::lock_guard<std::mutex> g(poolLock_);
-            size_t bestIdx = pool_.size();
-            const uint64_t maxAccept = want >= 65536 ? want + (want >> 2) : want;
-            for (size_t i = pool_.size(); i > 0; --i) {
-                const PooledBo& p = pool_[i - 1];
-                if (p.flags != flags || p.size < want || p.size > maxAccept) continue;
-                if (p.size == want) {
-                    bestIdx = i - 1;
-                    break;
-                }
-                if (bestIdx == pool_.size() || p.size < pool_[bestIdx].size) {
-                    bestIdx = i - 1;
-                }
-            }
+            const size_t bestIdx = gpu_lists::pick(pool_, want, flags);
             if (bestIdx != pool_.size()) {
                 found = pool_[bestIdx];
                 pool_.erase(pool_.begin() + ptrdiff_t(bestIdx));
@@ -177,11 +168,10 @@ void Gpu::release(Bo& bo) {
                 pool_.push_back(PooledBo{bo.handle_, bo.flags_, bo.size_, bo.iova_, bo.cpu_});
                 poolBytes_ += bo.size_;
                 bo.owned_ = false;
-                while ((poolBytes_ > kMaxPoolBytes || pool_.size() > kMaxPoolCount) && !pool_.empty()) {
-                    evict.push_back(pool_.front());
-                    poolBytes_ -= pool_.front().size;
-                    pool_.erase(pool_.begin());
-                }
+                const auto stays = pool_.begin() + ptrdiff_t(gpu_lists::surplus(pool_, poolBytes_, kMaxPoolBytes, kMaxPoolCount));
+                evict.assign(pool_.begin(), stays);
+                for (const PooledBo& e : evict) poolBytes_ -= e.size;
+                pool_.erase(pool_.begin(), stays);
             }
         }
         for (const PooledBo& e : evict) close(e);
@@ -269,21 +259,9 @@ int Gpu::submit(uint32_t queue, const Bo& commands, const std::vector<std::pair<
     bos.reserve(uses.size() + 1);
     bos.push_back(MsmSubmitBo{kSubmitBoRead, commands.handle(), commands.gpuAddress()});
     for (const BoUse& u : uses) {
-        if (u.bo == &commands) {
-            continue;
-        }
-        bool seen = false;
-        for (MsmSubmitBo& b : bos) {
-            if (b.handle == u.bo->handle()) {
-                b.flags |= u.write ? kSubmitBoWrite : kSubmitBoRead;
-                seen = true;
-                break;
-            }
-        }
-        if (!seen) {
-            bos.push_back(MsmSubmitBo{u.write ? kSubmitBoWrite : kSubmitBoRead, u.bo->handle(), u.bo->gpuAddress()});
-        }
+        if (u.bo != &commands) bos.push_back(useOf(u));
     }
+    gpu_lists::merge(bos);
     std::vector<MsmSubmitCmd> cmds(runs.size());
     for (size_t i = 0; i < runs.size(); i++) {
         cmds[i].type = kSubmitCmdBuf;
@@ -307,13 +285,13 @@ int Gpu::submit(uint32_t queue, const Bo& commands, const std::vector<std::pair<
 }
 
 int Gpu::run(std::function<void()> job, const std::vector<BoUse>& uses, uint32_t* fence) {
+    std::vector<MsmSubmitBo> bos;
+    bos.reserve(uses.size());
+    for (const BoUse& u : uses) bos.push_back(useOf(u));
+    gpu_lists::merge(bos);
     std::vector<std::pair<uint32_t, bool>> handles;
-    handles.reserve(uses.size());
-    for (const BoUse& u : uses) {
-        auto it = std::find_if(handles.begin(), handles.end(), [&](const std::pair<uint32_t, bool>& h) { return h.first == u.bo->handle(); });
-        if (it == handles.end()) handles.emplace_back(u.bo->handle(), u.write);
-        else it->second = it->second || u.write;
-    }
+    handles.reserve(bos.size());
+    for (const MsmSubmitBo& b : bos) handles.emplace_back(b.handle, (b.flags & kSubmitBoWrite) != 0);
     return t_->runJob(std::move(job), handles, fence);
 }
 

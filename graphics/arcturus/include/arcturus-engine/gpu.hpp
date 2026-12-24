@@ -141,6 +141,15 @@ std::unique_ptr<Transport> openKernelGpu(std::string* why);
 
 class Gpu;
 
+// a buffer let go and kept for a next time (Gpu::newBo, Gpu::release)
+struct PooledBo {
+    uint32_t handle;
+    uint32_t flags;
+    uint64_t size;
+    uint64_t iova;
+    void* cpu;
+};
+
 // One GEM object. It is the GPU's for as long as it lives; the destructor gives it back.
 class Bo {
 public:
@@ -255,13 +264,6 @@ public:
 private:
     friend class Bo;
     const bool processor_;
-    struct PooledBo {
-        uint32_t handle;
-        uint32_t flags;
-        uint64_t size;
-        uint64_t iova;
-        void* cpu;
-    };
     std::mutex queuesLock_;
     std::condition_variable queuesGone_;
     uint32_t queues_ = 0;   // (under queuesLock_) QueueHolds alive

@@ -6,8 +6,10 @@
 
 #ifdef ARCTURUS_ENGINE_RUST
 
+#include "arcturus-engine/gpu.hpp"
 #include "arcturus-engine/metallib.hpp"
 #include "arcturus-engine/pm4.hpp"
+#include "gpu_lists.hpp"
 
 namespace arcturus::engine {
 
@@ -54,6 +56,30 @@ std::vector<std::pair<uint32_t, uint32_t>> ibRunsRust(const std::vector<uint32_t
 }
 
 }  // namespace pm4
+
+namespace gpu_lists {
+
+static_assert(sizeof(PooledBo) == 32 && offsetof(PooledBo, size) == 8 && offsetof(PooledBo, iova) == 16, "rust/src/gpu_lists.rs");
+static_assert(sizeof(MsmSubmitBo) == 16 && offsetof(MsmSubmitBo, handle) == 4 && offsetof(MsmSubmitBo, presumed) == 8, "rust/src/gpu_lists.rs");
+
+size_t pickRust(const std::vector<PooledBo>& pool, uint64_t want, uint32_t flags) {
+    return arcturus_rs_pool_pick(pool.data(), pool.size(), want, flags);
+}
+
+size_t surplusRust(const std::vector<PooledBo>& pool, uint64_t bytes, uint64_t mostBytes, size_t most) {
+    return arcturus_rs_pool_surplus(pool.data(), pool.size(), bytes, mostBytes, most);
+}
+
+void mergeRust(std::vector<MsmSubmitBo>& bos) {
+    uint32_t few[256] = {};           // (most submissions': no memory is asked for)
+    std::vector<uint32_t> many;
+    size_t slots = 16;
+    while (slots < 2 * bos.size()) slots *= 2;
+    if (slots > 256) many.resize(slots);
+    bos.resize(arcturus_rs_submit_merge(bos.data(), bos.size(), many.empty() ? few : many.data(), slots));
+}
+
+}  // namespace gpu_lists
 }  // namespace arcturus::engine
 
 #endif

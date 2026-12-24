@@ -9,6 +9,11 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace arcturus::engine {
+struct PooledBo;      // (gpu.hpp)
+struct MsmSubmitBo;
+}  // namespace arcturus::engine
+
 extern "C" {
 
 // a library's header and how far its functions have been read (metallib.rs: Library); nothing in it is C++'s to read
@@ -37,6 +42,13 @@ const char* arcturus_rs_metallib_why(int32_t refusal);
 bool arcturus_rs_metallib_bitcode(const uint8_t* data, size_t size, uint64_t module, uint64_t module_size, uint64_t* at, uint64_t* length);
 // where the run of whole packets from START on ends: at most MAX words on
 size_t arcturus_rs_pm4_run_end(const uint32_t* words, size_t count, size_t start, size_t max);
+
+// which of POOL's COUNT buffers serves WANT bytes with FLAGS; COUNT where none does
+size_t arcturus_rs_pool_pick(const arcturus::engine::PooledBo* pool, size_t count, uint64_t want, uint32_t flags);
+// how many of the oldest go, of a pool of BYTES, for no more than MOST_BYTES and MOST buffers to stay
+size_t arcturus_rs_pool_surplus(const arcturus::engine::PooledBo* pool, size_t count, uint64_t bytes, uint64_t most_bytes, size_t most);
+// BOS with each buffer once; how many are left. TABLE: SLOTS zeroes, a power of two of them and at least 2 * COUNT
+size_t arcturus_rs_submit_merge(arcturus::engine::MsmSubmitBo* bos, size_t count, uint32_t* table, size_t slots);
 
 }  // extern "C"
 

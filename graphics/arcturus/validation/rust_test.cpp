@@ -12,6 +12,7 @@
 #include <random>
 
 #include "../src/core_rs.hpp"
+#include "../src/gpu_lists.hpp"
 #include "arcturus-engine/metallib.hpp"
 #include "arcturus-engine/pm4.hpp"
 #include "test.hpp"
@@ -155,6 +156,49 @@ TEST(rust_cuts_a_stream_as_cpp_does) {
         }
     }
     CHECK(pm4::ibRunsRust({}, 128).empty());
+}
+
+TEST(rust_chooses_from_the_pool_as_cpp_does) {
+    std::mt19937 random(4);
+    for (int round = 0; round < 20000; round++) {
+        std::vector<PooledBo> pool(random() % 40);
+        uint64_t bytes = 0;
+        // (sizes near one another and near 64 KB, where the rule changes; few enough for one to be there twice)
+        for (PooledBo& p : pool) p = PooledBo{random(), random() % 2, (1 + random() % 24) * 0x4000ull, 0, nullptr}, bytes += p.size;
+        for (uint64_t pages = 0; pages < 26; pages++) {
+            CHECK_EQ(gpu_lists::pickRust(pool, pages * 0x4000, round % 2), gpu_lists::pickCpp(pool, pages * 0x4000, round % 2));
+        }
+        const uint64_t most = random() % (bytes + 1);
+        const size_t count = random() % 41;
+        CHECK_EQ(gpu_lists::surplusRust(pool, bytes, most, count), gpu_lists::surplusCpp(pool, bytes, most, count));
+        CHECK_EQ(gpu_lists::surplusRust(pool, bytes, ~0ull, 256), size_t(0));
+    }
+}
+
+TEST(rust_names_a_submissions_buffers_as_cpp_does) {
+    std::mt19937 random(5);
+    for (size_t count : {0, 1, 2, 7, 8, 9, 60, 127, 128, 129, 500, 2000}) {
+        double cpp = 0, rust = 0;
+        for (int round = 0; round < 200; round++) {
+            std::vector<MsmSubmitBo> given(count);
+            // (handles one after another as the kernel gives them, or far apart; most buffers named two or three times)
+            const uint32_t step = round % 3 == 0 ? 1 : round % 3 == 1 ? 256 : 0x9e3779b1u;
+            for (MsmSubmitBo& b : given) {
+                const uint32_t handle = uint32_t(random() % (count / 2 + 1)) * step;
+                b = MsmSubmitBo{1 + random() % 2, handle, uint64_t(handle) << 14};
+            }
+            std::vector<MsmSubmitBo> a = given, b = given;
+            const auto t0 = std::chrono::steady_clock::now();
+            gpu_lists::mergeCpp(a);
+            const auto t1 = std::chrono::steady_clock::now();
+            gpu_lists::mergeRust(b);
+            const auto t2 = std::chrono::steady_clock::now();
+            cpp += std::chrono::duration<double, std::micro>(t1 - t0).count() / 200;
+            rust += std::chrono::duration<double, std::micro>(t2 - t1).count() / 200;
+            CHECK(a.size() == b.size() && (a.empty() || memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0));
+        }
+        if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %zu uses: %.2f us by C++, %.2f us by Rust\n", count, cpp, rust);
+    }
 }
 
 #endif

@@ -10,6 +10,7 @@
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn, missing_docs)]
 
 pub mod ffi;
+pub mod gpu_lists;
 pub mod metallib;
 pub mod pm4;
 

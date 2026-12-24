@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{metallib, pm4};
+use crate::{gpu_lists, metallib, pm4};
 use core::ffi::c_char;
 use core::slice;
 
@@ -31,6 +31,18 @@ unsafe fn given<'a, T>(p: *const T, n: usize) -> &'a [T] {
     }
     // SAFETY: the caller's word.
     unsafe { slice::from_raw_parts(p, n) }
+}
+
+/// The same, to be written.
+///
+/// # Safety
+/// As [`given`], and nothing else reads or writes them meanwhile.
+unsafe fn given_mut<'a, T>(p: *mut T, n: usize) -> &'a mut [T] {
+    if p.is_null() {
+        return &mut [];
+    }
+    // SAFETY: the caller's word.
+    unsafe { slice::from_raw_parts_mut(p, n) }
 }
 
 /// A function of a library, as C++ takes it. The name is a place in the file, not a string that ends in a zero.
@@ -139,6 +151,36 @@ pub unsafe extern "C" fn arcturus_rs_pm4_run_end(words: *const u32, count: usize
     pm4::run_end(unsafe { given(words, count) }, start, max)
 }
 
+/// [`gpu_lists::pick`]; `count` where none of them will do.
+///
+/// # Safety
+/// `pool` has `count` buffers.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pool_pick(pool: *const gpu_lists::Pooled, count: usize, want: u64, flags: u32) -> usize {
+    // SAFETY: the caller's word.
+    gpu_lists::pick(unsafe { given(pool, count) }, want, flags).unwrap_or(count)
+}
+
+/// [`gpu_lists::surplus`].
+///
+/// # Safety
+/// `pool` has `count` buffers.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pool_surplus(pool: *const gpu_lists::Pooled, count: usize, bytes: u64, most_bytes: u64, most: usize) -> usize {
+    // SAFETY: the caller's word.
+    gpu_lists::surplus(unsafe { given(pool, count) }, bytes, most_bytes, most)
+}
+
+/// [`gpu_lists::merge`].
+///
+/// # Safety
+/// `bos` has `count` buffers and `table` has `slots` words; they are two pieces of memory, and nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_submit_merge(bos: *mut gpu_lists::SubmitBo, count: usize, table: *mut u32, slots: usize) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { gpu_lists::merge(given_mut(bos, count), given_mut(table, slots)) }
+}
+
 #[cfg(test)]
 mod tests {
     /// (src/core_rs.hpp has the same sizes as static_asserts)
@@ -146,6 +188,8 @@ mod tests {
     fn the_layouts_are_what_the_header_says() {
         assert_eq!(size_of::<crate::metallib::Library>(), 40);
         assert_eq!(size_of::<super::RsFunction>(), 48);
+        assert_eq!(size_of::<crate::gpu_lists::Pooled>(), 32);
+        assert_eq!(size_of::<crate::gpu_lists::SubmitBo>(), 16);
         assert_eq!(core::mem::offset_of!(super::RsFunction, air), 32);
         assert_eq!(core::mem::offset_of!(super::RsFunction, kind), 40);
         assert_eq!(core::mem::offset_of!(crate::metallib::Library, version), 36);
