@@ -30,6 +30,15 @@ phones. In this tree the kernel has been built and linked for it, and the image'
 | 4 darwin | the IPSW you have, unpacked (`darwin/tools/unpack.sh`), `ldid`, `mkapfs` | the phones' own scripts in `darwin/`, then `gsi/image/mkroot.sh` | `/system/darwin/` |
 | 5 image | `debugfs`, `resize2fs`, `e2fsck`, `avbtool`, `openssl` | `gsi/image/mkgsi.sh` | `build/gsi/5-image/` |
 
+Where the tools come from, on a Mac (on Linux they are the distribution's, but for `mkapfs` and the SDK):
+
+| Tool | From |
+| --- | --- |
+| NDK, SDK platform, build-tools | Android Studio's SDK Manager, or Google's archives unpacked under `~/Library/Android/sdk` (`gsi/sdk.sh` looks there) |
+| JDK, `debugfs`, `resize2fs`, `e2fsck` | Homebrew's `openjdk` and `e2fsprogs`. Neither is linked into the PATH: add `$(brew --prefix)/opt/openjdk/bin` and `$(brew --prefix)/opt/e2fsprogs/sbin` |
+| `mkapfs` | a checkout of [apfsprogs](https://github.com/linux-apfs/apfsprogs), then `tools/apfs/build-mkapfs.sh CHECKOUT OUT` |
+| `avbtool` | `avbtool.py` of AOSP's `platform/external/avb`, saved as `avbtool` on the PATH |
+
 A layer takes nothing from another but the files it made. So a layer can be built on another machine, or taken from
 another build: put its files into its directory, and it counts as made.
 
