@@ -811,6 +811,20 @@ bool Texture::read(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t 
     return true;
 }
 
+bool Texture::holdsRegion(uint32_t level, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, uint32_t d, uint64_t bytesPerRow, uint64_t bytesPerImage,
+                          std::string* why) const {
+    if (w == 0 || h == 0 || d == 0) return refuse(why, "an empty region: " + n(w) + " x " + n(h) + " x " + n(d));
+    if (uint64_t(z) + d > slices()) return refuse(why, n(d) + " slices from " + n(z) + " of a texture of " + n(slices()));
+    if (!regionFits(*this, level, x, y, w, h, bytesPerRow, why)) return false;
+    // (rows under 2^32 of them, each stride under 2^64: the product is looked at before it is made)
+    const uint64_t rows = blocksDown(*info_, h), row = uint64_t(blocksAcross(*info_, w)) * info_->bytesPerPixel;
+    uint64_t image = 0;
+    if (__builtin_mul_overflow(rows - 1, bytesPerRow, &image) || __builtin_add_overflow(image, row, &image) || (d > 1 && bytesPerImage < image)) {
+        return refuse(why, "bytesPerImage " + n(bytesPerImage) + " is shorter than an image of " + n(rows) + " rows, " + n(bytesPerRow) + " bytes apart");
+    }
+    return true;
+}
+
 uint64_t Texture::sliceBytes() const {
     if (desc_.type != TextureType::k3D && desc_.type != TextureType::k2DArray && desc_.type != TextureType::kCube &&
         desc_.type != TextureType::k1DArray && desc_.type != TextureType::kCubeArray) {

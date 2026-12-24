@@ -119,6 +119,19 @@ public:
     // of DST's level DL by the 2D engine, a pass of its own (render::encodeBlit says what it takes)
     bool blit(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
               const render::Options& options = render::Options{});
+    // -copyFromBuffer:...toTexture:... and -copyFromTexture:...toBuffer:...: AT of the texture's level (its slice the first
+    // of DEPTH layers, faces or planes) and the buffer's rows from OFFSET, BYTES_PER_ROW and BYTES_PER_IMAGE apart. The bits
+    // as they are, at any stride, when the GPU gets to it; a block format's rows are of its blocks. Refused: a region the
+    // texture or the buffer does not hold, and a texture whose memory is no rows of its format (depth, two planes,
+    // several samples, PVRTC, which is kept decoded).
+    struct RowsCopy {
+        const Buffer* buffer = nullptr;
+        uint64_t offset = 0, bytesPerRow = 0, bytesPerImage = 0;
+        const Texture* texture = nullptr;
+        uint32_t level = 0, depth = 1;
+        render::BlitRect at;
+    };
+    bool copyRows(const RowsCopy& c, bool intoTexture);
     // the compressed textures among B's sampled ones made current (Texture::staging); a draw and a dispatch do it first
     bool freshen(const Bindings& b, const render::Options& options = {});
 private:

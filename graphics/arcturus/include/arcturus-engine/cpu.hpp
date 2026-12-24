@@ -323,6 +323,8 @@ public:
     bool blit(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
               uint32_t rotation, std::string* why);
     void copy(const Buffer& from, uint64_t fromOffset, const Buffer& to, uint64_t toOffset, uint64_t length);
+    // rows named by their GPU addresses, which lie in the two buffers
+    void copyRows(const Buffer& from, const Buffer& to, std::vector<render::Rows> rows);
     void fill(const Buffer& b, uint64_t offset, uint64_t length, uint8_t value);
     // the open pass ended: what comes next is another one
     void endPass();

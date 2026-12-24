@@ -693,6 +693,16 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
 // The two ranges must not overlap, as Metal asks of a copy. A pass of its own, with what it wrote in memory at its end.
 void encodeBytes(pm4::Stream& stream, uint64_t from, uint64_t to, uint64_t length, uint64_t table, uint8_t* tableCpu, const Options& o = Options{});
 
+// HEIGHT rows of WIDTH texels of BYTES bytes (1, 2, 4, 8 or 16), from address FROM, rows FROM_PITCH apart, to TO, rows
+// TO_PITCH apart: a picture between a buffer and a texture's linear level, or a block format's rows of blocks
+struct Rows {
+    uint64_t from = 0, to = 0, fromPitch = 0, toPitch = 0, width = 0;
+    uint32_t height = 1, bytes = 1;
+};
+// COUNT of them in one pass, as encodeBytes does its one row: the bits moved as they are, whatever they mean. Rows whose
+// strides are both multiples of 64 bytes go as rectangles, others row by row.
+void encodeRows(pm4::Stream& stream, const Rows* copies, size_t count, uint64_t table, uint8_t* tableCpu, const Options& o = Options{});
+
 }  // namespace render
 
 }  // namespace arcturus::engine

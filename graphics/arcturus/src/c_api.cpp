@@ -1036,6 +1036,27 @@ int arcturus_engine_cb_copy_slice(arcturus_engine_cb* cb, arcturus_engine_textur
     return blitRects(cb, from, fromLevel, render::BlitRect{sx, sy, w, h, fromSlice}, to, toLevel, render::BlitRect{dx, dy, w, h, toSlice}, false);
 }
 
+static int copyRows(arcturus_engine_cb* cb, arcturus_engine_buffer* b, const CommandBuffer::RowsCopy& c, arcturus_engine_texture* t, bool intoTexture) {
+    syncAll(cb);
+    if (!cb->cb->copyRows(c, intoTexture)) {
+        failed(cb->cb->error().empty() ? cb->cb->lastSkipped() : cb->cb->error());
+        return -1;
+    }
+    cb->cb->keep(b->buffer);
+    cb->cb->keepAlive(t->texture);
+    return 0;
+}
+
+int arcturus_engine_cb_copy_rows_in(arcturus_engine_cb* cb, arcturus_engine_buffer* b, uint64_t offset, uint64_t bytesPerRow, uint64_t bytesPerImage,
+                                  arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d) {
+    return copyRows(cb, b, {b->buffer.get(), offset, bytesPerRow, bytesPerImage, t->texture.get(), level, d, {x, y, w, h, z}}, t, true);
+}
+
+int arcturus_engine_cb_copy_rows_out(arcturus_engine_cb* cb, arcturus_engine_buffer* b, uint64_t offset, uint64_t bytesPerRow, uint64_t bytesPerImage,
+                                  arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d) {
+    return copyRows(cb, b, {b->buffer.get(), offset, bytesPerRow, bytesPerImage, t->texture.get(), level, d, {x, y, w, h, z}}, t, false);
+}
+
 unsigned arcturus_engine_texture_slices(arcturus_engine_texture* t) { return t->texture->slices(); }
 
 int arcturus_engine_cb_blit_rotated(arcturus_engine_cb* cb, arcturus_engine_texture* from, arcturus_engine_texture* to, unsigned rotation) {

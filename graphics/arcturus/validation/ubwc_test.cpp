@@ -441,6 +441,38 @@ TEST(a_compressed_target_is_made_with_its_flag_buffer_cleared) {
 // What a compressed render target is not: rows for this processor (replace, read and contents refuse, by name), a
 // view in another format or of part of it, a texture a kernel stores into, the source or the destination of a scaled,
 // filtered or offset-level copy. Its whole self as a view, and a swizzled view, stay compressed
+// a buffer's rows into a compressed target and out of it: no rows of its own, so through a texture that has them
+TEST(rows_go_between_a_buffer_and_a_compressed_target) {
+    Rig r;
+    std::string why;
+    auto c = compressed(r, 64, 32, PixelFormat::kRGBA8Unorm, &why);
+    if (c == nullptr) {
+        CHECK(noMesa(why));
+        return;
+    }
+    const uint64_t pitch = 64 * 4 + 4, length = 32 * pitch;
+    auto in = newBuffer(*r.gpu, length, &why), out = newBuffer(*r.gpu, length, &why);
+    CHECK(in != nullptr && out != nullptr);
+    if (in == nullptr || out == nullptr) return;
+    for (uint64_t i = 0; i < length; i++) static_cast<uint8_t*>(in->contents())[i] = uint8_t(i * 7 + i / 251);
+    CommandBuffer::RowsCopy rows;
+    rows.buffer = in.get();
+    rows.bytesPerRow = pitch;
+    rows.texture = c.get();
+    rows.at = render::BlitRect{0, 0, 64, 32};
+    auto cb = r.queue->commandBuffer();
+    CHECK(cb->copyRows(rows, true));
+    rows.buffer = out.get();
+    CHECK(cb->copyRows(rows, false));
+    cb->commit();
+    cb->waitUntilCompleted();
+    CHECK(cb->status() == CommandBuffer::kCompleted);
+    for (uint32_t y = 0; y < 32; y++) {
+        CHECK(memcmp(static_cast<uint8_t*>(in->contents()) + y * pitch, static_cast<uint8_t*>(out->contents()) + y * pitch, 256) == 0);
+    }
+    CHECK_EQ(r.fake->stats().faults, 0u);
+}
+
 TEST(a_compressed_target_refuses_what_its_layout_cannot_serve) {
     Rig r;
     std::string why;

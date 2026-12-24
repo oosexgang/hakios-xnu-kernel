@@ -736,6 +736,95 @@ TEST(processor_copies_between_slices) {
     CHECK(bad->error().find("a copy from slice 6 of 6 into slice 0 of 6") != std::string::npos);
 }
 
+TEST(processor_copies_rows_between_a_buffer_and_a_texture) {
+    Device d_;
+    std::string why;
+    // each: a texture, and where a picture of it goes in and comes out again. The strides are what a caller has: rows of
+    // 64, of one pixel more than the picture, and at an address that is no whole number of pixels
+    static const struct {
+        const char* what;
+        TextureType type;
+        PixelFormat format;
+        uint32_t side, depth, levels, level, x, y, z, w, h, d;
+        uint64_t offset, bytesPerRow, bytesPerImage;
+    } kCases[] = {
+        {"aligned", TextureType::k2D, PixelFormat::kRGBA8Unorm, 32, 1, 1, 0, 3, 5, 0, 16, 9, 1, 64, 128, 0},
+        {"rows of any length", TextureType::k2D, PixelFormat::kRGBA8Unorm, 32, 1, 2, 1, 1, 2, 0, 13, 7, 1, 20, 56, 0},
+        {"an odd address", TextureType::k2D, PixelFormat::kRGBA8Unorm, 32, 1, 1, 0, 30, 0, 0, 2, 32, 1, 3, 9, 0},
+        {"one row", TextureType::k2D, PixelFormat::kR8Unorm, 32, 1, 1, 0, 1, 31, 0, 31, 1, 1, 1, 0, 0},
+        {"two layers", TextureType::k2DArray, PixelFormat::kRGBA8Unorm, 32, 4, 2, 1, 0, 0, 1, 16, 16, 2, 0, 64, 1024},
+        {"a cube's face", TextureType::kCube, PixelFormat::kRGBA8Unorm, 16, 6, 1, 0, 4, 4, 5, 8, 8, 1, 128, 36, 0},
+        {"planes", TextureType::k3D, PixelFormat::kRGBA32Float, 16, 5, 1, 0, 2, 3, 2, 11, 6, 3, 16, 192, 1200},
+        {"blocks", TextureType::k2D, PixelFormat::kETC2_RGB8, 30, 1, 1, 0, 8, 4, 0, 22, 26, 1, 8, 56, 0},
+    };
+    for (const auto& c : kCases) {
+        TextureDesc desc;
+        desc.type = c.type;
+        desc.format = c.format;
+        desc.width = desc.height = c.side;
+        desc.depth = c.depth;
+        desc.mipLevels = c.levels;
+        desc.usage = kTextureUsageRead;
+        auto t = Texture::make(d_.gpu, desc, &why);
+        CHECK(t != nullptr);
+        if (t == nullptr) {
+            std::printf("       %s: %s\n", c.what, why.c_str());
+            continue;
+        }
+        const FormatInfo& f = t->info();
+        const uint64_t row = uint64_t(blocksAcross(f, c.w)) * f.bytesPerPixel, rows = blocksDown(f, c.h);
+        const uint64_t last = c.offset + (c.d - 1) * c.bytesPerImage + (rows - 1) * c.bytesPerRow + row;   // the last byte there is
+        // the source holds rubbish when the copy is recorded, and what is to be copied when it runs
+        auto now = newBuffer(d_.gpu, last, &why), from = newBuffer(d_.gpu, last, &why), out = newBuffer(d_.gpu, last + 64, &why);
+        CHECK(now != nullptr && from != nullptr && out != nullptr);
+        if (now == nullptr || from == nullptr || out == nullptr) return;
+        auto *in = static_cast<uint8_t*>(now->contents()), *got = static_cast<uint8_t*>(out->contents());
+        for (uint64_t i = 0; i < last; i++) in[i] = uint8_t(1 + (i * 7 + i / 251) % 200);
+        memset(from->contents(), 0xee, last);
+        memset(got, 0xaa, last + 64);
+        CommandBuffer::RowsCopy r;
+        r.buffer = from.get();
+        r.offset = c.offset, r.bytesPerRow = c.bytesPerRow, r.bytesPerImage = c.bytesPerImage;
+        r.texture = t.get();
+        r.level = c.level, r.depth = c.d;
+        r.at = render::BlitRect{c.x, c.y, c.w, c.h, c.z};
+        auto cb = d_.queue->commandBuffer();
+        CHECK(cb->copy(*now, 0, *from, 0, last));
+        CHECK(cb->copyRows(r, true));
+        r.buffer = out.get();
+        CHECK(cb->copyRows(r, false));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        if (cb->status() != CommandBuffer::kCompleted) std::printf("       %s: %s\n", c.what, cb->error().c_str());
+        // out again: the picture's bytes, and the caller's own between the rows untouched
+        uint64_t wrong = 0;
+        std::vector<uint8_t> want(last + 64, 0xaa);
+        for (uint32_t z = 0; z < c.d; z++)
+            for (uint64_t y = 0; y < rows; y++) memcpy(&want[c.offset + z * c.bytesPerImage + y * c.bytesPerRow], in + c.offset + z * c.bytesPerImage + y * c.bytesPerRow, row);
+        for (uint64_t i = 0; i < last + 64; i++) wrong += want[i] != got[i];
+        CHECK_EQ(wrong, 0u);
+        // and in the texture itself: there, and nowhere else (a new texture is zeros, which the picture has none of)
+        const auto* all = static_cast<const uint8_t*>(t->contents());
+        uint64_t set = 0;
+        for (uint64_t i = 0; i < t->buffer()->length(); i++) set += all[i] != 0;
+        CHECK_EQ(set, row * rows * c.d);
+        const uint64_t corner = t->levelAddress(c.level) - t->gpuAddress() + c.z * t->sliceBytes() + c.y / f.blockH * t->level(c.level).pitch + c.x / f.blockW * f.bytesPerPixel;
+        CHECK(memcmp(all + corner, in + c.offset, row) == 0);
+        if (wrong != 0) std::printf("       %s\n", c.what);
+        // one byte less than it takes, or a slice too far: refused, nothing recorded
+        auto bad = d_.queue->commandBuffer();
+        r.buffer = from.get();
+        r.offset++;
+        CHECK(!bad->copyRows(r, true));
+        CHECK(bad->error().find("byte buffer") != std::string::npos);
+        auto far = d_.queue->commandBuffer();
+        r.offset--;
+        r.at.slice = c.depth - c.d + 1;
+        CHECK(!far->copyRows(r, true));
+    }
+}
+
 TEST(processor_copies_textures) {
     Device d;
     const uint32_t W = 37, H = 23;

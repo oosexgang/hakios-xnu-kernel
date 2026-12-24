@@ -202,6 +202,78 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
     return true;
 }
 
+bool CommandBuffer::copyRows(const RowsCopy& c, bool intoTexture) {
+    if (status_ > kEnqueued) {
+        return fail("a copy of rows after commit");
+    }
+    closePass(true);
+    // (a compressed texture that has rows: they are its truth, as blit() says)
+    const Texture& t = c.texture->staging() != nullptr ? *c.texture->staging() : *c.texture;
+    const FormatInfo& f = t.info();
+    const std::string what = std::string("a copy between a buffer's rows and a ") + f.name + " texture: ";
+    if (f.depth || f.twoPlane || t.samples() != 1 || f.pvrtcBpp != 0) return refuseWork(what + "its memory is not one image's rows");
+    std::string why;
+    const render::BlitRect& r = c.at;
+    if (!t.holdsRegion(c.level, r.x, r.y, r.slice, r.w, r.h, c.depth, c.bytesPerRow, c.bytesPerImage, &why)) return refuseWork(what + why);
+    if (t.compressed()) {
+        // laid out in tiles for the GPU alone: through a texture of rows, which the 2D engine takes to and from it
+        TextureDesc between;
+        between.format = t.format();
+        between.width = r.w;
+        between.height = r.h;
+        std::shared_ptr<Texture> rows = Texture::make(queue_.gpu(), between, &why);
+        if (rows == nullptr) return fail(what + "no texture to copy through: " + why);
+        keep(rows->buffer());
+        const render::BlitRect all{0, 0, r.w, r.h};
+        RowsCopy through = c;
+        through.texture = rows.get();
+        through.level = 0;
+        through.at = all;
+        return intoTexture ? copyRows(through, true) && blit(*rows, 0, all, t, c.level, r, false) : blit(t, c.level, r, *rows, 0, all, false) && copyRows(through, false);
+    }
+    const uint32_t down = blocksDown(f, r.h);
+    const uint64_t across = blocksAcross(f, r.w), image = (down - 1) * c.bytesPerRow + across * f.bytesPerPixel, length = c.buffer->length();
+    uint64_t all = 0;
+    if (__builtin_mul_overflow(uint64_t(c.depth - 1), c.bytesPerImage, &all) || __builtin_add_overflow(all, image, &all) || c.offset > length ||
+        all > length - c.offset) {
+        return refuseWork(what + std::to_string(r.w) + " x " + std::to_string(r.h) + " x " + std::to_string(c.depth) + " at offset " + std::to_string(c.offset) +
+                          ", rows " + std::to_string(c.bytesPerRow) + " and images " + std::to_string(c.bytesPerImage) + " bytes apart, lies past the " +
+                          std::to_string(length) + "-byte buffer");
+    }
+    const uint64_t pitch = t.level(c.level).pitch;
+    const uint64_t texels = t.levelAddress(c.level) + r.slice * t.sliceBytes() + r.y / f.blockH * pitch + uint64_t(r.x / f.blockW) * f.bytesPerPixel;
+    std::vector<render::Rows> rows(c.depth);
+    for (uint32_t z = 0; z < c.depth; z++) {
+        render::Rows& s = rows[z];
+        s.from = c.buffer->gpuAddress() + c.offset + z * c.bytesPerImage;
+        s.to = texels + z * t.sliceBytes();
+        s.fromPitch = c.bytesPerRow;
+        s.toPitch = pitch;
+        s.width = across;
+        s.height = down;
+        s.bytes = f.bytesPerPixel;
+        if (!intoTexture) std::swap(s.from, s.to), std::swap(s.fromPitch, s.toPitch);
+    }
+    if (recorder_ != nullptr) {
+        if (c.buffer->contents() == nullptr || t.contents() == nullptr) return refuseWork(what + "one of them is mapped nowhere in this process");
+        recorder_->copyRows(intoTexture ? *c.buffer : *t.buffer(), intoTexture ? *t.buffer() : *c.buffer, std::move(rows));
+    } else {
+        Piece table;
+        if (!piece(render::kTableBytes, &table, &why)) return fail("no memory for the copy's table: " + why);
+        pm4::Stream added;
+        render::encodeRows(added, rows.data(), rows.size(), table.gpuAddress(), table.contents());
+        stampStart(kPassCopy, r.w, r.h);
+        appendStream(stream_, added);
+        stampEnd();
+    }
+    counts_.copies++;
+    use(*c.buffer, !intoTexture);
+    use(*t.buffer(), intoTexture);
+    keep(t.buffer());
+    if (intoTexture && c.texture->staging() != nullptr) c.texture->markStale();
+    return true;
+}
+
 bool CommandBuffer::generateMipmaps(const Texture& t, const render::Options& options) {
     // an array's or a cube's levels are every layer's
     for (uint32_t z = 0; z < t.slices(); z++) {
