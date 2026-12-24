@@ -5,8 +5,9 @@ phone's own replaced: the kernel is this repository's XNU, compiled as a Linux p
 the phone already has. [gsi-internals.md](gsi-internals.md) says how that works and what the image does on a phone. This page is how to build it.
 
 Where it stands: the parts come from [hakios-gsi](https://github.com/oosexgang/hakios-gsi), where such images ran on
-phones. In this tree the kernel has been built and linked for it, and the image's script has been run over stand-ins
-(`workbench/gsi_layers_test.py`). Nobody has built a whole image from this tree yet, nor booted one.
+phones. A whole image has been built from this tree, on a Mac, of iOS 27.2 (24B119) and Google's Android 17 QPR2
+(CP4A.261205.010), without the GPU layer, and `gsi/build.sh verify` finds in it what went in. Nobody has booted an image
+of this tree on a phone yet.
 
 ## The layers
 
@@ -50,6 +51,7 @@ gsi/build.sh check           # what is still needed, for every layer at once
 darwin/tools/unpack.sh IPSW ../ios27 # once: the IPSW you have
 GSI_BASE=~/system.img make gsi       # every layer not made yet, then the image
 gsi/build.sh kernel image    # after a change to the kernel: those two again
+gsi/build.sh verify          # the finished image read back: every file, the jobs, the ext4, the signature
 ```
 
 `make gsi-check` is `check`. Nothing is downloaded, and nothing touches a phone. If something is missing, the build
@@ -81,6 +83,7 @@ they are.
 | `gsi/layers/NAME.sh` | One layer: `layer_about`, `layer_needs`, `layer_build` |
 | `gsi/files.list` | Every file the image gets, its layer, path, mode, owner and label. The one place a file is added |
 | `gsi/image/mkgsi.sh`, `mkroot.sh` | Google's image changed; our small image made the GSI's |
+| `gsi/image/verify.py` | A finished image compared with what went into it |
 | `gsi/image/start.sh`, `darwin.rc`, `darwin.cil`, `secilc.c`, `klog.c` | What runs on the phone at boot |
 | `gsi/image/dsuput.c` | Installs the image where gsid will not ([gsi-internals.md](gsi-internals.md#without-gsid-dsuput)) |
 | `gsi/sdk.sh` | Finds the NDK and the SDK, on Linux and on a Mac |

@@ -1615,7 +1615,8 @@ Metal (the frame rate there not measured yet).
 ## Status (2026-12-13)
 
 What follows is what the images of hakios-gsi, the project this came from, did on phones. The kernel of this tree was
-built and linked for GSI after the merge; an image made of this tree has not been booted yet.
+built and linked for GSI after the merge, and a whole image was made of this tree (2026-12-24, [gsi.md](gsi.md)); it has
+not been booted yet.
 
 On redwood (Snapdragon 778G, Android 17, Linux 5.4), 4 processors: the GSI boots through `dsuput` (its `/data` is not
 encrypted, so DSU itself will not take it), iOS 27.2's lock screen and home screen are on the phone's panel and the

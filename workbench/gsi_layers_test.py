@@ -41,6 +41,8 @@ if name == 'debugfs':
             open(words[2], 'wb').write(base64.b64decode(f['data']))
         elif words[0] == 'stat':
             print('Inode: 9   Type: regular    Mode:  0%%s   Flags: 0x0' %% f['mode'][-3:])
+            print('User: %%5s   Group: %%5s   Project:     0   Size: 1' %% (f.get('uid', 0), f.get('gid', 0)))
+            print('  security.selinux (26) = "%%s\\000"' %% f.get('label', ''))
     else:
         assert args[:2] == ['-w', '-f'], args
         d = load(args[3])
@@ -321,6 +323,34 @@ class Layers(unittest.TestCase):
         self.assertNotIn('/system/etc/init/bootanim.rc', text)
         self.assertIn((GSI / 'image/darwin.cil').read_text(), text['/system/etc/selinux/plat_sepolicy.cil'])
         self.assertIn('com.android.build.system.os_version:17', raw['footer'])
+
+    def test_a_finished_image_is_read_back(self):
+        self.fakes()
+        out, m = self.tmp / 'gsi.img', self.machine()
+        for f in m.iterdir():       # (an arm64 ELF file's first bytes, linked to nothing)
+            f.write_bytes(b'\x7fELF\x02\x01'.ljust(18, b'\0') + b'\xb7\0' + bytes(44) + f.name.encode())
+        self.run_(bash(), GSI / 'image/mkgsi.sh', self.google(), out, m)
+        verify = [sys.executable, GSI / 'image/verify.py', out, m]
+        self.assertIn('all as they should be', self.run_(*verify))
+        good = out.read_text()
+        launcher, rc = '/system/darwin/darwin-launcher', '/system/etc/init/surfaceflinger.rc'
+
+        def spoiled(change):
+            d = json.loads(good)
+            change(d['files'])
+            out.write_text(json.dumps(d))
+            return self.run_(*verify, ok=False)
+
+        def data(text):
+            return base64.b64encode(text).decode()
+        self.assertRegex(spoiled(lambda f: f.pop(launcher)), 'darwin-launcher: not in the image')
+        self.assertRegex(spoiled(lambda f: f[launcher].update(mode='0100644')), 'darwin-launcher: 0100644 0 2000')
+        self.assertRegex(spoiled(lambda f: f[launcher].update(label='u:object_r:x:s0')), 'darwin-launcher: .*:x:s0, not')
+        longer = base64.b64decode(json.loads(good)['files'][launcher]['data']) + b'x'
+        self.assertRegex(spoiled(lambda f: f[launcher].update(data=data(longer))), 'not darwin-launcher, from byte')
+        self.assertRegex(spoiled(lambda f: f[rc].update(data=data(b'service surfaceflinger x\n    class core\n'))),
+                         'surfaceflinger.rc: not disabled')
+        self.assertRegex(spoiled(lambda f: f.update({'/system/bin/darwin-gpud': f[launcher]})), 'has no darwin-gpud')
 
     def test_a_missing_file_is_named_with_its_layer(self):
         self.fakes()

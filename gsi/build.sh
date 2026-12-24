@@ -5,6 +5,7 @@
 #   gsi/build.sh list                 the layers, what each makes, what is there
 #   gsi/build.sh check [LAYER...]     what each still needs, all of it at once; nothing is built
 #   gsi/build.sh [all]                every layer that is not made yet, then the image
+#   gsi/build.sh verify               the finished image read back and compared with what went into it (gsi/image/verify.py)
 #   gsi/build.sh LAYER...             these again, whatever is there (kernel image: a new kernel in the image)
 #
 #   base      0  Google's Android GSI, given (GSI_BASE=system.img): init, the HALs' side, adb
@@ -137,9 +138,10 @@ build() {
 wanted=("$@")
 case ${1:-all} in
 list) list; exit 0 ;;
+verify) exec python3 "$GSI/image/verify.py" "$(dir_of image)/darwin-gsi.img" "$GSI_OUT/machine" ;;
 check) shift; [ $# -gt 0 ] || set -- "${LAYERS[@]}" ;;
 all) wanted=() ;;
--h | --help | help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+-h | --help | help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 for l in "$@"; do
 	case $l in all) ;; *) number_of "$l" > /dev/null || die "$l: no layer (${LAYERS[*]}; build.sh help)" ;; esac
