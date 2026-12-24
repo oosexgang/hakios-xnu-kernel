@@ -402,7 +402,7 @@ void CommandQueue::checkVsc() {
 
 bool CommandQueue::preferGmem(uint64_t key) {
     std::lock_guard<std::mutex> g(lock_);
-    Tune& t = tune_[key];
+    Tune& t = noted(tune_, key);
     t.passes++;
     // (sysmem first: a kind of pass seen once may not come again, and an untried GMEM pass is the dearer gamble -- 5 ms
     // against 0.13 for a light one)
@@ -417,7 +417,7 @@ bool CommandQueue::preferGmem(uint64_t key) {
 
 int CommandQueue::likeVerdict(uint64_t key) {
     std::lock_guard<std::mutex> g(lock_);
-    Tune& t = tune_[key];
+    Tune& t = noted(tune_, key);
     // (two sysmem times first; count probe passes only once those two exist so async completion never skips the first probe)
     if (t.runs[0] < 2) return 0;
     t.passes++;
@@ -440,8 +440,8 @@ uint32_t CommandQueue::lastDraws(uint64_t kind, uint32_t ordinal) {
 
 void CommandQueue::noteDraws(uint64_t kind, uint32_t ordinal, uint32_t draws) {
     std::lock_guard<std::mutex> g(lock_);
-    lastDraws_[kindKey(kind, ordinal)] = draws;
-    Peak& p = peakDraws_[kindKey(kind, ordinal)];
+    noted(lastDraws_, kindKey(kind, ordinal)) = draws;
+    Peak& p = noted(peakDraws_, kindKey(kind, ordinal));
     // Hold peak through brief idle pauses (e.g. between Control Center / folder / app transitions) before decaying.
     if (draws >= p.draws || ++p.below >= 24) p.draws = draws, p.below = 0;
 }
@@ -459,7 +459,7 @@ uint32_t CommandQueue::likelyTouched(uint64_t kind, uint32_t ordinal) {
 
 void CommandQueue::noteTouched(uint64_t kind, uint32_t ordinal, uint32_t touched) {
     std::lock_guard<std::mutex> g(lock_);
-    Touched& t = touched_[kindKey(kind, ordinal)];
+    Touched& t = noted(touched_, kindKey(kind, ordinal));
     t.times++;
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         if ((touched >> i) & 1) t.at[i] = t.times;
@@ -474,7 +474,12 @@ uint32_t CommandQueue::everRead(uint64_t kind, uint32_t ordinal) {
 
 void CommandQueue::noteRead(uint64_t kind, uint32_t ordinal, uint32_t read) {
     std::lock_guard<std::mutex> g(lock_);
-    touched_[kindKey(kind, ordinal)].everRead |= read;
+    noted(touched_, kindKey(kind, ordinal)).everRead |= read;
+}
+
+size_t CommandQueue::kindsKnown() {
+    std::lock_guard<std::mutex> g(lock_);
+    return std::max({tune_.size(), lastDraws_.size(), peakDraws_.size(), touched_.size()});
 }
 
 uint32_t CommandQueue::peakDraws(uint64_t kind, uint32_t ordinal) {
@@ -486,7 +491,7 @@ uint32_t CommandQueue::peakDraws(uint64_t kind, uint32_t ordinal) {
 void CommandQueue::tuned(uint64_t key, bool gmem, double us) {
     if (!(us > 0)) return;
     std::lock_guard<std::mutex> g(lock_);
-    Tune& t = tune_[key];
+    Tune& t = noted(tune_, key);
     double& avg = t.us[gmem ? 1 : 0];
     // (a time under half the average takes its place: what a pass costs has a floor and its odd times lie above it --
     // the wallpaper's 11 draws into 832x1856 took 173 ms their one time in tiles, against 10.5 in sysmem, and a quarter's

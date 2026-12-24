@@ -648,7 +648,10 @@ public:
     // never stored is written for nothing (GmemPlan::dead); once read, it never is again.
     uint32_t everRead(uint64_t kind, uint32_t ordinal);
     void noteRead(uint64_t kind, uint32_t ordinal, uint32_t read);
-
+    // All of this is by the target's size, and an animation draws into another size every frame: of more kinds than this
+    // nothing is known any more, and it is learnt again from the passes that are still drawn.
+    static constexpr size_t kMostKinds = 4096;
+    size_t kindsKnown();
 
 private:
     friend class CommandBuffer;
@@ -674,6 +677,12 @@ private:
     uint32_t privatePerFiber_[2] = {0, 0};
     uint32_t id_;
     std::mutex lock_;
+    // KEY's entry in M, one of the four below, the others let go of when it would be one too many
+    template <class M>
+    static typename M::mapped_type& noted(M& m, uint64_t key) {
+        if (m.size() >= kMostKinds && m.find(key) == m.end()) m.clear();
+        return m[key];
+    }
     struct Tune { double us[2] = {0, 0}; uint32_t runs[2] = {0, 0}; uint32_t passes = 0; };
     std::unordered_map<uint64_t, Tune> tune_;   // (under lock_) preferGmem's, by target
     std::unordered_map<uint64_t, uint32_t> lastDraws_;   // (under lock_) noteDraws', by kind and ordinal

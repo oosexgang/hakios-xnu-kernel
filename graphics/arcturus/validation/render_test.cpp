@@ -6426,6 +6426,19 @@ TEST(a_fetch_in_a_corner_reads_bins_of_the_width_its_descriptor_has) {
 // GMEM or sysmem by what such passes cost: untried sysmem first, then GMEM, then the cheaper, the other again every
 // sixteenth pass -- every sixty-fourth when it is dearer by half. And a command buffer's completion feeds its passes'
 // times in: after one sysmem pass into a target, the same pass of the next buffer is tried in GMEM.
+// What is noted of the kinds of passes is by the target's size, which an animation changes every frame: an hour of it was
+// some 200 000 kinds, kept until the window server ended
+TEST(what_is_known_of_passes_does_not_grow_without_end) {
+    Rig r;
+    for (uint64_t kind = 1; kind <= 3 * CommandQueue::kMostKinds; kind++) {
+        r.queue->noteDraws(kind, 0, 7), r.queue->noteTouched(kind, 0, 1), r.queue->noteRead(kind, 0, 1), r.queue->tuned(kind, false, 10);
+        CHECK_EQ(r.queue->lastDraws(kind, 0), 7u);       // (the one drawn now is always known)
+        CHECK_EQ(r.queue->likelyTouched(kind, 0), 1u);
+    }
+    CHECK(r.queue->kindsKnown() <= CommandQueue::kMostKinds);
+    CHECK_EQ(r.queue->everRead(1, 0), ~0u);              // (one forgotten is one never seen: all of it may be read)
+}
+
 // What a pass's like cost beyond its draws (CommandQueue::likeVerdict): nothing said until it has been timed in sysmem a
 // few times; a heavy one (kHeavySysmemUs) never tried in tiles is tried there, now and then until timed; then tiles while
 // they are the cheaper by some margin, the dearer mode again every kLikeRetry-th time; a light one is left to its draws.
