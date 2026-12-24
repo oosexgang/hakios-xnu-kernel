@@ -578,6 +578,14 @@ public final class Gnssd {
 		say("a session: position mode " + (mode ? "set" : "refused") + ", " + (started ? "started" : "not started"));
 	}
 
+	/* a stop asked for a minute ago or more, made: under the lock, as a session asked for just now takes the stop back */
+	static synchronized void lingered() {
+		if (stopAt != 0 && SystemClock.elapsedRealtime() >= stopAt) {
+			stopAt = 0;
+			stopSession();
+		}
+	}
+
 	static synchronized void stopSession() {
 		if (!running) {
 			return;
@@ -642,11 +650,7 @@ public final class Gnssd {
 		Thread linger = new Thread(() -> {
 			for (;;) {
 				SystemClock.sleep(1000);
-				final long at = stopAt;
-				if (at != 0 && SystemClock.elapsedRealtime() >= at) {
-					stopAt = 0;
-					stopSession();
-				}
+				lingered();
 			}
 		}, "linger");
 		linger.setDaemon(true);
