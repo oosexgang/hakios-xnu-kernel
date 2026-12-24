@@ -32,7 +32,6 @@
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
-#include <android/surface_control.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
@@ -48,6 +47,7 @@
 #include <unistd.h>
 
 #include "sfshow.h"
+#include "surface.h"
 #include "../../kernel/gsi_gles.h"
 
 static void
