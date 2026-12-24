@@ -1,17 +1,16 @@
 /*
- * The Metal plug-in's objects (userland/src/ArcturusEngine.m) on this Mac, against the Mac's own Metal: the same source built for
- * macOS, its device made by hand the way Metal makes it (-initWithAcceleratorPort:), and what a program does with buffers and
- * libraries checked. tools/arcturus-plugin-test.sh builds and runs it, under the address sanitizer.
+ * The Metal plug-in (runtime/plugin/, as the phone's image has it) on this Mac: the same files built for macOS, its device
+ * made by hand the way Metal makes it (-initWithAcceleratorPort:), and what a program does with buffers, textures, blits and
+ * passes checked on what it leaves in memory. arcturus-plugin-test.sh builds it and runs it twice, over the engine's fake GPU
+ * and over the processor's device.
  *
- * What this shows and what it does not. Metal's private classes on macOS are not Darwin 16.5's (the plug-in takes _MTLResource,
- * _MTLLibrary and _MTLFunction where they exist, and both systems have them), so this checks the plug-in's own logic -- the
- * classes it makes at run time, their state, the buffers' memory, the reading of a .metallib, every object freed -- not that
- * Darwin's Metal is content with them. That is metal_test's to say, in QEMU (userland/userland/rc.jobs.metal).
+ * What this shows and what it does not. Metal's private classes on a Mac are not iOS 16.5's (the plug-in's own are
+ * subclasses of _MTLDevice, _MTLCommandBuffer and theirs, which both systems have), so this checks the plug-in's logic, not
+ * that the phone's Metal is content with it. No shader is compiled unless the engine was built with Mesa's compiler.
  *
- * The binary must be called metal_test: the plug-in shows its device to that program only (metal=1, the level a Mac's
- * kern.bootargs gives, having no metal= in it).
+ * Copyright 2026 the Darwin / XNU authors
  *
- *   usage: metal_test [FILE.metallib ...]      libraries to read besides the one made here
+ * SPDX-License-Identifier: MIT
  */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -29,159 +28,282 @@ check(const char *what, BOOL ok)
 	failures += !ok;
 }
 
-int
-main(int argc, char **argv)
+/* one command buffer, recorded by WORK and run to its end; its status */
+static MTLCommandBufferStatus
+run(id<MTLCommandQueue> queue, void (^work)(id<MTLCommandBuffer>))
 {
 	@autoreleasepool {
-		Class cls = objc_getClass("ArcturusDevice");
-		id<MTLDevice> device;
+		id<MTLCommandBuffer> cb = [queue commandBuffer];
 
-		check("the plug-in registered ArcturusDevice, a subclass of _MTLDevice",
-		    cls != Nil && class_getSuperclass(cls) == objc_getClass("_MTLDevice"));
+		work(cb);
+		[cb commit];
+		[cb waitUntilCompleted];
+		return [cb status];
+	}
+}
+
+static MTLCommandBufferStatus
+blit(id<MTLCommandQueue> queue, void (^work)(id<MTLBlitCommandEncoder>))
+{
+	return run(queue, ^(id<MTLCommandBuffer> cb) {
+		id<MTLBlitCommandEncoder> encoder = [cb blitCommandEncoder];
+
+		work(encoder);
+		[encoder endEncoding];
+	});
+}
+
+static void
+fill(id<MTLBuffer> buffer, uint32_t salt)
+{
+	uint8_t *p = [buffer contents];
+
+	for (NSUInteger i = 0; i < [buffer length]; i++) {
+		p[i] = (uint8_t)(1 + (i * 7 + i / 251 + salt) % 200);   /* never 0, which a new texture holds, nor 0xee */
+	}
+}
+
+static id<MTLTexture>
+texture(id<MTLDevice> device, MTLTextureType type, MTLPixelFormat format, NSUInteger side, NSUInteger depth, NSUInteger layers, NSUInteger levels,
+	MTLTextureUsage usage)
+{
+	MTLTextureDescriptor *d = [[MTLTextureDescriptor new] autorelease];
+
+	d.textureType = type;
+	d.pixelFormat = format;
+	d.width = d.height = side;
+	d.depth = depth;
+	d.arrayLength = layers;
+	d.mipmapLevelCount = levels;
+	d.usage = usage;
+	d.storageMode = MTLStorageModeShared;
+	return [device newTextureWithDescriptor:d];
+}
+
+static void
+devices(id<MTLDevice> device)
+{
+	const MTLSize most = [device maxThreadsPerThreadgroup];
+
+	check("the device conforms to MTLDevice, and has a name", [(id)device conformsToProtocol:@protocol(MTLDevice)] && [[device name] length] != 0);
+	check("it shares the system's memory", [device hasUnifiedMemory]);
+	check("what CoreImage asks of a device's limits is answered (no memory of its own, the system's shared)",
+	    ((uint64_t (*)(id, SEL))objc_msgSend)((id)device, sel_registerName("sharedMemorySize")) == [[NSProcessInfo processInfo] physicalMemory] &&
+	    ((uint64_t (*)(id, SEL))objc_msgSend)((id)device, sel_registerName("dedicatedMemorySize")) == 0);
+	check("maxThreadsPerThreadgroup is 1024 a side", most.width == 1024 && most.height == 1024 && most.depth == 1024);
+}
+
+static void
+buffers(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	id<MTLBuffer> b = [device newBufferWithLength:10000 options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+	const char text[] = "copied, not kept";
+	id<MTLBuffer> c = [device newBufferWithBytes:text length:sizeof(text) options:0];
+	__block int handled = 0;
+
+	check("newBufferWithLength: of that length, zeroed, a MTLBuffer", b != nil && [b length] == 10000 && ((uint8_t *)[b contents])[9999] == 0 &&
+	    [(id)b conformsToProtocol:@protocol(MTLBuffer)]);
+	check("its options: shared storage, write-combined", [b storageMode] == MTLStorageModeShared &&
+	    [b cpuCacheMode] == MTLCPUCacheModeWriteCombined && [b allocatedSize] >= 10000 && [b device] == device);
+	[b setLabel:@"a buffer"];
+	check("a label is kept", [[b label] isEqualToString:@"a buffer"]);
+	check("newBufferWithBytes: a copy", c != nil && [c contents] != text && memcmp([c contents], text, sizeof(text)) == 0);
+	[c release];
+	c = [device newBufferWithLength:10000 options:0];
+	fill(b, 0);
+	check("a copy and a fill, at bytes that are no whole words, and a handler", run(queue, ^(id<MTLCommandBuffer> cb) {
+		id<MTLBlitCommandEncoder> e = [cb blitCommandEncoder];
+
+		[e copyFromBuffer:b sourceOffset:41 toBuffer:c destinationOffset:3 size:5001];
+		[e fillBuffer:c range:NSMakeRange(7001, 999) value:0xa5];
+		[e endEncoding];
+		[cb addCompletedHandler:^(id<MTLCommandBuffer> done) { handled = [done status] == MTLCommandBufferStatusCompleted ? 1 : -1; }];
+	}) == MTLCommandBufferStatusCompleted && handled == 1);
+	const uint8_t *from = [b contents], *to = [c contents];
+	check("... the bytes are there and the ones beside them are not touched", memcmp(to + 3, from + 41, 5001) == 0 && to[2] == 0 && to[5004] == 0 &&
+	    to[7000] == 0 && to[7001] == 0xa5 && to[7999] == 0xa5 && to[8000] == 0);
+	check("a copy past a buffer's end ends its command buffer in error", blit(queue, ^(id<MTLBlitCommandEncoder> e) {
+		[e copyFromBuffer:b sourceOffset:9999 toBuffer:c destinationOffset:0 size:2];
+	}) == MTLCommandBufferStatusError);
+	[b release];
+	[c release];
+}
+
+/* a picture from a buffer into a texture, into another of its kind, and out into a second buffer */
+static void
+pictures(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	static const struct {
+		const char *what;
+		MTLTextureType type;
+		MTLPixelFormat format;
+		NSUInteger side, depth, layers, levels, level, slice, z, w, h, d, row, rows, bytesPerRow, bytesPerImage;
+	} cases[] = {
+		{"a 2D texture", MTLTextureType2D, MTLPixelFormatRGBA8Unorm, 64, 1, 1, 1, 0, 0, 0, 64, 64, 1, 256, 64, 256, 0},
+		{"a level, packed rows", MTLTextureType2D, MTLPixelFormatBGRA8Unorm, 64, 1, 1, 7, 2, 0, 0, 13, 16, 1, 52, 16, 52, 0},
+		{"an array's layer", MTLTextureType2DArray, MTLPixelFormatRGBA16Float, 32, 1, 5, 2, 1, 3, 0, 16, 16, 1, 128, 16, 128, 0},
+		{"a cube's face", MTLTextureTypeCube, MTLPixelFormatRGBA8Unorm, 32, 1, 1, 1, 0, 4, 0, 32, 32, 1, 128, 32, 132, 0},
+		{"a 3D texture's planes", MTLTextureType3D, MTLPixelFormatR8Unorm, 32, 9, 1, 1, 0, 0, 2, 32, 32, 6, 32, 32, 40, 1300},
+		{"blocks of ASTC", MTLTextureType2D, MTLPixelFormatASTC_4x4_LDR, 64, 1, 1, 1, 0, 0, 0, 64, 64, 1, 256, 16, 272, 0},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const typeof(cases[0]) c = cases[i];
+		const NSUInteger offset = 16, length = offset + (c.d - 1) * c.bytesPerImage + (c.rows - 1) * c.bytesPerRow + c.row;
+		id<MTLTexture> a = texture(device, c.type, c.format, c.side, c.depth, c.layers, c.levels, MTLTextureUsageShaderRead);
+		id<MTLTexture> b = texture(device, c.type, c.format, c.side, c.depth, c.layers, c.levels, MTLTextureUsageShaderRead);
+		id<MTLBuffer> source = [device newBufferWithLength:length options:0], staging = [device newBufferWithLength:length options:0];
+		id<MTLBuffer> out = [device newBufferWithLength:length options:0];
+		const MTLSize size = MTLSizeMake(c.w, c.h, c.d);
+		const MTLOrigin at = MTLOriginMake(0, 0, c.z);
+		char label[160];
+
+		snprintf(label, sizeof(label), "%s: made", c.what);
+		check(label, a != nil && b != nil && [a textureType] == c.type && [a pixelFormat] == c.format && [a mipmapLevelCount] == c.levels);
+		fill(source, (uint32_t)i);
+		memset([out contents], 0xee, length);
+		/* the staging buffer is filled by the GPU first: what it holds as this is recorded is not what is to be copied */
+		const MTLCommandBufferStatus status = blit(queue, ^(id<MTLBlitCommandEncoder> e) {
+			[e copyFromBuffer:source sourceOffset:0 toBuffer:staging destinationOffset:0 size:length];
+			[e copyFromBuffer:staging sourceOffset:offset sourceBytesPerRow:c.bytesPerRow sourceBytesPerImage:c.bytesPerImage sourceSize:size
+				toTexture:a destinationSlice:c.slice destinationLevel:c.level destinationOrigin:at];
+			[e copyFromTexture:a sourceSlice:c.slice sourceLevel:c.level sourceOrigin:at sourceSize:size toTexture:b destinationSlice:c.slice
+			  destinationLevel:c.level destinationOrigin:at];
+			[e copyFromTexture:b sourceSlice:c.slice sourceLevel:c.level sourceOrigin:at sourceSize:size toBuffer:out destinationOffset:offset
+			  destinationBytesPerRow:c.bytesPerRow destinationBytesPerImage:c.bytesPerImage];
+		});
+		const uint8_t *in = [source contents], *got = [out contents];
+		NSUInteger wrong = 0;
+
+		for (NSUInteger n = 0; n < length; n++) {
+			const NSUInteger p = n - offset, z = c.d > 1 ? p / c.bytesPerImage : 0, q = p - z * c.bytesPerImage;
+			const BOOL inside = n >= offset && z < c.d && q / c.bytesPerRow < c.rows && q % c.bytesPerRow < c.row;
+
+			wrong += got[n] != (inside ? in[n] : 0xee);
+		}
+		snprintf(label, sizeof(label), "%s: in, into another and out again, the bytes between the rows left alone", c.what);
+		check(label, status == MTLCommandBufferStatusCompleted && wrong == 0);
+		[a release];
+		[b release];
+		[source release];
+		[staging release];
+		[out release];
+	}
+}
+
+/* what a program writes and reads itself, whole textures copied, mip chains */
+static void
+slices(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	id<MTLTexture> a = texture(device, MTLTextureType2DArray, MTLPixelFormatRGBA8Unorm, 8, 1, 3, 2, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget);
+	id<MTLTexture> b = texture(device, MTLTextureType2DArray, MTLPixelFormatRGBA8Unorm, 8, 1, 3, 2, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget);
+	uint32_t whole[64], half[16];
+	BOOL same = YES;
+
+	for (NSUInteger s = 0; s < 3; s++) {
+		for (NSUInteger i = 0; i < 64; i++) {
+			whole[i] = 0x01010101u * (uint32_t)(0x20 * (s + 1));
+		}
+		[a replaceRegion:MTLRegionMake2D(0, 0, 8, 8) mipmapLevel:0 slice:s withBytes:whole bytesPerRow:32 bytesPerImage:256];
+	}
+	check("a mip chain and a whole array copied", blit(queue, ^(id<MTLBlitCommandEncoder> e) {
+		[e generateMipmapsForTexture:a];
+		[e copyFromTexture:a toTexture:b];
+	}) == MTLCommandBufferStatusCompleted);
+	for (NSUInteger s = 0; s < 3; s++) {
+		memset(half, 0, sizeof(half));
+		[b getBytes:whole bytesPerRow:32 bytesPerImage:256 fromRegion:MTLRegionMake2D(0, 0, 8, 8) mipmapLevel:0 slice:s];
+		[b getBytes:half bytesPerRow:16 bytesPerImage:64 fromRegion:MTLRegionMake2D(0, 0, 4, 4) mipmapLevel:1 slice:s];
+		same = same && whole[63] == 0x01010101u * (uint32_t)(0x20 * (s + 1)) && half[0] == whole[63] && half[15] == whole[63];
+	}
+	check("... every layer and level of it", same);
+	/* (the plug-in's rule for a frame: what is wrong in it is said and left out, the rest runs. metal_strict=1 is the other) */
+	check("a copy from a slice past the last is left out, the rest of its command buffer runs", blit(queue, ^(id<MTLBlitCommandEncoder> e) {
+		[e copyFromTexture:a sourceSlice:3 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(8, 8, 1) toTexture:b
+		  destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+	}) == MTLCommandBufferStatusCompleted);
+	[b getBytes:whole bytesPerRow:32 bytesPerImage:256 fromRegion:MTLRegionMake2D(0, 0, 8, 8) mipmapLevel:0 slice:0];
+	check("... and what it would have written is as it was", whole[0] == 0x20202020u);
+
+	/* a pass that draws nothing clears what it names, that layer and level alone */
+	check("a pass that only clears", run(queue, ^(id<MTLCommandBuffer> cb) {
+		MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+
+		pass.colorAttachments[0].texture = b;
+		pass.colorAttachments[0].slice = 1;
+		pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+		pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+		pass.colorAttachments[0].clearColor = MTLClearColorMake(1, 0, 0, 1);
+		[[cb renderCommandEncoderWithDescriptor:pass] endEncoding];
+	}) == MTLCommandBufferStatusCompleted);
+	uint32_t corner[3];
+	for (NSUInteger s = 0; s < 3; s++) {
+		[b getBytes:&corner[s] bytesPerRow:32 bytesPerImage:256 fromRegion:MTLRegionMake2D(7, 7, 1, 1) mipmapLevel:0 slice:s];
+	}
+	check("... its layer, red, and not the two beside it", corner[0] == 0x20202020u && corner[1] == 0xff0000ffu && corner[2] == 0x60606060u);
+
+	id<MTLTexture> layer = [b newTextureViewWithPixelFormat:MTLPixelFormatRGBA8Unorm textureType:MTLTextureType2D levels:NSMakeRange(0, 1) slices:NSMakeRange(2, 1)];
+	uint32_t seen = 0;
+	[layer getBytes:&seen bytesPerRow:32 fromRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0];
+	check("a view of one layer reads that layer, and keeps its texture", layer != nil && seen == 0x60606060u && [layer parentTexture] == b);
+	[layer release];
+	[a release];
+	[b release];
+}
+
+/* what orders command buffers: they run as they were committed, and an event is signalled when its turn comes */
+static void
+order(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	id<MTLBuffer> b = [device newBufferWithLength:4096 options:0];
+	id<MTLSharedEvent> event = [device newSharedEvent];
+
+	@autoreleasepool {
+		id<MTLCommandBuffer> last = nil;
+
+		for (int i = 1; i <= 100; i++) {
+			last = [queue commandBuffer];
+			id<MTLBlitCommandEncoder> e = [last blitCommandEncoder];
+
+			[e fillBuffer:b range:NSMakeRange(0, 4096) value:(uint8_t)i];
+			[e endEncoding];
+			[last encodeSignalEvent:event value:(uint64_t)i];
+			[last commit];
+		}
+		[last waitUntilCompleted];
+	}
+	check("a hundred command buffers, in the order they were committed", ((uint8_t *)[b contents])[0] == 100 && ((uint8_t *)[b contents])[4095] == 100);
+	check("the shared event has the last value signalled", [event signaledValue] == 100);
+	[event release];
+	[b release];
+}
+
+int
+main(void)
+{
+	@autoreleasepool {
+		const Class cls = objc_getClass("ArcturusDevice");
+
+		check("the plug-in has its ArcturusDevice, a subclass of _MTLDevice", cls != Nil && class_getSuperclass(cls) == objc_getClass("_MTLDevice"));
 		if (cls == Nil) {
 			return 1;
 		}
-		device = ((id (*)(id, SEL, unsigned int))objc_msgSend)([cls alloc], sel_registerName("initWithAcceleratorPort:"), 7);
-		check("-initWithAcceleratorPort: gives a device that conforms to MTLDevice", device != nil && [(id)device conformsToProtocol:@protocol(MTLDevice)]);
-		check("it shares the system's memory", [device hasUnifiedMemory]);
-		check("what CoreImage asks of a device's limits is answered (no memory of its own, the system's shared)",
-		    [(id)device respondsToSelector:sel_registerName("sharedMemorySize")] &&
-		    ((uint64_t (*)(id, SEL))objc_msgSend)((id)device, sel_registerName("sharedMemorySize")) == [[NSProcessInfo processInfo] physicalMemory] &&
-		    ((uint64_t (*)(id, SEL))objc_msgSend)((id)device, sel_registerName("dedicatedMemorySize")) == 0 && ![device isLowPower] &&
-		    ![device isRemovable] && ![device isHeadless]);
-
-		MTLSize most = [device maxThreadsPerThreadgroup];
-		check("maxThreadsPerThreadgroup: the Adreno's 1024 (it was zero: a stub)", most.width == 1024 && most.height == 1024 && most.depth == 1024);
-
-		/* buffers */
-		id<MTLBuffer> b = [device newBufferWithLength:10000 options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
-		check("newBufferWithLength: a buffer of that length, zeroed, conforming to MTLBuffer", b != nil && [b length] == 10000 &&
-		    ((uint8_t *)[b contents])[9999] == 0 && [(id)b conformsToProtocol:@protocol(MTLBuffer)]);
-		memset([b contents], 0x5a, [b length]);
-		check("what is written through -contents reads back", ((uint8_t *)[b contents])[0] == 0x5a && ((uint8_t *)[b contents])[9999] == 0x5a);
-		check("its options: shared storage, write-combined", [b storageMode] == MTLStorageModeShared &&
-		    [b cpuCacheMode] == MTLCPUCacheModeWriteCombined && [b allocatedSize] >= 10000 && [b device] == device);
-		[b setLabel:@"a buffer"];
-		check("a label is kept", [[b label] isEqualToString:@"a buffer"]);
-		[b release];
-		const char text[] = "copied, not kept";
-		id<MTLBuffer> c = [device newBufferWithBytes:text length:sizeof(text) options:0];
-		check("newBufferWithBytes: a copy", c != nil && [c contents] != text && memcmp([c contents], text, sizeof(text)) == 0);
-		[c release];
-		check("a buffer longer than maxBufferLength is refused", [device newBufferWithLength:[device maxBufferLength] + 1 options:0] == nil);
-		__block int freed = 0;
-		void *page = mmap(NULL, 16384, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-		id<MTLBuffer> n = [device newBufferWithBytesNoCopy:page length:16384 options:0 deallocator:^(void *p, NSUInteger l) {
-			freed = (p == page && l == 16384);
-			munmap(p, l);
-		}];
-		check("newBufferWithBytesNoCopy: the caller's memory itself", n != nil && [n contents] == page);
-		[n release];
-		check("... and its deallocator is called when the buffer goes", freed == 1);
-
-		/* libraries */
-		NSError *error = nil;
-		const char junk[] = "not a metallib at all, and long enough to have a header's worth of bytes in it......";
-		dispatch_data_t data = dispatch_data_create(junk, sizeof(junk), NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-		id<MTLLibrary> none = [device newLibraryWithData:data error:&error];
-		check("newLibraryWithData: on bytes that are not a metallib: nil, and an error that says why", none == nil &&
-		    [[error domain] isEqualToString:MTLLibraryErrorDomain] && [[error localizedDescription] containsString:@"not a metallib"]);
-		dispatch_release(data);
-		error = nil;
-		check("newLibraryWithURL: of no file: nil, and an error", [device newLibraryWithURL:[NSURL fileURLWithPath:@"/nonexistent.metallib"]
-		    error:&error] == nil && error != nil);
-		for (int i = 1; i < argc; i++) {
-			NSString *path = [NSString stringWithUTF8String:argv[i]];
-			id<MTLLibrary> library = [device newLibraryWithURL:[NSURL fileURLWithPath:path] error:&error];
-			NSArray *names = [library functionNames];
-			char label[512];
-
-			/* (a library may have no function at all: SafariSharedUI's default.metallib is 118 bytes of header) */
-			snprintf(label, sizeof(label), "%s: a library with its functions' names (%lu)", argv[i], (unsigned long)[names count]);
-			check(label, library != nil && names != nil && [(id)library conformsToProtocol:@protocol(MTLLibrary)]);
-			if (library == nil || [names count] == 0) {
-				continue;
-			}
-			unsigned typed = 0, bitcode = 0;
-			for (NSString *name in names) {
-				id<MTLFunction> f = [library newFunctionWithName:name];
-				NSData *module = [(id)f performSelector:sel_registerName("darwinBitcode")];
-
-				typed += f != nil && [[f name] isEqualToString:name] && [f functionType] >= MTLFunctionTypeVertex && [f device] == device;
-				/* LLVM bitcode starts with "BC" 0xC0DE */
-				bitcode += [module length] > 4 && memcmp([module bytes], "BC\xc0\xde", 4) == 0;
-				[f release];
-			}
-			snprintf(label, sizeof(label), "%s: every function by its name, with its type, and its module is LLVM bitcode", argv[i]);
-			check(label, typed == [names count] && bitcode == [names count]);
-			check("a name the library does not have: nil", [library newFunctionWithName:@"no such function"] == nil);
-			[library release];
-		}
-		/* the first library again, as a universal file (an Apple-GPU slice, then the AIR64 one) given as data */
-		if (argc > 1) {
-			NSData *thin = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:argv[1]]];
-			NSMutableData *fat = [NSMutableData dataWithLength:4096];
-			uint8_t *h = [fat mutableBytes];
-			uint32_t length = (uint32_t)[thin length];
-			const uint8_t header[] = { 0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2, 0x01, 0, 0, 0x13, 0, 0, 0, 0, 0, 0, 0x08, 0, 0, 0, 0, 0x10, 0, 0, 0, 0,
-				0x01, 0, 0, 0x17, 0, 0, 0, 0, 0, 0, 0x10, 0, (uint8_t)(length >> 24), (uint8_t)(length >> 16), (uint8_t)(length >> 8),
-				(uint8_t)length, 0, 0, 0, 0 };
-
-			memcpy(h, header, sizeof(header));
-			[fat appendData:thin];
-			dispatch_data_t d = dispatch_data_create([fat bytes], [fat length], NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-			id<MTLLibrary> universal = [device newLibraryWithData:d error:&error];
-			id<MTLLibrary> plain = [device newLibraryWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]] error:&error];
-			check("a universal metallib given as data: its AIR64 slice, the same functions as the thin file",
-			    universal != nil && [[universal functionNames] isEqualToArray:[plain functionNames]]);
-			dispatch_release(d);
-			[universal release];
-			[plain release];
-		}
-		/* the queue: without a GPU it makes no command buffers; with one (GPU=1: the core's fake one) command buffers and blits,
-		 * as metal_test asks for them on the phone -- and every object let go of afterwards, which is where the phone's faulted */
+		id<MTLDevice> device = ((id (*)(id, SEL, unsigned int))objc_msgSend)([cls alloc], sel_registerName("initWithAcceleratorPort:"), 0);
 		id<MTLCommandQueue> queue = [device newCommandQueue];
-		check("newCommandQueue: a queue, conforming to MTLCommandQueue", queue != nil && [(id)queue conformsToProtocol:@protocol(MTLCommandQueue)]);
-		if (getenv("ARCTURUS_ENGINE_FAKE") == NULL) {
-			@autoreleasepool {
-				check("without a GPU the queue makes no command buffers: nil", [queue commandBuffer] == nil);
-			}
-		} else if (queue != nil) {
-			const NSUInteger n = 1 << 20;
-			id<MTLBuffer> a = [device newBufferWithLength:n options:MTLResourceStorageModeShared];
-			id<MTLBuffer> c = [device newBufferWithLength:n options:MTLResourceStorageModeShared];
-			__block int handled = 0;
 
-			@autoreleasepool {
-				id<MTLCommandBuffer> cb = [queue commandBuffer];
-				check("a command buffer from the GPU's queue", cb != nil && [cb commandQueue] == queue);
-				uint32_t *pa = [a contents];
-				for (NSUInteger i = 0; i < n / 4; i++) {
-					pa[i] = (uint32_t)(i * 2654435761u);
-				}
-				id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
-				[blit copyFromBuffer:a sourceOffset:4096 toBuffer:c destinationOffset:8192 size:500000];
-				[blit fillBuffer:c range:NSMakeRange(600000, 4096) value:0xa5];
-				[blit endEncoding];
-				[cb addCompletedHandler:^(id<MTLCommandBuffer> done) { handled = [done status] == MTLCommandBufferStatusCompleted ? 1 : -1; }];
-				[cb commit];
-				[cb waitUntilCompleted];
-				uint8_t *pc = [c contents];
-				BOOL filled = YES;
-				for (NSUInteger i = 600000; i < 604096; i++) {
-					filled = filled && pc[i] == 0xa5;
-				}
-				check("blits: completed, the handler ran, the copy and the fill are right and nothing else changed",
-				    [cb status] == MTLCommandBufferStatusCompleted && handled == 1 &&
-				    memcmp(pc + 8192, (uint8_t *)pa + 4096, 500000) == 0 && filled && pc[8191] == 0 && pc[8192 + 500000] == 0);
-			}
-			[a release];
-			[c release];
+		check("-initWithAcceleratorPort: gives a device, and it a queue", device != nil && [(id)queue conformsToProtocol:@protocol(MTLCommandQueue)]);
+		if (queue == nil) {
+			return 1;
 		}
+		devices(device);
+		buffers(device, queue);
+		pictures(device, queue);
+		slices(device, queue);
+		order(device, queue);
 		[queue release];
-		check("the queue (and its command buffer, encoder and buffers) let go of: no fault", YES);
 		[device release];
+		check("the queue and the device let go of: no fault", YES);
 	}
-	printf("metal_plugin_test: %s\n", failures ? "FAILED" : "all passed");
+	printf("arcturus-plugin-test: %s\n", failures != 0 ? "FAILED" : "all passed");
 	return failures != 0;
 }

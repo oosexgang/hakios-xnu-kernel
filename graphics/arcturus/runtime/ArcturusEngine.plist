@@ -18,7 +18,7 @@
 	<array>
 		<string>iPhoneOS</string>
 	</array>
-	<!-- the class Metal takes (it also names it in MetalPluginClassName); made when the bundle is loaded, src/ArcturusEngine.m -->
+	<!-- the class Metal takes (it also names it in MetalPluginClassName); made when the bundle is loaded, plugin/device.m -->
 	<key>NSPrincipalClass</key>
 	<string>ArcturusDevice</string>
 </dict>

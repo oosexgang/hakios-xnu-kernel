@@ -6,8 +6,8 @@
 #   make asan            the same under AddressSanitizer (out/host-address/)
 #   make compare MESA=1  the processor's executor against this Mac's GPU: shaders, textures and pictures (macOS only;
 #                        $(HOSTOUT)/compare --speed: how long a phone's full-screen layers take)
-#   make check           the tests, then the Metal plug-in (plugin/) on this Mac twice: as hackios-xnu-kernel builds it without
-#                        arcturus-engine, and with it (plugin/tests/arcturus-plugin-test.sh; macOS only)
+#   make check           the tests, then the Metal plug-in (runtime/plugin/) on this Mac, over the fake GPU and over the
+#                        processor (runtime/validation/arcturus-plugin-test.sh; macOS only)
 #   make ios             the library and the probe for iOS 16.5 on the phone (needs the iPhoneOS 16.5 SDK; THEOS
 #                        or SDK= says where), into out/ios/ (make darwin: the same)
 #   make clean
@@ -111,7 +111,6 @@ asan:
 
 check: test
 	runtime/validation/arcturus-plugin-test.sh
-	GPU=1 runtime/validation/arcturus-plugin-test.sh
 
 # (the probe compiles in the fixtures as they are in the repository; a host build of Mesa is needed only to make them again)
 ios: out/ios/libarcturus-engine.a out/ios/arcturus-engine-probe

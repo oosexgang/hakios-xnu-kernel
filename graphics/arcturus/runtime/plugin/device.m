@@ -44,6 +44,12 @@ hm_open_device(void)
 	size_t size = sizeof(args) - 1;
 	const int choice = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 ? arcturus_engine_processor_choice(args) : -1;
 
+#if TARGET_OS_OSX
+	/* (the plug-in's test on a Mac: the engine's fake GPU, which runs the packets it is given) */
+	if (getenv("ARCTURUS_ENGINE_FAKE") != NULL) {
+		return arcturus_engine_open_fake();
+	}
+#endif
 	if (choice != 1) {
 		arcturus_engine_device *gpu = arcturus_engine_open();
 

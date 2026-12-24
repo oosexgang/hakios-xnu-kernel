@@ -279,6 +279,10 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (arcturus_engine_device *)darwinDevice;
 @end
 
+@interface ArcturusDevice (ArcturusTextures)
+- (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor;
+@end
+
 @interface ArcturusBuffer : _MTLResource {
 	ArcturusDevice *_device;
 	arcturus_engine_buffer *_buffer;
@@ -337,6 +341,9 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 	NSUInteger _askedSamples;           /* a multisample texture given fewer samples than asked (hm_target_samples): what it answers */
 	MTLPixelFormat _askedFormat;        /* a Depth16Unorm texture, kept as Depth32Float (hm_depth16): the format it answers */
 }
+- (NSUInteger)width;
+- (NSUInteger)height;
+- (MTLTextureUsage)usage;
 - (instancetype)initWithDarwinDevice:(ArcturusDevice *)device texture:(arcturus_engine_texture *)texture
 			  descriptor:(MTLTextureDescriptor *)descriptor usage:(MTLTextureUsage)usage;
 - (arcturus_engine_texture *)darwinTexture;
@@ -347,7 +354,9 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (void)darwinTurnInto:(arcturus_engine_cb *)cb;
 - (void)darwinSetTurned:(arcturus_engine_texture *)surface rotation:(unsigned)rotation;
 - (void)darwinWriteBackShadow;
+#ifndef HM_CACHE_DIR
 #define HM_CACHE_DIR  "/private/var/db/arcturus-engine-cache"     /* compiled stages, kept across boots by var_store */
+#endif
 /* where the small image is mounted, every path of it below: /darwin as common's mkimage26.py mounts it; a tree that mounts
  * it elsewhere says so when it builds the plug-in (-DHM_IMAGE_ROOT=...) -- with the path written out, the seed of the
  * stage cache, QuartzCore-default.metallib and the Vulkan driver were looked for where that tree had nothing */
@@ -583,6 +592,7 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 	dispatch_queue_t _deferred;              /* commits held for an event, in commit order; made on the first one */
 	long _deferring;                         /* commits on _deferred not yet made (atomic) */
 }
+- (id)device;
 - (instancetype)initWithDarwinDevice:(ArcturusDevice *)device descriptor:(id)descriptor;
 - (arcturus_engine_queue *)darwinQueue;
 - (dispatch_queue_t)darwinCompletionQueue;
@@ -611,6 +621,11 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 	uint64_t _commitSeq;                     /* (metal_canary) this process's commits, in order */
 	BOOL _wasHeld;                           /* (metal_canary) its commit was held for an event */
 }
+- (id)device;
+- (id)commandQueue;
+- (CFTimeInterval)GPUStartTime;
+- (void)addCompletedHandler:(MTLCommandBufferHandler)handler;
+- (void)darwinCompletedNow;
 - (instancetype)initWithDarwinQueue:(ArcturusCommandQueue *)queue;
 - (void)darwinCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index;
 - (ArcturusBuffer *)darwinArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset;
@@ -736,7 +751,9 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
  * With the device the text is there from the first frames (with the static groups off: -[ArcturusCommandBuffer initWithDarwinQueue:]).
  */
 #define HM_POSTERS      "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,PhotosPosterProvider,ClockPosterExtension"
+#ifndef HM_SHOWN     /* (a test of this plug-in on a Mac names itself, and a cache of its own above) */
 #define HM_SHOWN        "iconservicesagent,Weather,Maps," HM_POSTERS ",WidgetRenderer_Default,SpringBoard,Spotlight,Preferences,faceunlockd,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
+#endif
 struct hm_memoryless_stat {
 	unsigned made, again;           /* for metal_fps: memoryless textures given new memory, and given kept memory */
 	unsigned kept, freed;           /* ... and of those given up, the memory kept and the memory freed for want of room */

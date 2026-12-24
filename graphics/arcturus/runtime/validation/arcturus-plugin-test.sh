@@ -1,45 +1,58 @@
-#!/bin/sh
-# The Metal plug-in's objects on this Mac (arcturus_plugin_test.m beside this says what that does and does not show), under the
-# address sanitizer, with every .metallib under DIR read as a library (an extracted system: hackios-xnu-kernel's sysimage/rootfs).
-# macOS only.
-# usage: runtime/validation/arcturus-plugin-test.sh [DIR]
-#        GPU=1 runtime/validation/arcturus-plugin-test.sh [DIR]   the plug-in as built with arcturus-engine (ARCTURUS_ENGINE_GPU): this tree's
-#                                                        core linked in, which finds no kernel GPU on a Mac
-set -e
+#!/usr/bin/env bash
+# The Metal plug-in as the phone's image has it (runtime/plugin/), built for this Mac over the engine and run: once with the
+# engine's fake GPU, once with the processor's device (arcturus_plugin_test.m beside this says what that does and does not
+# show). macOS only.
+#
+#   runtime/validation/arcturus-plugin-test.sh [DIR]     objects and logs in DIR, kept; a directory of its own otherwise
+#
+# SPDX-License-Identifier: MIT
+set -euo pipefail
 cd "$(dirname "$0")/../.."
-[ "$(uname)" = Darwin ] || { echo "metal-plugin-test: needs macOS (its Metal stands in for Darwin's)"; exit 0; }
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-# (which sanitizer programs run under here: in the kernel's tree, its tests' own way to ask)
-sanitize=-fsanitize=address
-[ ! -x ../../workbench/sanitizers.sh ] || sanitize=$(../../workbench/sanitizers.sh clang)
-gpu=
-if [ -n "$GPU" ]; then
-	# the core for this Mac, as `make test` builds it, under the same sanitizer
-	for f in $(make -s --no-print-directory sources); do
-		clang++ -std=c++17 -O1 -g $sanitize -Wall -Wextra -Werror -Iinclude -c "$f" -o "$tmp/$(basename "$f" .cpp).o"
-	done
-	gpu="-DARCTURUS_ENGINE_GPU -Iinclude $tmp/*.o -lc++"
-	# with the core's fake GPU (ArcturusEngine.m's gpu()): command buffers and blits are tried too
-	export ARCTURUS_ENGINE_FAKE=1
+[ "$(uname)" = Darwin ] || { echo "arcturus-plugin-test: needs macOS (its Metal stands in for Darwin's)"; exit 0; }
+if [ $# -gt 0 ]; then
+	out=$1
+	mkdir -p "$out"
+else
+	out=$(mktemp -d)
+	trap 'rm -rf "$out"' EXIT
 fi
-clang -O1 -g $sanitize -Wall -Wno-unused-parameter -Iruntime -framework Foundation -framework Metal -lobjc \
-	runtime/validation/arcturus_plugin_test.m runtime/ArcturusEngine.m runtime/darwin_metallib.c $gpu -o "$tmp/metal_test"
-files=
-if [ -n "$1" ]; then
-	# the MTLB ones (the GPU driver's own runtime libraries are another format)
-	find "$1" -name '*.metallib' -type f > "$tmp/metallibs"
-	while IFS= read -r f; do
-		if python3 tools/metallib.py list "$f" >/dev/null 2>&1; then
-			files="$files $f"
-		fi
-	done < "$tmp/metallibs"
+# (which sanitizers' programs run under here: in the kernel's tree, its tests' own way to ask)
+sanitize=()
+if [ -x ../../workbench/sanitizers.sh ]; then
+	read -r -a sanitize <<< "$(../../workbench/sanitizers.sh clang)"
 fi
-"$tmp/metal_test" $files 2>&1 | grep -v '^.*ArcturusEngine: ' || true
-"$tmp/metal_test" $files >/dev/null 2>&1
-if [ -n "$GPU" ]; then
-	# and with the processor's device, the one for a phone whose GPU the engine does not drive
-	echo "with the processor:"
-	ARCTURUS_ENGINE_PROCESSOR=1 "$tmp/metal_test" 2>&1 | grep 'this processor\|command buffer\|blits' || true
-	ARCTURUS_ENGINE_PROCESSOR=1 "$tmp/metal_test" >/dev/null 2>&1
-fi
+# (the warnings left out are of the Mac's newer Metal headers beside iOS 16.5's.)
+# The plug-in shows its device to the programs it lists, this one among them here, and keeps its stages where the phone does
+flags=(-O1 -g "${sanitize[@]}" -Iinclude -Iruntime)
+plugin=(-Wall -Wno-unused-parameter -Werror -Wno-deprecated-declarations -Wno-objc-multiple-method-names -Wno-objc-protocol-property-synthesis
+	'-DHM_SHOWN="plugin_test"' "-DHM_CACHE_DIR=\"$out/cache\"")
+mkdir -p "$out/cache"
+
+compile() {	# SOURCE: into its object, by its language; what does not compile fails the whole
+	case $1 in
+	*.cpp) clang++ -std=c++17 -Wall -Wextra -Werror "${flags[@]}" -c "$1" -o "$out/$(basename "$1").o" ;;
+	*) clang "${plugin[@]}" "${flags[@]}" -c "$1" -o "$out/$(basename "$1").o" ;;
+	esac
+}
+objects=()
+pids=()
+for source in $(make -s --no-print-directory sources) runtime/plugin/*.m runtime/ca_paths.c runtime/validation/arcturus_plugin_test.m; do
+	compile "$source" &
+	pids+=($!)
+	objects+=("$out/$(basename "$source").o")
+	while [ "$(jobs -rp | wc -l)" -ge "$(sysctl -n hw.ncpu)" ]; do sleep 0.05; done
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+clang++ "${flags[@]}" "${objects[@]}" -framework Foundation -framework Metal -framework IOKit -framework IOSurface -lobjc \
+	-Wl,-U,_darwin_bench_mark -o "$out/plugin_test"
+
+status=0
+for device in FAKE PROCESSOR; do
+	echo "with ARCTURUS_ENGINE_$device=1:"
+	if ! env "ARCTURUS_ENGINE_$device=1" UBSAN_OPTIONS=halt_on_error=1 "$out/plugin_test" > "$out/$device.log" 2>&1; then
+		status=1
+		grep -av '^ok' "$out/$device.log" || true     # (what failed, and what the plug-in said of it)
+	fi
+	grep -a '^arcturus-plugin-test:' "$out/$device.log" || { echo "arcturus-plugin-test: it did not reach its end"; status=1; }
+done
+exit $status
