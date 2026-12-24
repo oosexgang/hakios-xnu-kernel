@@ -38,11 +38,12 @@ hm_argument_size(MTLDataType type, NSUInteger *size, NSUInteger *align, BOOL *da
 			return YES;
 		}
 	}
-	/* float matrices: columns of a float vector of ROWS, a three-row column four floats */
-	if (type >= MTLDataTypeFloat2x2 && type <= MTLDataTypeFloat4x4) {
-		const unsigned k = (unsigned)(type - MTLDataTypeFloat2x2), cols = 2 + k / 3, rows = 2 + k % 3;
+	/* matrices: columns of a float or half vector of ROWS, a three-row column having four's room */
+	if ((type >= MTLDataTypeFloat2x2 && type <= MTLDataTypeFloat4x4) || (type >= MTLDataTypeHalf2x2 && type <= MTLDataTypeHalf4x4)) {
+		const BOOL half = type >= MTLDataTypeHalf2x2;
+		const unsigned k = (unsigned)(type - (half ? MTLDataTypeHalf2x2 : MTLDataTypeFloat2x2)), cols = 2 + k / 3, rows = 2 + k % 3;
 
-		*align = 4 * (rows == 3 ? 4 : rows);
+		*align = (half ? 2 : 4) * (rows == 3 ? 4 : rows);
 		*size = *align * cols;
 		return YES;
 	}

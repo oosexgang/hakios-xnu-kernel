@@ -1434,8 +1434,11 @@ reflect_append(char **out, size_t *len, size_t *cap, void *mem, const char *fmt,
    va_end(ap);
    if (n < 0)
       return;
-   if ((size_t)n >= sizeof(line))
+   if ((size_t)n >= sizeof(line)) {
+      /* (a type's name may be longer than a line: cut, and still a line of its own) */
       n = sizeof(line) - 1;
+      line[n - 1] = '\n';
+   }
    if (*len + n + 1 > *cap) {
       *cap = (*len + n + 1) * 2;
       *out = reralloc_size(mem, *out, *cap);

@@ -385,6 +385,60 @@ samplers(id<MTLDevice> device)
 	[sampler release];
 }
 
+NSArray *hm_refl_parse(const char *text);
+
+/* a set as a function's metadata tells it, and the encoder a program gets for it: where each [[id]] lies */
+static void
+argument_buffers(id<MTLDevice> device)
+{
+	/* struct Lamp { texture2d<half> cookie; array<sampler, 2> how; float power; };
+	 * struct Set { constant float4 *where [[id(0)]]; Lamp lamps[3] [[id(1)]]; half3x3 turn [[id(13)]]; }; */
+	static const char text[] =
+		"A\t2\t1\t0\t1\t144\t16\t2\tset\tSet\n"
+		"M\t0\t0\t8\t0\t0\tb\twhere\tfloat4\t16\t16\t0\n"
+		"M\t0\t8\t32\t3\t1\tx\tlamps\tLamp\t0\t0\t0\n"
+		"M\t1\t0\t8\t0\t1\tt\tcookie\tmetal::texture2d_array<half, sample>\t0\t0\t0\n"
+		"M\t1\t8\t8\t2\t2\ts\thow\tsampler\t0\t0\t0\n"
+		"M\t1\t24\t4\t0\t4\tn\tpower\tfloat\t0\t0\t0\n"
+		"M\t0\t104\t24\t0\t13\tn\tturn\thalf3x3\t0\t0\t0\n";
+	NSArray *bindings = hm_refl_parse(text);
+	id<MTLBufferBinding> set = [bindings firstObject];
+	MTLStructMember *lamps = [[set bufferStructType] memberByName:@"lamps"];
+	MTLStructMember *cookie = [[[lamps arrayType] elementStructType] memberByName:@"cookie"];
+	id<MTLArgumentEncoder> encoder = [device newArgumentEncoderWithBufferBinding:set];
+	id<MTLBuffer> buffer = [device newBufferWithLength:256 options:0], other = [device newBufferWithLength:64 options:0];
+	id<MTLTexture> t = texture(device, MTLTextureType2D, MTLPixelFormatRGBA8Unorm, 8, 1, 1, 1, MTLTextureUsageShaderRead);
+	const uint8_t *bytes = [buffer contents];
+	uint64_t word = 0;
+
+	check("an array of structs in a set takes as many ids as its elements hold", [bindings count] == 1 && [[lamps arrayType] argumentIndexStride] == 4);
+	check("a texture's type is known with its namespace too", [[cookie textureReferenceType] textureType] == MTLTextureType2DArray);
+	[encoder setArgumentBuffer:buffer offset:0];
+	[encoder setBuffer:other offset:16 atIndex:0];
+	memcpy(&word, bytes, 8);
+	check("a set's buffer is written at its place", word == [other gpuAddress] + 16);
+	[encoder setTexture:t atIndex:9];               /* (the third lamp's: 1 + 2 x 4) */
+	memcpy(&word, bytes + 8 + 2 * 32, 8);
+	check("... a texture in the array's last struct", word != 0 && word == [t gpuResourceID]._impl);
+	check("... a number there", [encoder constantDataAtIndex:8] == bytes + 8 + 32 + 24);
+	check("... and what comes after the array", [encoder constantDataAtIndex:13] == bytes + 104);
+	check("... and the set is as long as the shader has it", [encoder encodedLength] == 144);
+	[encoder release];
+
+	/* laid out from descriptors: a half matrix has its own size, not a descriptor's */
+	MTLArgumentDescriptor *turn = [MTLArgumentDescriptor argumentDescriptor], *after = [MTLArgumentDescriptor argumentDescriptor];
+
+	turn.dataType = MTLDataTypeHalf4x4, turn.index = 0;
+	after.dataType = MTLDataTypeFloat, after.index = 1;
+	encoder = [device newArgumentEncoderWithArguments:@[ after, turn ]];
+	[encoder setArgumentBuffer:buffer offset:0];
+	check("a half4x4 takes 32 bytes of a set", [encoder constantDataAtIndex:1] == bytes + 32);
+	[encoder release];
+	[t release];
+	[other release];
+	[buffer release];
+}
+
 /* a heap is a budget: what is let go of is there to be had again */
 static void
 heaps(id<MTLDevice> device)
@@ -550,6 +604,7 @@ main(void)
 		slices(device, queue);
 		views(device, queue);
 		samplers(device);
+		argument_buffers(device);
 		heaps(device);
 		order(device, queue);
 		[queue release];

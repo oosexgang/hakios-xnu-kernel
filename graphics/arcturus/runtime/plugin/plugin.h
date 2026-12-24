@@ -925,6 +925,7 @@ void hm_tight_level(NSUInteger width, NSUInteger height, NSUInteger levels, unsi
 	       NSUInteger *offset, NSUInteger *rowBytes, NSUInteger *rows);
 
 /* reflection.m */
+NSArray *hm_refl_parse(const char *text);
 MTLRenderPipelineReflection *hm_refl_render(MTLRenderPipelineDescriptor *descriptor);
 MTLComputePipelineReflection *hm_refl_compute(id function);
 BOOL hm_layered(unsigned type);

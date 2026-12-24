@@ -140,6 +140,8 @@
 }
 @end
 
+#define HM_REFL_ROWS 4096       /* a set's rows, at most: an array of structs is one for every member of every element */
+
 static BOOL
 hm_refl_descriptor(MTLDataType type)
 {
@@ -165,51 +167,74 @@ hm_refl_descriptor(MTLDataType type)
 - (MTLStructType *)bufferStructType { return _struct; }
 - (MTLPointerType *)bufferPointerType { return _pointer; }
 
+/* the [[id]]s one element of a struct with these members takes: from the struct's own, BASE, to past its last member's */
+static NSUInteger
+hm_refl_ids(NSArray *members, NSUInteger base)
+{
+	NSUInteger end = base;
+
+	for (DarwinReflMember *i in members) {
+		const NSUInteger length = i->_array != nil ? MAX([i->_array arrayLength], (NSUInteger)1) : 1;
+		const NSUInteger each = i->_struct != nil ? hm_refl_ids([i->_struct members], i->_argumentIndex) : 1;
+
+		end = MAX(end, i->_argumentIndex + length * each);
+	}
+	return end - base;
+}
+
+/* whether a member is a descriptor, or a struct that holds one */
+static BOOL
+hm_refl_holds(DarwinReflMember *m)
+{
+	if (m->_struct == nil) return hm_refl_descriptor(m->_array != nil ? [m->_array elementType] : m->_dataType);
+	for (DarwinReflMember *i in [m->_struct members]) {
+		if (hm_refl_holds(i)) return YES;
+	}
+	return NO;
+}
+
 /* the set's members as an encoder lays them out: a member a row; a struct member that holds descriptors -- VFX's
  * texture2d_wrapper -- its members, each a row at the struct's offset plus its own (their ids are already absolute),
- * as the front end flattens it (argbuf_members) */
-- (void)darwinLayOut:(NSArray *)members
+ * as the front end flattens it (argbuf_members); and an array of such structs, every element's members, the next
+ * element's ids after the last's. MOVED and SHIFTED are what the elements before add to the ids and the offsets. */
+- (void)darwinLayOut:(NSArray *)members ids:(NSUInteger)moved offset:(NSUInteger)shifted
 {
-	NSUInteger cap = 0;
-
-	for (DarwinReflMember *m in members) {
-		cap += 1 + (m->_struct != nil ? [[m->_struct members] count] : 0);
-	}
-	_isSet = YES;
-	_ids = calloc(cap + 1, sizeof(NSUInteger));
-	_offsets = calloc(cap + 1, sizeof(NSUInteger));
-	_strides = calloc(cap + 1, sizeof(NSUInteger));
-	_lengths = calloc(cap + 1, sizeof(NSUInteger));
-	_data = calloc(cap + 1, sizeof(BOOL));
-	_setCount = 0;
 	for (DarwinReflMember *m in members) {
 		const MTLDataType element = m->_array != nil ? [m->_array elementType] : m->_dataType;
 		const NSUInteger length = m->_array != nil ? [m->_array arrayLength] : 1;
-		BOOL inner = NO;
+		NSUInteger room = _setCount;
 
-		if (m->_struct != nil) {
-			for (DarwinReflMember *i in [m->_struct members]) inner |= hm_refl_descriptor(i->_dataType);
-		}
-		if (inner) {
-			for (DarwinReflMember *i in [m->_struct members]) {
-				const BOOL descriptor = hm_refl_descriptor(i->_dataType);
+		if (m->_struct != nil && hm_refl_holds(m)) {
+			NSArray *inner = [m->_struct members];
+			const NSUInteger ids = hm_refl_ids(inner, m->_argumentIndex);
 
-				_ids[_setCount] = i->_argumentIndex;
-				_offsets[_setCount] = m->_offset + i->_offset;
-				_strides[_setCount] = descriptor ? 8 : i->_size;
-				_lengths[_setCount] = 1;
-				_data[_setCount] = !descriptor;
-				_setCount++;
+			for (NSUInteger e = 0; e < length && _setCount < HM_REFL_ROWS; e++) {
+				[self darwinLayOut:inner ids:moved + e * ids offset:shifted + m->_offset + e * m->_size];
 			}
 			continue;
 		}
-		_ids[_setCount] = m->_argumentIndex;
-		_offsets[_setCount] = m->_offset;
-		_strides[_setCount] = hm_refl_descriptor(element) ? 8 : m->_size;
-		_lengths[_setCount] = length;
-		_data[_setCount] = !hm_refl_descriptor(element);
+		if (room == HM_REFL_ROWS) return;
+		if ((room & 15) == 0) {
+			/* (sixteen rows at a time) */
+			_ids = reallocf(_ids, (room + 16) * sizeof(NSUInteger));
+			_offsets = reallocf(_offsets, (room + 16) * sizeof(NSUInteger));
+			_strides = reallocf(_strides, (room + 16) * sizeof(NSUInteger));
+			_lengths = reallocf(_lengths, (room + 16) * sizeof(NSUInteger));
+			_data = reallocf(_data, (room + 16) * sizeof(BOOL));
+		}
+		_ids[room] = moved + m->_argumentIndex;
+		_offsets[room] = shifted + m->_offset;
+		_strides[room] = hm_refl_descriptor(element) ? 8 : m->_size;
+		_lengths[room] = length;
+		_data[room] = !hm_refl_descriptor(element);
 		_setCount++;
 	}
+}
+
+- (void)darwinLayOut:(NSArray *)members
+{
+	_isSet = YES;
+	[self darwinLayOut:members ids:0 offset:0];
 }
 
 - (id)darwinEncoderWithDevice:(id)device
@@ -324,6 +349,7 @@ hm_refl_texture(const char *name)
 		{ "depthcube", MTLTextureTypeCube, YES }, { "depthcube_array", MTLTextureTypeCubeArray, YES },
 	};
 	DarwinReflTexture *t = [[[DarwinReflTexture alloc] init] autorelease];
+	if (name != NULL && strncmp(name, "metal::", 7) == 0) name += 7;
 	const char *lt = name != NULL ? strchr(name, '<') : NULL;
 	const size_t head = lt != NULL ? (size_t)(lt - name) : (name != NULL ? strlen(name) : 0);
 
@@ -331,7 +357,6 @@ hm_refl_texture(const char *name)
 	t->_textureDataType = MTLDataTypeFloat;
 	t->_access = MTLArgumentAccessReadOnly;
 	if (name == NULL) return t;
-	if (strncmp(name, "metal::", 7) == 0) name += 7;
 	for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
 		if (strlen(kinds[i].name) == head && strncmp(kinds[i].name, name, head) == 0) {
 			t->_textureType = kinds[i].type;
@@ -432,7 +457,7 @@ hm_refl_members(NSArray *lines, NSUInteger *at, NSUInteger depth)
 				a->_elementType = element;
 				a->_length = count;
 				a->_stride = size;
-				a->_indexStride = 1;
+				a->_indexStride = st != nil ? MAX(hm_refl_ids(inner, m->_argumentIndex), (NSUInteger)1) : 1;
 				a->_struct = [st retain];
 				a->_texture = [tex retain];
 				a->_pointer = [ptr retain];
@@ -452,26 +477,16 @@ hm_refl_members(NSArray *lines, NSUInteger *at, NSUInteger depth)
 	return members;
 }
 
-/* a function's bindings, as its reflection lists them; nil (said) when its metadata cannot be read */
-static NSArray *
-hm_refl_bindings(NSData *air, NSString *function)
+/* the bindings TEXT lists (arcturus_engine_function_reflection's lines: tools/mesa/air/air_to_nir.c, "reflection") */
+NSArray *
+hm_refl_parse(const char *text)
 {
 	NSMutableArray *lines = [NSMutableArray array], *bindings = [NSMutableArray array];
 	NSUInteger at = 0;
-	char *text;
-	int n;
 
-	if (air == nil || [air length] == 0) return nil;
-	if ((n = arcturus_engine_function_reflection([air bytes], [air length], NULL, 0)) < 0) {
-		hm_print("refused: the reflection of %s: %s; it is nil\n", [function UTF8String], arcturus_engine_error());
-		return nil;
-	}
-	text = malloc((size_t)n + 1);
-	arcturus_engine_function_reflection([air bytes], [air length], text, (size_t)n + 1);
 	for (NSString *l in [[NSString stringWithUTF8String:text] componentsSeparatedByString:@"\n"]) {
 		if ([l length] != 0) [lines addObject:[l componentsSeparatedByString:@"\t"]];
 	}
-	free(text);
 	while (at < [lines count]) {
 		NSArray *f = lines[at++];
 		const unichar tag = [f[0] length] ? [f[0] characterAtIndex:0] : 0;
@@ -537,6 +552,26 @@ hm_refl_bindings(NSData *air, NSString *function)
 			[g release];
 		}
 	}
+	return bindings;
+}
+
+/* a function's bindings, as its reflection lists them; nil (said) when its metadata cannot be read */
+static NSArray *
+hm_refl_bindings(NSData *air, NSString *function)
+{
+	NSArray *bindings;
+	char *text;
+	int n;
+
+	if (air == nil || [air length] == 0) return nil;
+	if ((n = arcturus_engine_function_reflection([air bytes], [air length], NULL, 0)) < 0) {
+		hm_print("refused: the reflection of %s: %s; it is nil\n", [function UTF8String], arcturus_engine_error());
+		return nil;
+	}
+	text = malloc((size_t)n + 1);
+	arcturus_engine_function_reflection([air bytes], [air length], text, (size_t)n + 1);
+	bindings = hm_refl_parse(text);
+	free(text);
 	return bindings;
 }
 
