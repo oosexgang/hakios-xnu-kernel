@@ -119,12 +119,16 @@ ca_prof_main(__unused void *argument)
 			mach_port_deallocate(mach_task_self(), threads[t]);
 			if (got != KERN_SUCCESS) continue;
 			for (unsigned d = 0; d < CA_PROF_DEPTH; d++) hash = (hash ^ stack[d]) * 0x9e3779b97f4a7c15ull;
-			for (size_t c = 0; ext.pth_name[c] != 0; c++) hash = (hash ^ (uint8_t)ext.pth_name[c]) * 0x100000001b3ull;
+			/* (as the table keeps it: compared with the whole name, a thread without one or with a longer one was a
+			 * new row at every look, and the table filled with them) */
+			char name[sizeof(ca_prof_table[0].name)];
+			strlcpy(name, ext.pth_name[0] != 0 ? ext.pth_name : "(unnamed)", sizeof(name));
+			for (size_t c = 0; name[c] != 0; c++) hash = (hash ^ (uint8_t)name[c]) * 0x100000001b3ull;
 			for (unsigned i = (unsigned)(hash >> 32) % CA_PROF_SLOTS, probes = 0; probes < CA_PROF_SLOTS; i = (i + 1) % CA_PROF_SLOTS, probes++) {
 				if (ca_prof_table[i].count == 0 || (memcmp(ca_prof_table[i].stack, stack, sizeof(stack)) == 0 &&
-				    strncmp(ca_prof_table[i].name, ext.pth_name, sizeof(ca_prof_table[i].name)) == 0)) {
+				    strcmp(ca_prof_table[i].name, name) == 0)) {
 					memcpy(ca_prof_table[i].stack, stack, sizeof(stack));
-					strlcpy(ca_prof_table[i].name, ext.pth_name[0] ? ext.pth_name : "(unnamed)", sizeof(ca_prof_table[i].name));
+					strlcpy(ca_prof_table[i].name, name, sizeof(ca_prof_table[i].name));
 					ca_prof_table[i].count++;
 					break;
 				}
