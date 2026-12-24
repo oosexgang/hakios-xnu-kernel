@@ -86,7 +86,7 @@ gsi_print_frames(uint64_t fp0)
 
 	for (int i = 0; i < 48 && fp != NULL && ((uintptr_t)fp & 7) == 0; i++) {
 		const uint64_t *next = (const uint64_t *)fp[0];
-		gsi_early_hex("  ", fp[1]);
+		gsi_early_hex("   ", fp[1]);
 		if (next <= fp || (uintptr_t)next - (uintptr_t)fp > (64u << 10)) {
 			break;
 		}

@@ -253,7 +253,7 @@ gsi_dump_self(const struct lnx_sigcontext *mc)
 		th = THREAD_NULL;
 	}
 	gsi_early_hex("gsi: thread", (uint64_t)gsi_sys0(LNX_gettid));
-	gsi_early_hex("  xnu thread", (uint64_t)th);
+	gsi_early_hex("   xnu thread", (uint64_t)th);
 	/*
 	 * A stack's Linux thread asleep on it keeps the thread register of the thread that last ran there, which
 	 * may since have handed the stack over or freed it, and be gone itself, its memory unmapped: a fault here.
@@ -261,7 +261,7 @@ gsi_dump_self(const struct lnx_sigcontext *mc)
 	 */
 	if (th != THREAD_NULL && (mmu_kvtop((vm_offset_t)&th->kernel_stack) == 0 ||
 	    mc->sp - th->kernel_stack >= kernel_stack_size)) {
-		gsi_early_puts("gsi:  (the last to run on the stack, which is no longer its)\n");
+		gsi_early_puts("gsi:    (the last to run on the stack, which is no longer its)\n");
 		th = THREAD_NULL;
 	}
 	/* (whose: its process, and whether it waits or is runnable -- TH_WAIT 1, TH_RUN 4 -- at which priority) */
@@ -269,18 +269,18 @@ gsi_dump_self(const struct lnx_sigcontext *mc)
 		task_t task = get_threadtask(th);
 		struct proc *bsd = task != TASK_NULL ? get_bsdtask_info(task) : NULL;
 		if (bsd != NULL) {
-			gsi_early_puts("gsi:  proc ");
+			gsi_early_puts("gsi:    proc ");
 			gsi_early_puts(proc_best_name(bsd));
 			gsi_early_puts("\n");
-			gsi_early_hex("  pid", (uint64_t)proc_pid(bsd));
+			gsi_early_hex("   pid", (uint64_t)proc_pid(bsd));
 		}
-		gsi_early_hex("  state", (uint64_t)th->state);
-		gsi_early_hex("  sched_pri, base_pri", ((uint64_t)(uint16_t)th->sched_pri << 16) | (uint16_t)th->base_pri);
-		gsi_early_hex("  wait_event", (uint64_t)th->wait_event);
+		gsi_early_hex("   state", (uint64_t)th->state);
+		gsi_early_hex("   sched_pri, base_pri", ((uint64_t)(uint16_t)th->sched_pri << 16) | (uint16_t)th->base_pri);
+		gsi_early_hex("   wait_event", (uint64_t)th->wait_event);
 	}
-	gsi_early_hex("  pc", mc->pc);
-	gsi_early_hex("  lr", mc->regs[30]);
-	gsi_early_hex("  sp", mc->sp);
+	gsi_early_hex("   pc", mc->pc);
+	gsi_early_hex("   lr", mc->regs[30]);
+	gsi_early_hex("   sp", mc->sp);
 	if (fp >= mc->sp && fp - mc->sp < (64u << 10)) {
 		gsi_print_frames(fp);
 	}

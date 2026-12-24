@@ -349,12 +349,12 @@ gsi_cpu_dump(void)
 			continue;
 		}
 		gsi_early_hex("gsi: cpu", (uint64_t)i);
-		gsi_early_hex("  deadline", os_atomic_load(&cdp->gsi_deadline, relaxed));
-		gsi_early_hex("  pending", os_atomic_load(&cdp->gsi_pending, relaxed));
-		gsi_early_hex("  idle", os_atomic_load(&cdp->gsi_idle, relaxed));
-		gsi_early_hex("  tid", (uint64_t)(uint32_t)os_atomic_load(&cdp->gsi_tid, relaxed));
-		gsi_early_hex("  rtcPop", cdp->rtcPop);
-		gsi_early_hex("  active thread", (uint64_t)cdp->cpu_active_thread);
+		gsi_early_hex("   deadline", os_atomic_load(&cdp->gsi_deadline, relaxed));
+		gsi_early_hex("   pending", os_atomic_load(&cdp->gsi_pending, relaxed));
+		gsi_early_hex("   idle", os_atomic_load(&cdp->gsi_idle, relaxed));
+		gsi_early_hex("   tid", (uint64_t)(uint32_t)os_atomic_load(&cdp->gsi_tid, relaxed));
+		gsi_early_hex("   rtcPop", cdp->rtcPop);
+		gsi_early_hex("   active thread", (uint64_t)cdp->cpu_active_thread);
 	}
 }
 

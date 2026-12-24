@@ -180,6 +180,17 @@ class Layers(unittest.TestCase):
         named = {r[1] for r in table()}
         self.assertEqual(host - named, {'dsuput'}, 'made, and not in files.list (dsuput: run on the phone\'s own Android)')
 
+    def test_what_the_builds_define_is_read(self):
+        # (a macro renamed in the sources and not in the script is defined for nobody: the launcher's build time was 0)
+        for script in sorted(GSI.glob('**/build.sh')):
+            if script == GSI / 'build.sh':
+                continue
+            for name in re.findall(r'-D([A-Z][A-Z0-9_]*)', script.read_text()):
+                if name.startswith('RGFX_'):    # (reims-vgpu's headers', which are not here)
+                    continue
+                read = [p for p in GSI.glob('**/*.[ch]*') if re.search(rf'\b{name}\b', p.read_text(errors='replace'))]
+                self.assertTrue(read, f'{script}: -D{name}, and no source reads it')
+
     def test_start_sh_uses_what_is_there(self):
         """the paths of the machine start.sh and darwin.rc give are the table's (or what mkgsi.sh puts itself)"""
         paths = {r[2] for r in table()} | {'/system/darwin/start.sh'}

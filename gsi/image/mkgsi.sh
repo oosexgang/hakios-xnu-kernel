@@ -96,7 +96,7 @@ EOF
 # does where the phone has no DRM device
 sf_rc() { # RC IMAGE
 	[ "$(grep -c '^service surfaceflinger ' "$1")" = 1 ] || die "$2: its surfaceflinger.rc has no single service"
-	edit "$1" -e 's{^(service surfaceflinger .*)$}{$1\n    # Darwin: started by darwin-launcher only where the phone has no DRM device (gsi/host/display.c)\n disabled}'
+	edit "$1" -e 's{^(service surfaceflinger .*)$}{$1\n    # Darwin: started by darwin-launcher only where the phone has no DRM device (gsi/host/display.c)\n    disabled}'
 }
 # build.prop's adb: without a key (the bootloader is unlocked: adbd honours ro.adb.secure then), and as root --
 # ro.secure 0, so that adbd keeps root and takes its root_seclabel, su (darwin.cil lets it, the user build's policy
