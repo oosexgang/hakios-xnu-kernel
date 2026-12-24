@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstring>
+#include <map>
 #include <random>
 
 #include "arcturus-engine/command.hpp"
@@ -267,6 +268,41 @@ TEST(buffers_are_given_back) {
         CHECK(r.fake->liveBuffers() >= 2);
     }
     CHECK_EQ(r.fake->liveBuffers(), 0u);
+}
+
+// A kernel with so many bytes to give and no more: what the pool keeps for a next time is given back before a program is
+// told that there is no memory
+TEST(gpu_bo_pool_is_given_back_when_memory_runs_out) {
+    struct SmallMemory : Transport {
+        FakeGpu inner;
+        uint64_t left = 4 << 20;
+        std::map<uint32_t, uint64_t> sizes;
+        int call(uint32_t r, void* d, size_t s) override {
+            if (r == kGemNew && static_cast<MsmGemNew*>(d)->size > left) return ENOMEM;
+            const uint32_t closed = r == kGemClose ? static_cast<DrmGemClose*>(d)->handle : 0;
+            const int e = inner.call(r, d, s);
+            if (e == 0 && r == kGemNew) {
+                auto* n = static_cast<MsmGemNew*>(d);
+                left -= sizes[n->handle] = n->size;
+            }
+            if (e == 0 && closed != 0) left += sizes[closed], sizes.erase(closed);
+            return e;
+        }
+        void* map(uint32_t h, uint64_t s) override { return inner.map(h, s); }
+        void unmap(uint32_t h, void* a) override { inner.unmap(h, a); }
+        int64_t nowNs() override { return inner.nowNs(); }
+    };
+    Gpu gpu(std::make_unique<SmallMemory>());
+    gpu.setPoolEnabled(true);
+    int e = 0;
+    for (uint32_t i = 0; i < 3; i++) CHECK(gpu.newBo(1 << 20, kBoWriteCombined, &e) != nullptr);   // (each let go at once: one kept)
+    std::unique_ptr<Bo> large = gpu.newBo(4 << 20, kBoWriteCombined, &e);
+    CHECK(large != nullptr);
+    CHECK_EQ(e, 0);
+    CHECK(gpu.newBo(1 << 20, kBoWriteCombined, &e) == nullptr);   // (nothing kept, nothing left)
+    CHECK_EQ(e, ENOMEM);
+    CHECK(gpu.newBo(UINT64_MAX - 5, kBoWriteCombined, &e) == nullptr);
+    CHECK_EQ(e, EINVAL);
 }
 
 TEST(gpu_bo_pool_reuses_zeros_and_cleans_up) {

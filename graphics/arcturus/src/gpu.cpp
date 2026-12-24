@@ -45,7 +45,7 @@ uint64_t Gpu::faults() {
 std::unique_ptr<Bo> Gpu::newBo(uint64_t size, uint32_t flags, int* error, bool zero, bool* reused) {
     *error = 0;
     if (reused != nullptr) *reused = false;
-    if (size == 0) {
+    if (size == 0 || size > UINT64_MAX - kPage) {
         *error = EINVAL;
         return nullptr;
     }
@@ -87,8 +87,15 @@ std::unique_ptr<Bo> Gpu::newBo(uint64_t size, uint32_t flags, int* error, bool z
             return bo;
         }
     }
+    std::unique_ptr<Bo> bo = makeBo(want, flags, error);
+    // (no memory while up to 128 MB of it lie here for a next time: this is the time)
+    if (bo == nullptr && emptyPool()) bo = makeBo(want, flags, error);
+    return bo;
+}
+
+std::unique_ptr<Bo> Gpu::makeBo(uint64_t bytes, uint32_t flags, int* error) {
     MsmGemNew n{};
-    n.size = want;
+    n.size = bytes;
     n.flags = flags;
     if ((*error = t_->call(kGemNew, &n, sizeof(n))) != 0) {
         return nullptr;
@@ -177,18 +184,27 @@ void Gpu::release(Bo& bo) {
                 }
             }
         }
-        for (const PooledBo& e : evict) {
-            if (e.cpu != nullptr) t_->unmap(e.handle, e.cpu);
-            DrmGemClose c{e.handle, 0};
-            t_->call(kGemClose, &c, sizeof(c));
-        }
+        for (const PooledBo& e : evict) close(e);
         if (!bo.owned_) return;
     }
-    if (bo.cpu_ != nullptr) {
-        t_->unmap(bo.handle_, bo.cpu_);
-    }
-    DrmGemClose c{bo.handle_, 0};
+    close(PooledBo{bo.handle_, bo.flags_, bo.size_, bo.iova_, bo.cpu_});
+}
+
+void Gpu::close(const PooledBo& b) {
+    if (b.cpu != nullptr) t_->unmap(b.handle, b.cpu);
+    DrmGemClose c{b.handle, 0};
     t_->call(kGemClose, &c, sizeof(c));
+}
+
+bool Gpu::emptyPool() {
+    std::vector<PooledBo> kept;
+    {
+        std::lock_guard<std::mutex> g(poolLock_);
+        kept.swap(pool_);
+        poolBytes_ = 0;
+    }
+    for (const PooledBo& b : kept) close(b);
+    return !kept.empty();
 }
 
 Gpu::~Gpu() {
@@ -197,18 +213,11 @@ Gpu::~Gpu() {
         queuesGone_.wait(g, [this] { return queues_ == 0; });
     }
     forgetSurfaceBuffers(this);
-    std::vector<PooledBo> drain;
     {
         std::lock_guard<std::mutex> g(poolLock_);
         closing_ = true;
-        drain.swap(pool_);
-        poolBytes_ = 0;
     }
-    for (const PooledBo& e : drain) {
-        if (e.cpu != nullptr) t_->unmap(e.handle, e.cpu);
-        DrmGemClose c{e.handle, 0};
-        t_->call(kGemClose, &c, sizeof(c));
-    }
+    emptyPool();
 }
 
 Gpu::QueueHold::QueueHold(Gpu& gpu) : gpu_(gpu) {

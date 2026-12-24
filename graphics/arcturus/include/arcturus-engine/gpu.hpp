@@ -272,6 +272,9 @@ private:
     bool poolEnabled_ = false;
     bool closing_ = false;
     void release(Bo& bo);
+    void close(const PooledBo& b);
+    bool emptyPool();   // every buffer kept for a next time given back to the kernel; whether there was one
+    std::unique_ptr<Bo> makeBo(uint64_t bytes, uint32_t flags, int* error);
     std::unique_ptr<Transport> t_;
 };
 
