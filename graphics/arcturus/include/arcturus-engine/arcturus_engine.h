@@ -695,6 +695,11 @@ void arcturus_engine_cb_set_indirect(arcturus_engine_cb *cb, arcturus_engine_buf
  * order they were made): OTHER is left empty, to be freed uncommitted. -1 with the reason, the error OTHER ended in
  * among them (CB ends in it too). */
 int arcturus_engine_cb_append(arcturus_engine_cb *cb, arcturus_engine_cb *other);
+/* dispatchThreads:threadsPerThreadgroup:'s THREADS and SIZE as the groups and threads a dispatch takes: 0, or -1 with the
+ * reason. Along an axis with fewer threads than a group has, the one group there is as short as Metal makes it. A grid
+ * of several groups whose last is partial is refused: the GPU runs groups of one size in a dispatch, and rounding up
+ * would run threads the program did not ask for. */
+int arcturus_engine_grid(const uint64_t threads[3], const uint64_t size[3], unsigned groups[3], unsigned local[3]);
 /* setThreadgroupMemoryLength:atIndex: 0 for the dispatches that follow on CB: LENGTH bytes for a kernel's
  * [[threadgroup(0)]] argument, given past its static threadgroup arrays (a kernel without the argument ignores it) */
 void arcturus_engine_cb_set_threadgroup_length(arcturus_engine_cb *cb, unsigned length);

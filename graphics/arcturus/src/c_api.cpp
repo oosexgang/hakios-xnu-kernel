@@ -1336,6 +1336,21 @@ int arcturus_engine_cb_dispatch_indirect(arcturus_engine_cb* cb, arcturus_engine
     return r;
 }
 
+int arcturus_engine_grid(const uint64_t threads[3], const uint64_t size[3], unsigned groups[3], unsigned local[3]) {
+    for (int i = 0; i < 3; i++) {
+        const std::string axis(1, "xyz"[i]);
+        if (threads[i] == 0 || size[i] == 0) return failed("a grid of " + std::to_string(threads[i]) + " threads in groups of " + std::to_string(size[i]) + " along " + axis), -1;
+        if (threads[i] > UINT32_MAX) return failed("a grid of " + std::to_string(threads[i]) + " threads along " + axis + ": the GPU counts to " + std::to_string(UINT32_MAX)), -1;
+        const uint64_t l = std::min(threads[i], size[i]);
+        if (threads[i] % l != 0) {
+            return failed("a grid of " + std::to_string(threads[i]) + " threads along " + axis + " in groups of " + std::to_string(l) + ": its last group would be partial"), -1;
+        }
+        local[i] = unsigned(l);
+        groups[i] = unsigned(threads[i] / l);
+    }
+    return 0;
+}
+
 void arcturus_engine_cb_set_threadgroup_length(arcturus_engine_cb* cb, unsigned length) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, length] { cb->threadgroupLength = length; });
     cb->threadgroupLength = length;

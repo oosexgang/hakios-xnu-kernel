@@ -307,22 +307,19 @@
 	}
 }
 
-/* Metal counts threads here and threadgroups above; a grid that does not divide evenly is refused rather than rounded,
- * because rounding would run threads the application did not ask for (arcturus-engine has no partial-group support) */
+/* Metal counts threads here and threadgroups above (arcturus_engine_grid says which grids can be run, and why not) */
 - (void)dispatchThreads:(MTLSize)threads threadsPerThreadgroup:(MTLSize)size
 {
-	MTLSize groups;
+	const uint64_t t[3] = { threads.width, threads.height, threads.depth }, s[3] = { size.width, size.height, size.depth };
+	unsigned groups[3], local[3];
 
-	if (size.width == 0 || size.height == 0 || size.depth == 0 || threads.width % size.width != 0 ||
-	    threads.height % size.height != 0 || threads.depth % size.depth != 0) {
-		hm_print("refused: %lux%lux%lu threads do not divide into groups of %lux%lux%lu; the command buffer is failed\n",
-			 (unsigned long)threads.width, (unsigned long)threads.height, (unsigned long)threads.depth,
-			 (unsigned long)size.width, (unsigned long)size.height, (unsigned long)size.depth);
-		arcturus_engine_cb_refuse([_commandBuffer darwinCommandBuffer], "a thread grid that does not divide into its threadgroups");
+	if (arcturus_engine_grid(t, s, groups, local) != 0) {
+		hm_print("refused: a dispatch of %lux%lux%lu threads: %s; the command buffer is failed\n",
+			 (unsigned long)threads.width, (unsigned long)threads.height, (unsigned long)threads.depth, arcturus_engine_error());
+		arcturus_engine_cb_refuse([_commandBuffer darwinCommandBuffer], arcturus_engine_error());
 		return;
 	}
-	groups = MTLSizeMake(threads.width / size.width, threads.height / size.height, threads.depth / size.depth);
-	[self dispatchThreadgroups:groups threadsPerThreadgroup:size];
+	[self dispatchThreadgroups:MTLSizeMake(groups[0], groups[1], groups[2]) threadsPerThreadgroup:MTLSizeMake(local[0], local[1], local[2])];
 }
 
 /* An indirect dispatch reads its grid out of GPU memory as it runs (CP_EXEC_CS_INDIRECT): an earlier dispatch may
