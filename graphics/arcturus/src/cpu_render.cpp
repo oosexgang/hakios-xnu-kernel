@@ -829,8 +829,8 @@ void DrawJob::setUp(uint32_t from, uint32_t to, uint32_t sides, uint32_t count, 
             if (!(x <= w)) o |= 2;
             if (!(y >= -w)) o |= 4;
             if (!(y <= w)) o |= 8;
-            if (!(z >= 0)) o |= 16;
-            if (!(z <= w)) o |= 32;
+            if (!(z >= 0) && !d.depthClamp) o |= 16;
+            if (!(z <= w) && !d.depthClamp) o |= 32;
             if (!(w > 0)) o |= 64;
             if (!(std::fabs(x) <= w * gx && std::fabs(y) <= w * gy)) o |= 128;
             for (uint32_t c = 0; c < 8 && clips != 0; c++) {
@@ -856,8 +856,7 @@ void DrawJob::setUp(uint32_t from, uint32_t to, uint32_t sides, uint32_t count, 
                 else ends[1] = std::min(ends[1], s);
             };
             if ((any & ~(1u | 2 | 4 | 8)) != 0) {
-                cut(p[0][2], p[1][2]);
-                cut(p[0][3] - p[0][2], p[1][3] - p[1][2]);
+                if (!d.depthClamp) cut(p[0][2], p[1][2]), cut(p[0][3] - p[0][2], p[1][3] - p[1][2]);
                 cut(p[0][3] - 1e-6f, p[1][3] - 1e-6f);
                 cut(p[0][3] * gx - p[0][0], p[1][3] * gx - p[1][0]);
                 cut(p[0][3] * gx + p[0][0], p[1][3] * gx + p[1][0]);
@@ -931,8 +930,10 @@ void DrawJob::clipped(Piece* out, const float* const p[3], const float* const di
         if (!(v[0] >= 0 && v[1] >= 0 && v[2] >= 0)) against(v);
     };
     plane([](const float* q) { return q[3] - 1e-6f; });
-    plane([](const float* q) { return q[2]; });
-    plane([](const float* q) { return q[3] - q[2]; });
+    if (!d.depthClamp) {
+        plane([](const float* q) { return q[2]; });
+        plane([](const float* q) { return q[3] - q[2]; });
+    }
     plane([&](const float* q) { return q[3] * gx - q[0]; });
     plane([&](const float* q) { return q[3] * gx + q[0]; });
     plane([&](const float* q) { return q[3] * gy - q[1]; });

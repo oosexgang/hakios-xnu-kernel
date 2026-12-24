@@ -5585,6 +5585,27 @@ TEST(a_draw_biases_its_depth) {
     expectRefusal(e.error, "a depth bias that is not a finite number");
 }
 
+// Metal's depth clip mode: Clamp takes the near and the far plane's cut away and clamps instead, in the clipper and in the
+// depth block both; Clip is what a draw has otherwise
+TEST(a_draw_clamps_its_depth_when_asked) {
+    using namespace a6xx;
+    Rig r;
+    auto t = target(r);
+    auto z = depthTarget(r);
+    RenderPass pass;
+    pass.color0 = t.get();
+    pass.depth = z.get();
+    for (bool clamp : {false, true}) {
+        Draw d = wholeDraw();
+        d.depth = DepthState{1, true};
+        d.depthClamp = clamp;
+        Encoded e(r, flatProgram(), pass, d);
+        CHECK(e.ok);
+        CHECK_EQ(e.reg(REG_A6XX_GRAS_CL_CNTL), clamp ? 0xe6u : 0xc0u);
+        CHECK_EQ(e.reg(REG_A6XX_RB_DEPTH_CNTL) & A6XX_RB_DEPTH_CNTL_Z_CLAMP_ENABLE, clamp ? A6XX_RB_DEPTH_CNTL_Z_CLAMP_ENABLE : 0u);
+    }
+}
+
 // A slice as a render target (sokol's cubemaprt draws each face of a cube): RB_MRT_BASE the face's memory, slices
 // sliceBytes apart; face 0 is the control (the texture's own address), and a face past the six is refused.
 TEST(a_draw_into_a_cube_face_aims_at_that_face) {

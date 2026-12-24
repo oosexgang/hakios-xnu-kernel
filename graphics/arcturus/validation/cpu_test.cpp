@@ -434,6 +434,35 @@ TEST(processor_biases_depth) {
     CHECK(depth(0.5f, 0.5f, {4000, 0, 0}, Primitive::kLine) == 0.5f);
 }
 
+TEST(processor_clamps_depth_when_asked) {
+    Device d;
+    const uint32_t W = 16, H = 16;
+    // from in front of the near plane at the left to beyond the far one at the right: cut, or flat past each
+    for (bool clamp : {false, true}) {
+        for (Primitive primitive : {Primitive::kTriangle, Primitive::kLine, Primitive::kPoint}) {
+            Scene s(d, PixelFormat::kRGBA8Unorm, W, H, 1, PixelFormat::kDepth32Float);
+            s.pass.clearDepth = 0.5;
+            s.draw.depth = DepthState{7, true};
+            s.draw.depthClamp = clamp;
+            s.draw.primitive = primitive;
+            Pipeline p;
+            std::vector<Vertex> v = {at(0, 0, W, H, -1), at(32, 0, W, H, 7), at(0, 32, W, H, -1)};
+            if (primitive == Primitive::kLine) v = {at(0, 4.5f, W, H, -1), at(32, 4.5f, W, H, 7)};
+            if (primitive == Primitive::kPoint) v = {at(1.5f, 4.5f, W, H, -1), at(14.5f, 4.5f, W, H, 7)};
+            for (Vertex& x : v) color(x, 1, 1, 1, 1);
+            s.add(p, v);
+            finished(s.cb);
+            const auto out = s.pixels<uint8_t>();
+            const auto z = s.pixels<float>(s.depth);
+            const uint32_t row = 4 * W;
+            CHECK_EQ(out[4 * (row + 1)], clamp ? 255 : 0);
+            CHECK_EQ(out[4 * (row + 14)], clamp ? 255 : 0);
+            CHECK(z[row + 1] == (clamp ? 0.0f : 0.5f) && z[row + 14] == (clamp ? 1.0f : 0.5f));
+            if (primitive != Primitive::kPoint) CHECK(out[4 * (row + 6)] == 255 && std::fabs(z[row + 6] - (6.5f / 4 - 1)) < 1e-5f);
+        }
+    }
+}
+
 TEST(processor_discards_and_writes_depth) {
     Device d;
     const uint32_t W = 64, H = 64;

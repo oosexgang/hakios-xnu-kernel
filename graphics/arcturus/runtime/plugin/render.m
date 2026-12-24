@@ -461,13 +461,10 @@
 	}
 }
 
-/* Clip is Metal's default and what GRAS_CL_CNTL has (near and far clip enabled); clamping is a bit nothing sets yet */
+/* whether what lies past the near and far planes is cut off (Clip, Metal's default) or drawn at their depth */
 - (void)setDepthClipMode:(MTLDepthClipMode)mode
 {
-	if (mode != MTLDepthClipModeClip) {
-		HM_ONCE("depth clip mode %lu (clamp) was set; step one clips, and without a depth attachment the difference is not visible\n",
-			(unsigned long)mode);
-	}
+	_pass.depth_clamp = mode == MTLDepthClipModeClamp;
 }
 
 /* The depth test each later draw runs (nil: Metal's default, no test). A foreign object fails the next draw by name;

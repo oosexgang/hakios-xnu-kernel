@@ -507,6 +507,7 @@ struct arcturus_engine_render_pass {
 	 * DEPTH_BIAS_STEP is how many of the format's steps one of DEPTH_BIAS is, for a depth kept in a finer format than
 	 * the one it was asked in (0: one) */
 	float depth_bias, depth_bias_slope, depth_bias_clamp, depth_bias_step;
+	int depth_clamp;                          /* -setDepthClipMode:, each draw reads it: MTLDepthClipModeClip 0, Clamp 1 */
 };
 
 /* One draw: PROGRAM over VERTEX_COUNT vertices from VERTEX_START, PRIMITIVE an MTLPrimitiveType (Point 0, Line 1,
