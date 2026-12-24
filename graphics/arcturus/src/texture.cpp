@@ -1053,6 +1053,11 @@ std::shared_ptr<Texture> Texture::wrapSurface(Gpu& gpu, uint32_t surfaceId, cons
                         ": a 2D texture of one of the served colour formats is what a surface takes");
         return nullptr;
     }
+    if (desc.mipLevels != 1 || desc.samples != 1 || desc.depth != 1) {
+        refuse(why, "a texture of " + n(desc.mipLevels) + " levels, " + n(desc.samples) + " samples and " + n(desc.depth) + " deep over IOSurface " + n(surfaceId) +
+                        ": one level of one sample is what a surface holds");
+        return nullptr;
+    }
     if (info->depth) {
         refuse(why, std::string("a ") + info->name + " texture over an IOSurface: a depth texture is tiled, a surface's rows are linear");
         return nullptr;

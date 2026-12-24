@@ -4181,6 +4181,13 @@ TEST(a_texture_over_an_iosurface_refuses_what_the_gpu_cannot_take) {
     TextureDesc z = d;
     z.format = PixelFormat::kDepth32Float;
     refusedWith(5, z, "a depth texture is tiled, a surface's rows are linear");
+    // a surface is one level of one sample a pixel: there is no memory in it for more
+    TextureDesc levels = d;
+    levels.mipLevels = 3;
+    refusedWith(2, levels, "one level");
+    TextureDesc samples = d;
+    samples.samples = 4;
+    refusedWith(2, samples, "one level");
     // a refused wrap leaves no buffer open (the surface's own was closed again)
     CHECK_EQ(r.fake->liveBuffers(), 0u);
 }
