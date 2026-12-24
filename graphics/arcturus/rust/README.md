@@ -9,6 +9,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/pm4.rs` | part of `src/pm4.cpp` | The Adreno's packet headers, and a stream cut into what one indirect buffer takes. The C++ `Stream` still writes the packets |
 | `src/gpu_lists.rs` | `src/gpu_lists.cpp` | The GPU's memory as lists: which buffer kept for a next time serves a request, which go when there are too many, and each buffer a submission names once |
 | `src/pvrtc.rs` | `src/pvrtc.cpp` | PVRTC textures decoded, to the bit what an Apple GPU reads (`make compare-pvrtc RUST=1` on a Mac) |
+| `src/tiles.rs` | part of `src/render_gmem.cpp` | How a pass's bins lie in the memory inside the GPU, and that memory given again among what was drawn into |
 | `src/ffi.rs` | | What C++ calls, declared in `../src/core_rs.hpp`; the C++ interfaces over it are in `../src/core_rs.cpp` |
 
 ## Building and testing

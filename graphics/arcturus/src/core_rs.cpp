@@ -6,9 +6,11 @@
 
 #ifdef ARCTURUS_ENGINE_RUST
 
+#include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/gpu.hpp"
 #include "arcturus-engine/metallib.hpp"
 #include "arcturus-engine/pm4.hpp"
+#include "gmem_tiles.hpp"
 #include "gpu_lists.hpp"
 #include "pvrtc.hpp"
 
@@ -81,6 +83,42 @@ void mergeRust(std::vector<MsmSubmitBo>& bos) {
 }
 
 }  // namespace gpu_lists
+
+namespace render {
+namespace {
+
+static_assert(kMaxColorOutputs == 8 && a6xx::kTileAlignW == 32 && a6xx::kTileAlignH == 16 && a6xx::kTileMaxW == 1024 && a6xx::kTileMaxH == 1008,
+              "rust/src/tiles.rs");
+
+arcturus_rs_plan planOf(const GmemPlan& p) {
+    arcturus_rs_plan r{};
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) r.colour[i] = {p.base[i], p.room[i], p.bpp[i]};
+    r.depth = {p.depthBase, p.depthRoom, p.depthBpp};
+    r.stencil = {p.stencilBase, p.stencilRoom, p.stencilBpp};
+    r.unplanned = p.unplanned, r.square = p.square, r.x0 = p.x0, r.y0 = p.y0;
+    r.bin_w = p.binW, r.bin_h = p.binH, r.cols = p.cols, r.rows = p.rows;
+    return r;
+}
+
+}  // namespace
+
+bool gmemTilesRust(GmemPlan* plan, const uint32_t area[4]) {
+    arcturus_rs_plan r = planOf(*plan);
+    if (!arcturus_rs_gmem_tile(&r, area)) return false;
+    plan->x0 = r.x0, plan->y0 = r.y0;
+    plan->binW = r.bin_w, plan->binH = r.bin_h, plan->cols = r.cols, plan->rows = r.rows;
+    for (int k = 0; k < 4; k++) plan->area[k] = area[k];
+    return true;
+}
+
+bool gmemShareRust(GmemPlan* plan, uint32_t touched) {
+    arcturus_rs_plan r = planOf(*plan);
+    if (!arcturus_rs_gmem_share(&r, touched, a6xx::kGmemCcuColorOffset & ~0x3fffu)) return false;
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) plan->room[i] = r.colour[i].room, plan->bpp[i] = r.colour[i].bpp;
+    return true;
+}
+
+}  // namespace render
 
 void pvrtc::decodeRust(const uint8_t* data, uint32_t w, uint32_t h, uint32_t bpp, uint8_t* rgba) {
     (void)arcturus_rs_pvrtc_decode(data, arcturus_rs_pvrtc_blocks_reached(w, h, bpp), w, h, bpp, rgba, size_t(w) * h);

@@ -12,8 +12,10 @@
 #include <random>
 
 #include "../src/core_rs.hpp"
+#include "../src/gmem_tiles.hpp"
 #include "../src/gpu_lists.hpp"
 #include "../src/pvrtc.hpp"
+#include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/metallib.hpp"
 #include "arcturus-engine/pm4.hpp"
 #include "test.hpp"
@@ -201,6 +203,58 @@ TEST(rust_decodes_pvrtc_as_cpp_does) {
                    std::chrono::duration<double, std::milli>(t2 - t1).count());
         }
     }
+}
+
+TEST(rust_lays_out_a_pass_as_cpp_does) {
+    using render::GmemPlan;
+    auto same = [](const GmemPlan& a, const GmemPlan& b) {
+        return memcmp(a.base, b.base, sizeof(a.base)) == 0 && memcmp(a.room, b.room, sizeof(a.room)) == 0 && memcmp(a.bpp, b.bpp, sizeof(a.bpp)) == 0 &&
+               a.depthBase == b.depthBase && a.depthRoom == b.depthRoom && a.depthBpp == b.depthBpp && a.stencilBase == b.stencilBase &&
+               a.stencilRoom == b.stencilRoom && a.stencilBpp == b.stencilBpp && a.unplanned == b.unplanned && a.square == b.square &&
+               memcmp(a.area, b.area, sizeof(a.area)) == 0 && a.x0 == b.x0 && a.y0 == b.y0 && a.binW == b.binW && a.binH == b.binH && a.cols == b.cols &&
+               a.rows == b.rows;
+    };
+    std::mt19937 random(7);
+    int none = 0, laid = 0;
+    for (int round = 0; round < 300000; round++) {
+        // the attachments' shares as gmemPlan makes them: by bytes a pixel, in order, 16 KiB aligned
+        GmemPlan p;
+        p.samples = 1u << random() % 3;
+        p.square = random() % 2;
+        uint32_t sizes[10] = {}, bytes = 0, before = 0;
+        for (uint32_t i = 0; i < 8; i++) {
+            if (i != 0 && random() % 3 != 0) continue;
+            sizes[i] = (random() % 2 ? 4 : 8) * p.samples;
+            if (i != 0 && random() % 4 == 0) p.unplanned |= 1u << i;
+            else bytes += sizes[i];
+        }
+        if (random() % 2) bytes += sizes[8] = 4 * p.samples;
+        if (random() % 2) bytes += sizes[9] = p.samples;
+        for (uint32_t i = 0; i < 10; i++) {
+            const bool planned = sizes[i] != 0 && (i >= 8 || ((p.unplanned >> i) & 1) == 0);
+            const uint32_t base = uint32_t(uint64_t(a6xx::kGmemCcuColorOffset) * before / bytes) & ~0x3fffu;
+            before += planned ? sizes[i] : 0;
+            const uint32_t room = (uint32_t(uint64_t(a6xx::kGmemCcuColorOffset) * before / bytes) & ~0x3fffu) - base;
+            if (i < 8) p.bpp[i] = sizes[i], p.base[i] = planned ? base : 0, p.room[i] = planned ? room : 0;
+            else if (i == 8 && planned) p.depthBpp = sizes[i], p.depthBase = base, p.depthRoom = room;
+            else if (planned) p.stencilBpp = sizes[i], p.stencilBase = base, p.stencilRoom = room;
+        }
+        const uint32_t W = 1 + random() % (round % 5 == 0 ? 0x3fff : 1300), H = 1 + random() % (round % 5 == 0 ? 0x3fff : 2600);
+        GmemPlan a = p, b = p;
+        // the whole window, then a pass's end: the room of what it did not touch, and the bins over what it did
+        for (int step = 0; step < 3; step++) {
+            uint32_t area[4] = {0, 0, W - 1, H - 1};
+            if (step != 0) area[0] = random() % W, area[1] = random() % H, area[2] = area[0] + random() % (W - area[0]), area[3] = area[1] + random() % (H - area[1]);
+            const bool fits = render::gmemTilesCpp(&a, area);
+            CHECK_EQ(render::gmemTilesRust(&b, area), fits);
+            CHECK(same(a, b));
+            fits ? laid++ : none++;
+            const uint32_t touched = 1u | random();
+            CHECK_EQ(render::gmemShareRust(&b, touched), render::gmemShareCpp(&a, touched));
+            CHECK(same(a, b));
+        }
+    }
+    CHECK(laid > 100000 && none > 100);   // (both answers were seen)
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

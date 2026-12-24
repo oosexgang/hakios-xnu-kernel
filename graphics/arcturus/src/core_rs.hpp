@@ -30,6 +30,15 @@ struct arcturus_rs_function {
     uint16_t air[4];
     uint8_t kind;
 };
+// what gmemTiles and gmemShare work on of a GmemPlan (tiles.rs: Plan)
+struct arcturus_rs_bin {
+    uint32_t base, room, bpp;
+};
+struct arcturus_rs_plan {
+    arcturus_rs_bin colour[8], depth, stencil;
+    uint32_t unplanned, square, x0, y0, bin_w, bin_h, cols, rows;
+};
+static_assert(sizeof(arcturus_rs_plan) == 152, "rust/src/tiles.rs");
 static_assert(sizeof(arcturus_rs_library) == 40 && offsetof(arcturus_rs_library, version) == 36, "rust/src/metallib.rs");
 static_assert(sizeof(arcturus_rs_function) == 48 && offsetof(arcturus_rs_function, air) == 32 && offsetof(arcturus_rs_function, kind) == 40,
               "rust/src/ffi.rs");
@@ -53,6 +62,10 @@ size_t arcturus_rs_submit_merge(arcturus::engine::MsmSubmitBo* bos, size_t count
 // a W x H level of PVRTC1, BPP bits a texel: the blocks it reaches, and its texels. False: too few of either, none written
 size_t arcturus_rs_pvrtc_blocks_reached(uint32_t w, uint32_t h, uint32_t bpp);
 bool arcturus_rs_pvrtc_decode(const uint8_t* blocks, size_t count, uint32_t w, uint32_t h, uint32_t bpp, uint8_t* rgba, size_t texels);
+
+// a pass's bins over AREA (x, y, x, y, the last ones inside), and GMEM below TOP given to the attachments in TOUCHED
+bool arcturus_rs_gmem_tile(arcturus_rs_plan* plan, const uint32_t area[4]);
+bool arcturus_rs_gmem_share(arcturus_rs_plan* plan, uint32_t touched, uint32_t top);
 
 }  // extern "C"
 

@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{gpu_lists, metallib, pm4, pvrtc};
+use crate::{gpu_lists, metallib, pm4, pvrtc, tiles};
 use core::ffi::c_char;
 use core::slice;
 
@@ -197,6 +197,26 @@ pub unsafe extern "C" fn arcturus_rs_pvrtc_decode(blocks: *const [u8; 8], count:
     unsafe { pvrtc::decode(given(blocks, count), w, h, bpp, given_mut(rgba, texels)) }
 }
 
+/// [`tiles::Plan::tile`].
+///
+/// # Safety
+/// `plan` is one, and nobody else's meanwhile; `area` has four numbers.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_gmem_tile(plan: *mut tiles::Plan, area: *const [u32; 4]) -> bool {
+    // SAFETY: the caller's word.
+    unsafe { (*plan).tile(*area) }
+}
+
+/// [`tiles::Plan::share`].
+///
+/// # Safety
+/// `plan` is one, and nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_gmem_share(plan: *mut tiles::Plan, touched: u32, top: u32) -> bool {
+    // SAFETY: the caller's word.
+    unsafe { (*plan).share(touched, top) }
+}
+
 #[cfg(test)]
 mod tests {
     /// (src/core_rs.hpp has the same sizes as static_asserts)
@@ -206,6 +226,7 @@ mod tests {
         assert_eq!(size_of::<super::RsFunction>(), 48);
         assert_eq!(size_of::<crate::gpu_lists::Pooled>(), 32);
         assert_eq!(size_of::<crate::gpu_lists::SubmitBo>(), 16);
+        assert_eq!(size_of::<crate::tiles::Plan>(), 152);
         assert_eq!(core::mem::offset_of!(super::RsFunction, air), 32);
         assert_eq!(core::mem::offset_of!(super::RsFunction, kind), 40);
         assert_eq!(core::mem::offset_of!(crate::metallib::Library, version), 36);

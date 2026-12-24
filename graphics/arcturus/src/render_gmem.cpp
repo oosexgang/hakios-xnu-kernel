@@ -11,6 +11,7 @@
 #include "arcturus-engine/a6xx.hpp"
 #include "arcturus-engine/texture.hpp"
 #include "colour.hpp"
+#include "gmem_tiles.hpp"
 #include "refusal.hpp"
 #include "render_shared.hpp"
 
@@ -145,6 +146,22 @@ static uint32_t binRows(const GmemPlan& p, uint32_t binW) {
 }
 
 bool gmemTiles(GmemPlan* plan, const uint32_t area[4]) {
+#ifdef ARCTURUS_ENGINE_RUST
+    return gmemTilesRust(plan, area);
+#else
+    return gmemTilesCpp(plan, area);
+#endif
+}
+
+bool gmemShare(GmemPlan* plan, uint32_t touched) {
+#ifdef ARCTURUS_ENGINE_RUST
+    return gmemShareRust(plan, touched);
+#else
+    return gmemShareCpp(plan, touched);
+#endif
+}
+
+bool gmemTilesCpp(GmemPlan* plan, const uint32_t area[4]) {
     GmemPlan p = *plan;
     p.x0 = area[0] & ~(kTileAlignW - 1);
     p.y0 = area[1] & ~(kTileAlignH - 1);
@@ -161,8 +178,7 @@ bool gmemTiles(GmemPlan* plan, const uint32_t area[4]) {
         // the strips', then the columns balanced. Adding columns to the strips instead lost a bin's area to the rows'
         // alignment: Maps' 832 x 16 went to 416 x 32 and stopped there)
         const uint32_t most = stripRows >= kTileAlignH ? p.cols * divUp(h, stripRows) * 5 / 4 : 0;
-        uint32_t bestW = 0;
-        double bestSkew = 0;
+        uint32_t bestW = 0, bestH = 0;
         for (uint32_t bh = kTileAlignH; p.square && most != 0 && bh <= std::min(kTileMaxH, alignUp(h, kTileAlignH)); bh += kTileAlignH) {
             uint32_t bw = std::min(kTileMaxW, alignUp(w, kTileAlignW));
             for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
@@ -173,8 +189,8 @@ bool gmemTiles(GmemPlan* plan, const uint32_t area[4]) {
             bw = bw / kTileAlignW * kTileAlignW;
             if (bw < kTileAlignW) break;
             if (divUp(w, bw) * divUp(h, bh) > most) continue;
-            const double skew = std::fabs(std::log(double(bw) / double(bh)));
-            if (bestW == 0 || skew < bestSkew) bestW = bw, bestSkew = skew;
+            // (the longer side in the shorter, compared without dividing; of two as near, the first)
+            if (bestW == 0 || uint64_t(std::max(bw, bh)) * std::min(bestW, bestH) < uint64_t(std::max(bestW, bestH)) * std::min(bw, bh)) bestW = bw, bestH = bh;
         }
         if (bestW != 0) {
             p.cols = divUp(w, bestW);
@@ -192,7 +208,7 @@ bool gmemTiles(GmemPlan* plan, const uint32_t area[4]) {
     return true;
 }
 
-bool gmemShare(GmemPlan* plan, uint32_t touched) {
+bool gmemShareCpp(GmemPlan* plan, uint32_t touched) {
     const uint32_t top = kGmemCcuColorOffset & ~0x3fffu;
     bool changed = false;
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
