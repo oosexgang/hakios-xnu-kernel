@@ -399,6 +399,13 @@ TEST(a_dispatch_that_does_not_fit_is_refused_before_anything_reaches_the_gpu) {
         CHECK(cb->error().find("0 work groups") != std::string::npos);
     }
     {
+        // 2^26 groups of 64 threads are 2^32 threads: the register would have held 0 of them
+        const uint32_t past[3] = {1u << 26, 1, 1};
+        auto cb = r.queue->commandBuffer();
+        CHECK(!cb->dispatch(kernels::fill_id, past, nullptr, {Binding{out.get(), 0}}));
+        CHECK(cb->error().find("4294967296 threads along x") != std::string::npos);
+    }
+    {
         const uint32_t tooMany[3] = {1025, 1, 1};
         auto cb = r.queue->commandBuffer();
         CHECK(!cb->dispatch(kernels::fill_id_air, kGroups16, tooMany, {Binding{out.get(), 0}, Binding{out.get(), 0}}));

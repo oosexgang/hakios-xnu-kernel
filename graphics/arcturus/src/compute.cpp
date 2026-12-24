@@ -80,6 +80,10 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
         if (local[i] == 0 || local[i] > kMaxLocalThreads) {
             return refuse(why, std::string("a threadgroup of ") + n(local[i]) + " along " + axis[i] + ": 1 to " + n(kMaxLocalThreads));
         }
+        // (HLSQ_CS_NDRANGE holds the grid in threads, 32 bits an axis: a larger one ran as what was left of it)
+        if (uint64_t(groups[i]) * local[i] > UINT32_MAX) {
+            return refuse(why, "a grid of " + n(uint64_t(groups[i]) * local[i]) + " threads along " + axis[i] + ": the GPU counts to " + n(UINT32_MAX));
+        }
         threads *= local[i];
     }
     if (threads > kMaxLocalThreads) {
