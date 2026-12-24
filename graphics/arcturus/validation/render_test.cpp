@@ -1762,6 +1762,28 @@ TEST(the_fake_refuses_a_draw_whose_fragment_output_path_is_broken) {
     }
 }
 
+// a viewport wider than 32 bits count, 2^32 pixels: its scissor is the window's, as any that reaches past it
+TEST(a_viewport_past_every_integer_is_the_window) {
+    using namespace a6xx;
+    Rig r;
+    auto t = target(r);
+    RenderPass pass;
+    pass.color0 = t.get();
+    Draw d = wholeDraw();
+    d.viewport = Viewport{0, 0, 4294967296.0, 1e12, 0, 1};
+    Encoded e(r, flatProgram(), pass, d);
+    CHECK(e.ok);
+    if (!e.ok) return;
+    CHECK_EQ(e.reg(regGrasScViewportScissor(REG_A6XX_GRAS_SC_VIEWPORT_SCISSOR_TL, 0)), 0u);
+    CHECK_EQ(e.reg(regGrasScViewportScissor(REG_A6XX_GRAS_SC_VIEWPORT_SCISSOR_TL, 0) + 1), scissorXY(t->width() - 1, t->height() - 1));
+    uint32_t area[4] = {9, 9, 9, 9};
+    CHECK(render::drawArea(pass, d, area));
+    CHECK_EQ(area[0], 0u);
+    CHECK_EQ(area[1], 0u);
+    CHECK_EQ(area[2], t->width() - 1);
+    CHECK_EQ(area[3], t->height() - 1);
+}
+
 TEST(the_fake_refuses_a_draw_whose_viewport_scissors_or_fetch_are_off) {
     using namespace a6xx;
     {

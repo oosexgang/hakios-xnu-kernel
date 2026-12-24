@@ -261,7 +261,7 @@ bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]) {
         return false;
     }
     uint32_t x0 = uint32_t(std::max(0.0, std::floor(vp.x))), y0 = uint32_t(std::max(0.0, std::floor(vp.y)));
-    uint32_t x1 = std::min(W, uint32_t(std::ceil(vp.x + vp.width))) - 1, y1 = std::min(H, uint32_t(std::ceil(vp.y + vp.height))) - 1;
+    uint32_t x1 = uint32_t(std::min(double(W), std::ceil(vp.x + vp.width))) - 1, y1 = uint32_t(std::min(double(H), std::ceil(vp.y + vp.height))) - 1;
     const Scissor& sc = draw.scissor;
     if (sc.width != 0) {
         if (sc.height == 0 || uint64_t(sc.x) + sc.width > W || uint64_t(sc.y) + sc.height > H) return false;
