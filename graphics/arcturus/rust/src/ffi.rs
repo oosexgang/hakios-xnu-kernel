@@ -1,0 +1,161 @@
+//! What C++ calls (`src/core_rs.hpp` declares it), and the one place with `unsafe`: pointers and lengths become slices
+//! here, and nothing else happens.
+//!
+//! **No pointer to a function goes over this border, in either direction.** iOS's processes are arm64e, where C and C++
+//! sign such a pointer and check it at the call; Rust's compiler does neither for this target, so a callback would be a
+//! jump to an address that is not one. Calls by name are safe, which is why a list is read by asking for the next.
+//! `no_function_pointer_crosses` holds this file to it.
+#![allow(unsafe_code)]
+
+use crate::{metallib, pm4};
+use core::ffi::c_char;
+use core::slice;
+
+/// The process ended, through C's `abort`.
+#[cfg(not(test))]
+pub(crate) fn stop() -> ! {
+    extern "C" {
+        fn abort() -> !;
+    }
+    // SAFETY: C's abort takes nothing and does not return.
+    unsafe { abort() }
+}
+
+/// `n` things at `p`; none where `p` is null.
+///
+/// # Safety
+/// `p` is null, or `n` of them are there and stay as they are while the slice is used.
+unsafe fn given<'a, T>(p: *const T, n: usize) -> &'a [T] {
+    if p.is_null() {
+        return &[];
+    }
+    // SAFETY: the caller's word.
+    unsafe { slice::from_raw_parts(p, n) }
+}
+
+/// A function of a library, as C++ takes it. The name is a place in the file, not a string that ends in a zero.
+#[repr(C)]
+pub struct RsFunction {
+    name: *const u8,
+    name_size: usize,
+    module_offset: u64,
+    module_size: u64,
+    air: [u16; 4],
+    kind: u8,
+}
+
+/// Opens the library at `data`: 0, or the number of a [`metallib::Refusal`]. `slice` and `slice_size` say which of the
+/// file's bytes are the thin library, which every later call is given; `library` is what [`arcturus_rs_metallib_next`]
+/// goes on from.
+///
+/// # Safety
+/// `data` has `size` bytes; the others are there to be written.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_metallib_open(
+    data: *const u8,
+    size: usize,
+    slice: *mut usize,
+    slice_size: *mut usize,
+    library: *mut metallib::Library,
+) -> i32 {
+    // SAFETY: the caller's word.
+    let data = unsafe { given(data, size) };
+    let opened = metallib::thin(data).and_then(|(at, thin)| Ok((at, thin.len(), metallib::Library::open(thin)?)));
+    match opened {
+        Ok((at, n, l)) => {
+            // SAFETY: the caller's word.
+            unsafe {
+                slice.write(at);
+                slice_size.write(n);
+                library.write(l);
+            }
+            0
+        }
+        Err(refusal) => refusal as i32,
+    }
+}
+
+/// The library's next function into `out`: 0; -1 after the last; or the number of a [`metallib::Refusal`].
+///
+/// # Safety
+/// `data` and `size` are the thin library [`arcturus_rs_metallib_open`] found, `library` is what it wrote, and `out` is
+/// there to be written.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_metallib_next(data: *const u8, size: usize, library: *mut metallib::Library, out: *mut RsFunction) -> i32 {
+    // SAFETY: the caller's word.
+    let (data, library) = unsafe { (given(data, size), &mut *library) };
+    match library.next(data) {
+        Ok(Some(f)) => {
+            let f = RsFunction {
+                name: f.name.as_ptr(),
+                name_size: f.name.len(),
+                module_offset: f.module_offset,
+                module_size: f.module_size,
+                air: f.air,
+                kind: f.kind,
+            };
+            // SAFETY: the caller's word.
+            unsafe { out.write(f) };
+            0
+        }
+        Ok(None) => -1,
+        Err(refusal) => refusal as i32,
+    }
+}
+
+/// The reason of a refusal, a string that stays; null for a number that is none's.
+#[no_mangle]
+pub extern "C" fn arcturus_rs_metallib_why(refusal: i32) -> *const c_char {
+    metallib::Refusal::ALL.iter().find(|r| **r as i32 == refusal).map_or(core::ptr::null(), |r| r.why().as_ptr())
+}
+
+/// The bitcode of a module, without its wrapper: where it is in `data` and its bytes. False where it is not inside.
+///
+/// # Safety
+/// As [`arcturus_rs_metallib_next`].
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_metallib_bitcode(data: *const u8, size: usize, module: u64, module_size: u64, at: *mut u64, length: *mut u64) -> bool {
+    // SAFETY: the caller's word.
+    match metallib::bitcode(unsafe { given(data, size) }, module, module_size) {
+        Some((a, n)) => {
+            // SAFETY: the caller's word.
+            unsafe {
+                at.write(a);
+                length.write(n);
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+/// [`pm4::run_end`].
+///
+/// # Safety
+/// `words` has `count` words.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pm4_run_end(words: *const u32, count: usize, start: usize, max: usize) -> usize {
+    // SAFETY: the caller's word.
+    pm4::run_end(unsafe { given(words, count) }, start, max)
+}
+
+#[cfg(test)]
+mod tests {
+    /// (src/core_rs.hpp has the same sizes as static_asserts)
+    #[test]
+    fn the_layouts_are_what_the_header_says() {
+        assert_eq!(size_of::<crate::metallib::Library>(), 40);
+        assert_eq!(size_of::<super::RsFunction>(), 48);
+        assert_eq!(core::mem::offset_of!(super::RsFunction, air), 32);
+        assert_eq!(core::mem::offset_of!(super::RsFunction, kind), 40);
+        assert_eq!(core::mem::offset_of!(crate::metallib::Library, version), 36);
+    }
+
+    #[test]
+    fn no_function_pointer_crosses() {
+        for (n, line) in include_str!("ffi.rs").split("#[cfg(test)]\nmod tests").next().unwrap().lines().enumerate() {
+            let code = line.split("//").next().unwrap();
+            assert!(!code.contains("fn("), "line {}: {line}", n + 1);
+        }
+    }
+}

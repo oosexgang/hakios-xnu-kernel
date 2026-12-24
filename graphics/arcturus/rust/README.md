@@ -1,0 +1,40 @@
+# The engine's core in Rust
+
+Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces it has. This crate is what has moved.
+**It is off unless asked for (`RUST=1`), and no phone has run it yet.**
+
+| Here | In place of | What |
+| --- | --- | --- |
+| `src/metallib.rs` | `src/metallib.cpp` | An Apple shader library taken apart. Its bytes come from any program, so no read may leave them |
+| `src/pm4.rs` | part of `src/pm4.cpp` | The Adreno's packet headers, and a stream cut into what one indirect buffer takes. The C++ `Stream` still writes the packets |
+| `src/ffi.rs` | | What C++ calls, declared in `../src/core_rs.hpp`; the C++ interfaces over it are in `../src/core_rs.cpp` |
+
+## Building and testing
+
+```sh
+make rust-test             # the crate's own tests, and clippy
+make test RUST=1           # the engine's tests with the Rust parts in, each held to the C++ it came from
+make check RUST=1          # and the Metal plug-in's (macOS)
+RUST=1 bash darwin/userland/arcturus.sh     # from the repository's top: the plug-in for iOS
+```
+
+For the build machine any Rust from 1.88 on should do; it was tried with one, the nightly of 2026-12-24. For iOS it has
+to be a nightly with the `rust-src` component: there is no library built beforehand for arm64e, so `core` is compiled with
+the crate, out of the sources that component brings. Nothing is downloaded by any of these.
+
+## Rules
+
+- **A part moves whole and its C++ stays** until a phone has run the Rust one. `validation/rust_test.cpp` gives both the
+  same bytes, good and spoiled, and wants the same answer, a refusal's words with it.
+- **No pointer to a function goes between C++ and Rust, in either direction.** iOS's processes are arm64e, where C++ signs
+  such a pointer and checks it at the call. Rust's compiler does neither for this target: a callback would end the
+  process on the phone, and pass every test on a Mac. A test of `ffi.rs` looks for one.
+- **`unsafe` is in `ffi.rs` alone**, where pointers become slices. The compiler refuses it anywhere else.
+- **No dependencies, no allocation, `core` alone.** What needs memory is given it.
+- **A border costs a call.** A draw is some two hundred packets, so what writes them moves together with the encoders
+  that ask for them, not before.
+
+## What is next
+
+The compiled stages' files (`shader_cache.cpp`), the GPU's memory and submissions (`gpu.cpp`), copies, and then the encoders with
+`Stream`. Mesa's compiler stays in C, and the plug-in in Objective-C.

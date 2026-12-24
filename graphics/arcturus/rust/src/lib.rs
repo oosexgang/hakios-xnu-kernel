@@ -1,0 +1,21 @@
+//! Arcturus Engine's core, in Rust: the parts that have moved here from C++ so far.
+//!
+//! A part moves whole, behind the C++ interface it had, and the C++ it replaces stays until a phone has run the new
+//! one: `make test RUST=1` gives both the same bytes and holds each answer to the other's.
+//!
+//! What is here has no `unsafe` but in [`ffi`], allocates nothing, and needs `core` alone.
+//!
+//! SPDX-License-Identifier: MIT
+#![cfg_attr(not(test), no_std)]
+#![deny(unsafe_code, unsafe_op_in_unsafe_fn, missing_docs)]
+
+pub mod ffi;
+pub mod metallib;
+pub mod pm4;
+
+/// A fault found by a check of Rust's own ends the process, as an `assert` of the C++ does.
+#[cfg(not(test))]
+#[panic_handler]
+fn stop(_: &core::panic::PanicInfo) -> ! {
+    ffi::stop()
+}
