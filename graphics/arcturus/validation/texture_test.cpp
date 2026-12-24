@@ -11,6 +11,7 @@
 
 #include "arcturus-engine/fake_gpu.hpp"
 #include "arcturus-engine/texture.hpp"
+#include "pvrtc_blocks.hpp"
 #include "test.hpp"
 
 using namespace arcturus::engine;
@@ -1207,8 +1208,8 @@ TEST(pvrtc_decodes_its_two_colours_its_modulation_and_its_block_order) {
     struct Case { uint32_t mod, colour; uint8_t want[4]; };
     const Case cases[] = {{0x00000000u, redBlue, {255, 0, 0, 255}},
                           {0xffffffffu, redBlue, {0, 0, 255, 255}},
-                          {0x55555555u, redBlue, {159, 0, 96, 255}},
-                          {0xaaaaaaaau, redBlue | 1u, {128, 0, 128, 0}}};
+                          {0x55555555u, redBlue, {159, 0, 95, 255}},
+                          {0xaaaaaaaau, redBlue | 1u, {127, 0, 127, 0}}};
     for (const Case& c : cases) {
         std::vector<uint8_t> data = blocks(4, c.mod, c.colour), rgba(8 * 8 * 4);
         decodePvrtc(data.data(), 8, 8, 4, rgba.data());
@@ -1232,7 +1233,7 @@ TEST(pvrtc_decodes_its_two_colours_its_modulation_and_its_block_order) {
     for (uint32_t by = 0; by < 4; by++) {
         for (uint32_t bx = 0; bx < 4; bx++) {
             const uint8_t* t = rgba.data() + ((by * 4 + 2) * 16 + bx * 4 + 2) * 4;
-            centres += t[0] == uint8_t(std::lround((bx * 7 + 3) * 255.0 / 31)) && t[1] == uint8_t(std::lround((by * 7 + 3) * 255.0 / 31));
+            centres += t[0] == (bx * 7 + 3) * 33 / 4 && t[1] == (by * 7 + 3) * 33 / 4;   // (5 bits widened: 8 v + v / 4)
         }
     }
     CHECK_EQ(centres, 16u);
@@ -1417,6 +1418,38 @@ TEST(a_depth_arrays_layers_are_not_rows) {
 }
 
 // a cube's face of PVRTC is its blocks, decoded as a 2D texture's level is
+// What an M1 Pro's GPU read of the same blocks, every mode of both formats among them (validation/metal/pvrtc.mm --sums)
+TEST(pvrtc_decodes_to_what_an_apple_gpu_reads) {
+    for (const auto& [bpp, sum] : {std::pair<uint32_t, uint64_t>{4, 0xa2551596b99601acull}, {2, 0xc44a28cd1cff329cull}}) {
+        std::vector<uint8_t> rgba(64 * 64 * 4);
+        decodePvrtc(pvrtcTestBlocks(64, bpp).data(), 64, 64, bpp, rgba.data());
+        CHECK_EQ(pvrtcTestSum(rgba), sum);
+    }
+}
+
+// An RGB format is opaque whatever alpha its blocks hold; an RGBA one is what they say
+TEST(pvrtc_without_alpha_is_opaque) {
+    Rig r;
+    std::string why;
+    const std::vector<uint8_t> blocks = pvrtcTestBlocks(16, 4);
+    std::vector<uint8_t> decoded(16 * 16 * 4), got(16 * 16 * 4);
+    decodePvrtc(blocks.data(), 16, 16, 4, decoded.data());
+    for (PixelFormat format : {PixelFormat::kPVRTC_RGBA_4BPP, PixelFormat::kPVRTC_RGB_4BPP}) {
+        TextureDesc d;
+        d.format = format;
+        d.width = d.height = 16;
+        d.usage = kTextureUsageRead;
+        auto t = Texture::make(r.gpu, d, &why);
+        CHECK(t != nullptr);
+        if (t == nullptr) return;
+        CHECK(t->replace(0, 0, 0, 16, 16, blocks.data(), 0, &why) && t->read(0, 0, 0, 16, 16, got.data(), 64, &why));
+        std::vector<uint8_t> want = decoded;
+        for (size_t i = 3; format == PixelFormat::kPVRTC_RGB_4BPP && i < want.size(); i += 4) want[i] = 255;
+        CHECK(got == want);
+    }
+    CHECK(decoded[3] != 255 || decoded[7] != 255 || decoded[11] != 255);   // (there was an alpha to lose)
+}
+
 TEST(a_cubes_faces_are_written_in_pvrtc) {
     Rig r;
     std::string why;

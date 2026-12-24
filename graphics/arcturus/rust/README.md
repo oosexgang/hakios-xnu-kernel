@@ -8,6 +8,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/metallib.rs` | `src/metallib.cpp` | An Apple shader library taken apart. Its bytes come from any program, so no read may leave them |
 | `src/pm4.rs` | part of `src/pm4.cpp` | The Adreno's packet headers, and a stream cut into what one indirect buffer takes. The C++ `Stream` still writes the packets |
 | `src/gpu_lists.rs` | `src/gpu_lists.cpp` | The GPU's memory as lists: which buffer kept for a next time serves a request, which go when there are too many, and each buffer a submission names once |
+| `src/pvrtc.rs` | `src/pvrtc.cpp` | PVRTC textures decoded, to the bit what an Apple GPU reads (`make compare-pvrtc RUST=1` on a Mac) |
 | `src/ffi.rs` | | What C++ calls, declared in `../src/core_rs.hpp`; the C++ interfaces over it are in `../src/core_rs.cpp` |
 
 ## Building and testing
@@ -38,5 +39,5 @@ the crate, out of the sources that component brings. Nothing is downloaded by an
 ## What is next
 
 The rest of the GPU's memory and submissions (`gpu.cpp`), copies, and then the encoders with `Stream`. The compiled stages'
-files (`shader_cache.cpp`) wait for a change of the compiler: the cache's key is made of that source too, so any edit of it
-has every phone compile its shaders again. Mesa's compiler stays in C, and the plug-in in Objective-C.
+files (`shader_cache.cpp`) wait for a change of the compiler: the cache's key is made of that source and of the headers it
+reads (the Makefile's `IOS_CACHE_HEADERS`), so any edit of one has every phone compile its shaders again. Mesa's compiler stays in C, and the plug-in in Objective-C.

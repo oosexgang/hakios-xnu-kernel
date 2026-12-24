@@ -50,6 +50,10 @@ size_t arcturus_rs_pool_surplus(const arcturus::engine::PooledBo* pool, size_t c
 // BOS with each buffer once; how many are left. TABLE: SLOTS zeroes, a power of two of them and at least 2 * COUNT
 size_t arcturus_rs_submit_merge(arcturus::engine::MsmSubmitBo* bos, size_t count, uint32_t* table, size_t slots);
 
+// a W x H level of PVRTC1, BPP bits a texel: the blocks it reaches, and its texels. False: too few of either, none written
+size_t arcturus_rs_pvrtc_blocks_reached(uint32_t w, uint32_t h, uint32_t bpp);
+bool arcturus_rs_pvrtc_decode(const uint8_t* blocks, size_t count, uint32_t w, uint32_t h, uint32_t bpp, uint8_t* rgba, size_t texels);
+
 }  // extern "C"
 
 #endif

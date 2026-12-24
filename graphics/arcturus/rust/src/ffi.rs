@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{gpu_lists, metallib, pm4};
+use crate::{gpu_lists, metallib, pm4, pvrtc};
 use core::ffi::c_char;
 use core::slice;
 
@@ -179,6 +179,22 @@ pub unsafe extern "C" fn arcturus_rs_pool_surplus(pool: *const gpu_lists::Pooled
 pub unsafe extern "C" fn arcturus_rs_submit_merge(bos: *mut gpu_lists::SubmitBo, count: usize, table: *mut u32, slots: usize) -> usize {
     // SAFETY: the caller's word.
     unsafe { gpu_lists::merge(given_mut(bos, count), given_mut(table, slots)) }
+}
+
+/// [`pvrtc::blocks_reached`].
+#[no_mangle]
+pub extern "C" fn arcturus_rs_pvrtc_blocks_reached(w: u32, h: u32, bpp: u32) -> usize {
+    pvrtc::blocks_reached(w, h, bpp)
+}
+
+/// [`pvrtc::decode`].
+///
+/// # Safety
+/// `blocks` has `count` of eight bytes each, and `rgba` room for `texels` of four; nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pvrtc_decode(blocks: *const [u8; 8], count: usize, w: u32, h: u32, bpp: u32, rgba: *mut [u8; 4], texels: usize) -> bool {
+    // SAFETY: the caller's word.
+    unsafe { pvrtc::decode(given(blocks, count), w, h, bpp, given_mut(rgba, texels)) }
 }
 
 #[cfg(test)]

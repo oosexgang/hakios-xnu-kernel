@@ -13,6 +13,7 @@ pub mod ffi;
 pub mod gpu_lists;
 pub mod metallib;
 pub mod pm4;
+pub mod pvrtc;
 
 /// A fault found by a check of Rust's own ends the process, as an `assert` of the C++ does.
 #[cfg(not(test))]

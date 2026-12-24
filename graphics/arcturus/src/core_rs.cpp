@@ -10,6 +10,7 @@
 #include "arcturus-engine/metallib.hpp"
 #include "arcturus-engine/pm4.hpp"
 #include "gpu_lists.hpp"
+#include "pvrtc.hpp"
 
 namespace arcturus::engine {
 
@@ -80,6 +81,10 @@ void mergeRust(std::vector<MsmSubmitBo>& bos) {
 }
 
 }  // namespace gpu_lists
+
+void pvrtc::decodeRust(const uint8_t* data, uint32_t w, uint32_t h, uint32_t bpp, uint8_t* rgba) {
+    (void)arcturus_rs_pvrtc_decode(data, arcturus_rs_pvrtc_blocks_reached(w, h, bpp), w, h, bpp, rgba, size_t(w) * h);
+}
 }  // namespace arcturus::engine
 
 #endif

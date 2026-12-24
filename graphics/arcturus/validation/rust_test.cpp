@@ -13,6 +13,7 @@
 
 #include "../src/core_rs.hpp"
 #include "../src/gpu_lists.hpp"
+#include "../src/pvrtc.hpp"
 #include "arcturus-engine/metallib.hpp"
 #include "arcturus-engine/pm4.hpp"
 #include "test.hpp"
@@ -172,6 +173,33 @@ TEST(rust_chooses_from_the_pool_as_cpp_does) {
         const size_t count = random() % 41;
         CHECK_EQ(gpu_lists::surplusRust(pool, bytes, most, count), gpu_lists::surplusCpp(pool, bytes, most, count));
         CHECK_EQ(gpu_lists::surplusRust(pool, bytes, ~0ull, 256), size_t(0));
+    }
+}
+
+TEST(rust_decodes_pvrtc_as_cpp_does) {
+    std::mt19937 random(6);
+    for (uint32_t bpp : {2u, 4u}) {
+        for (uint32_t w = 1; w <= 72; w++) {
+            for (uint32_t h = 1; h <= 72; h += 1 + random() % 3) {
+                CHECK_EQ(uint64_t(arcturus_rs_pvrtc_blocks_reached(w, h, bpp)), pvrtc::blocksReached(w, h, bpp));
+                std::vector<uint8_t> blocks(8 * pvrtc::blocksReached(w, h, bpp)), a(size_t(w) * h * 4), b(a.size(), 1);
+                for (uint8_t& x : blocks) x = uint8_t(random());
+                pvrtc::decodeCpp(blocks.data(), w, h, bpp, a.data());
+                pvrtc::decodeRust(blocks.data(), w, h, bpp, b.data());
+                CHECK(a == b);
+            }
+        }
+        if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) {
+            std::vector<uint8_t> blocks(8 * pvrtc::blocksReached(1024, 1024, bpp)), a(1024 * 1024 * 4);
+            for (uint8_t& x : blocks) x = uint8_t(random());
+            const auto t0 = std::chrono::steady_clock::now();
+            pvrtc::decodeCpp(blocks.data(), 1024, 1024, bpp, a.data());
+            const auto t1 = std::chrono::steady_clock::now();
+            pvrtc::decodeRust(blocks.data(), 1024, 1024, bpp, a.data());
+            const auto t2 = std::chrono::steady_clock::now();
+            printf("  1024 x 1024 at %u bits: %.1f ms by C++, %.1f ms by Rust\n", bpp, std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                   std::chrono::duration<double, std::milli>(t2 - t1).count());
+        }
     }
 }
 

@@ -6,6 +6,7 @@
 #   make asan            the same under AddressSanitizer (out/host-address/)
 #   make compare MESA=1  the processor's executor against this Mac's GPU: shaders, textures and pictures (macOS only;
 #                        $(HOSTOUT)/compare --speed: how long a phone's full-screen layers take)
+#   make compare-pvrtc   the PVRTC decoder against this Mac's GPU (Apple silicon)
 #   make check           the tests, then the Metal plug-in (runtime/plugin/) on this Mac, over the fake GPU and over the
 #                        processor (runtime/validation/arcturus-plugin-test.sh; macOS only)
 #   make ios             the library and the probe for iOS 16.5 on the phone (needs the iPhoneOS 16.5 SDK; THEOS
@@ -80,7 +81,7 @@ IOS_CXX   ?= $(XNUDEPS)/host/bin/xnu-clang++ -arch $(IOS_ARCH) -isysroot $(SDK) 
 IOS_AR    ?= llvm-ar --format=darwin rcs
 endif
 
-CORE      = src/pm4.cpp src/gpu.cpp src/gpu_lists.cpp src/command.cpp src/compute.cpp src/texture.cpp src/render.cpp src/render_pass.cpp src/render_gmem.cpp src/command_render.cpp src/command_copy.cpp src/link.cpp src/compiler.cpp src/shader_cache.cpp src/metallib.cpp src/core_rs.cpp src/c_api.cpp \
+CORE      = src/pm4.cpp src/gpu.cpp src/gpu_lists.cpp src/command.cpp src/compute.cpp src/texture.cpp src/pvrtc.cpp src/render.cpp src/render_pass.cpp src/render_gmem.cpp src/command_render.cpp src/command_copy.cpp src/link.cpp src/compiler.cpp src/shader_cache.cpp src/metallib.cpp src/core_rs.cpp src/c_api.cpp \
 	    src/compile_adreno.cpp src/cpu_compile.cpp src/cpu_exec.cpp src/cpu_texture.cpp src/cpu_device.cpp src/cpu_render.cpp
 INTERNAL  = $(wildcard src/*.hpp)
 HOST      = $(CORE) src/fake_gpu.cpp
@@ -90,7 +91,7 @@ TESTS     = $(wildcard validation/*_test.cpp) validation/main.cpp
 sources:
 	@echo $(HOST)
 
-.PHONY: FORCE sources rust-test test tsan asan check compare ios darwin clean sweep helper helper-test
+.PHONY: FORCE sources rust-test test tsan asan check compare compare-pvrtc ios darwin clean sweep helper helper-test
 
 out/rust/release/libarcturus_core.a: $(RUST_SOURCES)
 	$(RUN_CARGO) build --locked --offline --release --manifest-path rust/Cargo.toml --target-dir out/rust
@@ -135,6 +136,14 @@ $(HOSTOUT)/compare: validation/metal/compare.mm $(HOST) $(INTERNAL) $(RUST_LIB) 
 		$(if $(strip $(MESA)),$(MESA_BUILD)/src/compiler/air/libair.a)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -fobjc-arc -pthread -o $@ validation/metal/compare.mm $(HOST) $(HOSTLIBS) -framework Metal -framework Foundation
+
+# (the PVRTC decoder held to this Mac's GPU, which reads the format: validation/metal/pvrtc.mm; no compiler is needed)
+$(HOSTOUT)/pvrtc: validation/metal/pvrtc.mm validation/pvrtc_blocks.hpp $(HOST) $(INTERNAL) $(RUST_LIB)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fobjc-arc -pthread -o $@ validation/metal/pvrtc.mm $(HOST) $(HOSTLIBS) -framework Metal -framework Foundation
+
+compare-pvrtc: $(HOSTOUT)/pvrtc
+	$(HOSTOUT)/pvrtc
 
 compare: $(HOSTOUT)/compare
 	$(HOSTOUT)/compare

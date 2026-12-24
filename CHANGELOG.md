@@ -18,8 +18,14 @@ tags yet, so the current work is one section.
   one back and compares it with what went in; **no phone has booted one yet**. All of it is in `gsi/`, under names of its own: in hakios-gsi they begin with `um`,
   and boot arguments, `/dev` names and images of the one are not the other's. ([gsi.md](Documentation/gsi.md), [gsi-internals.md](Documentation/gsi-internals.md))
 
+- **PVRTC textures look as they do on an iPhone.** Older games and apps keep their pictures so, and this GPU does not read
+  them: the engine decodes them. At 2 bits a pixel one of the format's ways to store a block was only
+  approximated, and a channel could be off by all of its range; the rest was off by one or two, and the formats
+  without alpha could come out translucent. Every channel is now what an Apple GPU reads of the same blocks, checked against
+  a Mac's, and decoding takes about half the time. **Not seen on a phone yet.**
+
 - **The graphics engine begins to move to Rust.** The reader of Apple's shader libraries, the cutting of command
-  streams and the lists of the GPU's memory are in `graphics/arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
+  streams, the lists of the GPU's memory and the PVRTC decoder are in `graphics/arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
   the same bytes in the tests and have to give the same answer. It makes nothing faster to look at: what it is for is that a
   spoiled file cannot make the engine read outside it. **Not seen on a phone yet.** ([the crate's README](graphics/arcturus/rust/README.md))
 
