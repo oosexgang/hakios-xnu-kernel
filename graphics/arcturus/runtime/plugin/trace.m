@@ -89,7 +89,7 @@ hm_dump_config(const char *program, arcturus_engine_buffer *const *buffers, cons
 			seen = [[NSMutableSet alloc] init];
 		}
 	}
-	if (state != 1 || program == NULL || strstr(program, name) == NULL || [seen count] >= 40) return;
+	if (state != 1 || program == NULL || strstr(program, name) == NULL) return;
 	for (unsigned i = 0; i < count; i++) {
 		if (buffers[i] == NULL) continue;
 		const uint8_t *bytes = (const uint8_t *)arcturus_engine_buffer_contents(buffers[i]);
@@ -99,8 +99,10 @@ hm_dump_config(const char *program, arcturus_engine_buffer *const *buffers, cons
 		char hex[2 * 128 + 1];
 		for (uint64_t k = 0; k < n; k++) snprintf(hex + 2 * k, 3, "%02x", bytes[offsets[i] + k]);
 		NSString *key = [NSString stringWithFormat:@"%u:%s", i, hex];
-		if ([seen containsObject:key]) continue;
-		[seen addObject:key];
+		@synchronized (seen) {          /* (encoders of several threads draw at once) */
+			if ([seen count] >= 40 || [seen containsObject:key]) continue;
+			[seen addObject:key];
+		}
 		hm_print("cfg: %s fragment buffer %u (%llu bytes from %llu): %s\n", program, i, (unsigned long long)(length - offsets[i]),
 			 (unsigned long long)offsets[i], hex);
 	}
@@ -132,6 +134,15 @@ hm_luma_boost_left_out(const char *program)
 	return !keep;
 }
 
+/* what BUFFER holds from OFFSET on: nothing when the offset is past its end */
+static uint64_t
+hm_room(arcturus_engine_buffer *buffer, uint64_t offset)
+{
+	const uint64_t length = arcturus_engine_buffer_length(buffer);
+
+	return offset < length ? length - offset : 0;
+}
+
 /* boot-arg metal_geom=SECONDS (a diagnostic): from SECONDS after the first draw on, 400 draws said with their vertices and
  * instances, and for CoreAnimation's path renderer the pixels each draw covers, read from its vertex buffers: path_blit's
  * rectangles (AxisAlignedRect at buffer 1) and path_rect's (PathRect at buffer 1, its clip-space padding in buffer 5) through the
@@ -160,7 +171,7 @@ hm_geom(const char *program, arcturus_engine_buffer *const *vs, const uint64_t *
 	const double W = pass->color0 != NULL ? arcturus_engine_texture_width(pass->color0) : 0;
 	const double H = pass->color0 != NULL ? arcturus_engine_texture_height(pass->color0) : 0;
 	const float *m = NULL;
-	if (count > 2 && vs[2] != NULL && arcturus_engine_buffer_length(vs[2]) >= offsets[2] + 64) {
+	if (count > 2 && vs[2] != NULL && hm_room(vs[2], offsets[2]) >= 64) {
 		m = (const float *)((const uint8_t *)arcturus_engine_buffer_contents(vs[2]) + offsets[2]);
 	}
 	double pixels = 0;
@@ -169,9 +180,9 @@ hm_geom(const char *program, arcturus_engine_buffer *const *vs, const uint64_t *
 	if (m != NULL && count > 1 && vs[1] != NULL && W > 0 && (blitRects || pathRects)) {
 		const unsigned stride = blitRects ? 24 : 20;
 		const uint8_t *at = (const uint8_t *)arcturus_engine_buffer_contents(vs[1]) + offsets[1];
-		const uint64_t room = arcturus_engine_buffer_length(vs[1]) - offsets[1];
+		const uint64_t room = hm_room(vs[1], offsets[1]);
 		float pad = 0;
-		if (pathRects && count > 5 && vs[5] != NULL && arcturus_engine_buffer_length(vs[5]) >= offsets[5] + 16) {
+		if (pathRects && count > 5 && vs[5] != NULL && hm_room(vs[5], offsets[5]) >= 16) {
 			pad = ((const float *)((const uint8_t *)arcturus_engine_buffer_contents(vs[5]) + offsets[5]))[3];
 		}
 		known = YES;
@@ -187,7 +198,7 @@ hm_geom(const char *program, arcturus_engine_buffer *const *vs, const uint64_t *
 	/* path_cubic: of its pieces, how many have a quad of any height on the target, and how many cubics have one */
 	const unsigned shift = strstr(program, "path_cubic_vert_1") != NULL ? 3 : strstr(program, "path_cubic_vert_0") != NULL ? 1 : 0;
 	if (shift != 0 && m != NULL && count > 1 && vs[1] != NULL && W > 0) {
-		const uint64_t room = arcturus_engine_buffer_length(vs[1]) - offsets[1];
+		const uint64_t room = hm_room(vs[1], offsets[1]);
 		const float *c0 = (const float *)((const uint8_t *)arcturus_engine_buffer_contents(vs[1]) + offsets[1]);
 		unsigned live = 0, liveCubics = 0, lastCubic = ~0u;
 		for (unsigned i = baseInstance; i < baseInstance + instances && (uint64_t)((i >> shift) + 1) * 40 <= room; i++) {
