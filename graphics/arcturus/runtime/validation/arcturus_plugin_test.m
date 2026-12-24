@@ -125,9 +125,16 @@ buffers(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	const uint8_t *from = [b contents], *to = [c contents];
 	check("... the bytes are there and the ones beside them are not touched", memcmp(to + 3, from + 41, 5001) == 0 && to[2] == 0 && to[5004] == 0 &&
 	    to[7000] == 0 && to[7001] == 0xa5 && to[7999] == 0xa5 && to[8000] == 0);
-	check("a copy past a buffer's end ends its command buffer in error", blit(queue, ^(id<MTLBlitCommandEncoder> e) {
+	void (^past)(id<MTLBlitCommandEncoder>) = ^(id<MTLBlitCommandEncoder> e) {
 		[e copyFromBuffer:b sourceOffset:9999 toBuffer:c destinationOffset:0 size:2];
-	}) == MTLCommandBufferStatusError);
+		[e fillBuffer:c range:NSMakeRange(9000, 1) value:0x5a];
+	};
+	memset([c contents], 0x77, 2);
+	check("a copy past a buffer's end is left out, and what follows it done", blit(queue, past) == MTLCommandBufferStatusCompleted &&
+	    to[0] == 0x77 && to[1] == 0x77 && to[9000] == 0x5a);
+	setenv("ARCTURUS_ENGINE_STRICT", "1", 1);
+	check("... and where the device is strict it ends its command buffer in error", blit(queue, past) == MTLCommandBufferStatusError);
+	unsetenv("ARCTURUS_ENGINE_STRICT");
 	[b release];
 	[c release];
 }
