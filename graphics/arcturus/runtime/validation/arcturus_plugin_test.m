@@ -387,6 +387,43 @@ samplers(id<MTLDevice> device)
 	[sampler release];
 }
 
+/* a texture's bytes staged ahead of it (ImageIO does): rows of blocks, a level after another, and nothing past a level */
+@protocol Layout
+- (NSUInteger)size;
+- (void)copyFromLinearBytes:(const void *)linear linearOffset:(NSUInteger)linearOffset linearBytesPerRow:(NSUInteger)linearBytesPerRow
+	linearBytesPerImage:(NSUInteger)linearBytesPerImage toTextureMemory:(void *)memory textureSlice:(NSUInteger)slice
+	       textureLevel:(NSUInteger)level textureRegion:(MTLRegion)region;
+@end
+@protocol LayoutMaker
+- (id<Layout>)newTextureLayoutWithDescriptor:(MTLTextureDescriptor *)descriptor isHeapOrBufferBacked:(BOOL)backed;
+@end
+
+static void
+layouts(id<MTLDevice> device)
+{
+	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatASTC_4x4_LDR width:10 height:10 mipmapped:YES];
+	id<Layout> layout = [(id<LayoutMaker>)device newTextureLayoutWithDescriptor:d isHeapOrBufferBacked:NO];
+	uint8_t from[1024], to[512];
+	BOOL kept = YES;
+
+	/* (levels of 10, 5, 2 and 1: 9, 4, 1 and 1 blocks of 16 bytes) */
+	check("a layout is as long as its levels' blocks", [layout size] == (9 + 4 + 1 + 1) * 16);
+	for (size_t i = 0; i < sizeof(from); i++) from[i] = (uint8_t)(i * 7 + 1);
+	memset(to, 0xee, sizeof(to));
+	[layout copyFromLinearBytes:from linearOffset:0 linearBytesPerRow:64 linearBytesPerImage:0 toTextureMemory:to textureSlice:0
+		       textureLevel:1 textureRegion:MTLRegionMake2D(0, 0, 5, 5)];
+	check("a level's blocks go where the layout has them", memcmp(to + 9 * 16, from, 32) == 0 && memcmp(to + 11 * 16, from + 64, 32) == 0 &&
+		       to[9 * 16 - 1] == 0xee && to[13 * 16] == 0xee);
+	memset(to, 0xee, sizeof(to));
+	[layout copyFromLinearBytes:from linearOffset:0 linearBytesPerRow:64 linearBytesPerImage:0 toTextureMemory:to textureSlice:0
+		       textureLevel:3 textureRegion:MTLRegionMake2D(0, 0, 4, 12)];
+	[layout copyFromLinearBytes:from linearOffset:0 linearBytesPerRow:64 linearBytesPerImage:0 toTextureMemory:to textureSlice:0
+		       textureLevel:0 textureRegion:MTLRegionMake2D(12, 0, 4, 4)];
+	for (size_t i = 0; i < sizeof(to); i++) kept = kept && to[i] == 0xee;
+	check("... and a region past its level's edge writes nothing", kept);
+	[(id)layout release];
+}
+
 void hm_refusal(id self, SEL sel, const char *how);
 
 /* selectors refused from eight threads at once, more of them than the plug-in keeps apart: said, and nothing written
@@ -703,6 +740,7 @@ main(void)
 		views(device, queue);
 		samplers(device);
 		argument_buffers(device);
+		layouts(device);
 		refusals();
 		drawables();
 		heaps(device);

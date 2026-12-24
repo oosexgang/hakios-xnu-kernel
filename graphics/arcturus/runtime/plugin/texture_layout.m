@@ -38,16 +38,22 @@ hm_tight_level(NSUInteger width, NSUInteger height, NSUInteger levels, unsigned 
  * wallpaper gallery, black. */
 struct hm_watermark { uint64_t a, b; };
 
-/* REGION of LEVEL (slice 0, depth 1) between the caller's rows and the tight layout's, in whole blocks either way */
+/* REGION of LEVEL (slice 0, depth 1) between the caller's rows and the tight layout's, in whole blocks either way, and
+ * within the level: one past its edge would be written over the rows after it, or past the caller's memory */
 static BOOL
 hm_layout_rows(ArcturusTextureLayout *l, unsigned bw, unsigned bh, unsigned bytes, NSUInteger width, NSUInteger height, NSUInteger levels,
 	       NSUInteger slice, NSUInteger level, MTLRegion r, NSUInteger *at, NSUInteger *rowBytes, NSUInteger *rows, NSUInteger *pitch)
 {
 	NSUInteger offset, row, down;
+	/* (a level's size in whole blocks: a region may name its last block's full size) */
+	const NSUInteger w = level < levels ? (MAX(width >> level, (NSUInteger)1) + bw - 1) / bw * bw : 0;
+	const NSUInteger h = level < levels ? (MAX(height >> level, (NSUInteger)1) + bh - 1) / bh * bh : 0;
 
 	(void)l;
-	if (slice != 0 || level >= levels || r.origin.z != 0 || r.size.depth != 1 || r.origin.x % bw != 0 || r.origin.y % bh != 0) {
-		hm_print("refused: a texture layout's copy of %lux%lu at (%lu, %lu) of level %lu, slice %lu: one slice, depth 1, whole blocks\n",
+	if (slice != 0 || level >= levels || r.origin.z != 0 || r.size.depth != 1 || r.origin.x % bw != 0 || r.origin.y % bh != 0 ||
+	    r.origin.x > w || r.size.width > w - r.origin.x || r.origin.y > h || r.size.height > h - r.origin.y) {
+		hm_print("refused: a texture layout's copy of %lux%lu at (%lu, %lu) of level %lu, slice %lu: one slice, depth 1, whole blocks "
+			 "within the level\n",
 			 (unsigned long)r.size.width, (unsigned long)r.size.height, (unsigned long)r.origin.x, (unsigned long)r.origin.y,
 			 (unsigned long)level, (unsigned long)slice);
 		return NO;
