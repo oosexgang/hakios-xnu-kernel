@@ -656,6 +656,15 @@ TEST(processor_draws_instances_and_indirect) {
         // instances 0 to 4 at a step of two from base 1: 1 1 2 2 3
         CHECK_EQ(s.pixels<float>()[0], 2.0f + 2 + 4 + 4 + 8);
     }
+    // the tint one for all: every vertex of every instance reads the first, whatever the stride says
+    p.p.vertexDescriptor.layouts[1] = VertexLayout{16, VertexStep::kConstant, 0};
+    Scene s(d, PixelFormat::kRGBA32Float, W, H);
+    Bindings vs, fs;
+    vs.buffers = {Binding{a.get(), 0}, Binding{b.get(), 0}};
+    s.draw.vertexCount = 6, s.draw.instanceCount = 3, s.draw.baseInstance = 1;
+    CHECK(s.cb->draw(p.p, s.pass, s.draw, vs, fs));
+    finished(s.cb);
+    for (uint32_t x : {0u, W - 1}) CHECK_EQ(s.pixels<float>()[4 * x], 3.0f);
 }
 
 TEST(processor_keeps_to_the_viewport_and_the_scissor) {

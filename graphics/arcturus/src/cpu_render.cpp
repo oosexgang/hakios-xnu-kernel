@@ -2283,7 +2283,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
         if (!describe(a.format, &f)) return refuse(why, "[[attribute(" + n(f.location) + ")]] is MTLVertexFormat " + n(uint32_t(a.format)) + ", which the processor does not read");
         const Binding& x = vsb.buffers[a.bufferIndex];
         f.from = BufferView{static_cast<uint8_t*>(x.buffer->contents()) + x.offset, x.buffer->length() - x.offset};
-        f.stride = l.stride, f.offset = a.offset, f.rate = std::max(1u, l.stepRate);
+        f.stride = l.step == VertexStep::kConstant ? 0 : l.stride, f.offset = a.offset, f.rate = std::max(1u, l.stepRate);
         f.perInstance = l.step == VertexStep::kPerInstance;
         j->fetches.push_back(f);
     }

@@ -200,7 +200,7 @@ enum class VertexFormat : uint32_t {   // MTLVertexFormat (MTLVertexDescriptor.h
     kShortNormalized = 52,
     kHalf = 53,
 };
-enum class VertexStep : uint32_t { kConstant = 0, kPerVertex = 1, kPerInstance = 2 };   // MTLVertexStepFunction; per vertex is served
+enum class VertexStep : uint32_t { kConstant = 0, kPerVertex = 1, kPerInstance = 2 };   // MTLVertexStepFunction
 
 constexpr uint32_t kMaxVertexAttributes = 31;   // MTLVertexDescriptor's attributes[0..30]
 constexpr uint32_t kMaxVertexBuffers = 31;      // its layouts[0..30], one per [[buffer(n)]] index
@@ -211,7 +211,7 @@ struct VertexAttribute {
     uint32_t bufferIndex = 0;                       // the [[buffer(n)]] it is fetched from: VFD_DECODE_INSTR.IDX
 };
 struct VertexLayout {
-    uint32_t stride = 0;                            // VFD_FETCH_STRIDE (12 bits); 0 refused (Metal's constant step only)
+    uint32_t stride = 0;                            // VFD_FETCH_STRIDE (12 bits); not read, and 0 to the fetch, under a constant step
     VertexStep step = VertexStep::kPerVertex;
     uint32_t stepRate = 1;
 };

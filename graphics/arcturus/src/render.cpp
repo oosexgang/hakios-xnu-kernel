@@ -374,14 +374,16 @@ bool vertexFetch(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, 
         }
         const VertexLayout& l = vd.layouts[a.bufferIndex];
         const bool perInstance = l.step == VertexStep::kPerInstance;
-        if (l.step != VertexStep::kPerVertex && !perInstance) {
-            return refuse(why, name + ": buffer " + n(a.bufferIndex) + " steps " + (l.step == VertexStep::kConstant ? "constantly" : "in an unknown way") +
-                                   ": per-vertex and per-instance fetch are served");
+        // (a constant one: every vertex reads the buffer's first element, a stride of 0 to the fetch whatever the layout's is)
+        const bool constant = l.step == VertexStep::kConstant;
+        if (l.step != VertexStep::kPerVertex && !perInstance && !constant) {
+            return refuse(why, name + ": buffer " + n(a.bufferIndex) + " steps by function " + n(uint32_t(l.step)) + ": constant (0), per vertex (1) and per instance (2) are served");
         }
         if (perInstance && l.stepRate == 0) {
             return refuse(why, name + ": buffer " + n(a.bufferIndex) + " steps per instance at a rate of 0: Metal's step rate is 1 or more");
         }
-        if (l.stride == 0 || l.stride > 0xfff) {
+        const uint32_t stride = constant ? 0 : l.stride;
+        if (!constant && (stride == 0 || stride > 0xfff)) {
             return refuse(why, name + ": buffer " + n(a.bufferIndex) + "'s stride of " + n(l.stride) + ": 1 to 4095 bytes (VFD_FETCH_STRIDE holds 12 bits)");
         }
         if (a.bufferIndex >= b.buffers.size() || b.buffers[a.bufferIndex].buffer == nullptr) {
@@ -397,13 +399,17 @@ bool vertexFetch(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, 
         // one the last vertex, which an indexed draw names only in its index buffer -- there the check is the GPU's own
         // (VFD_FETCH_SIZE bounds the fetch: an index past it reads zeros, robust-buffer style, not what follows)
         // (an indirect draw's counts are the GPU's to read: every attribute is bounded by the fetch size alone, as above)
-        if ((!perInstance && draw.indexBuffer != nullptr) || draw.indirect != nullptr) {
+        if (!constant && ((!perInstance && draw.indexBuffer != nullptr) || draw.indirect != nullptr)) {
             f->decode[loc] = vfdDecodeInstr(a.bufferIndex, a.offset, perInstance, fi->fmt6, fi->swap, fi->isFloat);
             f->stepRate[loc] = perInstance ? l.stepRate : 0;
         } else {
             const uint64_t last = perInstance ? uint64_t(draw.baseInstance) + uint64_t(draw.instanceCount == 0 ? 0 : draw.instanceCount - 1) / l.stepRate
                                               : uint64_t(draw.vertexStart) + (draw.vertexCount == 0 ? 0 : draw.vertexCount - 1);
-            const uint64_t need = last * l.stride + a.offset + fi->bytes;
+            const uint64_t need = last * stride + a.offset + fi->bytes;
+            if (need > bytes && constant) {
+                return refuse(why, name + ": [[attribute(" + n(loc) + ")]], the same for every vertex, ends at byte " + n(need) + " of buffer " + n(a.bufferIndex) + "; " +
+                                       n(bytes) + " are bound");
+            }
             if (need > bytes) {
                 return refuse(why, name + ": [[attribute(" + n(loc) + ")]] of " + (perInstance ? "instance step " : "vertex ") + n(uint32_t(last)) + " ends at byte " +
                                        n(need) + " of buffer " + n(a.bufferIndex) + "; " + n(bytes) + " are bound");
@@ -418,7 +424,7 @@ bool vertexFetch(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, 
         f->usedMask |= 1u << a.bufferIndex;
         f->base[a.bufferIndex] = x.buffer->gpuAddress() + x.offset;
         f->size[a.bufferIndex] = uint32_t(std::min<uint64_t>(bytes, 0xffffffffu));
-        f->stride[a.bufferIndex] = l.stride;
+        f->stride[a.bufferIndex] = stride;
     }
     // the unused decode entries below the count: VFD_DEST_CNTL_INSTR writes no register (turnip :1606-1610)
     for (uint32_t loc = 0; loc < f->count; loc++) {

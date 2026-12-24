@@ -2342,6 +2342,33 @@ TEST(a_draw_fetches_two_attributes_through_the_vertex_descriptor) {
     CHECK(has(faultOf(r, fmt), "vertex attribute 0: VFD_DECODE_INSTR.FORMAT is not a vertex format this model knows"));
 }
 
+// A colour that is one for all the vertices: Metal's constant step, a stride of 0 whatever the layout says, twelve bytes
+// enough for any number of vertices
+TEST(an_attribute_that_steps_constantly_is_one_for_every_vertex) {
+    using namespace a6xx;
+    Rig r;
+    auto t = target(r);
+    RenderPass pass;
+    pass.color0 = t.get();
+    std::string why;
+    auto vb = newBuffer(*r.gpu, 6 * 12, &why), one = newBuffer(*r.gpu, 4, &why);
+    Bindings vsb;
+    vsb.buffers = {Binding{vb.get(), 0}, Binding{one.get(), 0}};
+    Program p = attrProgram();
+    p.vertexDescriptor.attributes[1].bufferIndex = 1;
+    p.vertexDescriptor.attributes[1].offset = 0;
+    p.vertexDescriptor.layouts[1] = VertexLayout{16, VertexStep::kConstant, 0};
+    Encoded e(r, p, pass, wholeDraw(6), render::Options{}, vsb, Bindings{});
+    CHECK(e.ok);
+    if (!e.ok) std::printf("       %s\n", e.error.c_str());
+    if (!e.ok) return;
+    CHECK_EQ(e.reg(regVfdFetchStride(0)), 12u);
+    CHECK_EQ(e.reg(regVfdFetchStride(1)), 0u);
+    auto cb = drawOnce(r, p, pass, wholeDraw(6), render::Options{}, vsb, Bindings{});
+    CHECK(cb->status() == CommandBuffer::kCompleted);
+    CHECK_EQ(r.fake->stats().faults, 0u);
+}
+
 // The colour attribute in each family of formats: the decode word's FORMAT, SWAP and FLOAT bit as MTLVertexDescriptor.h
 // and fd6_format_table.c name them, written out here rather than read from render.cpp's table. A format whose element
 // does not fit is refused by the driver's own size: an 8-byte element at offset 8 of a 12-byte vertex runs the sixth
@@ -2416,8 +2443,13 @@ TEST(a_draw_refuses_a_vertex_fetch_it_cannot_serve_by_name) {
     p.vertexDescriptor.attributes[1].format = VertexFormat(41);   // UInt1010102Normalized
     refusedWith(p, vsb, 6, "tri_attr_vs_air: [[attribute(1)]] is MTLVertexFormat 41: the 1010102, RG11B10 and RGB9E5 formats are not served");
     p = attrProgram();
+    p.vertexDescriptor.layouts[0].step = VertexStep(3);   // PerPatch
+    refusedWith(p, vsb, 6, "tri_attr_vs_air: buffer 0 steps by function 3: constant (0), per vertex (1) and per instance (2) are served");
+    p = attrProgram();
     p.vertexDescriptor.layouts[0].step = VertexStep::kConstant;
-    refusedWith(p, vsb, 6, "tri_attr_vs_air: buffer 0 steps constantly: per-vertex and per-instance fetch are served");
+    Bindings tail;
+    tail.buffers = {Binding{vb.get(), 64}};
+    refusedWith(p, tail, 6, "tri_attr_vs_air: [[attribute(1)]], the same for every vertex, ends at byte 12 of buffer 0; 8 are bound");
     p = attrProgram();
     p.vertexDescriptor.layouts[0].step = VertexStep::kPerInstance;
     p.vertexDescriptor.layouts[0].stepRate = 0;
