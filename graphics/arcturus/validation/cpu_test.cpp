@@ -811,6 +811,40 @@ TEST(processor_tells_targets_of_one_memory_apart) {
     CHECK_EQ(wrong, 0u);
 }
 
+// Counts nobody can have meant, read from a buffer as the work runs: it is left undone, and the device is not held for years.
+TEST(processor_leaves_a_dispatch_without_end) {
+    using namespace cpu;
+    Device d;
+    Asm a;
+    a.op(kConst, {0, 0}), a.op(kConst, {1, 1});
+    a.op(kSsboAtomic, {kNoSlot, kAtomicAdd, 0, 0, 0, 1, kNoSlot});
+    const auto& w = a.done();
+    Kernel k{};
+    k.words = w.data(), k.numWords = uint32_t(w.size()), k.name = "endless";
+    k.localSizeVariable = true, k.numSsbos = 1;
+    const uint32_t most = ~0u, counts[4][3] = {{most, most, most}, {1u << 31, 2, 1}, {65536, 65536, 65536}, {3, 2, 1}}, local[3] = {4, 1, 1};
+    auto args = d.buffer(counts, sizeof counts), sum = d.buffer(nullptr, 4);
+    for (uint32_t i = 0; i < 4; i++) {
+        auto cb = d.queue->commandBuffer();
+        Bindings b;
+        b.buffers.push_back(Binding{sum.get(), 0});
+        CHECK(cb->dispatchIndirect(k, *args, i * sizeof counts[0], local, b));
+        finished(cb);
+        CHECK_EQ(*static_cast<const uint32_t*>(sum->contents()), i == 3 ? 24u : 0u);
+    }
+}
+
+// More triangles than a picture can have: an index buffer of one vertex, many times over
+TEST(processor_leaves_a_draw_without_end) {
+    Device d;
+    Pipeline p;
+    Scene s(d, PixelFormat::kRGBA8Unorm, 16, 16);
+    s.draw.instanceCount = 1u << 14;
+    s.add(p, {at(0, 0, 16, 16)}, std::vector<uint32_t>(3 << 18, 0));
+    finished(s.cb);
+    CHECK_EQ(s.pixels<uint32_t>()[0], 0u);
+}
+
 TEST(processor_believes_no_program_it_has_not_checked) {
     using namespace cpu;
     Asm a;

@@ -371,6 +371,12 @@ void Dispatch::run() {
     if (basesUbo != 0) env.ubos[basesUbo - 1] = BufferView{reinterpret_cast<uint8_t*>(env.threadgroupBases), sizeof env.threadgroupBases};
     const ProgramHeader& h = code->header();
     const uint32_t threads = local[0] * local[1] * local[2];
+    // (counts read from a buffer may be anything: their product past 64 bits, or more than a GPU's watchdog would let it do.
+    // As with a draw's, what would take minutes is a mistake of whoever wrote them)
+    constexpr uint64_t kMostThreads = uint64_t(1) << 32;
+    uint64_t left = kMostThreads / threads;
+    for (uint32_t g : groups) left /= g;
+    if (left == 0) return;
     const uint64_t total = uint64_t(groups[0]) * groups[1] * groups[2];
     const bool takesTurns = (h.flags & kHasBarrier) != 0;
     // small groups that keep nothing of their own share a batch: a kernel dispatched a thread a group still runs 32 at a time
@@ -778,7 +784,8 @@ bool DrawJob::geometry() {
         run = strip ? run + 1 : 0;
     }
     const uint32_t each = uint32_t(primitives.size() / sides);
-    if (each == 0) return false;
+    // (as many as can be counted, and set up in a time anybody waits for: an index buffer may name few vertices many times over)
+    if (each == 0 || uint64_t(each) * instances > (1u << 28)) return false;
 
     shade(instances, vertices, first, vertexCount, indexed ? baseVertex : first, baseInstance);
 
