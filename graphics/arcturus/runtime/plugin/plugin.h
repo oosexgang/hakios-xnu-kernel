@@ -1039,6 +1039,7 @@ unsigned hm_spec_words(void);
 uint64_t hm_fold_key(NSData *air, const arcturus_engine_constant *constants, unsigned count, int binding, unsigned length);
 BOOL hm_fold_known(uint64_t key, uint8_t *fold, unsigned length);
 void hm_fold_keep(uint64_t key, const uint8_t *fold, unsigned length);
+BOOL hm_fold_load(const char *path, uint64_t key);
 void hm_prewarm_start(void);
 
 /* render_pipeline.m */

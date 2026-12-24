@@ -404,6 +404,30 @@ boot_args(void)
 	check("... and is not the start of a longer one", hm_boot_arg_in(line, "metal_trace") == NULL && hm_boot_arg_in("", "metal_fps") == NULL);
 }
 
+BOOL hm_fold_load(const char *path, uint64_t key);
+BOOL hm_fold_known(uint64_t key, uint8_t *fold, unsigned length);
+
+/* which bytes choose a shader's path, read ahead from the stage cache: of every length a buffer that chooses one can have */
+static void
+folds(void)
+{
+	char path[] = "/tmp/arcturus-fold.XXXXXX";
+	uint8_t in[300], out[256];
+	const int fd = mkstemp(path);
+	static const unsigned lengths[] = { 1, 64, 255, 256 };
+	BOOL all = fd >= 0;
+
+	for (unsigned i = 0; i < sizeof(in); i++) in[i] = (uint8_t)(i * 7 + 1);
+	for (unsigned i = 0; all && i < 4; i++) {
+		all = ftruncate(fd, 0) == 0 && pwrite(fd, in, lengths[i], 0) == (ssize_t)lengths[i] && hm_fold_load(path, 0xf01d0000u + i) &&
+		      hm_fold_known(0xf01d0000u + i, out, lengths[i]) && memcmp(in, out, lengths[i]) == 0;
+	}
+	check("a shader's choosing bytes are read ahead, 256 of them too", all);
+	check("... and a file that is none of ours is not: empty, longer, missing", ftruncate(fd, 0) == 0 && !hm_fold_load(path, 0xf01d0010u) &&
+		       pwrite(fd, in, 257, 0) == 257 && !hm_fold_load(path, 0xf01d0010u) && unlink(path) == 0 && !hm_fold_load(path, 0xf01d0010u));
+	close(fd);
+}
+
 /* a texture's bytes staged ahead of it (ImageIO does): rows of blocks, a level after another, and nothing past a level */
 @protocol Layout
 - (NSUInteger)size;
@@ -758,6 +782,7 @@ main(void)
 		samplers(device);
 		argument_buffers(device);
 		boot_args();
+		folds();
 		layouts(device);
 		refusals();
 		drawables();

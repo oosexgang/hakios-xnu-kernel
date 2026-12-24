@@ -171,13 +171,34 @@ hm_fold_keep(uint64_t key, const uint8_t *fold, unsigned length)
 	}
 }
 
+/* the file of a fold, as a boot before this one or the image left it, into what this process knows, under KEY. A fold is as
+ * long as the buffer it is of, 256 bytes at most (darwinKeepFragment:): a longer file is not one. */
+BOOL
+hm_fold_load(const char *path, uint64_t key)
+{
+	uint8_t fold[257];
+	const int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+	if (fd < 0) return NO;
+	const ssize_t got = read(fd, fold, sizeof(fold));
+	close(fd);
+	if (got <= 0 || got == (ssize_t)sizeof(fold)) return NO;
+	pthread_mutex_lock(&hm_folds_lock);
+	if (hm_folds == nil) hm_folds = [[NSMutableDictionary alloc] init];
+	[hm_folds setObject:[NSData dataWithBytes:fold length:(NSUInteger)got] forKey:@(key)];
+	pthread_mutex_unlock(&hm_folds_lock);
+	return YES;
+}
+
+/* (the directory is everybody's: a file made anew each time, not whatever somebody put there under its name) */
 static void
 hm_warmup_write_status(uint32_t done, uint32_t total, int running, uint32_t folds, const char *label)
 {
 	const char *path = "/private/var/tmp/arcturus_warmup.status";
 	char tmp[96];
 	snprintf(tmp, sizeof(tmp), "%s.%d", path, getpid());
-	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	(void)unlink(tmp);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
 	if (fd < 0) return;
 	char buf[160];
 	int len = snprintf(buf, sizeof(buf), "%u/%u/%d/%u/%s\n", done, total, running, folds,
@@ -269,19 +290,7 @@ hm_prewarm_start(void)
 			unsigned long long key = 0;
 			if (sscanf(base + foldPrefixLen, "%16llx.stage", &key) == 1 && key != 0) {
 				snprintf(stageLabel, sizeof(stageLabel), "fold_%08llx", key & 0xffffffffull);
-				int fd = open(cpath, O_RDONLY);
-				if (fd >= 0) {
-					uint8_t fold[256];
-					ssize_t got = read(fd, fold, sizeof(fold));
-					close(fd);
-					if (got > 0 && got < (ssize_t)sizeof(fold)) {
-						pthread_mutex_lock(&hm_folds_lock);
-						if (hm_folds == nil) hm_folds = [[NSMutableDictionary alloc] init];
-						[hm_folds setObject:[NSData dataWithBytes:fold length:(NSUInteger)got] forKey:@((uint64_t)key)];
-						pthread_mutex_unlock(&hm_folds_lock);
-						folds++;
-					}
-				}
+				folds += hm_fold_load(cpath, key);
 			}
 		} else {
 			const char *dash = strchr(base, '-');
