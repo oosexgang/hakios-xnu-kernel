@@ -597,7 +597,13 @@ int arcturus_engine_cb_fill(arcturus_engine_cb *cb, arcturus_engine_buffer *buff
 int arcturus_engine_cb_blit(arcturus_engine_cb *cb, arcturus_engine_texture *from, unsigned from_level, unsigned sx, unsigned sy,
     unsigned sw, unsigned sh, arcturus_engine_texture *to, unsigned to_level, unsigned dx, unsigned dy, unsigned dw,
     unsigned dh, int linear);
-/* the same, texel for texel, out of FROM's slice FROM_SLICE into TO's slice TO_SLICE: an array's layer, a cube's face or a
+/* A depth attachment's resolve (MTLStoreActionMultisampleResolve): one depth out of each pixel's samples in FROM, a
+ * multisample depth texture whose pass stored them, into slice TO_SLICE of level TO_LEVEL of TO, a depth texture of one
+ * sample and that size. FILTER is an MTLMultisampleDepthResolveFilter: Sample0 0, Min 1, Max 2. It is a draw over the
+ * window, a pass of its own. The stencil of either is left alone. -1 with the reason. */
+int arcturus_engine_cb_resolve_depth(arcturus_engine_cb *cb, arcturus_engine_texture *from, arcturus_engine_texture *to, unsigned to_level,
+    unsigned to_slice, unsigned filter);
+/* arcturus_engine_cb_blit, texel for texel, out of FROM's slice FROM_SLICE into TO's slice TO_SLICE: an array's layer, a cube's face or a
  * 3D texture's plane, 0 of anything else */
 int arcturus_engine_cb_copy_slice(arcturus_engine_cb *cb, arcturus_engine_texture *from, unsigned from_slice, unsigned from_level, unsigned sx,
     unsigned sy, unsigned w, unsigned h, arcturus_engine_texture *to, unsigned to_slice, unsigned to_level, unsigned dx, unsigned dy);

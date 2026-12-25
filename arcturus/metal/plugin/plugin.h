@@ -725,6 +725,10 @@ struct hm_cb_part {
 - (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer;
 @end
 
+/* a depth attachment's resolve, drawn after its pass (arcturus_engine_cb_resolve_depth): both textures retained; ON while
+ * the store action asks for it */
+struct hm_depth_resolve { ArcturusTexture *from, *to; unsigned level, slice, filter; BOOL on; };
+
 /*
  * The render encoder: one colour attachment read off the pass descriptor at creation (Metal reads nothing of it
  * afterwards), the pipeline, viewport, scissor and per-stage buffer tables stored as the compute encoder stores its
@@ -739,6 +743,7 @@ struct hm_cb_part {
 	ArcturusTexture *_resolveFrom[8], *_resolveTo[8];   /* each colour attachment's samples and its resolveTexture, retained */
 	unsigned _resolveLevel[8];
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
+	struct hm_depth_resolve _depthResolve;
 	struct arcturus_engine_render_pass _pass;      /* its darwin texture, load and store actions, clear colour */
 	ArcturusRenderPipelineState *_pipeline;
 	struct arcturus_engine_viewport _viewport;
@@ -993,7 +998,11 @@ extern unsigned hm_reuse_checked, hm_reuse_racing;
 
 /* render_pass.m */
 BOOL hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pass *pass, ArcturusTexture **texture, char *why, size_t size);
-unsigned hm_depth_store(MTLStoreAction action);
+void hm_depth_resolve_take(struct hm_depth_resolve *r, MTLRenderPassDescriptor *d);
+void hm_depth_resolve_do(const struct hm_depth_resolve *r, arcturus_engine_cb *cb);
+void hm_depth_resolve_drop(struct hm_depth_resolve *r);
+BOOL hm_depth_resolves(MTLStoreAction action, id<MTLTexture> into);
+unsigned hm_depth_store(MTLStoreAction action, BOOL resolved);
 BOOL hm_owes_clear(const struct arcturus_engine_render_pass *pass);
 void hm_spend_clears(struct arcturus_engine_render_pass *pass);
 void hm_shadow_target(id texture, id<MTLCommandBuffer> cb);     /* CB writes the texture: a surface behind a copy gets it */

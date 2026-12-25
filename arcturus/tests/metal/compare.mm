@@ -480,6 +480,8 @@ struct Scene {
     bool perspective = false, clipped = true, indexed = false, mips = false;
     double tolerance = 2.01, share = 0.0015;     // in steps of an 8-bit channel; the part of the pixels allowed past it (edges, where a GPU's own grid decides)
     uint32_t size = 240;
+    int resolveDepth = -1;                       // an MTLMultisampleDepthResolveFilter: the depth resolved with it and compared too
+    double depthTolerance = 1e-3;
 };
 
 void draws(const Scene& x) {
@@ -567,6 +569,9 @@ void draws(const Scene& x) {
         }
     }
     id<MTLDepthStencilState> ds = nil;
+    Image deep;                                  // the resolved depth, and the kernel that puts it into DEPTHS
+    Kernel taken;
+    Both depths(nullptr, size_t(x.size) * x.size * 4);
     if (x.depth != MTLPixelFormatInvalid) {
         const Format f{"depth", x.depth, 4, Format::kFloat32};
         MTLTextureDescriptor* dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:x.depth width:x.size height:x.size mipmapped:NO];
@@ -581,6 +586,16 @@ void draws(const Scene& x) {
         sd2.depthCompareFunction = x.compare, sd2.depthWriteEnabled = YES;
         ds = [gMetal newDepthStencilStateWithDescriptor:sd2];
         (void)f;
+        if (x.resolveDepth >= 0) {
+            dd.textureType = MTLTextureType2D, dd.sampleCount = 1, dd.usage |= MTLTextureUsageShaderRead;
+            deep.metal = [gMetal newTextureWithDescriptor:dd];
+            deep.ours = arcturus_engine_texture_new(gDevice, 2, unsigned(x.depth), x.size, x.size, 5);
+            taken = kernel("kernel void k(depth2d<float> d [[texture(0)]], device float *o [[buffer(0)]], uint2 t [[thread_position_in_grid]]) { o[t.y * d.get_width() + t.x] = d.read(t); }", x.name);
+            if (taken.ours == nullptr || deep.ours == nullptr) return;
+            rd.depthAttachment.resolveTexture = deep.metal, rd.depthAttachment.storeAction = MTLStoreActionMultisampleResolve;
+            rd.depthAttachment.depthResolveFilter = MTLMultisampleDepthResolveFilter(x.resolveDepth);
+            pass.depth_store_action = 1;
+        }
     }
     const float constant[4] = {0.3f, 0.6f, 0.9f, 0.5f};
     memcpy(pass.blend_color, constant, 16);
@@ -597,7 +612,14 @@ void draws(const Scene& x) {
     [en setFragmentTexture:t.metal atIndex:0], [en setFragmentSamplerState:ms atIndex:0];
     if (x.indexed) [en drawIndexedPrimitives:x.primitive indexCount:count indexType:MTLIndexTypeUInt16 indexBuffer:ib.metal indexBufferOffset:0 instanceCount:x.instances];
     else [en drawPrimitives:x.primitive vertexStart:0 vertexCount:count instanceCount:x.instances];
-    [en endEncoding], [cb commit], [cb waitUntilCompleted];
+    [en endEncoding];
+    if (deep.metal != nil) {
+        id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+        [ce setComputePipelineState:taken.metal], [ce setTexture:deep.metal atIndex:0], [ce setBuffer:depths.metal offset:0 atIndex:0];
+        [ce dispatchThreads:MTLSizeMake(x.size, x.size, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [ce endEncoding];
+    }
+    [cb commit], [cb waitUntilCompleted];
 
     arcturus_engine_cb* mine = arcturus_engine_cb_new(gQueue);
     arcturus_engine_buffer *vbs[2] = {vb.ours, ub.ours}, *fbs[1] = {ub.ours};
@@ -605,9 +627,23 @@ void draws(const Scene& x) {
     const int ok = x.indexed ? arcturus_engine_cb_draw_indexed(mine, op, &pass, &vp, nullptr, unsigned(x.primitive), count, 0, ib.ours, 0, x.instances, 0, 0, vbs, zero, 2, fbs, zero, 1, &t.ours, 1, &os, 1)
                              : arcturus_engine_cb_draw2(mine, op, &pass, &vp, nullptr, unsigned(x.primitive), 0, count, x.instances, vbs, zero, 2, fbs, zero, 1, &t.ours, 1, &os, 1);
     if (ok != 0) return refused(x.name, "draw");
+    const uint64_t grid[3] = {x.size, x.size, 1}, group[3] = {8, 8, 1};
+    if (deep.metal != nil && (arcturus_engine_cb_resolve_depth(mine, pass.depth, deep.ours, 0, 0, unsigned(x.resolveDepth)) != 0 ||
+                              arcturus_engine_cb_dispatch_threads(mine, taken.ours, grid, group, &depths.ours, zero, 1, &deep.ours, 1, nullptr, 0) != 0)) return refused(x.name, "resolve");
     arcturus_engine_cb_commit(mine, nullptr, nullptr);
     arcturus_engine_cb_wait(mine);
     if (arcturus_engine_cb_status(mine) != ARCTURUS_ENGINE_COMPLETED) return refused(x.name, "run");
+    if (deep.metal != nil) {
+        const size_t all = size_t(x.size) * x.size;
+        size_t wrong = 0;
+        std::string first;
+        for (size_t i = 0; i < all; i++) {
+            const float a = depths.a<float>()[i], b = depths.b<float>()[i];
+            if (std::fabs(a - b) <= x.depthTolerance) continue;
+            if (wrong++ < 3) first += " (" + std::to_string(i % x.size) + ", " + std::to_string(i / x.size) + ") Metal " + std::to_string(a) + ", here " + std::to_string(b);
+        }
+        result((std::string(x.name) + "-resolved").c_str(), double(wrong) <= x.share * double(all) ? 0 : wrong, all, first);
+    }
 
     for (size_t k = 0; k < x.color.size(); k++) {
         const Format& f = formatNamed(x.color[k]);
@@ -687,6 +723,12 @@ void pictures() {
     s = Scene{"samples-4", "return in.color;"}; s.samples = 4, s.share = 0.02, s.tolerance = 3, draws(s);
     s = Scene{"samples-4-depth", "return in.color;"}; s.samples = 4, s.depth = MTLPixelFormatDepth32Float, s.share = 0.02, s.tolerance = 3, draws(s);
     s = Scene{"per-sample", "return float4(float(sample_) / 3, in.color.gba);"}; s.samples = 4, s.share = 0.02, s.tolerance = 3, draws(s);
+    for (uint32_t samples : {2u, 4u}) {
+        for (int filter = 0; filter < 3; filter++) {
+            const std::string name = "samples-" + std::to_string(samples) + "-depth-" + (filter == 0 ? "first" : filter == 1 ? "least" : "greatest");
+            s = Scene{name.c_str(), "return in.color;"}; s.samples = samples, s.depth = MTLPixelFormatDepth32Float, s.share = 0.02, s.tolerance = 3, s.resolveDepth = filter, draws(s);
+        }
+    }
     s = Scene{"many", "return in.color;"}; s.triangles = 2000, s.depth = MTLPixelFormatDepth32Float, s.share = 0.02, draws(s);
     s = Scene{"loop", "float4 c = 0; for (int i = 0; i < int(in.color.r * 20); i++) c += t.sample(s, in.uv + i * 0.01f) * 0.05f; return c;"}; s.tolerance = 4, s.share = 0.02, draws(s);
     s = Scene{"cut", "return in.color;", "", "float4", "  if (i % 3 == 2) o.position.y = 0;\n"}, draws(s);

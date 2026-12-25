@@ -39,6 +39,10 @@ tags yet, so the current work is one section.
   tiles, a draw could read the buffers of the one before it, or run a program whose words had since changed. **Not on a phone
   yet.**
 
+- **The depth of a multisample pass is resolved.** `MTLStoreActionMultisampleResolve` on a depth attachment was left out: the
+  pass was drawn and its resolveTexture stayed as it was, so whatever read the scene's depth after it (fog, water, soft
+  particles) read nothing. All three filters are served, sample 0, the least and the greatest, and answer as the Mac's own
+  GPU does but for some pixels on an edge. A stencil resolve is still left out. **Not run on a phone yet.**
 - **Compute over a picture whose sides its groups do not divide.** `-dispatchThreads:` with a partial last group failed its
   command buffer; image filters do it at every size that is not a multiple of theirs. Such a grid runs as up to eight
   dispatches now, and each thread is told its place in the whole. Eight grids answer as the Mac's own GPU does. **Not run

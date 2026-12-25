@@ -46,20 +46,69 @@ hm_store_of(MTLRenderPassColorAttachmentDescriptor *c, NSUInteger i, unsigned *s
 	return YES;
 }
 
+/* whether a depth attachment with this store action and resolveTexture is resolved: Unknown is, until
+ * -setDepthStoreAction: says otherwise, as for colour */
+BOOL
+hm_depth_resolves(MTLStoreAction action, id<MTLTexture> into)
+{
+	return into != nil && [into isKindOfClass:[ArcturusTexture class]] &&
+	       (action == MTLStoreActionMultisampleResolve || action == MTLStoreActionStoreAndMultisampleResolve || action == MTLStoreActionUnknown);
+}
+
 /*
  * A depth or stencil attachment's store action as the core takes it: Unknown is a Store until -setDepthStoreAction: says
- * otherwise, as for colour. A resolve of depth is not served, and is left out as any refused work is: the pass is drawn,
- * its resolveTexture stays as it was. Handed on, the action had the core refuse each draw of the pass, its colours too --
- * which is what metal_strict=1 still asks for.
+ * otherwise, as for colour. A depth that is RESOLVED is stored whatever the action says of its samples, since the resolve
+ * is a draw that reads them. A resolve of stencil is not served, and is left out as any refused work is: the pass is
+ * drawn, its resolveTexture stays as it was. Handed on, the action had the core refuse each draw of the pass, its colours
+ * too -- which is what metal_strict=1 still asks for.
  */
 unsigned
-hm_depth_store(MTLStoreAction action)
+hm_depth_store(MTLStoreAction action, BOOL resolved)
 {
+	if (resolved) {
+		return (unsigned)MTLStoreActionStore;
+	}
 	if ((action == MTLStoreActionMultisampleResolve || action == MTLStoreActionStoreAndMultisampleResolve) && !hm_strict()) {
-		HM_ONCE("refused: a depth or stencil resolve (store action %lu); its pass is drawn, its resolveTexture is not written\n", (unsigned long)action);
+		HM_ONCE("refused: a stencil resolve, or one with no resolveTexture of this device (store action %lu); its pass is drawn\n", (unsigned long)action);
 		return (unsigned)(action == MTLStoreActionMultisampleResolve ? MTLStoreActionDontCare : MTLStoreActionStore);
 	}
 	return action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
+}
+
+void
+hm_depth_resolve_take(struct hm_depth_resolve *r, MTLRenderPassDescriptor *d)
+{
+	MTLRenderPassDepthAttachmentDescriptor *a = [d depthAttachment];
+
+	if ([a texture] == nil || [a resolveTexture] == nil || ![[a resolveTexture] isKindOfClass:[ArcturusTexture class]]) {
+		return;
+	}
+	r->from = [(ArcturusTexture *)[a texture] retain];
+	r->to = [(ArcturusTexture *)[a resolveTexture] retain];
+	r->level = (unsigned)[a resolveLevel];
+	r->slice = (unsigned)[a resolveSlice];
+	r->filter = (unsigned)[a depthResolveFilter];
+	r->on = hm_depth_resolves([a storeAction], [a resolveTexture]);
+}
+
+void
+hm_depth_resolve_do(const struct hm_depth_resolve *r, arcturus_engine_cb *cb)
+{
+	if (!r->on || arcturus_engine_cb_error(cb)[0] != '\0') {
+		return;
+	}
+	if (arcturus_engine_cb_resolve_depth(cb, [r->from darwinTexture], [r->to darwinTexture], r->level, r->slice, r->filter) != 0) {
+		hm_print("refused: the resolve of a depth attachment: %s\n", arcturus_engine_error());
+		arcturus_engine_cb_refuse(cb, arcturus_engine_error());
+	}
+}
+
+void
+hm_depth_resolve_drop(struct hm_depth_resolve *r)
+{
+	[r->from release];
+	[r->to release];
+	memset(r, 0, sizeof(*r));
 }
 
 BOOL
@@ -231,9 +280,11 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 		pass->depth_level = (unsigned)[da level];   /* the core refuses one past the texture's */
 		pass->depth_slice = (unsigned)[da slice];   /* a depth 2D array's layer (a shadow cascade); the core refuses one past them */
 		pass->depth_load_action = (unsigned)[da loadAction];
-		pass->depth_store_action = hm_depth_store([da storeAction]);
-		/* (a memoryless depth is not kept past its pass, whatever its store action: in tiles it lives in its bin alone) */
-		if ([(ArcturusTexture *)depth darwinMemoryless] && (hm_gmem_off() & 4096) == 0) pass->depth_store_action = (unsigned)MTLStoreActionDontCare;
+		const BOOL resolved = hm_depth_resolves([da storeAction], [da resolveTexture]);
+		pass->depth_store_action = hm_depth_store([da storeAction], resolved);
+		/* (a memoryless depth is not kept past its pass, whatever its store action: in tiles it lives in its bin alone --
+		 * but for a resolve, which reads its samples after the pass) */
+		if ([(ArcturusTexture *)depth darwinMemoryless] && !resolved && (hm_gmem_off() & 4096) == 0) pass->depth_store_action = (unsigned)MTLStoreActionDontCare;
 		pass->clear_depth = [da clearDepth];
 	}
 	if (stencil != nil) {
@@ -241,7 +292,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 
 		pass->stencil = [(ArcturusTexture *)stencil darwinTexture];
 		pass->stencil_load_action = (unsigned)[sa loadAction];
-		pass->stencil_store_action = hm_depth_store([sa storeAction]);
+		pass->stencil_store_action = hm_depth_store([sa storeAction], NO);
 		if ([(ArcturusTexture *)stencil darwinMemoryless] && (hm_gmem_off() & 4096) == 0) pass->stencil_store_action = (unsigned)MTLStoreActionDontCare;
 		pass->clear_stencil = [sa clearStencil] & 0xff;
 	}

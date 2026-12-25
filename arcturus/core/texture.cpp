@@ -745,6 +745,8 @@ a6xx::TexConst Texture::sampledDescriptor() const {
         v.second = flagAddress(), v.secondPitch = ubwcPitch_, v.secondLayer = ubwcLayerSize_, v.blockLogW = ubwcLogW_, v.blockLogH = ubwcLogH_;
     }
     if (info_->depth) v.is |= View::kDepth;   // level 0 alone (depthLevel)
+    // (a multisample depth's texels are its samples together, in the tiles as in fdl6's pitchalign: layout::depthPlane)
+    if (info_->depth && desc_.samples > 1) v.pitchAlign = log2u(info_->bytesPerPixel * desc_.samples);
     if (info_->twoPlane) v.is |= View::kTwoPlane, v.second = buffer_->gpuAddress() + chroma_.offset, v.secondPitch = uint32_t(chroma_.rowBytes);
     return descriptors::sampled(v);
 }

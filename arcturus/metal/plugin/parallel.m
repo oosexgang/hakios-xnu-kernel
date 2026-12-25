@@ -78,7 +78,7 @@ HM_REFUSES_OUT_LOUD
 	if (index < 8) [[[_descriptor colorAttachments] objectAtIndexedSubscript:index] setStoreAction:action];
 }
 - (void)setColorStoreActionOptions:(MTLStoreActionOptions)options atIndex:(NSUInteger)index { (void)options; (void)index; }
-- (void)setDepthStoreAction:(MTLStoreAction)action { (void)action; }
+- (void)setDepthStoreAction:(MTLStoreAction)action { [[_descriptor depthAttachment] setStoreAction:action]; }
 - (void)setDepthStoreActionOptions:(MTLStoreActionOptions)options { (void)options; }
 - (void)setStencilStoreAction:(MTLStoreAction)action { (void)action; }
 - (void)setStencilStoreActionOptions:(MTLStoreActionOptions)options { (void)options; }
@@ -120,6 +120,10 @@ HM_REFUSES_OUT_LOUD
 			arcturus_engine_cb_refuse(cb, arcturus_engine_error());
 		}
 	}
+	struct hm_depth_resolve depth = { 0 };
+	hm_depth_resolve_take(&depth, _descriptor);
+	hm_depth_resolve_do(&depth, cb);
+	hm_depth_resolve_drop(&depth);
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */
 }
 

@@ -668,7 +668,8 @@ bool FakeGpu::check2d(const uint32_t* d, const char* what, uint32_t i, bool samp
         return true;
     }
     if (tile == TILE6_LINEAR && linearOverUbwc(base, who)) return false;
-    if (tile != TILE6_LINEAR && (tile != TILE6_3 || !sampled || bpp != 4 || (d[3] & A6XX_TEX_CONST_3_TILE_ALL) == 0)) {
+    // (a multisample one's texel is its samples: 32 bits each)
+    if (tile != TILE6_LINEAR && (tile != TILE6_3 || !sampled || bpp != 4 * ns || (d[3] & A6XX_TEX_CONST_3_TILE_ALL) == 0)) {
         fault(who + text(": tile mode %llu", tile) + ((d[3] & A6XX_TEX_CONST_3_TILE_ALL) ? " with TILE_ALL" : " without TILE_ALL") +
               ": linear, or a sampled 32-bit depth layout (TILE6_3, TILE_ALL), is what this GPU model reads");
         return false;

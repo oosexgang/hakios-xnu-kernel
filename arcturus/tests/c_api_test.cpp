@@ -1203,3 +1203,36 @@ TEST(c_api_a_grid_in_threads_may_end_in_partial_groups) {
     arcturus_engine_queue_free(q);
     arcturus_engine_close(d);
 }
+
+// a depth resolve: a draw over the window that samples the samples, whole on the Adreno of the tests; what is no depth
+// resolve refused by name
+TEST(c_api_a_multisample_depth_is_resolved) {
+    if (!arcturus_engine_has_compiler()) return;
+    arcturus_engine_device* d = arcturus_engine_open_fake();
+    arcturus_engine_queue* q = arcturus_engine_queue_new(d);
+    arcturus_engine_texture* many = arcturus_engine_texture_new_multisample(d, 252, 200, 120, 4, 4);
+    arcturus_engine_texture* one = arcturus_engine_texture_new(d, 2, 252, 200, 120, 5);
+    arcturus_engine_texture* small = arcturus_engine_texture_new(d, 2, 252, 100, 60, 5);
+    arcturus_engine_texture* colour = arcturus_engine_texture_new(d, 2, 80, 200, 120, 5);
+    CHECK(many != nullptr && one != nullptr && small != nullptr && colour != nullptr);
+    if (many == nullptr || one == nullptr || small == nullptr || colour == nullptr) return;
+    arcturus_engine_cb* cb = arcturus_engine_cb_new(q);
+    arcturus_engine_render_pass pass{};
+    pass.depth = many, pass.depth_load_action = 2, pass.clear_depth = 0.5, pass.depth_store_action = 1;
+    CHECK_EQ(arcturus_engine_cb_clear(cb, &pass), 0);
+    for (unsigned filter = 0; filter < 3; filter++) CHECK_EQ(arcturus_engine_cb_resolve_depth(cb, many, one, 0, 0, filter), 0);
+    CHECK_EQ(arcturus_engine_cb_resolve_depth(cb, many, one, 0, 0, 3), -1);
+    CHECK_EQ(arcturus_engine_cb_resolve_depth(cb, many, small, 0, 0, 0), -1);
+    CHECK(std::strstr(arcturus_engine_error(), "another size") != nullptr);
+    CHECK_EQ(arcturus_engine_cb_resolve_depth(cb, many, one, 1, 0, 0), -1);
+    CHECK_EQ(arcturus_engine_cb_resolve_depth(cb, one, one, 0, 0, 0), -1);
+    CHECK_EQ(arcturus_engine_cb_resolve_depth(cb, many, colour, 0, 0, 0), -1);
+    arcturus_engine_cb_commit(cb, nullptr, nullptr);
+    arcturus_engine_cb_wait(cb);
+    CHECK(arcturus_engine_cb_status(cb) == ARCTURUS_ENGINE_COMPLETED);
+    if (arcturus_engine_cb_status(cb) != ARCTURUS_ENGINE_COMPLETED) std::printf("       %s\n", arcturus_engine_cb_error(cb));
+    arcturus_engine_cb_free(cb);
+    for (arcturus_engine_texture* t : {many, one, small, colour}) arcturus_engine_texture_free(t);
+    arcturus_engine_queue_free(q);
+    arcturus_engine_close(d);
+}
