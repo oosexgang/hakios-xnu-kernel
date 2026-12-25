@@ -16,6 +16,7 @@
 #include "adreno/packets.hpp"
 #include "core/refusal.hpp"
 #include "adreno/render_pass.hpp"
+#include "adreno/tile_packets.hpp"
 
 namespace arcturus::engine::render {
 
@@ -32,6 +33,8 @@ using draw_packets::kVsTexturesAt;
 using draw_packets::VertexFetch;
 using refusal::n;
 using refusal::refuse;
+
+constexpr uint32_t when(bool on, uint32_t bits) { return on ? bits : 0u; }
 
 const char* stageName(const Stage& s) {
     return s.k.name != nullptr ? s.k.name : s.kind == kStageVertex ? "the vertex stage" : s.kind == kStageTessEval ? "the post-tessellation stage" : "the fragment stage";
@@ -759,7 +762,6 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     uint32_t kept = uint32_t(oIn.staticsExcludeLo) | uint32_t(oIn.staticsExcludeHi) << 8;
     if (kept & kVsCode) kept |= kFsCode;
     const uint32_t apart = statics != nullptr ? kShared & ~kept : 0u;
-    const auto when = [](bool on, uint32_t bits) { return on ? bits : 0u; };
     uint32_t blocks = when(o.zsNone || pass.depth != nullptr, kDepth) | when(o.mrt, kColours) | when(o.msaaOff, kSamples) | when(o.renderCntl, kRenderControl) |
                       when(o.lrzOff, kLrz) | when(o.programConfig, kConfig | kBuffers) | when(o.programVs, kVsCode | kVsConstants) |
                       when(o.programFs, kFsCode | kFsConstants) | when(o.fsTextures, kFsTextures) | when(o.vsTextures, kVsTextures) | when(o.vfd, kFetch) |
@@ -1262,294 +1264,74 @@ bool encodeInPass(pm4::Stream& stream, const Program& program, const RenderPass&
                       statics, staticsCached);
 }
 
-// BODY's packets onto STREAM behind a CP_COND_REG_EXEC: they run only if the predicate the last CP_REG_TEST set holds
-// (turnip's tu_cond_exec_start and tu_cond_exec_end around a load's or a store's blit)
-static void condExec(pm4::Stream& stream, const pm4::Stream& body) {
-    const std::vector<uint32_t>& w = body.words();
-    if (w.empty()) return;
-    const uint32_t c[2] = {kCondRegExecPredTest, uint32_t(w.size())};
-    stream.packet(CP_COND_REG_EXEC, c, 2);
-    for (size_t i = 0; i < w.size();) {
-        const pm4::Header h = ownHeader(w[i]);
-        if (h.kind == pm4::Header::kRegisters) {
-            stream.registers(h.reg, &w[i + 1], h.count);
-        } else {
-            stream.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
-        }
-        i += 1 + h.count;
-    }
-}
-
 void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& plan, const std::vector<std::pair<uint64_t, uint32_t>>& bodies,
                 uint64_t table, const Options& o, uint32_t load, uint32_t store, bool fetch, uint32_t clear, const uint32_t (*clearWords)[4], uint64_t vsc,
                 uint32_t resolve) {
+    using namespace tile_packets;
     const auto [W, H] = windowOf(pass);
-    // the colour cache out of the tiles' way (it is not pipelined: after a WFI, as the sysmem value is written)
-    stream.waitForIdle();
-    reg(stream, REG_A6XX_RB_CCU_CNTL, rbCcuCntlGmem());
-    // the event blit's state common to every load and store (event_blit_setup): over the render area in granules
-    // (tu6_emit_blit_scissor with align), single-sampled
-    const uint32_t bx1 = std::min(alignUp(plan.area[2] + 1, kGmemAlignW), alignUp(W, kGmemAlignW)) - 1;
-    const uint32_t by1 = std::min(alignUp(plan.area[3] + 1, kGmemAlignH), alignUp(H, kGmemAlignH)) - 1;
-    regs(stream, REG_A6XX_RB_BLIT_SCISSOR_TL, {regXY(plan.area[0] & ~(kGmemAlignW - 1), plan.area[1] & ~(kGmemAlignH - 1)), regXY(bx1, by1)});
-    // (the bins' sample count, every attachment's: event_blit_setup's RB_BLIT_GMEM_MSAA_CNTL. A destination of as many
-    // samples is loaded and stored sample for sample, one of one sample is the resolve -- each pixel's samples averaged)
-    const a3xx_msaa_samples gmemSamples = plan.samples == 4 ? MSAA_FOUR : plan.samples == 2 ? MSAA_TWO : MSAA_ONE;
-    reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, A6XX_RB_BLIT_GMEM_MSAA_CNTL_SAMPLES(gmemSamples));
-    reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
     // one attachment's load or store (event_blit_run): its memory as the destination, its bin where RB_MRT's BASE_GMEM
     // puts it (plan.base, which the draws were given) -- or, RESOLVING, its resolveTexture's memory, of one sample
-    auto blitInto = [&](pm4::Stream& stream, uint32_t i, a6xx_blit_event_type type, bool resolving = false) {
+    auto blitOf = [&](uint32_t i, bool resolving) {
         const Attachment a = attachmentOf(pass, i);
         const Texture& t = resolving ? *a.resolve : *a.texture;
         const uint32_t level = resolving ? a.resolveLevel : a.level, slice = resolving ? 0 : a.slice;
-        const FormatInfo& f = t.info();
         const uint64_t base = t.levelAddress(level) + (slice != 0 ? uint64_t(slice) * t.sliceBytes() : 0);
-        const uint32_t samples = t.samples() == 4 ? A6XX_RB_BLIT_DST_INFO_SAMPLES(MSAA_FOUR) : t.samples() == 2 ? A6XX_RB_BLIT_DST_INFO_SAMPLES(MSAA_TWO) : 0u;
+        Blit b;
+        b.info = t.samples() == 4 ? A6XX_RB_BLIT_DST_INFO_SAMPLES(MSAA_FOUR) : t.samples() == 2 ? A6XX_RB_BLIT_DST_INFO_SAMPLES(MSAA_TWO) : 0u;
+        b.lo = uint32_t(base), b.hi = uint32_t(base >> 32), b.pitch = uint32_t(t.level(level).pitch) >> 6;
         if (t.compressed()) {
             // A UBWC attachment: the destination as fdl6_view_init gives it for a blit (RB_BLIT_DST_INFO: TILE6_3, the
             // tiled layout's WZYX, FLAGS) and its flag buffer in RB_BLIT_FLAG_DST, the address and FLAG_BUFFER_PITCH's
             // pitch and layer -- turnip's event_blit_run (tu_clear_blit.cc:1990-1995) for the load and the store alike.
             // The store compresses the bin's granules into memory, the load decompresses them into the bin.
-            regs(stream, REG_A6XX_RB_BLIT_DST_INFO, {rbBlitDstInfo(colorFmt(f), TILE6_3, WZYX) | A6XX_RB_BLIT_DST_INFO_FLAGS | samples, uint32_t(base),
-                                                     uint32_t(base >> 32), uint32_t(t.level(level).pitch) >> 6});
-            regs(stream, REG_A6XX_RB_BLIT_FLAG_DST, {uint32_t(t.flagAddress()), uint32_t(t.flagAddress() >> 32),
-                                                     A6XX_RB_BLIT_FLAG_DST_PITCH_PITCH(t.flagPitch()) | A6XX_RB_BLIT_FLAG_DST_PITCH_ARRAY_PITCH(t.flagLayerSize() >> 2)});
+            b.info |= rbBlitDstInfo(colorFmt(t.info()), TILE6_3, WZYX) | A6XX_RB_BLIT_DST_INFO_FLAGS;
+            b.flagLo = uint32_t(t.flagAddress()), b.flagHi = uint32_t(t.flagAddress() >> 32);
+            b.flagPitch = A6XX_RB_BLIT_FLAG_DST_PITCH_PITCH(t.flagPitch()) | A6XX_RB_BLIT_FLAG_DST_PITCH_ARRAY_PITCH(t.flagLayerSize() >> 2);
         } else {
-            regs(stream, REG_A6XX_RB_BLIT_DST_INFO,
-                 {rbBlitDstInfo(colorFmt(f), TILE6_LINEAR, f.swap) | samples, uint32_t(base), uint32_t(base >> 32), uint32_t(t.level(level).pitch) >> 6});
-            regs(stream, REG_A6XX_RB_BLIT_FLAG_DST, {0, 0, 0});
+            b.info |= rbBlitDstInfo(colorFmt(t.info()), TILE6_LINEAR, t.info().swap);
         }
-        reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.base[i]);
-        reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(type, false));
-        event(stream, BLIT);
+        b.bin = plan.base[i];
+        // (a Clear is no primitive: its tiles are stored whatever the draws reach; nor is a resolve anything a tile's
+        // memory has already)
+        b.always = resolving || ((clear >> i) & 1);
+        return b;
     };
-    auto blit = [&](uint32_t i, a6xx_blit_event_type type, bool resolving = false) { blitInto(stream, i, type, resolving); };
-    const uint32_t bin = binControlGmem(o.binControlLrzFeedback, plan.binW, plan.binH);
-    // The pipes: as fd's gmem layout groups bins (freedreno_gmem.c: tpp_y up by 2 until the rows fit the pipes, then
-    // tpp_x up by 1), and each tile's place in its pipe the order the tiles are drawn in
-    uint32_t tppX = 1, tppY = 1;
-    while (divUp(plan.rows, tppY) > kNumVscPipes) tppY += 2;
-    while (divUp(plan.rows, tppY) * divUp(plan.cols, tppX) > kNumVscPipes) tppX++;
-    const uint32_t pipesX = divUp(plan.cols, tppX);
-    const uint64_t drawStrm = vsc, drawSizes = vsc + uint64_t(kNumVscPipes) * kVscDrawPitch, primStrm = drawSizes + kVscSizesBytes;
-    auto crumb = [&](uint32_t v) {
-        if (o.gmemBinningTrace && vsc != 0) stream.memWrite(drawSizes + kVscTraceAt, &v, 1);
-    };
-    crumb(0xa);
-    if (vsc != 0) {
-        // the binning pass (emit_binning_pass): the whole window, RM6_BIN_VISIBILITY, the bins' layout, every draw once
-        regs(stream, REG_A6XX_GRAS_SC_WINDOW_SCISSOR_TL, {regXY(plan.x0, plan.y0), regXY(plan.x0 + plan.cols * plan.binW - 1, plan.y0 + plan.rows * plan.binH - 1)});
-        command1(stream, CP_SET_MARKER, setMarker0(RM6_BIN_VISIBILITY));
-        command1(stream, CP_SET_VISIBILITY_OVERRIDE, 1);
-        command1(stream, CP_SET_MODE, 1);
-        stream.waitForIdle();
-        reg(stream, REG_A6XX_VFD_MODE_CNTL, A6XX_VFD_MODE_CNTL_RENDER_MODE(BINNING_PASS));
-        const uint32_t binning = binControl(BINNING_PASS, BUFFERS_IN_GMEM, o.binControlLrzFeedback ? LRZ_FEEDBACK_EARLY_LRZ_LATE_Z : LRZ_FEEDBACK_NONE,
-                                            plan.binW, plan.binH) | (o.binControlLrzFeedback ? 0u : A6XX_GRAS_BIN_CONTROL_FORCE_LRZ_WRITE_DIS);
-        reg(stream, REG_A6XX_GRAS_BIN_CONTROL, binning);
-        reg(stream, REG_A6XX_RB_BIN_CONTROL, binning);
-        reg(stream, REG_A6XX_RB_BIN_CONTROL2, A6XX_RB_BIN_CONTROL2_BINW(plan.binW) | A6XX_RB_BIN_CONTROL2_BINH(plan.binH));
-        reg(stream, REG_A6XX_VSC_BIN_SIZE, vscBinSize(plan.binW, plan.binH));
-        reg64(stream, REG_A6XX_VSC_DRAW_STRM_SIZE_ADDRESS, drawSizes);
-        reg(stream, REG_A6XX_VSC_BIN_COUNT, vscBinCount(plan.cols, plan.rows));
-        {
-            uint32_t pipes[kNumVscPipes] = {};
-            uint32_t p = 0;
-            for (uint32_t y = 0; y < plan.rows; y += tppY) {
-                for (uint32_t x = 0; x < plan.cols; x += tppX) {
-                    pipes[p++] = vscPipeConfig(x, y, std::min(tppX, plan.cols - x), std::min(tppY, plan.rows - y));
-                }
-            }
-            stream.registers(REG_A6XX_VSC_PIPE_CONFIG_REG, pipes, kNumVscPipes);
-        }
-        regs(stream, REG_A6XX_VSC_PRIM_STRM_ADDRESS, {uint32_t(primStrm), uint32_t(primStrm >> 32), kVscPrimPitch, kVscPrimPitch - 64});
-        regs(stream, REG_A6XX_VSC_DRAW_STRM_ADDRESS, {uint32_t(drawStrm), uint32_t(drawStrm >> 32), kVscDrawPitch, kVscDrawPitch - 64});
-        reg(stream, REG_A6XX_PC_POWER_CNTL, kMagicPcPowerCntl);
-        reg(stream, REG_A6XX_VFD_POWER_CNTL, kMagicPcPowerCntl);
-        event(stream, UNK_2C);
-        reg(stream, REG_A6XX_RB_WINDOW_OFFSET, regXY(0, 0));
-        reg(stream, REG_A6XX_SP_TP_WINDOW_OFFSET, regXY(0, 0));
-        if (o.gmemGrouped && !o.gmemGroupedNoCtrlReset) reg(stream, REG_A6XX_SP_FS_CTRL_REG0, 0);
-        if (o.gmemBinningStage != 1) {
-            for (const auto& [at, words] : bodies) stream.indirect(at, words);
-        }
-        event(stream, UNK_2D);
-        // the VSC wrote through the UCHE and the command processor reads the streams uncached: flushed and waited for
-        stream.waitForIdle();
-        eventTimestamp(stream, CACHE_FLUSH_TS, table + kTableBinFlushAt, kBinFlushValue, false);
-        waitForWord(stream, table + kTableBinFlushAt, kBinFlushValue);
-        stream.waitForMe();
-        crumb(1);
-        // A stream past its pipe's limit is cut short and its tiles would miss draws: the command processor compares each
-        // used pipe's sizes with the limits (turnip's emit_vsc_overflow_test) and marks the queue's word, which turns the
-        // binning off from then on (CommandBuffer::finish) -- this frame is what it is, the next ones draw every draw
-        {
-            uint32_t used = 0;
-            for (uint32_t y = 0; y < plan.rows; y += tppY) used += divUp(plan.cols, tppX);
-            const uint64_t flag = drawSizes + kVscOverflowAt;
-            for (uint32_t p = 0; p < used; p++) {
-                for (uint32_t k = 0; k < 2; k++) {
-                    const uint32_t limit = k == 0 ? kVscDrawPitch - 64 : kVscPrimPitch - 64;
-                    const uint32_t w[8] = {uint32_t(WRITE_GE) | 1u << 8, (k == 0 ? 0x0c78u : 0x0c58u) + p, 0, limit, ~0u, uint32_t(flag), uint32_t(flag >> 32), 1u + k};
-                    stream.packet(CP_COND_WRITE5, w, 8);
-                }
-            }
-            stream.packet(CP_WAIT_MEM_WRITES, nullptr, 0);
-        }
-        // (and what the VSC says it wrote: VSC_STATE, VSC_PRIM_STRM_SIZE and VSC_DRAW_STRM_SIZE, 32 pipes each, after the word)
-        for (uint32_t k = 0; o.gmemBinningTrace && k < 3; k++) {
-            const uint64_t at = drawSizes + kVscTraceAt + 0x80 * (k + 1);
-            const uint32_t w[3] = {(0x0c38u + 0x20u * k) | 32u << CP_REG_TO_MEM_0_CNT__SHIFT, uint32_t(at), uint32_t(at >> 32)};
-            stream.packet(CP_REG_TO_MEM, w, 3);
+    Blit loads[kMaxColorOutputs], stores[2 * kMaxColorOutputs];
+    Clear clears[kMaxColorOutputs + 2];
+    size_t loaded = 0, stored = 0, cleared = 0;
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        if (o.gmemLoad && ((load >> i) & 1)) loads[loaded++] = blitOf(i, false);
+        if ((store >> i) & 1) stores[stored++] = blitOf(i, false);
+        // (the resolve: the bin's samples averaged into the resolveTexture -- tu_store_gmem_attachment's fast path, a store
+        // whose destination has fewer samples than GMEM)
+        if ((resolve >> i) & 1) stores[stored++] = blitOf(i, true);
+        // a Clear in the tile (clear_gmem_attachment): the base format, the colour, all four components
+        if (clearWords != nullptr && ((clear >> i) & 1)) {
+            const uint32_t* v = clearWords[i];
+            clears[cleared++] = {rbBlitDstInfo(colorFmt(attachmentOf(pass, i).texture->info()), TILE6_LINEAR, WZYX), plan.base[i], {v[0], v[1], v[2], v[3]}};
         }
     }
-    for (uint32_t ry = 0; ry < plan.rows; ry++) {
-        for (uint32_t rx = 0; rx < plan.cols; rx++) {
-            const bool reverse = o.gmemBinningStage == 8;   // (the bisect's: the tiles last to first)
-            const uint32_t ty = reverse ? plan.rows - 1 - ry : ry, tx = reverse ? plan.cols - 1 - rx : rx;
-            const uint32_t x1 = plan.x0 + tx * plan.binW, y1 = plan.y0 + ty * plan.binH;
-            const uint32_t x2 = x1 + plan.binW - 1, y2 = y1 + plan.binH - 1;
-            // tu6_emit_tile_select without a binning pass: every draw visits every tile, the window scissor keeping
-            // what it writes inside this one; the window offset makes the tile's corner GMEM's origin. The window is
-            // the whole bin even past the target's edge, as turnip's is: the draws' own scissors stop at the edge, and
-            // the event blit's granules there are in the bin
-            command1(stream, CP_SET_MARKER, setMarker0(RM6_BIN_RENDER_START) | A6XX_CP_SET_MARKER_0_USES_GMEM);
-            reg(stream, REG_A6XX_GRAS_BIN_CONTROL, bin);
-            reg(stream, REG_A6XX_RB_BIN_CONTROL, bin);
-            reg(stream, REG_A6XX_RB_BIN_CONTROL2, A6XX_RB_BIN_CONTROL2_BINW(plan.binW) | A6XX_RB_BIN_CONTROL2_BINH(plan.binH));
-            reg(stream, REG_A6XX_VFD_MODE_CNTL, A6XX_VFD_MODE_CNTL_RENDER_MODE(RENDERING_PASS));
-            regs(stream, REG_A6XX_GRAS_SC_WINDOW_SCISSOR_TL, {regXY(x1, y1), regXY(x2, y2)});
-            regs(stream, REG_A6XX_GRAS_2D_RESOLVE_CNTL_1, {regXY(x1, y1), regXY(x2, y2)});
-            reg(stream, REG_A6XX_RB_WINDOW_OFFSET, regXY(x1, y1));
-            reg(stream, REG_A6XX_RB_WINDOW_OFFSET2, regXY(x1, y1));
-            reg(stream, REG_A6XX_SP_WINDOW_OFFSET, regXY(x1, y1));
-            reg(stream, REG_A6XX_SP_TP_WINDOW_OFFSET, regXY(x1, y1));
-            const bool streams = vsc != 0 && (o.gmemBinningStage == 0 || o.gmemBinningStage >= 3);
-            // Turnip's conditional loads and stores (tu_render_pass_cond_config): where the binning pass found no
-            // primitive the tile is left as memory has it -- no load, no store. Not an attachment's the tiles clear
-            // (a Clear is no primitive: its tiles must be stored), nor a resolve (stored whatever the draws).
-            const bool conditional = streams && o.gmemBinningStage == 0 && o.gmemCondLoadStore;
-            if (streams) {
-                // this tile's streams: its pipe's, and its place in the pipe (fd6_emit_tile_prep)
-                const uint32_t pipe = (ty / tppY) * pipesX + tx / tppX;
-                const uint32_t px = (tx / tppX) * tppX, py = (ty / tppY) * tppY;
-                const uint32_t pw = std::min(tppX, plan.cols - px), ph = std::min(tppY, plan.rows - py);
-                const uint32_t n = (ty - py) * pw + (tx - px);
-                crumb(0x100 + ty * plan.cols + tx);
-                stream.waitForMe();
-                command1(stream, CP_SET_MODE, 0);
-                // (by offsets from the VSC registers the binning pass set, as turnip on A6XX; fd6's CP_SET_BIN_DATA5 with the
-                // addresses works as well, stage 7, once RM6_BIN_END_OF_DRAWS lets each tile's streams go)
-                const uint32_t w[4] = {cpSetBinData5_0(pw * ph, n), pipe * kVscDrawPitch, pipe * 4, pipe * kVscPrimPitch};
-                if (o.gmemBinningStage == 7) {
-                    const uint64_t d = drawStrm + uint64_t(pipe) * kVscDrawPitch, z = drawSizes + pipe * 4ull, q = primStrm + uint64_t(pipe) * kVscPrimPitch;
-                    const uint32_t a[7] = {w[0], uint32_t(d), uint32_t(d >> 32), uint32_t(z), uint32_t(z >> 32), uint32_t(q), uint32_t(q >> 32)};
-                    stream.packet(CP_SET_BIN_DATA5, a, 7);
-                } else if (o.gmemBinningStage != 6) {
-                    stream.packet(CP_SET_BIN_DATA5_OFFSET, w, 4);
-                }
-                // the tile's bit of what the binning pass left in its pipe's VSC_STATE, as the predicate of the
-                // conditional loads and stores below (tu6_emit_tile_select's tu6_emit_cond_for_load_stores, after the
-                // CP_WAIT_FOR_ME above)
-                if (conditional) command1(stream, CP_REG_TEST, cpRegTest0(REG_A6XX_VSC_STATE_REG(pipe), n, true));
-                command1(stream, CP_SET_VISIBILITY_OVERRIDE, o.gmemBinningStage == 5 ? 1 : 0);
-                if (o.gmemBinningStage != 4) command1(stream, CP_SKIP_IB2_ENABLE_GLOBAL, 1);   // (fd6_emit_tile_prep's, with a binning pass)
-                crumb(0x200 + ty * plan.cols + tx);
-            } else {
-                command1(stream, CP_SET_VISIBILITY_OVERRIDE, 1);
-                command1(stream, CP_SET_MODE, 0);
-            }
-            // (the bins' samples again: a draw's MSAA state sets RB_BLIT_GMEM_MSAA_CNTL to 0, and the last tile's draws ran)
-            if (plan.samples > 1) reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, A6XX_RB_BLIT_GMEM_MSAA_CNTL_SAMPLES(gmemSamples));
-            static thread_local pm4::Stream tileBody, tileDrawn;
-            for (uint32_t i = 0; o.gmemLoad && i < kMaxColorOutputs; i++) {
-                if (!((load >> i) & 1)) continue;
-                if (conditional && !((clear >> i) & 1)) {
-                    tileBody.clear();
-                    blitInto(tileBody, i, BLIT_EVENT_LOAD);
-                    condExec(stream, tileBody);
-                } else {
-                    blit(i, BLIT_EVENT_LOAD);
-                }
-            }
-            // a Clear in the tile (clear_gmem_attachment): the base format, the colour, all four components
-            for (uint32_t i = 0; clearWords != nullptr && i < kMaxColorOutputs; i++) {
-                if (!((clear >> i) & 1)) continue;
-                reg(stream, REG_A6XX_RB_BLIT_DST_INFO, rbBlitDstInfo(colorFmt(attachmentOf(pass, i).texture->info()), TILE6_LINEAR, WZYX));
-                reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(BLIT_EVENT_CLEAR, false, 0xf));
-                reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.base[i]);
-                reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
-                regs(stream, REG_A6XX_RB_BLIT_CLEAR_COLOR_DW0, {clearWords[i][0], clearWords[i][1], clearWords[i][2], clearWords[i][3]});
-                event(stream, BLIT);
-            }
-            // ...and the depth's and the stencil's in their bins (tu_emit_clear_gmem_attachment's D32_SFLOAT_S8_UINT: the
-            // depth as Z32_FLOAT, its float's bits; the stencil plane as S8_UINT, its value; every sample of the bin)
-            for (uint32_t zs = 0; zs < 2; zs++) {
-                if (!((clear >> (zs == 0 ? kGmemClearDepthBit : kGmemClearStencilBit)) & 1)) continue;
-                const float depth = float(pass.clearDepth);
-                uint32_t value = pass.clearStencil & 0xff;
-                if (zs == 0) memcpy(&value, &depth, 4);
-                reg(stream, REG_A6XX_RB_BLIT_DST_INFO, rbBlitDstInfo(zs == 0 ? FMT6_32_FLOAT : FMT6_8_UINT, TILE6_LINEAR, WZYX));
-                reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(BLIT_EVENT_CLEAR, false, 0xf));
-                reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, zs == 0 ? plan.depthBase : plan.stencilBase);
-                reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
-                regs(stream, REG_A6XX_RB_BLIT_CLEAR_COLOR_DW0, {value, 0, 0, 0});
-                event(stream, BLIT);
-            }
-            // A framebuffer fetch reads GMEM through the texture caches, which still hold what the last tile's fetches
-            // read at the same GMEM addresses (probe "GMEM: framebuffer fetch": 9221 pixels of 24 tiles from the tile
-            // before): dropped once a tile, the loads waited for first
-            // (and, under gmemCondDraws, both the invalidation and the draws behind the tile's bit: where no primitive
-            // reaches the tile nothing of the draws can, and a fetch has nothing to read -- the CC's glass passes, a few
-            // draws over 56 tiles of which most stay empty, each ran its draws' words and dropped the texture caches)
-            tileDrawn.clear();
-            pm4::Stream& into = conditional && o.gmemCondDraws ? tileDrawn : stream;
-            if (fetch) {
-                if (load != 0) into.waitForIdle();
-                event(into, CACHE_INVALIDATE);
-            }
-            if (o.gmemGrouped && !o.gmemGroupedNoCtrlReset) reg(stream, REG_A6XX_SP_FS_CTRL_REG0, 0);
-            // (an IB2: the draws' words once in memory, not once a tile in the stream; IB2s, past what one IB_SIZE counts)
-            for (const auto& [at, words] : bodies) into.indirect(at, words);
-            if (&into == &tileDrawn) condExec(stream, tileDrawn);
-            crumb(0x300 + ty * plan.cols + tx);
-            // The command processor queues each tile's streams and lets one go only at this marker (tu6_render_tile's,
-            // under hw binning): without it the third tile's CP_SET_BIN_DATA5 found the queue full and its draws hung
-            // in PC, in whichever order the tiles ran (probe --bin-trace)
-            if (streams && o.gmemBinningStage != 9) command1(stream, CP_SET_MARKER, setMarker0(RM6_BIN_END_OF_DRAWS) | A6XX_CP_SET_MARKER_0_USES_GMEM);
-            command1(stream, CP_SKIP_IB2_ENABLE_GLOBAL, 0);
-            command1(stream, CP_SET_MARKER, setMarker0(RM6_BIN_RESOLVE) | A6XX_CP_SET_MARKER_0_USES_GMEM);
-            if (plan.samples > 1) reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, A6XX_RB_BLIT_GMEM_MSAA_CNTL_SAMPLES(gmemSamples));
-            for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-                if (((store >> i) & 1) && conditional && !((clear >> i) & 1)) {
-                    tileBody.clear();
-                    blitInto(tileBody, i, BLIT_EVENT_STORE);
-                    condExec(stream, tileBody);
-                } else if ((store >> i) & 1) {
-                    blit(i, BLIT_EVENT_STORE);
-                }
-                // (the resolve: the bin's samples averaged into the resolveTexture -- tu_store_gmem_attachment's fast path,
-                // a store whose destination has fewer samples than GMEM)
-                if ((resolve >> i) & 1) blit(i, BLIT_EVENT_STORE, true);
-            }
-            if (o.gmemTileWfi) stream.waitForIdle();
-            command1(stream, CP_SET_MARKER, setMarker0(RM6_BIN_RENDER_END));
-            crumb(0x400 + ty * plan.cols + tx);
-        }
-    }
-    // (the draw-state groups put away: a draw after this pass, in sysmem, would otherwise have the last of them run before it)
-    if (o.gmemGrouped) {
-        const uint32_t off[3] = {setDrawState0(0, CP_SET_DRAW_STATE__0_DISABLE_ALL_GROUPS, 0), 0, 0};
-        stream.packet(CP_SET_DRAW_STATE, off, 3);
-    }
-    // the stores out of the blit cache (tu6_tile_render_end's FD_CCU_CLEAN_BLIT_CACHE: PC_CCU_RESOLVE_TS on A6XX), waited
-    // for as the tail waits for its flushes; then the CCU back where every other pass here expects it
-    eventTimestamp(stream, PC_CCU_RESOLVE_TS, table + kTableBlitFlushAt, kBlitFlushValue, false);
-    waitForWord(stream, table + kTableBlitFlushAt, kBlitFlushValue);
-    stream.waitForIdle();
-    reg(stream, REG_A6XX_RB_CCU_CNTL, rbCcuCntlSysmem() | (o.ccuConcurrentResolve ? A6XX_RB_CCU_CNTL_CONCURRENT_RESOLVE : 0u));
-    crumb(0x999);
+    // ...and the depth's and the stencil's in their bins (tu_emit_clear_gmem_attachment's D32_SFLOAT_S8_UINT: the depth as
+    // Z32_FLOAT, its float's bits; the stencil plane as S8_UINT, its value; every sample of the bin)
+    if ((clear >> kGmemClearDepthBit) & 1) clears[cleared++] = {rbBlitDstInfo(FMT6_32_FLOAT, TILE6_LINEAR, WZYX), plan.depthBase, {fui(float(pass.clearDepth))}};
+    if ((clear >> kGmemClearStencilBit) & 1) clears[cleared++] = {rbBlitDstInfo(FMT6_8_UINT, TILE6_LINEAR, WZYX), plan.stencilBase, {pass.clearStencil & 0xff}};
+    std::vector<Body> draws;
+    for (const auto& [at, words] : bodies) draws.push_back({at, words});
+
+    Tiles t;
+    t.loads = {loads, loaded}, t.stores = {stores, stored}, t.clears = {clears, cleared}, t.bodies = {draws.data(), draws.size()};
+    t.table = table, t.vsc = vsc;
+    t.stage = o.gmemBinningStage, t.samples = plan.samples;
+    // the event blits' scissor: the render area in granules (tu6_emit_blit_scissor with align)
+    t.fromX = plan.area[0] & ~(kGmemAlignW - 1), t.fromY = plan.area[1] & ~(kGmemAlignH - 1);
+    t.toX = std::min(alignUp(plan.area[2] + 1, kGmemAlignW), alignUp(W, kGmemAlignW)) - 1;
+    t.toY = std::min(alignUp(plan.area[3] + 1, kGmemAlignH), alignUp(H, kGmemAlignH)) - 1;
+    t.x0 = plan.x0, t.y0 = plan.y0, t.binW = plan.binW, t.binH = plan.binH, t.cols = plan.cols, t.rows = plan.rows;
+    t.is = when(o.gmemGrouped, Tiles::kGrouped) | when(o.gmemGrouped && !o.gmemGroupedNoCtrlReset, Tiles::kResetControl) |
+           when(o.gmemCondLoadStore, Tiles::kConditional) | when(o.gmemCondDraws, Tiles::kConditionalDraws) | when(fetch, Tiles::kFetch) |
+           when(load != 0, Tiles::kFetchWaits) | when(o.gmemTileWfi, Tiles::kTileWaits) | when(o.binControlLrzFeedback, Tiles::kLrzFeedback) |
+           when(o.ccuConcurrentResolve, Tiles::kConcurrentResolve) | when(o.gmemBinningTrace, Tiles::kTrace);
+    tile_packets::write(stream, t);
 }
 
 }  // namespace arcturus::engine::render
