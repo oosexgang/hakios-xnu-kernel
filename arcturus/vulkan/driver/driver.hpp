@@ -47,14 +47,24 @@ private:
     std::vector<Piece> pieces_;
 };
 
+// Memory made before the driver was opened, for others to see too: what a stream's memory is then taken from (serve.hpp)
+struct Given {
+    uint8_t* at = nullptr;          // where this process has it; a whole 64 KB, as BYTES is
+    uint64_t bytes = 0;
+    void* hardwareBuffer = nullptr; // the AHardwareBuffer it is, or none: then it is taken by its address
+};
+
 class Driver final : public Link {
 public:
-    explicit Driver(bool foreign) : foreign_(foreign) {}
+    explicit Driver(bool foreign, const Given& given = {}) : foreign_(foreign), given_(given) {}
     ~Driver() override;
     bool open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why);
+    // BYTES of what was given, from AT on, as memory with a number; 0: the driver would not
+    uint32_t adopt(uint64_t at, uint64_t bytes);
 
     const Caps& caps() const override { return caps_; }
     const char* device() const override { return name_.c_str(); }
+    bool sharesAddresses() const override { return !foreign_; }
     void* allocate(uint64_t bytes, uint32_t* memory) override;
     void release(uint32_t memory) override;
     bool play(const std::vector<const Stream*>& streams, std::string* why) override;
@@ -107,6 +117,10 @@ private:
     struct Memory {
         Heap::Room room;
         bool own = false;
+        // of what was given: a buffer over this much of it and no more, for a vertex past its end is read all the same
+        VkBuffer alone = VK_NULL_HANDLE;
+        uint8_t* at = nullptr;
+        uint64_t bytes = 0;
     };
     struct Range {
         VkBuffer buffer = VK_NULL_HANDLE;
@@ -136,6 +150,10 @@ private:
     // --- driver.cpp ---
     bool addPiece(Heap* heap, uint64_t bytes, uint32_t types, bool buffers, std::string* why);
     bool room(uint64_t bytes, Heap::Room* out);              // of memory both sides see
+    bool takeGiven(PFN_vkGetInstanceProcAddr get, std::string* why);
+    VkResult bufferOver(uint64_t bytes, bool given, VkBuffer* out);
+    // of the types in TYPES the one that is best for memory both sides see, or for what is the GPU's alone; ~0: none
+    uint32_t typeOf(uint32_t types, bool shared) const;
     bool addImage(const ImageRecord& r);
     void dropImage(Image& i);
     bool addView(const ViewRecord& r);
@@ -199,6 +217,9 @@ private:
     void cleanUp();
 
     const bool foreign_;         // the streams come from another process: its addresses are none here
+    const Given given_;
+    VkDeviceMemory givenMemory_ = VK_NULL_HANDLE;
+    uint32_t givenType_ = 0;
     Functions f_;
     void* library_ = nullptr;
     VkInstance instance_ = VK_NULL_HANDLE;
@@ -270,5 +291,8 @@ private:
     std::vector<VkImageView> goneViews_;
     std::vector<VkFramebuffer> goneFrames_;
 };
+
+// openDriver() for the streams of another process, over memory both can see; GET as there
+std::unique_ptr<Driver> openDriver(void* get, const Given& given, std::string* why);
 
 }  // namespace arcturus::engine::vulkan

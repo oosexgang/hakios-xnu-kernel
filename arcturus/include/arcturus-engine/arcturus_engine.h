@@ -102,6 +102,8 @@ unsigned arcturus_engine_processor_threads(const char *bootargs);
  * within minutes and died each time (cpu.hpp, startAllowed()); DIR is where that is kept, BOOT this boot's name, NOW seconds */
 bool arcturus_engine_processor_start_allowed(const char *dir, const char *name, const char *boot, uint64_t now);
 bool arcturus_engine_on_processor(arcturus_engine_device *device);
+/* the GPU as the phone's own Vulkan driver names it, where that is what draws (vulkan/); NULL on any other device */
+const char *arcturus_engine_driver_name(arcturus_engine_device *device);
 /* how many threads draw now (fewer while the phone is hot), and the work done since the last call: jobs, their microseconds */
 unsigned arcturus_engine_processor_load(unsigned *jobs, unsigned long long *us);
 /* the programs that took the processor longest since the last call, as text (all threads' time together). The first call

@@ -241,6 +241,8 @@ public:
     virtual ~Link() = default;
     virtual const Caps& caps() const = 0;
     virtual const char* device() const = 0;
+    // whether a Place of memory 0 means something to whoever plays: his process is this one
+    virtual bool sharesAddresses() const = 0;
     // memory both sides see, zeros, and its number; nullptr when there is none
     virtual void* allocate(uint64_t bytes, uint32_t* memory) = 0;
     virtual void release(uint32_t memory) = 0;

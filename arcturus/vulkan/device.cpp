@@ -47,7 +47,17 @@ Image::Image(Device& device, const Texture& t, uint32_t id, uint32_t usage)
     for (uint32_t l = 0; l < t.levels(); l++) levels_.push_back(t.level(l));
     if (t.info().stencil) stencil_ = true, stencilAt_ = t.stencilOffset(), stencilPitch_ = t.stencilPitch();
     const uint64_t offset = t.gpuAddress() - buffer_->gpuAddress();
-    if (surface_ || !device.place(*buffer_, offset, &rows_)) rows_ = Place{0, 0, uint64_t(uintptr_t(t.contents()))};
+    if (surface_ || !device.place(*buffer_, offset, &rows_)) {
+        rows_ = Place{0, 0, uint64_t(uintptr_t(t.contents()))};
+        if (!device.link_->sharesAddresses()) {
+            uint64_t bytes = 0;
+            for (const TextureLevel& l : levels_) bytes = std::max(bytes, l.offset + uint64_t(l.pitch) * ((l.height + t.info().blockH - 1) / t.info().blockH));
+            theirs_ = static_cast<uint8_t*>(t.contents());
+            uint32_t memory = 0;
+            apart_ = static_cast<uint8_t*>(device.link_->allocate(bytes + (slices_ - 1) * sliceBytes_, &memory));
+            rows_ = Place{memory, 0, 0};
+        }
+    }
     parts_.resize(size_t(t.levels()) * slices_);
     if (t.samples() == 1) {
         for (uint32_t l = 0; l < t.levels(); l++) {
@@ -55,7 +65,20 @@ Image::Image(Device& device, const Texture& t, uint32_t id, uint32_t usage)
         }
     }
 }
-Image::~Image() { device_.letGo(id_); }
+Image::~Image() {
+    device_.letGo(id_);
+    if (apart_ != nullptr) device_.link_->release(rows_.memory);
+}
+
+void Image::bring(uint32_t level, uint32_t slice, bool in) const {
+    const TextureLevel& l = levels_[level];
+    const FormatInfo& f = *formatInfo(PixelFormat(record_.format));
+    const uint64_t at = l.offset + slice * sliceBytes_, row = uint64_t((l.width + f.blockW - 1) / f.blockW) * f.bytesPerPixel;
+    const uint32_t rows = (l.height + f.blockH - 1) / f.blockH;
+    const uint8_t* from = (in ? theirs_ : apart_) + at;
+    uint8_t* to = (in ? apart_ : theirs_) + at;
+    for (uint32_t y = 0; y < rows; y++) memcpy(to + y * uint64_t(l.pitch), from + y * uint64_t(l.pitch), size_t(row));
+}
 
 void Image::copy(Stream* s, Op op, uint32_t level, uint32_t slice, const Rect& r) const {
     const TextureLevel& l = levels_[level];
@@ -101,6 +124,7 @@ std::shared_ptr<Image> Device::image(const Texture& t, uint32_t usage, std::stri
         id = next_++;
     }
     auto made = std::make_shared<Image>(*this, root, id, usage);
+    if (made->rows_.memory == 0 && !link_->sharesAddresses()) return refuse(why, "no memory for a copy of a surface's rows"), nullptr;
     std::lock_guard<std::mutex> g(lock_);
     things_.add(Op::kImage, made->record_);
     // (two threads may meet a texture at once: the first one's stays, the other's goes with this pointer)
@@ -292,6 +316,7 @@ bool Device::play(const std::vector<Touched>& touched, const Stream& work, std::
                     if (how == 0) continue;
                     Image::Part& p = i.parts_[i.part(l, s)];
                     if (how & kWanted) {
+                        if (i.apart()) i.bring(l, s, true);
                         if (i.shared()) i.copy(&opening, Op::kUpload, l, s, i.whole(l));
                         else for (const Rect& r : p.rects) i.copy(&opening, Op::kUpload, l, s, r);
                     }
@@ -303,7 +328,16 @@ bool Device::play(const std::vector<Touched>& touched, const Stream& work, std::
             }
         }
     }
-    return playNow({&opening, &work, &closing}, why);
+    if (!playNow({&opening, &work, &closing}, why)) return false;
+    for (const Touched& t : touched) {
+        const Image& i = *t.image;
+        for (uint32_t l = 0; i.apart() && l < i.levels(); l++) {
+            for (uint32_t s = 0; s < i.slices(); s++) {
+                if (t.parts[i.part(l, s)] & kWritten) i.bring(l, s, false);
+            }
+        }
+    }
+    return true;
 }
 
 void Device::textureRead(const Texture& root, uint32_t level, uint32_t slice, uint32_t slices) {

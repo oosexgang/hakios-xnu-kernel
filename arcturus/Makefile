@@ -91,6 +91,9 @@ READ_BACK = tests/spirv/read_back.cpp
 # The other side of vulkan/, which speaks to a Vulkan driver, and a driver to test it with (tests/vulkan/driver.hpp)
 ifneq ($(and $(strip $(MESA)),$(strip $(RUST))),)
 READ_BACK += $(wildcard vulkan/driver/*.cpp tests/vulkan/*.cpp)
+ifeq ($(shell uname),Darwin)
+HOSTLIBS  += -framework IOSurface -framework CoreFoundation   # (a surface to draw into: tests/vulkan_test.cpp)
+endif
 endif
 TESTS     = $(wildcard tests/*_test.cpp) tests/main.cpp $(READ_BACK)
 

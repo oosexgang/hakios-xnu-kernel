@@ -44,6 +44,10 @@ public:
     bool overBuffer() const { return overBuffer_; }
     // a rectangle of a slice of a level, between the image and the rows (PLANE 1: the stencil's)
     void copy(Stream* s, Op op, uint32_t level, uint32_t slice, const Rect& r) const;
+    // Rows whoever has the driver cannot reach (an IOSurface's, with the driver in another process) have a copy in memory he
+    // can: a slice of a level brought into it before he reads there, or out of it after he wrote
+    bool apart() const { return apart_ != nullptr; }
+    void bring(uint32_t level, uint32_t slice, bool in) const;
     Rect whole(uint32_t level) const { return Rect{0, 0, levels_[level].width, levels_[level].height}; }
 
 private:
@@ -62,6 +66,7 @@ private:
     uint32_t id_, slices_;
     std::vector<TextureLevel> levels_;
     Place rows_;
+    uint8_t *theirs_ = nullptr, *apart_ = nullptr;   // the rows as this process has them, and the copy
     uint64_t sliceBytes_, stencilAt_ = 0, stencilPitch_ = 0;
     bool stencil_ = false, surface_, overBuffer_;
     std::vector<Part> parts_;
@@ -82,6 +87,7 @@ public:
     void textureRead(const Texture& root, uint32_t level, uint32_t slice, uint32_t slices) override;
     void textureWritten(const Texture& root, uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t slice, uint32_t slices) override;
 
+    const char* driverName() const override { return link_->device(); }
     const Caps& caps() const { return link_->caps(); }
 
     // the image of T's root, of use for USAGE (ImageUsage) from here on; nullptr with *WHY

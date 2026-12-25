@@ -12,6 +12,7 @@
 #include <mutex>
 
 #include "core/render_shared.hpp"
+#include "core/job_transport.hpp"
 #include "cpu/cpu.hpp"
 #include "tests/spirv/read_back.hpp"
 #include "tests/vulkan/driver.hpp"
@@ -32,6 +33,29 @@ std::set<VkImage> gImages;
 std::set<VkDeviceMemory> gMemories;
 
 std::string n(uint64_t v) { return std::to_string(v); }
+
+// the processor's device, whose next buffer may be memory that is there already
+class Lender final : public JobTransport {
+public:
+    ~Lender() override { stop(); }
+    std::shared_ptr<engine::Recorder> newRecorder() override { return std::make_shared<cpu::Recorder>(); }
+    void* lends = nullptr;
+
+protected:
+    void* allocate(uint64_t bytes) override {
+        if (lends == nullptr) return JobTransport::allocate(bytes);
+        lent_.insert(lends);
+        return std::exchange(lends, nullptr);
+    }
+    void release(void* at, uint64_t bytes) override {
+        if (lent_.erase(at) == 0) JobTransport::release(at, bytes);
+    }
+
+private:
+    std::set<void*> lent_;
+};
+Lender* gLender = nullptr;
+uint64_t gHardwareBytes = 0;
 
 }  // namespace
 
@@ -207,6 +231,9 @@ std::vector<const char*> extensions() {
                                   "VK_EXT_shader_viewport_index_layer"};
     if (gDevice.demote) e.push_back("VK_EXT_shader_demote_to_helper_invocation");
     if (gDevice.subgroups) e.push_back("VK_EXT_subgroup_size_control");
+    e.push_back("VK_EXT_external_memory_host");
+    e.push_back("VK_ANDROID_external_memory_android_hardware_buffer");
+    e.push_back("VK_EXT_queue_family_foreign");
     return e;
 }
 
@@ -303,7 +330,9 @@ VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysicalDevi
 VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice, const VkDeviceCreateInfo* c, const VkAllocationCallbacks*, VkDevice* out) {
     if (gOpen != nullptr) complain("a second device");
     if (c->queueCreateInfoCount != 1 || c->pQueueCreateInfos[0].queueFamilyIndex != 1) complain("a queue that cannot draw");
-    auto* d = new VkDevice_T(cpu::openProcessor());
+    auto lender = std::make_unique<Lender>();
+    gLender = lender.get();
+    auto* d = new VkDevice_T(std::move(lender));
     const std::vector<const char*> all = extensions();
     auto asked = [&](const char* name) {
         return std::any_of(c->ppEnabledExtensionNames, c->ppEnabledExtensionNames + c->enabledExtensionCount, [&](const char* e) { return strcmp(e, name) == 0; });
@@ -328,6 +357,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice, const VkDeviceCrea
         default: complain("a device asked for with a structure this driver does not know");
         }
     }
+    d->takes = asked("VK_EXT_external_memory_host"), d->takesHardware = asked("VK_ANDROID_external_memory_android_hardware_buffer") && asked("VK_EXT_queue_family_foreign");
     d->stencils = asked("VK_EXT_shader_stencil_export"), d->layers = asked("VK_EXT_shader_viewport_index_layer"), d->mirrors = asked("VK_KHR_sampler_mirror_clamp_to_edge");
     return *out = gOpen = d, VK_SUCCESS;
 }
@@ -348,7 +378,24 @@ VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice d, uint32_t family, uint32_t,
 
 VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice, const VkMemoryAllocateInfo* a, const VkAllocationCallbacks*, VkDeviceMemory* out) {
     std::string why;
-    auto* m = new VkDeviceMemory_T{newBuffer(gpu(), a->allocationSize, &why), a->allocationSize, a->memoryTypeIndex, {}, {}};
+    void* there = nullptr;
+    for (auto* x = static_cast<const VkBaseInStructure*>(a->pNext); x != nullptr; x = x->pNext) {
+        if (x->sType == VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT) {
+            const auto& i = *reinterpret_cast<const VkImportMemoryHostPointerInfoEXT*>(x);
+            if (!gOpen->takes || i.handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT) complain("memory taken by its address with nobody asked");
+            there = i.pHostPointer;
+        } else if (x->sType == VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID) {
+            // (here a hardware buffer is its address)
+            if (!gOpen->takesHardware) complain("a hardware buffer taken with nobody asked");
+            there = reinterpret_cast<const ImportHardwareBuffer*>(x)->buffer;
+        } else {
+            complain("memory asked for with a structure this driver does not know");
+        }
+    }
+    if (there != nullptr && (uintptr_t(there) % 65536 != 0 || a->allocationSize % 65536 != 0)) complain("memory taken that is not whole pages");
+    if (!gDevice.stale) gLender->lends = there;
+    auto* m = new VkDeviceMemory_T{newBuffer(gpu(), a->allocationSize, &why), a->allocationSize, a->memoryTypeIndex, {}, there != nullptr, {}};
+    if (gDevice.stale && there != nullptr && m->buffer != nullptr) memcpy(m->buffer->contents(), there, size_t(std::min<uint64_t>(a->allocationSize, 1 << 20)));
     if (m->buffer == nullptr || a->memoryTypeIndex > 2) return delete m, VK_ERROR_OUT_OF_DEVICE_MEMORY;
     gMemories.insert(m);
     return *out = born(m, "memory"), VK_SUCCESS;
@@ -364,12 +411,18 @@ VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice, VkDeviceMemory m, VkDeviceSiz
 }
 VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice, const VkBufferCreateInfo* c, const VkAllocationCallbacks*, VkBuffer* out) {
     if (c->size == 0) complain("a buffer of nothing");
-    return *out = born(new VkBuffer_T{c->size, c->usage, nullptr, 0}, "buffer"), VK_SUCCESS;
+    bool given = false;
+    for (auto* x = static_cast<const VkBaseInStructure*>(c->pNext); x != nullptr; x = x->pNext) {
+        if (x->sType != VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO) complain("a buffer asked for with a structure this driver does not know");
+        else given = true;
+    }
+    return *out = born(new VkBuffer_T{c->size, given, c->usage, nullptr, 0}, "buffer"), VK_SUCCESS;
 }
 VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice, VkBuffer b, const VkAllocationCallbacks*) { gone(b, "buffer"); }
 VKAPI_ATTR void VKAPI_CALL GetBufferMemoryRequirements(VkDevice, VkBuffer b, VkMemoryRequirements* r) { *r = {(b->size + 255) / 256 * 256, 256, 6}; }
 VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory(VkDevice, VkBuffer b, VkDeviceMemory m, VkDeviceSize offset) {
     if (!isLive(m) || m->type == 0 || offset % 256 != 0 || offset + b->size > m->size) complain("a buffer bound where it does not fit");
+    if (isLive(m) && m->given != b->given) complain("a buffer bound in memory of another kind than it was made for");
     b->memory = m, b->offset = offset;
     return VK_SUCCESS;
 }
@@ -953,10 +1006,16 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance instance
     }
     return nullptr;
 }
+VKAPI_ATTR VkResult VKAPI_CALL GetMemoryHostPointerPropertiesEXT(VkDevice, VkExternalMemoryHandleTypeFlagBits, const void*, VkMemoryHostPointerPropertiesEXT* p) {
+    return p->memoryTypeBits = 6, VK_SUCCESS;
+}
+VKAPI_ATTR VkResult VKAPI_CALL GetAndroidHardwareBufferPropertiesANDROID(VkDevice, const void*, HardwareBufferProperties* p) {
+    return p->allocationSize = gHardwareBytes, p->memoryTypeBits = 2, VK_SUCCESS;
+}
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice, const char* name) {
     static const std::map<std::string, PFN_vkVoidFunction> kAll = {
 #define NAMED(f) {"vk" #f, reinterpret_cast<PFN_vkVoidFunction>(f)},
-        ARCTURUS_VK_DEVICE(NAMED)
+        ARCTURUS_VK_DEVICE(NAMED) NAMED(GetMemoryHostPointerPropertiesEXT) NAMED(GetAndroidHardwareBufferPropertiesANDROID)
     };
     const auto it = kAll.find(name);
     return it != kAll.end() ? it->second : nullptr;
@@ -965,13 +1024,16 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice, const char*
 }  // namespace
 
 void* driver() { return reinterpret_cast<void*>(GetInstanceProcAddr); }
+void setHardwareBytes(uint64_t bytes) { gHardwareBytes = bytes; }
 std::unique_ptr<Transport> openDevice(std::string* why) {
+    const char* e = std::getenv("ARCTURUS_ENGINE_THROUGH_VULKAN");
+    if (e != nullptr && *e == '2') return openFar(why);
     std::unique_ptr<Link> link = openDriver(driver(), false, why);
     return link != nullptr ? vulkan::openDevice(std::move(link)) : nullptr;
 }
 bool asked() {
     const char* e = std::getenv("ARCTURUS_ENGINE_THROUGH_VULKAN");
-    return e != nullptr && *e == '1';
+    return e != nullptr && (*e == '1' || *e == '2');
 }
 
 }  // namespace arcturus::engine::vulkan::test

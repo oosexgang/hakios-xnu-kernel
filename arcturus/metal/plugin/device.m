@@ -52,7 +52,8 @@ hm_open_device(void)
 		arcturus_engine_device *gpu = arcturus_engine_open();
 
 		if (gpu != NULL) {
-			atomic_store(&on_gpu, !arcturus_engine_on_processor(gpu));
+			/* (by way of Vulkan it is the processor's programs all the same, which the processor takes too) */
+			atomic_store(&on_gpu, !arcturus_engine_on_processor(gpu) && arcturus_engine_driver_name(gpu) == NULL);
 			return gpu;
 		}
 		if (choice == 0 || atomic_load(&on_gpu)) {
@@ -199,7 +200,10 @@ HM_REFUSES_OUT_LOUD
 	}
 	/* Without this the device inherits _MTLDevice's own name, "Apple GPU": true of the code, false of the hardware.
 	 * The chip id is asked of the kernel (arcturus-engine reads it off the GPU's parameters), not written down. */
-	_name = arcturus_engine_on_processor(_gpu)
+	const char *driver = arcturus_engine_driver_name(_gpu);
+	_name = driver != NULL
+	    ? [[NSString alloc] initWithFormat:@"%s (Arcturus Engine 2.0, Vulkan)", driver]
+	    : arcturus_engine_on_processor(_gpu)
 	    ? [[NSString alloc] initWithString:@"Processor (Arcturus Engine 2.0)"]
 	    : [[NSString alloc] initWithFormat:@"Adreno (Arcturus Engine 2.0, chip %#llx)", (unsigned long long)arcturus_engine_gpu_id(_gpu)];
 	/* The struct -targetDeviceInfo answers by pointer, filled once here where nobody can have asked yet: the name

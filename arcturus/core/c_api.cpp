@@ -33,6 +33,8 @@
 #include "tests/fixtures/null_fs_bc.hpp"
 #include "core/command_render.hpp"
 #include "core/texture.hpp"
+#include "vulkan/device.hpp"
+#include "vulkan/wire.hpp"
 
 using namespace arcturus::engine;
 
@@ -346,6 +348,13 @@ arcturus_engine_device* arcturus_engine_open(void) {
 #if TARGET_OS_IPHONE || defined(ARCTURUS_ENGINE_IOKIT)
     std::string why;
     std::unique_ptr<Transport> t = openKernelGpu(&why);
+#ifdef ARCTURUS_ENGINE_RUST
+    // no GPU this engine has packets for: the phone's own Vulkan driver, where the kernel says there is one (gsi/gpud)
+    std::string wireWhy;
+    if (std::unique_ptr<vulkan::Wire> wire = t == nullptr ? vulkan::openWire(&wireWhy) : nullptr) {
+        if (auto link = vulkan::openRemote(std::move(wire), &why)) return openOver(vulkan::openDevice(std::move(link)));
+    }
+#endif
     if (t == nullptr) {
         failed(why);
         return nullptr;
@@ -417,7 +426,8 @@ unsigned arcturus_engine_processor_load(unsigned* jobs, unsigned long long* us) 
     *us = cpu::load::us.exchange(0, std::memory_order_relaxed);
     return cpu::threadsNow();
 }
-bool arcturus_engine_on_processor(arcturus_engine_device* d) { return d->gpu->takesJobs(); }
+bool arcturus_engine_on_processor(arcturus_engine_device* d) { return d->gpu->takesJobs() && arcturus_engine_driver_name(d) == nullptr; }
+const char* arcturus_engine_driver_name(arcturus_engine_device* d) { return d->gpu->transport().driverName(); }
 
 void arcturus_engine_close(arcturus_engine_device* d) {
 #if defined(__APPLE__) && (TARGET_OS_IPHONE || defined(ARCTURUS_ENGINE_IOKIT))

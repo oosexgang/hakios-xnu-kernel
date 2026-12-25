@@ -125,6 +125,8 @@ public:
     // takes; jobs run one after another in the order given. USES: the handles of the memory it reads (false) or writes
     // (true). newRecorder(): what a command buffer for it records into.
     virtual bool takesJobs() const { return false; }
+    // the GPU's name where a driver of the phone's own system has it; nullptr for any other device
+    virtual const char* driverName() const { return nullptr; }
     virtual std::shared_ptr<Recorder> newRecorder() { return nullptr; }
     virtual int runJob(std::function<void()> job, const std::vector<std::pair<uint32_t, bool>>& uses, uint32_t* fence) {
         (void)job, (void)uses, (void)fence;

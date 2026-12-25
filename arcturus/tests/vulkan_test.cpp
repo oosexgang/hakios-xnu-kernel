@@ -2,8 +2,12 @@
 // not what they should be, and what waits for what. The driver is tests/vulkan's, which holds each call to the specification.
 #if defined(ARCTURUS_ENGINE_MESA) && defined(ARCTURUS_ENGINE_RUST)
 #include <random>
+#ifdef __APPLE__
+#include <IOSurface/IOSurfaceRef.h>
+#endif
 
 #include "tests/programs.hpp"
+#include "tests/vulkan/far.hpp"
 #include "vulkan/device.hpp"
 #include "vulkan/stream.hpp"
 
@@ -29,6 +33,7 @@ public:
     Listening(std::unique_ptr<Link> to, Told* told) : to_(std::move(to)), told_(told) {}
     const vulkan::Caps& caps() const override { return to_->caps(); }
     const char* device() const override { return to_->device(); }
+    bool sharesAddresses() const override { return to_->sharesAddresses(); }
     void* allocate(uint64_t bytes, uint32_t* memory) override {
         void* at = to_->allocate(bytes, memory);
         told_->memory.push_back(bytes);
@@ -238,5 +243,168 @@ TEST(vulkan_believes_no_stream) {
     }
     CHECK(refused > rounds / 10 && refused < rounds);
     complaints(true);
+}
+
+// The driver on the far side of a wire (vulkan/wire.hpp): the same work, short streams and long ones, and all given back
+TEST(vulkan_draws_from_afar) {
+    complaints(true);
+    for (const bool hardware : {false, true}) {
+        std::string why;
+        auto far = std::make_unique<vulkan::test::Far>(64 << 20, hardware);
+        struct Over final : vulkan::Wire {
+            explicit Over(vulkan::test::Far& f) : to(f) {}
+            bool ask(vulkan::Ask what, const uint64_t* in, uint32_t count, const void* data, size_t bytes, uint64_t out[2], void* answer, size_t* answered) override {
+                there += what == vulkan::Ask::kPlayThere, along += what == vulkan::Ask::kPlay;
+                CHECK(bytes <= vulkan::kWireMost);
+                return to.ask(what, in, count, data, bytes, out, answer, answered);
+            }
+            vulkan::test::Far& to;
+            uint32_t there = 0, along = 0;
+        };
+        const uint64_t all = far->region->left();
+        {
+            auto wire = std::make_unique<Over>(*far);
+            Over& w = *wire;
+            Device d(vulkan::openDevice(vulkan::openRemote(std::move(wire), &why)));
+            CHECK(d.gpu.transport().driverName() != nullptr && strcmp(d.gpu.transport().driverName(), "a driver for tests") == 0);
+            drawAll(d);
+            CHECK(w.along != 0 && w.there == 0);
+            // (the same triangle until a stream does not go with a call)
+            const uint32_t W = 32, H = 32;
+            std::vector<Vertex> v = {at(0, 0, W, H), at(2 * W, 0, W, H), at(0, 2 * H, W, H)};
+            for (Vertex& x : v) color(x, 1, 0.5f, 0, 1);
+            Pipeline plain;
+            Scene s(d, PixelFormat::kRGBA8Unorm, W, H);
+            for (uint32_t i = 0; i < 400; i++) s.add(plain, v);
+            finished(s.cb);
+            CHECK(w.there != 0);
+            CHECK_EQ(s.pixels<uint8_t>()[0], 255);
+        }
+        CHECK_EQ(far->mapped, 0);
+        far->served = nullptr;
+        CHECK_EQ(far->region->left(), all);
+    }
+    CHECK_EQ(complaints(true), 0u);
+}
+
+#ifdef __APPLE__
+// An IOSurface's rows are where another process may not look: what is drawn over them keeps the rest, and what lies beside the
+// picture in each row is nobody's to write
+TEST(vulkan_draws_into_a_surface) {
+    complaints(true);
+    const int32_t W = 64, H = 40, bpp = 4, code = 'BGRA', pitch = 64 * 4 + 64;
+    const void* keys[] = {kIOSurfaceWidth, kIOSurfaceHeight, kIOSurfaceBytesPerElement, kIOSurfacePixelFormat, kIOSurfaceBytesPerRow};
+    const int32_t values[] = {W, H, bpp, code, pitch};
+    const void* numbers[5];
+    for (uint32_t i = 0; i < 5; i++) numbers[i] = CFNumberCreate(nullptr, kCFNumberSInt32Type, &values[i]);
+    CFDictionaryRef how = CFDictionaryCreate(nullptr, keys, numbers, 5, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    IOSurfaceRef surface = IOSurfaceCreate(how);
+    CHECK(surface != nullptr);
+    if (surface == nullptr) return;
+    const size_t row = IOSurfaceGetBytesPerRow(surface);
+    CHECK(row >= size_t(pitch));
+    std::vector<uint8_t> seen[2];
+    for (const bool distant : {false, true}) {
+        IOSurfaceLock(surface, 0, nullptr);
+        auto* rows = static_cast<uint8_t*>(IOSurfaceGetBaseAddress(surface));
+        for (size_t i = 0; i < row * H; i++) rows[i] = uint8_t(i * 7);
+        IOSurfaceUnlock(surface, 0, nullptr);
+        std::string why;
+        {
+            Device d(distant ? vulkan::test::openFar(&why) : vulkan::openDevice(openLink(false)));
+            TextureDesc is;
+            is.format = PixelFormat::kBGRA8Unorm, is.width = W, is.height = H;
+            is.usage = kTextureUsageRenderTarget | kTextureUsageRead;
+            Scene s(d, PixelFormat::kBGRA8Unorm, W, H);
+            s.color = Texture::wrapSurface(d.gpu, IOSurfaceGetID(surface), is, &why);
+            if (s.color == nullptr) std::fprintf(stderr, "  %s\n", why.c_str());
+            CHECK(s.color != nullptr);
+            if (s.color == nullptr) return;
+            s.pass.color0 = s.color.get();
+            s.pass.load = LoadAction::kLoad;
+            std::vector<Vertex> v = {at(0, 0, W, H), at(W, 0, W, H), at(0, H, W, H)};   // half of it
+            for (Vertex& x : v) color(x, 1, 0.5f, 0, 1);
+            Pipeline plain;
+            s.add(plain, v);
+            finished(s.cb);
+        }
+        IOSurfaceLock(surface, kIOSurfaceLockReadOnly, nullptr);
+        rows = static_cast<uint8_t*>(IOSurfaceGetBaseAddress(surface));
+        seen[distant].assign(rows, rows + row * H);
+        CHECK(rows[0] == 0 && (rows[1] == 127 || rows[1] == 128) && rows[2] == 255 && rows[3] == 255);
+        const size_t last = row * (H - 1) + 4 * (W - 1), beside = row * 3 + 4 * W;
+        CHECK(rows[last] == uint8_t(last * 7) && rows[beside] == uint8_t(beside * 7));
+        IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, nullptr);
+    }
+    CHECK(seen[0] == seen[1]);
+    CFRelease(surface), CFRelease(how);
+    for (const void* x : numbers) CFRelease(x);
+    CHECK_EQ(complaints(true), 0u);
+}
+#endif
+
+// Who asks is another program: a call that is not what it should be is refused, and nothing of another's is had by one
+TEST(vulkan_serves_nobody_more_than_his_own) {
+    using vulkan::Ask;
+    complaints(true);
+    {
+        vulkan::test::Far far(4 << 20, true);
+        uint64_t out[2];
+        uint8_t answer[256];
+        size_t length = sizeof answer;
+        auto ask = [&](Ask what, std::vector<uint64_t> in, const std::vector<uint64_t>& data = {}) {
+            length = sizeof answer;
+            return far.ask(what, in.data(), uint32_t(in.size()), data.data(), 8 * data.size(), out, answer, &length);
+        };
+        CHECK(!ask(Ask::kAllocate, {65536}));             // (nothing before it is opened)
+        CHECK(!ask(Ask::kOpen, {vulkan::kWireVersion + 1}));
+        CHECK(ask(Ask::kOpen, {vulkan::kWireVersion}));
+        CHECK_EQ(length, sizeof(vulkan::Hello));
+        CHECK(!ask(Ask::kOpen, {vulkan::kWireVersion}));
+        CHECK(!ask(Ask::kAllocate, {}) && !ask(Ask::kAllocate, {0}) && !ask(Ask::kAllocate, {~0ull}) && !ask(Ask::kAllocate, {(2 << 20) + 1}));
+        CHECK(ask(Ask::kAllocate, {100}));
+        const uint64_t first = out[0];
+        auto* at = reinterpret_cast<uint8_t*>(uintptr_t(out[1]));
+        memset(at, 0xee, 100);
+        CHECK(ask(Ask::kAllocate, {2 << 20 >> 1}));
+        const uint64_t second = out[0];
+        CHECK(!ask(Ask::kAllocate, {(1 << 20) + 65536}));  // (half of the region is the most)
+        // past the 100 bytes that are its own there is room that is not
+        auto copy = [&](uint64_t from, uint64_t offset, uint64_t to, uint64_t bytes) {
+            vulkan::Stream s;
+            s.add(vulkan::Op::kCopy, vulkan::CopyRecord{vulkan::Place{uint32_t(from), 0, offset}, vulkan::Place{uint32_t(to), 0, 0}, bytes});
+            return ask(Ask::kPlay, {}, s.words()) && out[0] == 1;
+        };
+        CHECK(copy(first, 0, second, 96));
+        CHECK(!copy(first, 4, second, 100) && length != 0);
+        CHECK(!copy(first, 104, second, 4) && !copy(77, 0, second, 4) && !copy(first, 0, 0, 4));
+        CHECK(!ask(Ask::kPlay, {}) && !ask(Ask::kPlayThere, {second, 0}) && !ask(Ask::kPlayThere, {second, 4, 1}) && !ask(Ask::kPlayThere, {second, 0, 0}));
+        CHECK(!ask(Ask::kPlayThere, {second, 0, ~0ull}) && !ask(Ask::kPlayThere, {second, 1 << 20, 1}) && !ask(Ask::kPlayThere, {99, 0, 1}));
+        CHECK(!ask(Ask(9), {1}));
+        CHECK(!ask(Ask::kRelease, {99}) && ask(Ask::kRelease, {first}) && !ask(Ask::kRelease, {first}));
+        CHECK(!copy(first, 0, second, 4));
+        // what comes after it holds nothing of what was there
+        CHECK(ask(Ask::kAllocate, {65536}));
+        CHECK_EQ(reinterpret_cast<uint8_t*>(uintptr_t(out[1])), at);
+        CHECK(std::all_of(at, at + 65536, [](uint8_t b) { return b == 0; }));
+    }
+    CHECK_EQ(complaints(true), 0u);
+}
+
+// A GPU that does not see the processor's writes is found out before anybody draws with it
+TEST(vulkan_tries_the_region_first) {
+    complaints(true);
+    for (const bool hardware : {false, true}) {
+        std::string why, name;
+        vulkan::test::Far far(1 << 20, hardware);
+        CHECK(vulkan::regionWorks(vulkan::test::driver(), far.given, &name, &why));
+        CHECK(name == "a driver for tests" && far.given.at[0] == 0);
+        vulkan::test::Device old;
+        old.stale = true;
+        As as(old);
+        CHECK(!vulkan::regionWorks(vulkan::test::driver(), far.given, &name, &why));
+        CHECK(why.find("do not see") != std::string::npos);
+    }
+    CHECK_EQ(complaints(true), 0u);
 }
 #endif

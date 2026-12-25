@@ -33,6 +33,20 @@ namespace arcturus::engine::vulkan {
     F(CmdCopyBufferToImage) F(CmdCopyImageToBuffer) F(CmdCopyImage) F(CmdBlitImage) F(CmdResolveImage) F(CmdClearColorImage) F(CmdResetQueryPool)     \
     F(CmdBeginQuery) F(CmdEndQuery)
 
+// What Android adds (vulkan_android.h), here without its header: an AHardwareBuffer is a pointer
+struct ImportHardwareBuffer {
+    VkStructureType sType;
+    const void* pNext;
+    void* buffer;
+};
+struct HardwareBufferProperties {
+    VkStructureType sType;
+    void* pNext;
+    VkDeviceSize allocationSize;
+    uint32_t memoryTypeBits;
+};
+typedef VkResult(VKAPI_PTR* GetHardwareBufferProperties)(VkDevice device, const void* buffer, HardwareBufferProperties* properties);
+
 struct Functions {
 #define ARCTURUS_VK_MEMBER(name) PFN_vk##name name = nullptr;
     ARCTURUS_VK_GLOBAL(ARCTURUS_VK_MEMBER)

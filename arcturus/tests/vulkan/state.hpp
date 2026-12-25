@@ -63,17 +63,19 @@ struct VkDevice_T {
     arcturus::engine::Gpu gpu;
     VkQueue_T queue;
     VkPhysicalDeviceFeatures features{};
-    bool demote = false, sizes = false, rates = false, drawParameters = false, stencils = false, layers = false, mirrors = false;
+    bool takes = false, takesHardware = false, demote = false, sizes = false, rates = false, drawParameters = false, stencils = false, layers = false, mirrors = false;
 };
 struct VkDeviceMemory_T {
     std::shared_ptr<arcturus::engine::Buffer> buffer;
     uint64_t size;
     uint32_t type;
     std::map<uint64_t, uint64_t> images;   // what is bound in it: where, how much
+    bool given = false;                    // it was there before the driver
     arcturus::engine::vulkan::test::Known known;
 };
 struct VkBuffer_T {
     uint64_t size;
+    bool given;            // made for memory that is
     VkBufferUsageFlags usage;
     VkDeviceMemory memory;
     uint64_t offset;

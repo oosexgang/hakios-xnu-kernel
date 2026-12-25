@@ -48,6 +48,98 @@ uint32_t Heap::add(Piece p) {
     return uint32_t(pieces_.size() - 1);
 }
 
+VkResult Driver::bufferOver(uint64_t bytes, bool given, VkBuffer* out) {
+    VkExternalMemoryBufferCreateInfo e{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+    e.handleTypes = given_.hardwareBuffer != nullptr ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID : VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+    VkBufferCreateInfo b{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, given ? &e : nullptr};
+    b.size = bytes;
+    b.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+              VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    return f_.CreateBuffer(device_, &b, nullptr, out);
+}
+
+uint32_t Driver::typeOf(uint32_t types, bool shared) const {
+    // both sides see it: rather as the processor's caches do, for what the GPU writes is read here; an image is the GPU's alone
+    const VkMemoryPropertyFlags must = shared ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : 0;
+    const VkMemoryPropertyFlags likes = shared ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    uint32_t type = ~0u;
+    for (uint32_t n = 0; n < memories_.memoryTypeCount; n++) {
+        const VkMemoryPropertyFlags has = memories_.memoryTypes[n].propertyFlags;
+        if ((types >> n & 1) == 0 || (has & must) != must || (has & (VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)) != 0) continue;
+        if ((has & likes) == likes) return n;
+        if (type == ~0u) type = n;
+    }
+    return type;
+}
+
+// The whole of what was given as the driver's memory; its buffers come one by one (adopt)
+bool Driver::takeGiven(PFN_vkGetInstanceProcAddr get, std::string* why) {
+    auto bad = [&](const std::string& what) { return *why = name_ + ": " + what, false; };
+    const bool android = given_.hardwareBuffer != nullptr;
+    const auto handle = android ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID : VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+    // (the one thing asked of a driver that wants a buffer to have its memory alone is that it is not such a driver)
+    if (auto ask = reinterpret_cast<PFN_vkGetPhysicalDeviceExternalBufferProperties>(get(instance_, "vkGetPhysicalDeviceExternalBufferProperties"))) {
+        VkPhysicalDeviceExternalBufferInfo i{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+        i.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, i.handleType = handle;
+        VkExternalBufferProperties p{VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+        ask(gpu_, &i, &p);
+        const VkExternalMemoryFeatureFlags can = p.externalMemoryProperties.externalMemoryFeatures;
+        if ((can & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) == 0) return bad("a buffer over memory it is given is not to be had");
+        if (can & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT) return bad("one buffer alone over memory it is given");
+    }
+    VkBuffer probe = VK_NULL_HANDLE;
+    if (const VkResult r = bufferOver(kPage, true, &probe)) return bad(std::string("a buffer over memory it is given: ") + nameOf(r));
+    VkMemoryRequirements needs;
+    f_.GetBufferMemoryRequirements(device_, probe, &needs);
+    f_.DestroyBuffer(device_, probe, nullptr);
+    VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    a.allocationSize = given_.bytes;
+    VkImportMemoryHostPointerInfoEXT pointer{VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
+    ImportHardwareBuffer buffer{VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID, nullptr, given_.hardwareBuffer};
+    uint32_t types = 0;
+    VkResult r = VK_ERROR_EXTENSION_NOT_PRESENT;
+    if (android) {
+        const auto ask = reinterpret_cast<GetHardwareBufferProperties>(f_.GetDeviceProcAddr(device_, "vkGetAndroidHardwareBufferPropertiesANDROID"));
+        HardwareBufferProperties p{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID, nullptr, 0, 0};
+        if (ask != nullptr) r = ask(device_, given_.hardwareBuffer, &p);
+        types = p.memoryTypeBits, a.allocationSize = p.allocationSize, a.pNext = &buffer;
+        if (r == VK_SUCCESS && p.allocationSize < given_.bytes) return bad("a hardware buffer smaller than it was made");
+    } else {
+        const auto ask = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(f_.GetDeviceProcAddr(device_, "vkGetMemoryHostPointerPropertiesEXT"));
+        VkMemoryHostPointerPropertiesEXT p{VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+        if (ask != nullptr) r = ask(device_, handle, given_.at, &p);
+        types = p.memoryTypeBits, a.pNext = &pointer;
+        pointer.handleType = handle, pointer.pHostPointer = given_.at;
+    }
+    if (r != VK_SUCCESS) return bad(std::string("memory it is given: ") + nameOf(r));
+    // (a hardware buffer's type may say nothing of the processor's side of it, which is not the driver's: whether the two see
+    // each other's writes is tried, serve.hpp's regionWorks)
+    types &= needs.memoryTypeBits;
+    a.memoryTypeIndex = typeOf(types, true);
+    if (a.memoryTypeIndex == ~0u) a.memoryTypeIndex = typeOf(types, false);
+    if (a.memoryTypeIndex == ~0u) return bad("no type of memory for what it is given");
+    givenType_ = a.memoryTypeIndex;
+    if ((r = f_.AllocateMemory(device_, &a, nullptr, &givenMemory_))) return bad(std::string("memory it is given: ") + nameOf(r));
+    return true;
+}
+
+uint32_t Driver::adopt(uint64_t at, uint64_t bytes) {
+    std::lock_guard<std::mutex> g(lock_);
+    if (givenMemory_ == VK_NULL_HANDLE || bytes == 0 || at % kPage != 0 || at > given_.bytes || bytes > given_.bytes - at) return 0;
+    Memory m;
+    m.at = given_.at + at, m.bytes = bytes;
+    if (bufferOver(bytes, true, &m.alone) != VK_SUCCESS) return 0;
+    VkMemoryRequirements needs;
+    f_.GetBufferMemoryRequirements(device_, m.alone, &needs);
+    if ((needs.memoryTypeBits >> givenType_ & 1) == 0 || at % needs.alignment != 0 || needs.size > roundUp(bytes, kPage) ||
+        f_.BindBufferMemory(device_, m.alone, givenMemory_, at) != VK_SUCCESS) {
+        f_.DestroyBuffer(device_, m.alone, nullptr);
+        return 0;
+    }
+    memory_[nextMemory_] = m;
+    return nextMemory_++;
+}
+
 bool Driver::addPiece(Heap* heap, uint64_t bytes, uint32_t types, bool buffers, std::string* why) {
     auto bad = [&](const char* what, VkResult r) {
         *why = std::string(what) + ": " + nameOf(r);
@@ -56,28 +148,12 @@ bool Driver::addPiece(Heap* heap, uint64_t bytes, uint32_t types, bool buffers, 
     Heap::Piece p;
     p.bytes = bytes;
     if (buffers) {
-        VkBufferCreateInfo b{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        b.size = bytes;
-        b.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                  VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-        if (const VkResult r = f_.CreateBuffer(device_, &b, nullptr, &p.buffer)) return bad("a buffer", r);
+        if (const VkResult r = bufferOver(bytes, false, &p.buffer)) return bad("a buffer", r);
         VkMemoryRequirements needs;
         f_.GetBufferMemoryRequirements(device_, p.buffer, &needs);
         types = needs.memoryTypeBits, bytes = needs.size;
     }
-    // both sides see it: rather as the processor's caches do, for what the GPU writes is read here; an image is the GPU's alone
-    const VkMemoryPropertyFlags must = buffers ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : 0;
-    const VkMemoryPropertyFlags likes = buffers ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-    uint32_t type = ~0u;
-    for (uint32_t n = 0; n < memories_.memoryTypeCount; n++) {
-        const VkMemoryPropertyFlags has = memories_.memoryTypes[n].propertyFlags;
-        if ((types >> n & 1) == 0 || (has & must) != must || (has & (VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)) != 0) continue;
-        if (type == ~0u) type = n;
-        if ((has & likes) == likes) {
-            type = n;
-            break;
-        }
-    }
+    const uint32_t type = typeOf(types, buffers);
     VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     a.allocationSize = bytes, a.memoryTypeIndex = type;
     VkResult r = type == ~0u ? VK_ERROR_OUT_OF_DEVICE_MEMORY : f_.AllocateMemory(device_, &a, nullptr, &p.memory);
@@ -109,7 +185,7 @@ void* Driver::allocate(uint64_t bytes, uint32_t* memory) {
     Heap::Room r;
     if (bytes > kMostMemory || !room(bytes, &r)) return why_.clear(), nullptr;
     *memory = nextMemory_++;
-    memory_[*memory] = Memory{r, false};
+    memory_[*memory].room = r;
     uint8_t* at = shared_[r.piece].at + r.at;
     memset(at, 0, size_t(r.bytes));
     return at;
@@ -118,7 +194,8 @@ void Driver::release(uint32_t memory) {
     std::lock_guard<std::mutex> g(lock_);
     const auto it = memory_.find(memory);
     if (it == memory_.end() || it->second.own) return;
-    shared_.give(it->second.room);
+    if (it->second.alone != VK_NULL_HANDLE) f_.DestroyBuffer(device_, it->second.alone, nullptr);
+    else shared_.give(it->second.room);
     memory_.erase(it);
 }
 
@@ -736,6 +813,12 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
     }
     namesFormats_ = take("VK_KHR_image_format_list");
     mirrorsOnce_ = take("VK_KHR_sampler_mirror_clamp_to_edge");
+    if (given_.hardwareBuffer != nullptr) {
+        // (the second is what the first asks for)
+        if (!take("VK_ANDROID_external_memory_android_hardware_buffer") || !take("VK_EXT_queue_family_foreign")) return bad(name_ + " takes no hardware buffer");
+    } else if (given_.at != nullptr && !take("VK_EXT_external_memory_host")) {
+        return bad(name_ + " takes no memory by its address");
+    }
     const bool stencils = take("VK_EXT_shader_stencil_export"), layers = take("VK_EXT_shader_viewport_index_layer");
     f_.GetPhysicalDeviceFeatures2(gpu_, &has);
     VkPhysicalDeviceFeatures& core = has.features;
@@ -798,6 +881,7 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
     if (r == VK_SUCCESS) r = f_.CreateFence(device_, &fc, nullptr, &fence_);
     if (r == VK_SUCCESS) r = f_.CreatePipelineCache(device_, &cc, nullptr, &cache_);
     if (r != VK_SUCCESS) return bad(name_ + ": " + nameOf(r));
+    if (given_.at != nullptr && !takeGiven(get, why)) return false;
     if (allocate(kPage, &zeros_) == nullptr) return bad(name_ + " gives no memory both sides see");
     memory_[zeros_].own = true;
     return true;
@@ -825,6 +909,10 @@ Driver::~Driver() {
         for (Heap& h : images_) {
             for (const Heap::Piece& p : h.pieces()) f_.FreeMemory(device_, p.memory, nullptr);
         }
+        for (const auto& [id, m] : memory_) {
+            if (m.alone != VK_NULL_HANDLE) f_.DestroyBuffer(device_, m.alone, nullptr);
+        }
+        if (givenMemory_ != VK_NULL_HANDLE) f_.FreeMemory(device_, givenMemory_, nullptr);
         for (const Heap::Piece& p : shared_.pieces()) f_.DestroyBuffer(device_, p.buffer, nullptr), f_.FreeMemory(device_, p.memory, nullptr);
         f_.DestroyPipelineCache(device_, cache_, nullptr);
         f_.DestroyFence(device_, fence_, nullptr);
@@ -835,7 +923,8 @@ Driver::~Driver() {
     if (library_ != nullptr) dlclose(library_);
 }
 
-std::unique_ptr<Link> openDriver(void* get, bool foreign, std::string* why) {
+namespace {
+std::unique_ptr<Driver> openOne(void* get, bool foreign, const Given& given, std::string* why) {
     void* library = nullptr;
     if (get == nullptr) {
         for (const char* name : {"libvulkan.so", "libvulkan.so.1", "libvulkan.dylib"}) {
@@ -848,9 +937,13 @@ std::unique_ptr<Link> openDriver(void* get, bool foreign, std::string* why) {
             return nullptr;
         }
     }
-    auto d = std::make_unique<Driver>(foreign);
+    auto d = std::make_unique<Driver>(foreign, given);
     if (!d->open(reinterpret_cast<PFN_vkGetInstanceProcAddr>(get), library, why)) return nullptr;
     return d;
 }
+}  // namespace
+
+std::unique_ptr<Link> openDriver(void* get, bool foreign, std::string* why) { return openOne(get, foreign, {}, why); }
+std::unique_ptr<Driver> openDriver(void* get, const Given& given, std::string* why) { return openOne(get, true, given, why); }
 
 }  // namespace arcturus::engine::vulkan

@@ -128,7 +128,9 @@ void Driver::barrier() {
 bool Driver::range(const Place& p, uint64_t bytes, Range* out) {
     const Memory* m = find(memory_, p.memory, "memory");
     if (m == nullptr) return false;
-    if (p.offset > m->room.bytes || bytes > m->room.bytes - p.offset) return failed(std::to_string(bytes) + " bytes at " + std::to_string(p.offset) + " of " + std::to_string(m->room.bytes));
+    const uint64_t most = m->alone != VK_NULL_HANDLE ? m->bytes : m->room.bytes;
+    if (p.offset > most || bytes > most - p.offset) return failed(std::to_string(bytes) + " bytes at " + std::to_string(p.offset) + " of " + std::to_string(most));
+    if (m->alone != VK_NULL_HANDLE) return *out = Range{m->alone, p.offset, m->at + p.offset}, true;
     const Heap::Piece& piece = shared_[m->room.piece];
     *out = Range{piece.buffer, m->room.at + p.offset, piece.at + m->room.at + p.offset};
     return true;
