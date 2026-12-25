@@ -172,6 +172,8 @@ public:
 	 * of two frames in one picture.
 	 */
 	volatile uint32_t               shownReading;
+	uint32_t                        promised;       /* submissions that will draw into it, not given yet (BoardGPU.cpp promise(), under its lock) */
+	volatile bool                   everShown;      /* a swap has had it on the panel (MiniIOMobileFramebuffer show()) */
 	struct minisurf_result          info;           /* addresses not filled in */
 	struct minisurf_plane           planes[MINISURF_MAX_PLANES];
 	OSDictionary *                  values;
@@ -261,6 +263,8 @@ void            MiniIOSurfaceLockReport(uint64_t * syncs, uint64_t * waits, uint
 void            MiniIOSurfaceClearKept(void);
 /* Wait, for so many milliseconds at most, until the GPU is done with a surface's pixels (BoardGPU.cpp). */
 bool            MiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds);
+/* ... and until the submissions promised for them (kDarwinPromise) have been given to it: false, not within MILLISECONDS. */
+bool            MiniIOSurfaceGiven(MiniIOSurface * surface, uint64_t milliseconds);
 /* A GPU's write of the pixels named (GsiGpu.cpp, before it runs; BoardGPU.cpp, as it is given to the GPU, `drawn` set
  * first: a lock taken for the new seed waits for it): the seed moves once for it, as a Metal submission moves it. */
 void            MiniIOSurfaceSeedForGPU(MiniIOSurface * surface);

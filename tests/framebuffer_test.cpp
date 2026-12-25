@@ -144,6 +144,18 @@ MiniIOSurfaceDrawn(MiniIOSurface *, uint64_t)
 	}
 	return true;
 }
+static MiniIOSurface * volatile not_given;      /* its frame's submission is promised, and not at the GPU yet */
+static volatile unsigned given_waits;
+bool
+MiniIOSurfaceGiven(MiniIOSurface * surface, uint64_t milliseconds)
+{
+	CHECK(surface->everShown, "a promise may be made for it from now on");
+	for (uint64_t i = 0; not_given == surface && i < 2 * milliseconds; i++) {
+		given_waits += i == 0;
+		usleep(500);
+	}
+	return not_given != surface;
+}
 MiniIOSurface * MiniIOSurfaceCreateSimple(uint32_t width, uint32_t height, uint32_t) { return surface(width, height); }
 void MiniIOSurfaceCost(uint32_t * made, uint64_t * making, uint32_t * freed, uint64_t * freeing, uint32_t * again)
 { *made = *freed = *again = 0; *making = *freeing = 0; }
@@ -652,6 +664,33 @@ swap_given_up(void)
 	MiniIOSurfaceDrop(red);
 	MiniIOSurfaceDrop(green);
 	MiniIOSurfaceDrop(window);
+	closed(client);
+	CHECK(surfaces_there() == 0, "%u surfaces left", surfaces_there());
+}
+
+/* a frame swapped before the submission that draws it is there, as the window server's are: shown once that has come */
+static void
+promised(void)
+{
+	display(100, 100, 100, 100);
+	IOMobileFramebufferUserClient * client = opened(fake_program());
+	MiniIOSurface * red = filled(100, 100, RED), * green = filled(100, 100, GREEN);
+
+	shown(client, swap().set(0, red));
+	CHECK(panel_is(0, 0, 100, 100, RED) && given_waits == 0, "red, with nothing to wait for");
+	not_given = green;
+	ended(client, swap().set(0, green));
+	usleep(5000);
+	CHECK(given_waits == 1 && panel_is(0, 0, 100, 100, RED), "red still: green is not drawn");
+	not_given = NULL;
+	settled();
+	CHECK(panel_is(0, 0, 100, 100, GREEN), "green");
+	not_given = red;                                /* (a promise that is not kept) */
+	shown(client, swap().set(0, red));
+	CHECK(given_waits == 2 && panel_is(0, 0, 100, 100, RED), "shown all the same");
+	not_given = NULL;
+	MiniIOSurfaceDrop(red);
+	MiniIOSurfaceDrop(green);
 	closed(client);
 	CHECK(surfaces_there() == 0, "%u surfaces left", surfaces_there());
 }
@@ -1184,7 +1223,7 @@ main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "one_frame", one_frame }, { "scaled", scaled }, { "behind_the_layers", behind_the_layers },
-		{ "layer_that_stands", layer_that_stands }, { "swap_given_up", swap_given_up }, { "strange_numbers", strange_numbers },
+		{ "layer_that_stands", layer_that_stands }, { "swap_given_up", swap_given_up }, { "promised", promised }, { "strange_numbers", strange_numbers },
 		{ "rows_that_wrap", rows_that_wrap },		{ "video", video }, { "light", light }, { "flipping", flipping }, { "refreshes_told", refreshes_told },
 		{ "planes", planes }, { "planes_video", planes_video }, { "planes_refused", planes_refused },
 		{ "planes_two_mixers", planes_two_mixers }, { "planes_underrun", planes_underrun }, { "planes_square", planes_square },

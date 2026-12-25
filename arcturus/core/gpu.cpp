@@ -131,6 +131,16 @@ std::unique_ptr<Bo> Gpu::surfaceBo(uint32_t surfaceId, SurfaceInfo* out, int* er
     return std::unique_ptr<Bo>(new Bo(*this, s.handle, s.size, info.value, t_->map(s.handle, s.size)));
 }
 
+bool Gpu::promise(uint32_t surfaceId) {
+    DarwinPromise p{surfaceId, 1};
+    return t_->call(kDarwinPromise, &p, sizeof(p)) == 0 && p.made != 0;
+}
+
+void Gpu::promiseKept(uint32_t surfaceId) {
+    DarwinPromise p{surfaceId, 0};
+    t_->call(kDarwinPromise, &p, sizeof(p));
+}
+
 void Gpu::disown(Bo& bo) {
     if (bo.cpu_ != nullptr) {
         t_->unmap(bo.handle_, bo.cpu_);

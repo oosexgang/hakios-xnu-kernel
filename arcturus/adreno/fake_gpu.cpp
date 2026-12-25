@@ -253,6 +253,11 @@ void FakeGpu::addSurface(uint32_t id, uint32_t width, uint32_t height, uint32_t 
     surfaces_[id] = std::move(s);
 }
 
+void FakeGpu::surfaceShown(uint32_t id) {
+    std::lock_guard<std::mutex> g(lock_);
+    surfaces_.at(id).shown = true;
+}
+
 std::vector<uint8_t> FakeGpu::surfaceBytes(uint32_t id) {
     std::lock_guard<std::mutex> g(lock_);
     auto it = surfaces_.find(id);
@@ -2998,6 +3003,21 @@ int FakeGpu::call(uint32_t request, void* data, size_t size) {
         r->handle = s.handle = nextHandle_++;
         buffers_.emplace(r->handle, std::move(b));
         bufferSurface_[r->handle] = r->surface;
+        return 0;
+    }
+    case kDarwinPromise: {   // (as the kernel's: of a surface the display has shown, four at a time)
+        if (size != sizeof(DarwinPromise)) return EINVAL;
+        auto* p = static_cast<DarwinPromise*>(data);
+        auto it = surfaces_.find(p->surface);
+        auto had = std::find(promised_.begin(), promised_.end(), p->surface);
+        if (p->made == 0) {
+            if (had == promised_.end()) return ENOENT;
+            promised_.erase(had);
+            return 0;
+        }
+        if (it == surfaces_.end()) return ENOENT;
+        p->made = it->second.shown && promised_.size() < 4;
+        if (p->made != 0) promised_.push_back(p->surface);
         return 0;
     }
     case kSubmitQueueNew: {

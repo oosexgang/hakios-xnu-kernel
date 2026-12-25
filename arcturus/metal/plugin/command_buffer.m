@@ -434,6 +434,7 @@ HM_REFUSES_OUT_LOUD
 
 - (id)computeCommandEncoder
 {
+	_surfacesUnknown = YES;
 	return [[[ArcturusComputeCommandEncoder alloc] initWithDarwinCommandBuffer:self] autorelease];
 }
 
@@ -452,6 +453,7 @@ HM_REFUSES_OUT_LOUD
 
 - (id)blitCommandEncoder
 {
+	_surfacesUnknown = YES;
 	return [[[ArcturusBlitCommandEncoder alloc] initWithDarwinCommandBuffer:self] autorelease];
 }
 
@@ -480,10 +482,32 @@ HM_REFUSES_OUT_LOUD
 													     colorTexture:texture] autorelease];
 
 		hm_shadow_targets(descriptor, (id<MTLCommandBuffer>)self);
+		[self darwinDrawsInto:descriptor];
 
 		[encoder darwinKeepAttachments:descriptor];
 		[encoder darwinTakeResolves:descriptor];   /* hm_read_render_pass judged them */
 		return encoder;
+	}
+}
+
+/* the surfaces a pass writes, for the display to be told of at the commit */
+- (void)darwinDrawsInto:(MTLRenderPassDescriptor *)descriptor
+{
+	for (NSUInteger i = 0; i < 16 && !_surfacesUnknown; i++) {
+		MTLRenderPassColorAttachmentDescriptor *c = [[descriptor colorAttachments] objectAtIndexedSubscript:i / 2];
+		id<MTLTexture> t = i % 2 == 0 ? [c texture] : [c resolveTexture];
+		const uint32_t surface = t != nil && [t iosurface] != NULL ? IOSurfaceGetID([t iosurface]) : 0;
+		unsigned k = 0;
+
+		while (k < _surfaceCount && _surfaces[k] != surface) k++;
+		if (surface == 0 || k < _surfaceCount) {
+			continue;
+		}
+		if (k == HM_SURFACES) {
+			_surfacesUnknown = YES;
+			return;
+		}
+		_surfaces[_surfaceCount++] = surface;
 	}
 }
 
@@ -500,6 +524,7 @@ HM_REFUSES_OUT_LOUD
 		return nil;
 	}
 	hm_shadow_targets(descriptor, (id<MTLCommandBuffer>)self);
+	[self darwinDrawsInto:descriptor];
 	return [[[ArcturusParallelRenderCommandEncoder alloc] initWithDarwinCommandBuffer:self pass:&pass colorTexture:texture
 											descriptor:descriptor] autorelease];
 }
@@ -557,6 +582,19 @@ HM_REFUSES_OUT_LOUD
 }
 
 /* the commit itself, when nothing the queue is to run before it is still to come */
+static BOOL
+hm_ahead_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		char val[16] = "";
+
+		on = !hm_boot_arg_value("metal_ahead=", val, sizeof(val)) || val[0] != '0';
+	}
+	return on != 0;
+}
+
 - (void)darwinCommitNow
 {
 	BOOL met = YES;
@@ -641,16 +679,20 @@ HM_REFUSES_OUT_LOUD
 	}
 	{
 		const double began = hm_fps_on() ? hm_now() : 0.0;
+		/* (a turned framebuffer's surface, a copy at the commit, is not among them; metal_ahead=0: as it was) */
+		const BOOL ahead = arcturus_engine_cb_commit_ahead(_cb, hm_completed, self, _surfaces,
+		    hm_ahead_on() && !_surfacesUnknown && [_turned count] == 0 ? _surfaceCount : 0) != 0;
 
-		arcturus_engine_cb_commit(_cb, hm_completed, self);
 		/*
 		 * Until it has reached the kernel, with deferred recording too: the window server hands the surface to the display
 		 * right after this. The display knows only of work it has been given, so it put the surface on the panel as an
 		 * earlier buffer of the frame had left it; this buffer, which draws into it, then waited in the kernel for the
 		 * panel to let the surface go, which it does for a newer frame alone: 30 ms, GPU_SHOWN_WAIT_MS, some 25 times a second
-		 * (POCO X5 Pro, 2026-12-25). The recording has been going on beside the caller all along: what is left is its end.
+		 * (POCO X5 Pro, 2026-12-25). The recording has been going on beside the caller all along: what is left is its end,
+		 * still 2 ms of a frame of 14 there. Not where the kernel could be told that the work is coming (AHEAD): the
+		 * display waits for it, and the caller goes on to its next frame.
 		 */
-		arcturus_engine_cb_wait_scheduled(_cb);
+		if (!ahead) arcturus_engine_cb_wait_scheduled(_cb);
 		if (began != 0.0) hm_fps_commit(hm_now() - began);
 		if (_sent != NULL) dispatch_semaphore_signal(_sent);
 	}

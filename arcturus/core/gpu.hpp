@@ -36,6 +36,7 @@ enum Request : uint32_t {
     kWaitFence = 0x47,
     kSubmitQueueNew = 0x4a,
     kSubmitQueueClose = 0x4b,
+    kDarwinPromise = 0x79,   // darwin's own (BoardGPU.cpp promise): a submission that draws into a surface is on its way
     kDarwinSurface = 0x7e,   // darwin's own (BoardGPU.cpp surfaceBuffer): an IOSurface's memory as a buffer, by the surface's ID
 };
 
@@ -64,6 +65,8 @@ struct DrmGemClose { uint32_t handle, pad; };
 // FourCC, 'BGRA' and so on) and PLANES
 struct DarwinSurface { uint32_t surface, handle; uint64_t size; uint32_t offset, rowBytes, width, height, pixelFormat, planes; };
 constexpr uint32_t kDarwinDescribe = 0xffffffffu;
+// struct darwin_promise: MADE 1 a promise, back 0 where the kernel does not take it; 0 once it is kept
+struct DarwinPromise { uint32_t surface, made; };
 
 static_assert(sizeof(MsmParam) == 24 && sizeof(MsmGemNew) == 16 && sizeof(MsmGemInfo) == 24, "msm_drm.h layout");
 static_assert(sizeof(MsmSubmitCmd) == 32 && sizeof(MsmSubmitBo) == 16 && sizeof(MsmGemSubmit) == 72, "msm_drm.h layout");
@@ -246,6 +249,11 @@ public:
     // a Bo whose handle another Bo already owns (surfaceBo's second answer for a surface): its mapping undone, the
     // handle left open for the owner to close
     void disown(std::unique_ptr<Bo> bo);
+    // The display told that a submission drawing into the surface is still being recorded: a swap of it waits for that
+    // one. False: not taken (a surface the display has not shown, a kernel or a device without this), and the submission
+    // must be given before anybody is told of the surface. Each taken is kept with promiseKept once it has been given.
+    bool promise(uint32_t surfaceId);
+    void promiseKept(uint32_t surfaceId);
     // the same, for a Bo a live object still holds (a surface handle taken over from a Buffer being destroyed): its
     // mapping undone and ownership dropped in place, so its ~Bo closes nothing
     void disown(Bo& bo);

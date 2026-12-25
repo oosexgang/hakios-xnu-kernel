@@ -357,6 +357,33 @@ void failTheOther(arcturus_engine_cb* cb, void* context) {
 }
 }  // namespace
 
+// The window server's frame, committed with its recording still going on: the display told of it instead of the caller waiting
+// (arcturus_engine_cb_commit_ahead). The kernel takes four such promises at a time: thirty frames go only if each is kept. A
+// surface the kernel knows nothing of: committed all the same, and the caller told to wait.
+TEST(c_api_a_frame_for_the_display_is_promised_and_kept) {
+    arcturus_engine_device* d = arcturus_engine_open_fake();
+    arcturus_engine_queue* q = arcturus_engine_queue_new(d);
+    arcturus_engine_texture* t =
+        arcturus_engine_texture_new_iosurface(d, ARCTURUS_ENGINE_FAKE_SURFACE, 0, 80, 16, 16, ARCTURUS_ENGINE_TEXTURE_USAGE_RENDER_TARGET);
+    CHECK(t != nullptr);
+    const uint32_t shown[2] = {ARCTURUS_ENGINE_FAKE_SURFACE, 1234};
+    arcturus_engine_queue_set_deferred(q, 1);
+    for (int round = 0; round < 33; round++) {
+        arcturus_engine_cb* cb = arcturus_engine_cb_new(q);
+        struct arcturus_engine_render_pass green = passInto(t, 2, 1, {0.0, 1.0, 0.0, 1.0}, {0, 0, 0, 0});
+        CHECK_EQ(arcturus_engine_cb_clear(cb, &green), 0);
+        // (the last three: with a surface that is not there, and none at all)
+        CHECK_EQ(arcturus_engine_cb_commit_ahead(cb, nullptr, nullptr, shown, round < 30 ? 1 : round < 32 ? 2 : 0), round < 30 ? 1 : 0);
+        arcturus_engine_cb_wait(cb);
+        CHECK(arcturus_engine_cb_status(cb) == ARCTURUS_ENGINE_COMPLETED);
+        arcturus_engine_cb_free(cb);
+    }
+    arcturus_engine_texture_free(t);
+    arcturus_engine_queue_set_deferred(q, 0);
+    arcturus_engine_queue_free(q);
+    arcturus_engine_close(d);
+}
+
 // Each queue that records deferred has a thread of its own. A handler run on one of them, that records into another queue's
 // command buffer, is a caller like any: its work is posted there, behind what was posted before it.
 TEST(c_api_one_queues_thread_records_nothing_for_another) {

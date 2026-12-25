@@ -538,7 +538,10 @@ arcturus_engine_device* arcturus_engine_open(void) {
 
 arcturus_engine_device* arcturus_engine_open_fake(void) {
     setTarget(Target{Executor::kAdreno, a6xx::kChipId});
-    return deviceOn(std::make_unique<FakeGpu>(true));
+    auto fake = std::make_unique<FakeGpu>(true);
+    fake->addSurface(ARCTURUS_ENGINE_FAKE_SURFACE, 16, 16, 64, 0x42475241);   // 'BGRA', as the display's
+    fake->surfaceShown(ARCTURUS_ENGINE_FAKE_SURFACE);
+    return deviceOn(std::move(fake));
 }
 
 extern "C++" arcturus_engine_device* arcturus::engine::openOver(std::unique_ptr<Transport> t) {
@@ -2598,6 +2601,30 @@ void arcturus_engine_cb_commit(arcturus_engine_cb* cb, void (*callback)(arcturus
         cb->cb->addCompletedHandler([cb, callback, context](CommandBuffer&) { callback(cb, context); });
     }
     cb->cb->commit();
+}
+
+int arcturus_engine_cb_commit_ahead(arcturus_engine_cb* cb, void (*callback)(arcturus_engine_cb*, void*), void* context, const uint32_t* surfaces,
+                                    unsigned count) {
+    if (!deferring(cb)) {
+        arcturus_engine_cb_commit(cb, callback, context);
+        return 1;   // (given already)
+    }
+    Gpu* gpu = &cb->cb->gpu();
+    std::vector<uint32_t> promised;
+    while (promised.size() < count && gpu->promise(surfaces[promised.size()])) promised.push_back(surfaces[promised.size()]);
+    const bool all = count != 0 && promised.size() == count;
+    if (!all) {
+        for (const uint32_t s : promised) gpu->promiseKept(s);
+        arcturus_engine_cb_commit(cb, callback, context);
+        return 0;
+    }
+    // (kept whether or not the commit came to a submission: one that failed draws nothing, and nothing waits for it.
+    // GPU outlives the job: the device goes after its queues, and a queue's recorder is drained before it does)
+    cb->deferrer->post(cb->pending, [cb, callback, context, gpu, promised] {
+        arcturus_engine_cb_commit(cb, callback, context);
+        for (const uint32_t s : promised) gpu->promiseKept(s);
+    });
+    return 1;
 }
 
 void arcturus_engine_cb_wait(arcturus_engine_cb* cb) {

@@ -261,6 +261,79 @@ MiniIOSurfaceDrawn(MiniIOSurface * surface, uint64_t milliseconds)
 	return done;
 }
 
+bool
+MiniIOSurfaceGiven(MiniIOSurface * surface, uint64_t milliseconds)
+{
+	uint64_t deadline;
+	bool given;
+
+	if (gGPULock == NULL) {
+		return true;
+	}
+	clock_interval_to_deadline((uint32_t) milliseconds, NSEC_PER_MSEC, &deadline);
+	IOLockLock(gGPULock);
+	while (!(given = surface->promised == 0) && mach_absolute_time() < deadline) {
+		(void) IOLockSleepDeadline(gGPULock, &surface->promised, deadline, THREAD_UNINT);
+	}
+	IOLockUnlock(gGPULock);
+	return given;
+}
+
+/* The promise in PLACE is kept, or its client is gone: with the lock held. */
+void
+DarwinGPUUserClient::kept(unsigned place)
+{
+	MiniIOSurface * s = fPromised[place];
+
+	fPromised[place] = NULL;
+	if (--s->promised == 0) {
+		IOLockWakeup(gGPULock, &s->promised, false);
+	}
+	MiniIOSurfaceDrop(s);
+}
+
+/*
+ * A submission that will draw into a surface, or is given now (kDarwinPromise). The window server swaps right after it has
+ * committed its frame, and the frame's commands are recorded by a thread of the engine's beside it: it waited for that thread
+ * at each commit, 2 ms of a frame of 14 (POCO X5 Pro, Control Center opening), so that the swap would find the frame's
+ * submission here. Now the swap waits, which has the frame before on the panel meanwhile, and the window server goes on.
+ */
+IOReturn
+DarwinGPUUserClient::promise(struct darwin_promise * request)
+{
+	MiniIOSurface * s = NULL;
+	unsigned place = 0;
+
+	if (request->made != 0 && (s = MiniIOSurfaceCopy(request->surface)) == NULL) {
+		return kIOReturnNotFound;
+	}
+	IOLockLock(gGPULock);
+	if (s == NULL) {
+		while (place < GPU_PROMISES && (fPromised[place] == NULL || fPromised[place]->sid != request->surface)) {
+			place++;
+		}
+		if (place < GPU_PROMISES) {
+			kept(place);
+		}
+		IOLockUnlock(gGPULock);
+		return place < GPU_PROMISES ? kIOReturnSuccess : kIOReturnNotFound;
+	}
+	while (place < GPU_PROMISES && fPromised[place] != NULL) {
+		place++;
+	}
+	if (place < GPU_PROMISES && s->everShown && !fClosed) {
+		fPromised[place] = s;
+		s->promised++;
+		s = NULL;
+	}
+	IOLockUnlock(gGPULock);
+	if (s != NULL) {
+		request->made = 0;
+		MiniIOSurfaceDrop(s);
+	}
+	return kIOReturnSuccess;
+}
+
 /*
  * Boot-arg touch_lat=1: a line for every wait of a program's for the GPU that took a millisecond or
  * more ("tl: f KIND US at US"), for telling apart what holds a frame up (tools/frames.py).
@@ -1142,6 +1215,11 @@ DarwinGPUUserClient::reap(void)
 void
 DarwinGPUUserClient::giveBack(void)
 {
+	for (unsigned i = 0; i < GPU_PROMISES; i++) {
+		if (fPromised[i] != NULL) {
+			kept(i);
+		}
+	}
 	for (uint32_t i = 0; i < GPU_BUFFERS; i++) {
 		if (fBuffers[i].memory != NULL) {
 			freeBuffer(&fBuffers[i]);
@@ -1998,6 +2076,7 @@ DarwinGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments
 		struct darwin_host host;
 		struct darwin_user_memory user;
 		struct darwin_show show;
+		struct darwin_promise promise;
 		struct darwin_worked worked;
 		struct darwin_boot_progress progress;
 	} r;
@@ -2141,6 +2220,9 @@ DarwinGPUUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments
 		}
 		break;
 	}
+	case kDarwinPromise:
+		ret = promise(&r.promise);
+		break;
 	case kDarwinShow:
 		ret = show(&r.show);
 		break;

@@ -15,6 +15,11 @@ tags yet, so the current work is one section.
   the Control Center opened 37 and 46; the slowest pass seen 40.6 ms and 8.2. The phone was at 76 C in the first run and 65 in the second,
   so part of the difference may be the heat's. The plate over the screen while shaders were compiled is gone.
 
+- **The window server no longer waits for its frame to be recorded.** It swaps right after its commit, and the display knew only of
+  work the GPU had been given, so each commit waited for the engine's recording thread: 2.1 ms of a frame of 14 as the Control
+  Center opens on a POCO X5 Pro. The plug-in now tells the kernel that the drawing of a surface is on its way (`kDarwinPromise`), the display
+  waits for it, and the window server goes on to its next frame; `metal_ahead=0` is as it was. **Not run on a phone yet.**
+
 - **The same gestures in every run.** `JOBS_MORE=com.darwin.gestures` in the small image unlocks the phone, turns the home screen's pages,
   scrolls Settings, opens Contacts and the Control Center, three times over, so that two builds can be compared.
   `JOBS_ENV="LABEL NAME=VALUE"` gives one of Apple's jobs a variable.

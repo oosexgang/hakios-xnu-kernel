@@ -505,12 +505,61 @@ panel(void)
 	CHECK(call(client, kDarwinShow, &r) == kIOReturnBadArgument && shown == 1, "rows shorter than the picture");
 }
 
+/* the display's wait for a frame whose submission is still being recorded, and who may have it wait */
+static volatile int waited;             /* 0 not yet, 1 given, -1 given up */
+static void *
+waits_for(void * surface)
+{
+	waited = MiniIOSurfaceGiven((MiniIOSurface *) surface, 300) ? 1 : -1;
+	return NULL;
+}
+
+static void
+promised(void)
+{
+	task_t task = fake_current_task = fake_program();
+	DarwinGPUUserClient * client = opened(task), * other = opened(task);
+	MiniIOSurface * s = the_surface = new MiniIOSurface();
+	struct darwin_promise r = { 7, 1 };
+	pthread_t display;
+
+	s->init();
+	s->holders = 1;
+	s->sid = 7;
+	CHECK(call(client, kDarwinPromise, &r) == kIOReturnSuccess && r.made == 0, "not for one the display never had");
+	CHECK(s->promised == 0 && s->holders == 1, "%u promised, %d hold it", s->promised, (int) s->holders);
+	s->everShown = true;
+	r.made = 1;
+	CHECK(call(client, kDarwinPromise, &r) == kIOReturnSuccess && r.made == 1, "taken");
+	pthread_create(&display, NULL, waits_for, s);
+	usleep(20000);
+	CHECK(waited == 0, "the display waits");
+	r.made = 0;
+	CHECK(call(other, kDarwinPromise, &r) != kIOReturnSuccess && s->promised == 1, "another client does not keep it");
+	CHECK(call(client, kDarwinPromise, &r) == kIOReturnSuccess, "kept");
+	pthread_join(display, NULL);
+	CHECK(waited == 1 && s->holders == 1, "and waits no longer");
+	for (unsigned i = 0; i < GPU_PROMISES + 2; i++) {
+		r.made = 1;
+		CHECK(call(client, kDarwinPromise, &r) == kIOReturnSuccess && r.made == (i < GPU_PROMISES), "%u", i);
+	}
+	waits_for(s);
+	CHECK(waited == -1, "one that is not kept is given up");
+	r.surface = 8;
+	r.made = 1;
+	CHECK(call(client, kDarwinPromise, &r) != kIOReturnSuccess, "no such surface");
+	closed(client);
+	CHECK(s->promised == 0 && s->holders == 1, "gone with their client: %u, %d", s->promised, (int) s->holders);
+	closed(other);
+	MiniIOSurfaceDrop(s);
+}
+
 int
 main(int argc, char ** argv)
 {
 	static const struct { const char * name; void (* run)(void); } scenarios[] = {
 		{ "buffers", buffers }, { "spare", spare }, { "spare_refused", spare_refused }, { "refused_and_stuck", refused_and_stuck },
-		{ "user_memory", user_memory }, { "quiet", quiet }, { "panel", panel },
+		{ "user_memory", user_memory }, { "quiet", quiet }, { "panel", panel }, { "promised", promised },
 	};
 
 	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {

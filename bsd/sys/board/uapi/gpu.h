@@ -30,6 +30,7 @@ enum {
 	kMsmSubmitQueueNew      = 0x4a,
 	kMsmSubmitQueueClose    = 0x4b,
 	kMsmSubmitQueueQuery    = 0x4c,
+	kDarwinPromise         = 0x79,         /* ours: a surface's drawing is on its way: the display waits for it */
 	kDarwinBootProgress    = 0x7a,         /* ours: how far the window server's shaders are, for the boot screen's bar */
 	kDarwinUserMemory      = 0x7b,         /* ours: pages of the caller's own as a buffer (Linux's userptr: darwin-metal, Turnip) */
 	kDarwinHost            = 0x7c,         /* ours: pages of the caller's own memory as a buffer (Metal's no-copy buffers) */
@@ -115,6 +116,15 @@ struct darwin_surface {
 	uint64_t size;                          /* how big it is, */
 	uint32_t offset, rowBytes;              /* where the pixels start in it and how long a row of them is, */
 	uint32_t width, height, pixelFormat, planes;    /* and what they are */
+};
+/*
+ * kDarwinPromise: MADE 1: a submission of this client's that draws into the surface is still being recorded, and a swap that
+ * comes before it is to wait for it. Taken for a surface that has been on the panel, and for GPU_PROMISES at a time: MADE
+ * goes back 1, or 0 where it was not taken and the submission has to be given before the swap. MADE 0: given, or given up.
+ * One that is never kept holds a swap up for SWAP_NEW_MS, and goes with its client.
+ */
+struct darwin_promise {
+	uint32_t surface, made;
 };
 struct darwin_show {
 	uint64_t pixels;

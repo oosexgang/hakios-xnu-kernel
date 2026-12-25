@@ -87,6 +87,8 @@ arcturus_engine_device *arcturus_engine_open(void);
 /* whether this driver's tables are for a GPU of that chip ID (arcturus_engine_open() refuses any other, with arcturus_engine_error()) */
 bool arcturus_engine_chip_known(uint32_t chip);
 /* (for the tests: a device on the fake GPU, which runs the packets in this process) */
+/* (with one IOSurface of 16x16 BGRA the display has shown, by this ID) */
+#define ARCTURUS_ENGINE_FAKE_SURFACE 1
 arcturus_engine_device *arcturus_engine_open_fake(void);
 /* a device with no GPU behind it: shaders, draws and copies run by this device's processor (cpu.hpp), on any machine.
  * arcturus_engine_open() gives this one when the environment has ARCTURUS_ENGINE_PROCESSOR=1. Functions are compiled for
@@ -755,6 +757,13 @@ void arcturus_engine_cb_set_threadgroup_length_at(arcturus_engine_cb *cb, unsign
 void arcturus_engine_cb_fail(arcturus_engine_cb *cb, const char *why);
 /* CALLBACK(CB, CONTEXT) runs once, after completion or error, on the queue's thread; may be NULL */
 void arcturus_engine_cb_commit(arcturus_engine_cb *cb, void (*callback)(arcturus_engine_cb *cb, void *context), void *context);
+/*
+ * The same for a buffer that draws into the COUNT IOSurfaces of these IDs, one of which the caller has the display show right
+ * after. Not 0: the display knows of the drawing already, though the recording thread may still be at it, and waits for it
+ * itself. 0: it does not, for one of them at least, and arcturus_engine_cb_wait_scheduled comes before the surface is shown.
+ */
+int arcturus_engine_cb_commit_ahead(arcturus_engine_cb *cb, void (*callback)(arcturus_engine_cb *cb, void *context), void *context,
+				    const uint32_t *surfaces, unsigned count);
 void arcturus_engine_cb_wait(arcturus_engine_cb *cb);
 /* until the commit has reached the kernel (Metal's waitUntilScheduled): with deferred recording arcturus_engine_cb_commit
  * only posts it to the queue's recording thread, and the GPU has nothing of it when that call returns */

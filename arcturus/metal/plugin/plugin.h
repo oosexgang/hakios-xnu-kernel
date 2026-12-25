@@ -646,6 +646,7 @@ struct hm_cb_part {
 	NSMutableArray *waits, *signals;
 };
 
+#define HM_SURFACES 4
 @interface ArcturusCommandBuffer : _MTLCommandBuffer {
 	ArcturusCommandQueue *_queue;
 	arcturus_engine_cb *_cb;
@@ -670,6 +671,9 @@ struct hm_cb_part {
 	unsigned _canaryCount;
 	uint64_t _commitSeq;                     /* (metal_canary) this process's commits, in order */
 	BOOL _wasHeld;                           /* (metal_canary) its commit was held for an event */
+	uint32_t _surfaces[HM_SURFACES];         /* the IOSurfaces its passes draw into, by ID (-darwinDrawsInto:) */
+	unsigned _surfaceCount;
+	BOOL _surfacesUnknown;                   /* ... more of them, or something that is not a pass may write one */
 }
 - (id)device;
 - (id)commandQueue;
@@ -684,6 +688,7 @@ struct hm_cb_part {
 - (void)darwinCanaryNote:(id)buffer offset:(uint64_t)offset stage:(unsigned)stage index:(unsigned)index;
 - (ArcturusBuffer *)darwinArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset;
 - (void)darwinTurnAtCommit:(id)texture;
+- (void)darwinDrawsInto:(MTLRenderPassDescriptor *)descriptor;
 - (arcturus_engine_cb *)darwinCommandBuffer;
 - (double)darwinCreatedAt;
 @end
