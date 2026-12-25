@@ -33,6 +33,8 @@
  *   thermal=2          held back as above
  *   th_trip=N th_clear=N th_critical=N   in tenths of a degree (default 700, 620, 950)
  *   th_period_ms=N     how often it looks (default 1000)
+ *   th_battery=N       the battery's temperature, in whole degrees, from which the trip is 70.0 C at most and the clear
+ *                      point 62.0 (default 43; 0: whatever the battery's is)
  *
  * sysctl hw.thermal: hottest (tenths of a degree), step and most (how far held back, of how far it can
  * be), trip, clear, critical (root may change them while it runs: tuning without a new kernel; each 0 to 125.0 C,
@@ -56,6 +58,7 @@
 #include <sys/errno.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
+#include <sys/board/battery.h>
 #include <sys/board/gpu.h>
 #include <sys/board/display.h>
 #include <sys/board/cpu.h>
@@ -253,12 +256,15 @@ apply(uint32_t s)
 #define PERIOD_MS       1000
 static uint32_t period_ms = PERIOD_MS;          /* boot-arg th_period_ms (100 to 10000) */
 
+static int32_t battery_warm = 43;               /* boot-arg th_battery */
+
 static int poke;
 
 static void
 th_thread(__unused void *argument, __unused wait_result_t result)
 {
 	uint32_t looks = 0, said_step = 0;
+	bool warm = true;                       /* the battery is (th_policy_for): until it is known not to be */
 	bool held_for_silence = false;          /* (said once each time it begins) */
 
 	for (;;) {
@@ -280,7 +286,14 @@ th_thread(__unused void *argument, __unused wait_result_t result)
 			if (now.clear < now.trip && now.trip < now.critical) {
 				in_force = now;
 			}
-			next = th_next_step(step, most, t, &in_force);
+			const bool was_warm = warm;
+			const int battery = darwin_battery_temperature();
+			const struct th_policy here = th_policy_for(in_force, battery, battery_warm, &warm);
+
+			if (warm != was_warm) {
+				say("thermal: the battery at %d C: held back from %d.%d C on\n", battery, here.trip / 10, here.trip % 10);
+			}
+			next = th_next_step(step, most, t, &here);
 			/*
 			 * nothing given back while a sensor that has answered before is silent: the hottest of the others may be
 			 * cool, but the silent one may be the one that was hot -- the processors' own, under them -- and taking the
@@ -407,6 +420,9 @@ darwin_thermal_init(void)
 	}
 	if (PE_parse_boot_argn("th_critical", &value, sizeof(value))) {
 		policy.critical = value;
+	}
+	if (PE_parse_boot_argn("th_battery", &value, sizeof(value)) && value >= 0 && value <= 100) {
+		battery_warm = value;
 	}
 	if (PE_parse_boot_argn("th_period_ms", &value, sizeof(value)) && value >= 100 && value <= 10000) {
 		period_ms = (uint32_t)value;

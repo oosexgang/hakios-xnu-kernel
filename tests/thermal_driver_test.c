@@ -127,6 +127,8 @@ darwin_test_wr(vm_offset_t a, uint32_t v)
 
 vm_offset_t ml_io_map(vm_offset_t phys, vm_size_t size __unused) { return phys; }
 void darwin_backlight_set_cap(uint32_t level) { cap = level; }
+static int battery = -273;
+int darwin_battery_temperature(void) { return battery; }
 uint32_t darwin_adreno_core_mhz(void) { return 550; }
 /* the governor of bsd/dev/board/cpufreq/cpufreq.c: which groups it has (a bit each), and what it was told */
 static uint32_t governed_groups, told_cap[3] = { 99, 99, 99 };

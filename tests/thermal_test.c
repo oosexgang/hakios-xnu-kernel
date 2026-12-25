@@ -27,6 +27,20 @@ main(void)
 	CHECK(th_hottest(r, 4) == 712, "%d", th_hottest(r, 4));
 	CHECK(th_hottest(r, 1) == TH_NONE, "none");
 	/* the steps */
+	{
+		const struct th_policy lax = { 920, 860, 950 }, strict = { 650, 600, 950 };
+		bool warm = true;
+
+		CHECK(th_policy_for(lax, -273, 43, &warm).trip == 700 && warm, "a battery not known: warm");
+		CHECK(th_policy_for(lax, 42, 43, &warm).clear == 620 && warm, "one under: still warm");
+		CHECK(th_policy_for(lax, 41, 43, &warm).trip == 920 && !warm, "two under: the board's own");
+		CHECK(th_policy_for(lax, 42, 43, &warm).clear == 860 && !warm, "one under again: not yet");
+		CHECK(th_policy_for(lax, -273, 43, &warm).trip == 920 && !warm, "silent: as it was");
+		CHECK(th_policy_for(lax, 43, 43, &warm).trip == 700 && warm, "warm");
+		CHECK(th_policy_for(strict, 60, 43, &warm).trip == 650 && th_policy_for(strict, 60, 43, &warm).clear == 600, "a stricter policy stays");
+		CHECK(th_policy_for(lax, 60, 43, &warm).critical == 950, "critical is critical");
+		CHECK(th_policy_for(lax, 60, 0, &warm).trip == 920 && !warm, "th_battery=0: never");
+	}
 	CHECK(th_next_step(0, 5, 650, &p) == 0, "between clear and trip from cool: stays cool");
 	CHECK(th_next_step(2, 5, 650, &p) == 2, "between: stays held");
 	CHECK(th_next_step(2, 5, 700, &p) == 3, "at trip: one more");
