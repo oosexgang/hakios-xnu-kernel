@@ -842,8 +842,8 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     /*
      * In a pass whose draws' state goes into draw-state groups, that state as a group of its own (appendGrouped's statics):
      * found by the key among the pass's, it is not encoded at all; else encoded apart, all of it, to be made one. Not for
-     * a stage with private memory or device buffers (their state is in the draw's own table), a pass recorded both ways
-     * (its sysmem words are the same draw's), or the groups' bisect switches.
+     * a pass recorded both ways (its sysmem words are the same draw's), or the groups' bisect switches. A stage's device
+     * buffers are no hindrance: their table is the draw's own and is loaded by each, static group or none.
      */
     const bool groupedNow = joins ? (open_->gmem && open_->grouped)
                                   : (gmem && plan.tiles() >= kGroupedFromTiles && plan.samples <= 1 && !(gmemOff_ & kGmemInlineState) && options.dedupRegs);
@@ -851,8 +851,8 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     // values there, set again over the static group's by the next draw that rebuilt those groups -- on the phone the GPU
     // hung, 28.11, st1. A stage's private memory is in its static state: its place and layout in the key.)
     /*
-     * ... and "for every draw or none" holds by the pass, not by the draw: a draw that cannot have one (a stage's device
-     * buffers, an empty key) puts its static state into the groups by register, and a static group after it is then
+     * ... and "for every draw or none" holds by the pass, not by the draw: a draw that cannot have one (an empty
+     * key) puts its static state into the groups by register, and a static group after it is then
      * overwritten by those registers as the groups are set again (each tile's start runs them after group 0) -- RenderBox
      * takes turns between such draws and others in one pass, and the weather widget's temperature and lines under it were
      * never drawn in WidgetRenderer (30.11; NoStatics brought them back). So once a draw of the pass went in by register,
