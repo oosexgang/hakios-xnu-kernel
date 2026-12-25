@@ -111,12 +111,23 @@ A Mali, a PowerVR or a newer Adreno gets its speed from an executor of its own: 
 | `compiler/` | Apple's shaders taken in: `air/` reads their bitcode into Mesa's NIR, `compiler.cpp` takes that to the executor's own compiler, `link.cpp` joins two stages, `shader_cache.cpp` keeps what was compiled. `mesa/`: our patches to Mesa |
 | `adreno/` | One executor: NIR to ir3 (`compile.cpp`), a draw's packets (`render.cpp`), what lies around the draws (`render_pass.cpp`, `pass_packets.cpp`), the tiles (`render_gmem.cpp`), dispatches (`compute.cpp`), the way to the kernel (`iokit_transport.cpp`), and `fake_gpu.cpp`, which runs the packets in a test |
 | `cpu/` | The other: NIR to programs of its own, run on the phone's cores |
-| `vulkan/` | Those programs as SPIR-V, for a GPU whose Vulkan driver is there. Only the shaders so far: nothing draws with it yet |
+| `vulkan/` | A third: the processor's programs as SPIR-V (`shader.cpp`) and Metal's commands as a stream of records (`recorder.cpp`, `stream.hpp`), which `driver/` carries out with the phone's own Vulkan driver, in this process or in another. Only a driver written for the tests has run it: no real one yet, and no phone |
 | `metal/` | The plug-in Metal loads: `plugin/`, a file a part, `plugin.h` first |
 | `rust/` | The parts that have moved to Rust, used with `RUST=1` ([its README](rust/README.md)); no phone has run them |
 | `helper/` | `arcturus-helper`, a program that looks into the shader caches and the logs |
 | `tests/` | The engine's tests (`make test`); `plugin/`, the plug-in's on a Mac; `metal/`, comparisons with a Mac's own GPU; `shaders/` and `fixtures/`, our own shaders and what they compile to |
 | `tools/` | Mesa's builds (`mk-mesa.sh` for the phone, `mk-mesa-host.sh` for this machine), `probe.cpp` for a phone's GPU, `sweep.cpp`, `check-a6xx.py` |
+
+---
+
+## Through Vulkan
+
+For a GPU the engine has no packets for (Mali, PowerVR, Xclipse) it can use the Vulkan 1.1 driver the phone came with.
+
+- The stream (`vulkan/stream.hpp`) speaks Metal: formats, blend factors and functions are Metal's numbers. Only `vulkan/driver/` knows Vulkan's, and it builds with that header and `shader.hpp` alone, so that it can live in a process of its own beside the vendor's driver.
+- The driver believes nothing in a stream: each name, length, place, format and state is checked before Vulkan hears of it. A shader is the exception, since only the vendor's driver can judge one: whoever plays for several processes gives each a device.
+- What a GPU lacks is refused by name (`Caps`, `ShaderNeeds`), not drawn wrong.
+- `tests/vulkan/` is a Vulkan driver for the tests: it holds every call to the specification (layouts, waits, lifetimes, limits), reads the SPIR-V back with Mesa and draws on the processor. `ARCTURUS_ENGINE_THROUGH_VULKAN=1` sends the engine's tests and the comparison with a Mac's GPU through it. `ARCTURUS_ENGINE_ROUNDS=N` sets how many damaged streams `vulkan_believes_no_stream` plays.
 
 ---
 
@@ -128,6 +139,7 @@ make test -j4        # Build and execute unit suite against FakeGpu
 make check -j4       # Run unit tests + plugin integration tests (macOS)
 make test RUST=1     # The same with the core's parts that are in Rust, each compared with its C++
 make rust-test       # Those parts' own tests, and clippy
+make compare MESA=1 RUST=1   # The same scenes drawn here and by a Mac's own GPU: directly, through SPIR-V, and through Vulkan
 make helper-test     # Run Rust helper unit tests (cargo test)
 make helper          # Build release binary of arcturus-helper
 make tsan            # Run suite under ThreadSanitizer
