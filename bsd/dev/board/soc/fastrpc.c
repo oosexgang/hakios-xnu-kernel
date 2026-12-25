@@ -5,8 +5,8 @@
  *
  * The hub runs in a protection domain of its own on the audio DSP ("sensorspd", static: the DSP starts it). What it
  * knows of the phone's sensors -- which chip on which bus, its axes, its calibration -- it reads at start from files
- * of Android's: its registry (/mnt/vendor/persist/sensors/registry/registry/), the chips' configuration (/vendor/etc/
- * sensors/config/*.json, sns_reg_config) and the board's (/sys/devices/soc0/). It reads them through the application
+ * of Android's: its registry (/mnt/vendor/persist/sensors/registry/registry/), the chips' configuration (the .json files
+ * of /vendor/etc/sensors/config, sns_reg_config) and the board's (/sys/devices/soc0/). It reads them through the application
  * processor: the DSP calls back into us over FastRPC, and we answer as a file system. Without that the hub is up
  * (QMI service 400, its resampler) and has no sensor at all -- which is how it was found.
  *

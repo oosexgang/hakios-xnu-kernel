@@ -312,15 +312,15 @@ static void
 net_thread(void *parameter, __unused wait_result_t result)
 {
 	struct net_if *n = parameter;
-	uint64_t said = 0, total;
+	uint64_t said = 0, counted;
 	unsigned quiet = 0;
 
 	for (unsigned tick = 1;; tick++) {
 		quiet = n->link->poll != NULL && n->link->poll() ? 0 : quiet + 1;
 		/* about once a minute, if anything has moved since */
-		total = n->count.sent + n->count.received + n->count.dropped_out + n->count.dropped_in;
-		if (tick % 8192 == 0 && total != said) {
-			said = total;
+		counted = n->count.sent + n->count.received + n->count.dropped_out + n->count.dropped_in;
+		if (tick % 8192 == 0 && counted != said) {
+			said = counted;
 			printf("net: en%u so far %llu frames sent (%llu bytes), %llu received (%llu bytes); dropped: %llu out, %llu in\n",
 			    n->unit, n->count.sent, n->count.sent_bytes, n->count.received, n->count.received_bytes,
 			    n->count.dropped_out, n->count.dropped_in);

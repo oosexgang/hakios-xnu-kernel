@@ -66,7 +66,7 @@ fts_read(uint8_t address, uint8_t *data, uint32_t length)
             continue;
         }
         const uint8_t *payload = fts_rx + FTS_READ_PREFIX;
-        uint16_t crc = payload[length] | (uint16_t)payload[length + 1] << 8;
+        uint16_t crc = (uint16_t)(payload[length] | payload[length + 1] << 8);
         if (fts_crc(payload, length) != crc) {
             continue;
         }
@@ -126,7 +126,7 @@ fts_reset(void)
 static bool
 fts_probe(void)
 {
-    uint8_t high = 0, low = 0, version = 0, mode = 0xff;
+    uint8_t high = 0, low = 0, revision = 0, mode = 0xff;
     for (unsigned attempt = 0; attempt < 10 && !__atomic_load_n(&leaving, __ATOMIC_SEQ_CST); attempt++) {
         if (fts_read(0xa3, &high, 1) && fts_read(0x9f, &low, 1) && high == 0x56 && low == 0x52) {
             if (!fts_read(0x00, &mode, 1)) {
@@ -138,9 +138,9 @@ fts_probe(void)
                 printf("fts: chip %#x%02x is not in application work mode (%#x)\n", high, low, mode);
                 return false;
             }
-            if (fts_read(0xa6, &version, 1)) {
+            if (fts_read(0xa6, &revision, 1)) {
                 printf("fts: FT3658U ID 0x%02x%02x, firmware %#x, SPI mode 0, %u Hz requested\n",
-                    high, low, version, spi_hz);
+                    high, low, revision, spi_hz);
             }
             return true;
         }

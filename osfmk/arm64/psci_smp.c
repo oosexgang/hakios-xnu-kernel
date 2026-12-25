@@ -557,18 +557,18 @@ psci_smp_sleep_boot_cpu(void)
 	loader_log_line("darwin: sleep: the boot processor is the last one\n");
 	/* the others have said they go (quiesceCPU); the firmware says when they have gone, if it can tell at all */
 	for (int cpu = 0; cpu <= ml_get_max_cpu_number(); cpu++) {
-		cpu_data_t *other = cpu_datap(cpu);
+		cpu_data_t *going = cpu_datap(cpu);
 		uint64_t until = psci_sleep_counter() + 2 * frequency;
 		int64_t state;
 
-		if (other == NULL || other == cdp || !(psci_smp_started & (1u << cpu))) {
+		if (going == NULL || going == cdp || !(psci_smp_started & (1u << cpu))) {
 			continue;
 		}
-		while (other->cpu_sleep_token != ARM_CPU_ON_SLEEP_PATH && psci_sleep_counter() < until) {
+		while (going->cpu_sleep_token != ARM_CPU_ON_SLEEP_PATH && psci_sleep_counter() < until) {
 			;
 		}
 		do {
-			state = psci_call(PSCI_AFFINITY_INFO, other->cpu_phys_id, 0, 0);
+			state = psci_call(PSCI_AFFINITY_INFO, going->cpu_phys_id, 0, 0);
 		} while (state != PSCI_AFFINITY_OFF && state >= 0 && psci_sleep_counter() < until);
 		if (state != PSCI_AFFINITY_OFF && state >= 0) {
 			others_on++;

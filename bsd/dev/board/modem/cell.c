@@ -311,19 +311,19 @@ static void
 cell_receive(uint8_t mux, const uint8_t *packet, size_t length)
 {
 	uint8_t frame[DARWIN_NET_FRAME_MAX];
-	uint32_t version = length > 0 ? packet[0] >> 4 : 0;
+	uint32_t family = length > 0 ? packet[0] >> 4 : 0;
 
 	/* (another mux is another session's, one this interface does not stand for) */
-	if (mux != CELL_MUX || length < 20 || length + 14 > sizeof(frame) || (version != 4 && version != 6)) {
+	if (mux != CELL_MUX || length < 20 || length + 14 > sizeof(frame) || (family != 4 && family != 6)) {
 		cell_count.dropped_in++;
 		return;
 	}
 	if (cell_trace) {
-		printf("cell: %zu bytes from the modem on mux %u (IPv%u)\n", length, mux, version);
+		printf("cell: %zu bytes from the modem on mux %u (IPv%u)\n", length, mux, family);
 	}
 	memcpy(frame, cell_mac, 6);
 	memcpy(frame + 6, router_mac, 6);
-	put16(frame + 12, version == 4 ? 0x0800 : 0x86dd);
+	put16(frame + 12, family == 4 ? 0x0800 : 0x86dd);
 	memcpy(frame + 14, packet, length);
 	cell_count.from_modem++;
 	darwin_net_input_unit(CELL_UNIT, frame, 14 + length);

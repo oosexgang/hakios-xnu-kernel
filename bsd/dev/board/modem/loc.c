@@ -268,12 +268,12 @@ loc_receive(void *context, uint32_t node, uint32_t port, const void *data, size_
 }
 
 static void
-loc_server(void *context, bool arrived, uint32_t service, uint32_t version, uint32_t instance,
+loc_server(void *context, bool arrived, uint32_t service, uint32_t revision, uint32_t instance,
     uint32_t node, uint32_t port)
 {
 	struct darwin_loc_client *client = context;
 
-	(void)version;
+	(void)revision;
 	(void)instance;
 	if (service != QMI_LOC) return;
 	if (arrived && !client->connected) {
@@ -442,7 +442,7 @@ darwin_loc_client_xtra_query(struct darwin_loc_client *client)
  * refuses. The receiver answers each part with an indication; the next part goes after it.
  */
 int
-darwin_loc_client_xtra_part(struct darwin_loc_client *client, uint32_t total, uint16_t parts, uint16_t part,
+darwin_loc_client_xtra_part(struct darwin_loc_client *client, uint32_t whole_size, uint16_t parts, uint16_t part,
     const uint8_t *data, uint16_t size)
 {
 	uint8_t tlvs[32 + LOC_XTRA_PART_MAX];
@@ -450,7 +450,7 @@ darwin_loc_client_xtra_part(struct darwin_loc_client *client, uint32_t total, ui
 
 	if (client == NULL || client->port == NULL || !client->connected || data == NULL || size == 0 ||
 	    size > LOC_XTRA_PART_MAX || part == 0 || part > parts) return -1;
-	n += put_tlv(tlvs + n, 0x01, total, 4);
+	n += put_tlv(tlvs + n, 0x01, whole_size, 4);
 	n += put_tlv(tlvs + n, 0x02, parts, 2);
 	n += put_tlv(tlvs + n, 0x03, part, 2);
 	tlvs[n++] = 0x04;

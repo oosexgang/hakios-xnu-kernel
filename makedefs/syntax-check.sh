@@ -12,7 +12,7 @@
 #   --driverkit DIR the DriverKit headers of the macOS SDK the build uses (.../Kernel.framework/Headers/
 #                   DriverKit; makedefs/build.sh fetches it). The C++ files -- the stand-ins for Apple's
 #                   kernel extensions -- include them through IOKit's; without this they are left out.
-#   --analyze       instead: clang's static analyzer on the same files, and what it finds in Darwin' own
+#   --analyze       instead: clang's static analyzer on the same files, and what it finds in our own
 #                   lines listed (a use of a value never set, a null pointer followed, a division by zero ...).
 #                   It reports and does not fail: it does not know that uiomove() fills what it is given,
 #                   for one, and says so of every read. What it says is for a person to judge.
@@ -155,7 +155,7 @@ if [ "$analyze" = 1 ]; then
 	fi
 	cat "$work"/out/* 2> /dev/null | grep ': warning: ' | sort -u > "$work/found" || true
 	[ "$why" = 1 ] || cat "$work/found"
-	log "the static analyzer: $(wc -l < "$work/found") findings in Darwin' files, of ${#files[@]} files (each for a person to judge)"
+	log "the static analyzer: $(wc -l < "$work/found") findings in our files, of ${#files[@]} files (each for a person to judge)"
 	exit 0
 fi
 compiled=0 left_out=0 without_driverkit=0 failed=0

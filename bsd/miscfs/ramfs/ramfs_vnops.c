@@ -506,7 +506,7 @@ ramfs_getattr(struct vnop_getattr_args *ap)
 	VATTR_RETURN(vap, va_iosize, PAGE_SIZE);
 	VATTR_RETURN(vap, va_uid, node->rn_uid);
 	VATTR_RETURN(vap, va_gid, node->rn_gid);
-	VATTR_RETURN(vap, va_mode, node->rn_mode);
+	VATTR_RETURN(vap, va_mode, (mode_t)node->rn_mode);
 	VATTR_RETURN(vap, va_flags, node->rn_bsdflags);
 	VATTR_RETURN(vap, va_create_time, node->rn_btime);
 	VATTR_RETURN(vap, va_access_time, node->rn_atime);

@@ -163,12 +163,12 @@ nvt_firmware_read(const uint8_t *file, uint64_t size, struct nvt_firmware *firmw
 #define NVT_INFO_BYTES          8
 
 static bool
-nvt_info(const uint8_t *info, uint8_t *version, uint32_t *max_x, uint32_t *max_y)
+nvt_info(const uint8_t *info, uint8_t *revision, uint32_t *max_x, uint32_t *max_y)
 {
 	if ((uint8_t)(info[0] + info[1]) != 0xff) {
 		return false;
 	}
-	*version = info[0];
+	*revision = info[0];
 	*max_x = (uint32_t)info[4] << 8 | info[5];
 	*max_y = (uint32_t)info[6] << 8 | info[7];
 	return *max_x > 1 && *max_y > 1;

@@ -122,11 +122,11 @@ nas_receive(void *context, uint32_t node, uint32_t port, const void *data, size_
 }
 
 static void
-nas_server(void *context, bool arrived, uint32_t service, uint32_t version, uint32_t instance,
+nas_server(void *context, bool arrived, uint32_t service, uint32_t revision, uint32_t instance,
     uint32_t node, uint32_t port)
 {
 	struct darwin_nas_client *client = context;
-	(void)version;
+	(void)revision;
 	(void)instance;
 	if (service != 3) return; /* QMI NAS */
 	if (arrived && !client->connected) {

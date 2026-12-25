@@ -56,7 +56,7 @@ static int battery_temperature_c = -273, battery_present, battery_charger_presen
 static int battery_charging, battery_soc_estimated, battery_charger_action = -1;
 static uint64_t battery_updates, battery_failures;
 
-SYSCTL_NODE(_kern, OID_AUTO, darwin, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "the values Darwin' drivers keep");
+SYSCTL_NODE(_kern, OID_AUTO, darwin, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "the values the drivers keep");
 SYSCTL_INT(_kern_darwin, OID_AUTO, battery_soc, CTLFLAG_RD | CTLFLAG_LOCKED,
     &battery_soc_percent, 0, "battery state of charge, 0..100 percent, or -1 if unknown");
 SYSCTL_INT(_kern_darwin, OID_AUTO, battery_voltage_mv, CTLFLAG_RD | CTLFLAG_LOCKED,

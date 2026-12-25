@@ -39,7 +39,7 @@ are another of the tree's (`OVERLAY_PLACES`); `assemble.sh`, `export.sh`, `verif
 ```sh
 makedefs/build.sh             # or: makedefs/build.sh -j12
 make kernel-check           # every file compiled and the whole kernel linked, with LLVM's tools and no
-                            # theos, the warnings of Darwin' files listed
+                            # theos, the warnings of our files listed
 tools/qemu-kernel.sh --screen screen.png ../xnu-12377-darwin/BUILD/obj/mach.development.bcm2837
                             # the kernel booted in QEMU, until it waits for its root
 ```

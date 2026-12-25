@@ -351,7 +351,7 @@ ramfs_clone_tree(vnode_t svp, vnode_t dvp, struct ramfs_node *top, uint32_t flag
 			child = RAMFS_NODE(cvp);
 			VATTR_INIT(&va);
 			lck_mtx_lock(&rm->rm_lock);
-			VATTR_SET(&va, va_mode, child->rn_mode);
+			VATTR_SET(&va, va_mode, (mode_t)child->rn_mode);
 			VATTR_SET(&va, va_flags, child->rn_bsdflags & ~(UF_DATAVAULT | SF_RESTRICTED));
 			if (flags & VNODE_CLONEFILE_NOOWNERCOPY) {
 				VATTR_SET(&va, va_uid, top->rn_uid);

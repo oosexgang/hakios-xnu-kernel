@@ -875,7 +875,7 @@ DarwinGPUUserClient::dump(uint64_t address, uint32_t words, uint32_t depth)
 	}
 	for (uint32_t at = 0; at < words; at += 8) {
 		bzero(w, sizeof(w));
-		bcopy(all + at, w, min(words - at, 8) * 4);
+		bcopy(all + at, w, IOMin(words - at, 8u) * 4);
 		printf("gpu hang: %llx %05x/%05x %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned long long) address, at, words,
 		    w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
 	}

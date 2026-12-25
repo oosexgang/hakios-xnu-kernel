@@ -512,16 +512,16 @@ static errno_t
 control_send(__unused kern_ctl_ref r, u_int32_t unit, __unused void *context, mbuf_t m, __unused int flags)
 {
 	errno_t error = 0;
-	size_t total = 0;
+	size_t length = 0;
 
 	for (mbuf_t part = m; part != NULL; part = mbuf_next(part)) {
-		total += mbuf_len(part);
+		length += mbuf_len(part);
 	}
 	lck_mtx_lock(&bt_host_lock);
 	if (!is_client_locked(unit)) {
 		error = ENOTCONN;
-	} else if (total > tx_line.size - tx_line.count) {
-		tx_dropped += (uint32_t)total;
+	} else if (length > tx_line.size - tx_line.count) {
+		tx_dropped += (uint32_t)length;
 		error = ENOBUFS;
 	} else {
 		for (mbuf_t part = m; part != NULL; part = mbuf_next(part)) {
@@ -611,16 +611,16 @@ static const char *const node_names[] = { "btwake", "btreset", "btpoweroff" };
 static int
 node_write(dev_t dev, struct uio *uio, __unused int f)
 {
-	static unsigned said;
+	static unsigned told;
 	uint8_t bytes[8];
 	user_ssize_t length = uio_resid(uio);
 	int error = 0;
 
-	if (length > 0 && said < 40) {
+	if (length > 0 && told < 40) {
 		size_t n = length < (user_ssize_t)sizeof(bytes) ? (size_t)length : sizeof(bytes);
 
 		if ((error = uiomove((caddr_t)bytes, (int)n, uio)) == 0) {
-			said++;
+			told++;
 			say("bt: bluetoothd wrote %lld bytes to /dev/%s, the first %02x (nothing is behind it)\n", (long long)length,
 			    minor(dev) < 3 ? node_names[minor(dev)] : "?", bytes[0]);
 		}

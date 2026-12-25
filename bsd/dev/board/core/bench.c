@@ -132,7 +132,7 @@ bench_all(void *arg __unused, wait_result_t wr __unused)
 {
 	const uint32_t threads = MIN(ml_get_topology_info()->num_cpus, BENCH_THREADS);
 	const uint64_t mb = 4 * 16;                     /* per thread and test */
-	uint64_t total[3] = { 0, 0, 0 };
+	uint64_t sum[3] = { 0, 0, 0 };
 
 	delay_for_interval(2000, NSEC_PER_MSEC);
 	for (uintptr_t i = 0; i < threads; i++) {
@@ -157,11 +157,11 @@ bench_all(void *arg __unused, wait_result_t wr __unused)
 		    bench.ns[i][0] ? mb * 1000000000ull / bench.ns[i][0] : 0, bench.ns[i][1] ? mb * 1000000000ull / bench.ns[i][1] : 0,
 		    bench.ns[i][2] ? mb * 1000000000ull / bench.ns[i][2] : 0);
 		for (int k = 0; k < 3; k++) {
-			total[k] += bench.ns[i][k] ? mb * 1000000000ull / bench.ns[i][k] : 0;
+			sum[k] += bench.ns[i][k] ? mb * 1000000000ull / bench.ns[i][k] : 0;
 		}
 	}
-	tell("membench: all %u at once, together: writing %llu MB/s, reading %llu MB/s, copying %llu MB/s\n", threads, total[0],
-	    total[1], total[2]);
+	tell("membench: all %u at once, together: writing %llu MB/s, reading %llu MB/s, copying %llu MB/s\n", threads, sum[0],
+	    sum[1], sum[2]);
 }
 
 /*

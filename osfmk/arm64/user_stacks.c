@@ -36,12 +36,12 @@ struct user_thread {
 };
 
 /*
- * The registers of TASK's threads, the first MOST of them (the main thread is the first); how many there are in THREADS.
+ * The registers of TASK's threads, the first MOST of them (the main thread is the first); how many there are, INTO being where.
  * Only these are taken under the task's lock: the program's memory, which may have to come from the phone's storage, is
  * read after it is let go of.
  */
 static unsigned
-user_threads(task_t task, struct user_thread *threads, unsigned most)
+user_threads(task_t task, struct user_thread *into, unsigned most)
 {
 	unsigned n = 0;
 	thread_t thread;
@@ -56,7 +56,7 @@ user_threads(task_t task, struct user_thread *threads, unsigned most)
 		if (state == NULL || !is_saved_state64(state)) {
 			continue;
 		}
-		threads[n++] = (struct user_thread){ .id = thread->thread_id, .pc = get_saved_state_pc(state),
+		into[n++] = (struct user_thread){ .id = thread->thread_id, .pc = get_saved_state_pc(state),
 		    .lr = get_saved_state_lr(state), .fp = get_saved_state_fp(state) };
 	}
 	task_unlock(task);
@@ -184,7 +184,7 @@ void
 darwin_late_report(task_t task, const char *name, int pid)
 {
 	enum { LATE_THREADS = 40, LATE_FRAMES_MAIN = 64, LATE_FRAMES = 14, LATE_FRAMES_A_LINE = 12 };
-	static struct user_thread threads[LATE_THREADS];        /* (too much for a stack that goes on into page faults) */
+	static struct user_thread seen[LATE_THREADS];        /* (too much for a stack that goes on into page faults) */
 	static uint32_t busy;
 	unsigned n;
 	char line[240];
@@ -192,15 +192,15 @@ darwin_late_report(task_t task, const char *name, int pid)
 	if (task == TASK_NULL || !os_atomic_cmpxchg(&busy, 0, 1, acquire)) {
 		return;
 	}
-	n = user_threads(task, threads, LATE_THREADS);
+	n = user_threads(task, seen, LATE_THREADS);
 	snprintf(line, sizeof(line), "darwin: late %s[%d]: ended by a watchdog, %u threads, slide %x\n", name, pid, n,
 	    task->task_shared_region_slide);
 	loader_log_line(line);
 	for (unsigned t = 0; t < n; t++) {
 		const int most = t == 0 ? LATE_FRAMES_MAIN : LATE_FRAMES;
-		uint64_t fp = threads[t].fp, from;
-		size_t used = (size_t)snprintf(line, sizeof(line), "darwin:   late thread %llx pc %llx lr %llx:", threads[t].id,
-		    USER_ADDRESS(threads[t].pc), USER_ADDRESS(threads[t].lr));
+		uint64_t fp = seen[t].fp, from;
+		size_t used = (size_t)snprintf(line, sizeof(line), "darwin:   late thread %llx pc %llx lr %llx:", seen[t].id,
+		    USER_ADDRESS(seen[t].pc), USER_ADDRESS(seen[t].lr));
 
 		for (int i = 0; i < most && user_frame(task, &fp, &from); i++) {
 			if (i != 0 && i % LATE_FRAMES_A_LINE == 0) {
@@ -251,7 +251,7 @@ void
 darwin_user_stacks(void)
 {
 	enum { STACKS_TASKS = 4, STACKS_THREADS = 96, STACKS_FRAMES = 10 };
-	static struct user_thread threads[STACKS_THREADS];      /* (3 KB: too much for the stack, as above) */
+	static struct user_thread seen[STACKS_THREADS];      /* (3 KB: too much for the stack, as above) */
 	static uint32_t busy;
 	char wanted[128] = "backboardd SpringBoard", line[240];
 	task_t task, found[STACKS_TASKS];
@@ -281,12 +281,12 @@ darwin_user_stacks(void)
 		snprintf(line, sizeof(line), "darwin: stacks of %s (slide %x)\n", name != NULL ? name : "?",
 		    found[f]->task_shared_region_slide);
 		loader_log_line(line);
-		n = user_threads(found[f], threads, STACKS_THREADS);
+		n = user_threads(found[f], seen, STACKS_THREADS);
 		user_images(found[f], false, "image");
 		for (unsigned t = 0; t < n; t++) {
-			uint64_t fp = threads[t].fp, from;
-			size_t used = (size_t)snprintf(line, sizeof(line), "darwin:   thread %llx pc %llx lr %llx:", threads[t].id,
-			    USER_ADDRESS(threads[t].pc), USER_ADDRESS(threads[t].lr));
+			uint64_t fp = seen[t].fp, from;
+			size_t used = (size_t)snprintf(line, sizeof(line), "darwin:   thread %llx pc %llx lr %llx:", seen[t].id,
+			    USER_ADDRESS(seen[t].pc), USER_ADDRESS(seen[t].lr));
 
 			for (int i = 0; i < STACKS_FRAMES && user_frame(found[f], &fp, &from); i++) {
 				used += (size_t)snprintf(line + used, sizeof(line) - used, " %llx", from);

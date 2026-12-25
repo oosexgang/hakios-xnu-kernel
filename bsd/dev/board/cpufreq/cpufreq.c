@@ -335,7 +335,7 @@ llcc_act(uint32_t id, bool activate)
 static void
 llcc_setup(void)
 {
-	uint32_t mode = 0, version, banks;
+	uint32_t mode = 0, revision, banks;
 	vm_offset_t bank0, buffer = 0;
 	uint32_t *perm = NULL;
 
@@ -350,10 +350,10 @@ llcc_setup(void)
 	}
 	llcc_bcast = ml_io_map(LLCC_BCAST, LLCC_SIZE);
 	bank0 = ml_io_map(LLCC_BANK0, LLCC_SIZE);
-	version = *(volatile uint32_t *)(llcc_bcast + LLCC_HW_INFO);
+	revision = *(volatile uint32_t *)(llcc_bcast + LLCC_HW_INFO);
 	banks = *(volatile uint32_t *)(bank0 + LLCC_STATUS0) >> 28;
 	tell("llcc: version %#x, %u banks; kept through power collapse %#x, writes' slices %#x/%#x, no capacity %#x\n",
-	    version, banks, *(volatile uint32_t *)(llcc_bcast + LLCC_PCB_ACT), *(volatile uint32_t *)(llcc_bcast + LLCC_WRSC_EN),
+	    revision, banks, *(volatile uint32_t *)(llcc_bcast + LLCC_PCB_ACT), *(volatile uint32_t *)(llcc_bcast + LLCC_WRSC_EN),
 	    *(volatile uint32_t *)(llcc_bcast + LLCC_WRSC_CACHEABLE_EN), *(volatile uint32_t *)(llcc_bcast + LLCC_DIS_CAP_ALLOC));
 	for (uint32_t id = 0; id < 32; id++) {
 		uint32_t a0 = *(volatile uint32_t *)(llcc_bcast + LLCC_ATTR0(id)), a1 = *(volatile uint32_t *)(llcc_bcast + LLCC_ATTR1(id));
@@ -367,7 +367,7 @@ llcc_setup(void)
 	if (mode != 2) {
 		return;
 	}
-	if (version >= 0x04010000 || banks == 0 || banks > 4) {
+	if (revision >= 0x04010000 || banks == 0 || banks > 4) {
 		tell("llcc: not the block this was written for: left alone\n");
 		return;
 	}
@@ -391,10 +391,10 @@ llcc_setup(void)
 		*(volatile uint32_t *)(llcc_bcast + LLCC_DIS_CAP_ALLOC) &= ~bit;
 		*(volatile uint32_t *)(llcc_bcast + LLCC_PCB_ACT) = (*(volatile uint32_t *)(llcc_bcast + LLCC_PCB_ACT) & ~bit) |
 		    (s->retain ? bit : 0);
-		if (version >= 0x02000000) {
+		if (revision >= 0x02000000) {
 			*(volatile uint32_t *)(llcc_bcast + LLCC_WRSC_EN) &= ~bit;
 		}
-		if (version >= 0x02010000) {
+		if (revision >= 0x02010000) {
 			*(volatile uint32_t *)(llcc_bcast + LLCC_WRSC_CACHEABLE_EN) &= ~bit;
 		}
 		if (s->activate) {

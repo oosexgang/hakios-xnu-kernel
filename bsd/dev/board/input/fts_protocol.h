@@ -72,8 +72,8 @@ fts_decode(const uint8_t *data, uint32_t length, uint32_t max_x, uint32_t max_y,
 		if (event == 1) { /* explicit UP; it need not carry a valid coordinate */
 			continue;
 		}
-		result.x[id] = (point[0] & 0xf) << 8 | point[1];
-		result.y[id] = (point[2] & 0xf) << 8 | point[3];
+		result.x[id] = (uint16_t)((point[0] & 0xf) << 8 | point[1]);
+		result.y[id] = (uint16_t)((point[2] & 0xf) << 8 | point[3]);
 		if (result.x[id] > max_x || result.y[id] > max_y) {
 			return false;
 		}

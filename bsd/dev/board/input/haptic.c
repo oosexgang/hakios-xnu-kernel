@@ -876,7 +876,7 @@ gain_for(uint32_t peak)
 static void
 serve(void)
 {
-	enum { IDLE, TAP, LOOP, REST } state = IDLE;
+	enum { STILL, TAP, LOOP, REST } state = STILL;
 	uint64_t since = 0, rest_until = 0, last_look = 0, tap_onset = 0, followed = 0;
 	uint8_t playing_gain = 0;
 	unsigned follows = 0;                   /* how often the vibration playing now has changed strength */
@@ -897,7 +897,7 @@ serve(void)
 		uint64_t settle = tap_gain != 0 ? 0 : SETTLE_US;        /* (a fixed gain needs no loudness heard first) */
 
 		switch (state) {
-		case IDLE:
+		case STILL:
 		case TAP:
 			/*
 			 * A waveform of Darwin's that has begun (after a pause: a tap of a series is a tap of its own) is
@@ -912,7 +912,7 @@ serve(void)
 					break;
 				}
 				/* (a fault the chip latched in the last tap, after the last look below, is found here, not once the next plays) */
-				if (!healthy("before a tap") || !(state == IDLE ? start_tap(tap) : start_waveform(tap_waveform, false, tap))) {
+				if (!healthy("before a tap") || !(state == STILL ? start_tap(tap) : start_waveform(tap_waveform, false, tap))) {
 					break;
 				}
 				state = TAP;
@@ -929,7 +929,7 @@ serve(void)
 				}
 				break;
 			}
-			if (state == IDLE) {
+			if (state == STILL) {
 				break;
 			}
 			if (active && quiet_us < tap_onset && now - since > TAP_US) {
@@ -948,7 +948,7 @@ serve(void)
 					}
 				}
 			} else if (!active && now - since > TAP_US) {
-				state = wait_standby(0) || stop_waveform() ? IDLE : state;
+				state = wait_standby(0) || stop_waveform() ? STILL : state;
 			}
 			break;
 		case LOOP:
@@ -972,7 +972,7 @@ serve(void)
 					rest_until = now + HAPTIC_MAX_MS * 1000ull;
 				}
 				if (stop_waveform()) {
-					state = rest_until > now ? REST : IDLE;
+					state = rest_until > now ? REST : STILL;
 					if (taps + loops <= TOLD_EVENTS + 1) {
 						say("haptic: vibration %u: %s after %llu ms (its strength changed %u times, last to gain 0x%02x); "
 						    "the chip is in standby\n", loops, cut ? "CUT at the limit" : "Darwin stopped, and so does the motor",
@@ -983,17 +983,17 @@ serve(void)
 			break;
 		case REST:
 			if (now >= rest_until) {
-				state = IDLE;
+				state = STILL;
 			}
 			break;
 		}
-		if (!broken && state != IDLE && state != REST && now - last_look > 50000) {
+		if (!broken && state != STILL && state != REST && now - last_look > 50000) {
 			last_look = now;
 			if (!healthy("while playing")) {
 				break;
 			}
 		}
-		if (state == IDLE && !staged && !active && !broken) {
+		if (state == STILL && !staged && !active && !broken) {
 			stage_tap();
 		}
 		/* a look every 4 ms, or at once when haptic_write() has something to decide */

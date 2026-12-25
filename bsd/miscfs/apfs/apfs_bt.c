@@ -578,16 +578,16 @@ info_of(struct path *p)
 static uint32_t
 split_point(const struct apfs_enode *n)
 {
-	uint32_t total = 0, half, at = 0;
+	uint32_t used = 0, half, at = 0;
 
 	for (uint32_t i = 0; i < n->nrec; i++) {
-		total += n->rec[i].klen + n->rec[i].vlen + 8;
+		used += n->rec[i].klen + n->rec[i].vlen + 8;
 	}
-	half = total / 2;
-	total = 0;
+	half = used / 2;
+	used = 0;
 	for (uint32_t i = 0; i < n->nrec; i++) {
-		total += n->rec[i].klen + n->rec[i].vlen + 8;
-		if (total >= half) {
+		used += n->rec[i].klen + n->rec[i].vlen + 8;
+		if (used >= half) {
 			at = i + 1;
 			break;
 		}

@@ -267,15 +267,15 @@ step_smem(void)
 	struct smem_table table;
 	struct smem_table_entry entry;
 	struct smp2p words;
-	uint32_t version = 0, size = 0, at;
+	uint32_t revision = 0, size = 0, at;
 
 	announce("map the shared memory area (memory, not registers) and read how the boot loader laid it out");
-	if (!darwin_soc_smem_peek(SMEM_VERSION, &version, sizeof(version)) || !darwin_soc_smem_peek(SMEM_SIZE - 0x1000, &table, sizeof(table))) {
+	if (!darwin_soc_smem_peek(SMEM_VERSION, &revision, sizeof(revision)) || !darwin_soc_smem_peek(SMEM_SIZE - 0x1000, &table, sizeof(table))) {
 		return false;
 	}
 	step_say("the boot loader's version word is %#x; the table of partitions begins %02x %02x %02x %02x, version %u, "
-	    "%u entries\n", version, table.magic[0], table.magic[1], table.magic[2], table.magic[3], table.version, table.count);
-	if (version >> 16 != SMEM_VERSION_PARTITIONS || memcmp(table.magic, "$TOC", 4) != 0 || table.version != 1 || table.count > 64) {
+	    "%u entries\n", revision, table.magic[0], table.magic[1], table.magic[2], table.magic[3], table.version, table.count);
+	if (revision >> 16 != SMEM_VERSION_PARTITIONS || memcmp(table.magic, "$TOC", 4) != 0 || table.version != 1 || table.count > 64) {
 		step_say("that is not the layout this knows (version 12, everything in partitions)\n");
 		return false;
 	}
@@ -645,7 +645,7 @@ step_pins(void)
 			step_say("%s: the board file does not say which pin it is (wifi { } pins)\n", what[i]);
 			continue;
 		}
-		tlmm[i].phys = darwin_board()->pins.tlmm + 0x1000 * (uint64_t)pin;
+		tlmm[i].phys = darwin_board()->pins.tlmm + 0x1000 * (uint32_t)pin;
 		need(&tlmm[i]);
 		cfg = rd(tlmm[i].base + GPIO_CFG);
 		io = rd(tlmm[i].base + GPIO_IO);
@@ -925,7 +925,7 @@ static volatile uint32_t wlfw_answer;           /* bytes of an answer received; 
 static uint8_t wlfw_answer_bytes[64];
 
 static void
-wlfw_service(__unused void *context, bool arrived, __unused uint32_t service, __unused uint32_t version, __unused uint32_t instance,
+wlfw_service(__unused void *context, bool arrived, __unused uint32_t service, __unused uint32_t revision, __unused uint32_t instance,
     uint32_t node, uint32_t port)
 {
 	printf("wifi: qrtr: THE WI-FI FIRMWARE'S SERVICE (%#x) %s node %u port %u\n", SERVICE_WLFW, arrived ? "IS AT" : "has left",

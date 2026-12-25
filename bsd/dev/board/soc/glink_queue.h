@@ -107,16 +107,16 @@ struct glink_message {
 static inline uint64_t
 glink_message_length(const struct glink_message *message, uint32_t piece)
 {
-	uint64_t whole = sizeof(*message);
+	uint64_t length = sizeof(*message);
 
 	if (message->command == GLINK_OPEN) {
-		whole += message->param2;
+		length += message->param2;
 	} else if (message->command == GLINK_INTENT) {
-		whole += 8ull * message->param2;
+		length += 8ull * message->param2;
 	} else if (message->command == GLINK_DATA || message->command == GLINK_DATA_MORE) {
-		whole = 16ull + piece;
+		length = 16ull + piece;
 	}
-	return (whole + 7) & ~7ull;
+	return (length + 7) & ~7ull;
 }
 
 #endif /* DARWIN_GLINK_QUEUE_H */

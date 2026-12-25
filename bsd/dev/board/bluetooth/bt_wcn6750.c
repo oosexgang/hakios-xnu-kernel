@@ -357,14 +357,14 @@ rcg_set_for(uint32_t rate)
 static bool
 preset_for(uint32_t rate)
 {
-	uint32_t want = rate * sampling, best = 0, level = 0;
+	uint32_t want = rate * sampling, best = 0, setting = 0;
 
 	for (uint32_t l = 0; l < 8; l++) {
 		uint32_t hz = rcg_rate(rd(RCG(RCG_PERF_CFG(l))), rd(RCG(RCG_PERF_M(l))), rd(RCG(RCG_PERF_N(l))));
 
 		if (hz >= want && hz % want == 0 && (best == 0 || hz < best)) {
 			best = hz;
-			level = l;
+			setting = l;
 		}
 	}
 	if (best == 0) {
@@ -372,7 +372,7 @@ preset_for(uint32_t rate)
 		return false;
 	}
 	source_hz = best;
-	clock_select = level;
+	clock_select = setting;
 	return true;
 }
 

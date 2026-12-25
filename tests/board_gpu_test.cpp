@@ -15,7 +15,7 @@
 static void said_line(const char * format, ...) __attribute__((format(printf, 1, 2)));
 typedef int integer_t, kma_flags_t;
 #define KMA_DATA_SHARED KMA_DATA
-#define min(a, b)       MIN(a, b)
+#define IOMin(a, b)     MIN(a, b)
 extern "C" void proc_name(int pid, char * name, int size);
 extern "C" void proc_signal(int pid, int signal);
 #include "BoardGPU.cpp"

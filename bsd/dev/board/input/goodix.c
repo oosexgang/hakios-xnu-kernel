@@ -332,22 +332,22 @@ static bool
 goodix_probe(bool verbose)
 {
 	static uint8_t info[GOODIX_MAX_READ];
-	uint8_t version[28];
+	uint8_t revision[28];
 	uint32_t length, offset;
 
-	if (!goodix_read(GOODIX_FW_VERSION, version, sizeof(version))) {
+	if (!goodix_read(GOODIX_FW_VERSION, revision, sizeof(revision))) {
 		return false;
 	}
-	if (!goodix_checksum_ok(version, sizeof(version))) {
+	if (!goodix_checksum_ok(revision, sizeof(revision))) {
 		if (verbose) {
 			printf("goodix: no valid firmware version: %02x %02x %02x %02x %02x %02x %02x %02x ... %02x %02x\n",
-			    version[0], version[1], version[2], version[3], version[4], version[5], version[6], version[7],
-			    version[26], version[27]);
+			    revision[0], revision[1], revision[2], revision[3], revision[4], revision[5], revision[6], revision[7],
+			    revision[26], revision[27]);
 		}
 		return false;
 	}
-	printf("goodix: chip \"%.6s\", firmware \"%.8s\" %02x.%02x.%02x.%02x, sensor %u\n", (const char *)version,
-	    (const char *)version + 10, version[18], version[19], version[20], version[21], version[23]);
+	printf("goodix: chip \"%.6s\", firmware \"%.8s\" %02x.%02x.%02x.%02x, sensor %u\n", (const char *)revision,
+	    (const char *)revision + 10, revision[18], revision[19], revision[20], revision[21], revision[23]);
 
 	if (!goodix_read(GOODIX_IC_INFO, info, 2)) {
 		return false;

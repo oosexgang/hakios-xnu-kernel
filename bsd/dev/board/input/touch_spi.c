@@ -421,7 +421,7 @@ nvt_find_firmware(void)
 static enum found
 novatek_probe(void)
 {
-	uint8_t identity[NVT_IDENTITY_BYTES], info[NVT_INFO_BYTES], version = 0;
+	uint8_t identity[NVT_IDENTITY_BYTES], info[NVT_INFO_BYTES], revision = 0;
 
 	nvt = NULL;
 	reset_pulse(1, 10);
@@ -442,8 +442,8 @@ novatek_probe(void)
 	}
 	for (unsigned attempt = 0; attempt < 3; attempt++) {
 		if (nvt_start() && nvt_read(nvt->events + NVT_EVENTS_INFO, info, sizeof(info)) &&
-		    nvt_info(info, &version, &panel_x, &panel_y)) {
-			printf("touch: Novatek: firmware version %#x runs\n", version);
+		    nvt_info(info, &revision, &panel_x, &panel_y)) {
+			printf("touch: Novatek: firmware version %#x runs\n", revision);
 			return READY;
 		}
 	}

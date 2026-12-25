@@ -95,7 +95,7 @@ darwin_qrtr_send(struct darwin_qrtr_port *port, uint32_t node, uint32_t to, cons
 }
 
 int
-darwin_qrtr_lookup(struct darwin_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
+darwin_qrtr_lookup(struct darwin_qrtr_port *port, uint32_t service, uint32_t revision, uint32_t instance)
 {
 	int error = ENOSPC;
 
@@ -106,7 +106,7 @@ darwin_qrtr_lookup(struct darwin_qrtr_port *port, uint32_t service, uint32_t ver
 	for (unsigned l = 0; l < countof(port->lookups) && error != 0; l++) {
 		if (!port->lookups[l].asked) {
 			port->lookups[l].service = service;
-			port->lookups[l].instance = instance != 0 ? (version & 0xff) | instance << 8 : 0;
+			port->lookups[l].instance = instance != 0 ? (revision & 0xff) | instance << 8 : 0;
 			port->lookups[l].asked = true;
 			port->lookups[l].fresh = true;
 			error = 0;

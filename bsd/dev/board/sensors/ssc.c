@@ -826,7 +826,7 @@ ssc_receive(__unused void *context, __unused uint32_t node, __unused uint32_t po
 }
 
 static void
-ssc_server(__unused void *context, bool arrived, uint32_t service, __unused uint32_t version, __unused uint32_t instance,
+ssc_server(__unused void *context, bool arrived, uint32_t service, __unused uint32_t revision, __unused uint32_t instance,
     uint32_t node, uint32_t port)
 {
 	if (service != QMI_SSC) {

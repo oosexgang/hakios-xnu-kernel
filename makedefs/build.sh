@@ -284,15 +284,16 @@ fi
 cd "$XNU_SRC"
 [ $# -gt 0 ] || set -- -j$JOBS
 xnumake "$@" 2>&1 | tee "$XNUDEPS/build.log"
-# XNU_WARNINGS=1: of the compiler's warnings, those in Darwin' own files, which are to have none
+# XNU_WARNINGS=1: of the compiler's warnings, those in our own files, which are to have none (libdeflate is its
+# author's, and stays as it came)
 if [ "${XNU_WARNINGS:-0}" = 1 ]; then
-	ours=$(overlay_files | cut -f2 | grep '\.[ch]' | sed "s|^|$XNU_SRC/|")
+	ours=$(overlay_files | cut -f2 | grep '\.[ch]' | grep -v /libdeflate/ | sed "s|^|$XNU_SRC/|")
 	grep -F -f <(printf '%s:\n' $ours) "$XNUDEPS/build.log" | grep ': warning: ' | sort -u > "$XNUDEPS/warnings-ours.txt" || true
 	if [ -s "$XNUDEPS/warnings-ours.txt" ]; then
-		log "warnings in Darwin' files ($(wc -l < "$XNUDEPS/warnings-ours.txt")):"
+		log "warnings in our files ($(wc -l < "$XNUDEPS/warnings-ours.txt")):"
 		sed "s|^$XNU_SRC/|  |" "$XNUDEPS/warnings-ours.txt"
 	else
-		log "no warning in Darwin' files (of those this build compiled)"
+		log "no warning in our files (of those this build compiled)"
 	fi
 fi
 # The GSI's kernel is a library, which gsi/host/build.sh links (RC_ProjectName=xnu_libraries among the arguments)

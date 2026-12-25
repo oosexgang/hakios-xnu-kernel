@@ -188,23 +188,23 @@ ramfs_listxattr(struct vnop_listxattr_args *ap)
 	struct ramfs_mount *rm = node->rn_mount;
 	struct ramfs_xattr *xa;
 	char *copy = NULL;
-	size_t total, room = 0;
+	size_t needed, room = 0;
 	int error = 0;
 
 	for (;;) {
 		lck_mtx_lock(&rm->rm_lock);
-		total = 0;
+		needed = 0;
 		TAILQ_FOREACH(xa, &node->rn_xattrs, rx_link) {
-			total += xa->rx_namelen + 1;
+			needed += xa->rx_namelen + 1;
 		}
-		if (ap->a_uio == NULL || total == 0) {
+		if (ap->a_uio == NULL || needed == 0) {
 			break;
 		}
-		if ((size_t)uio_resid(ap->a_uio) < total) {
+		if ((size_t)uio_resid(ap->a_uio) < needed) {
 			error = ERANGE;
 			break;
 		}
-		if (total <= room) {
+		if (needed <= room) {
 			size_t at = 0;
 
 			TAILQ_FOREACH(xa, &node->rn_xattrs, rx_link) {
@@ -217,7 +217,7 @@ ramfs_listxattr(struct vnop_listxattr_args *ap)
 		if (copy != NULL) {
 			kfree_data(copy, room);
 		}
-		room = total;
+		room = needed;
 		copy = kalloc_data(room, Z_WAITOK);
 		if (copy == NULL) {
 			return ENOMEM;
@@ -227,9 +227,9 @@ ramfs_listxattr(struct vnop_listxattr_args *ap)
 
 	if (!error) {
 		if (ap->a_uio == NULL) {
-			*ap->a_size = total;
-		} else if (total != 0) {
-			error = uiomove(copy, (int)total, ap->a_uio);
+			*ap->a_size = needed;
+		} else if (needed != 0) {
+			error = uiomove(copy, (int)needed, ap->a_uio);
 		}
 	}
 	if (copy != NULL) {

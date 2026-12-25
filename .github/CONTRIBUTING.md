@@ -13,7 +13,7 @@ goes into its part there, and `make check` says so when one does not). CI runs t
 a change to a driver, `makedefs/syntax-check.sh --tree DIR` says in seconds whether it still compiles,
 without the kernel toolchain; before you send a change to the kernel, `make kernel-check` compiles
 every file and links the whole kernel with LLVM's tools in a few minutes, and lists any warning in
-Darwin' files. There are none now: keep it so.
+our files. There are none now: keep it so.
 
 ## Where a change goes
 

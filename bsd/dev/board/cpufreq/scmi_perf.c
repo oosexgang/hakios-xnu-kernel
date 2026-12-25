@@ -120,7 +120,7 @@ void
 darwin_scmi_perf_init(void)
 {
 	const struct darwin_board *board = darwin_board();
-	uint32_t version, attributes, enabled = 0;
+	uint32_t revision, attributes, enabled = 0;
 	unsigned words;
 
 	if (!darwin_board_has(DARWIN_HAS_CPUFREQ_SCMI) ||
@@ -139,7 +139,7 @@ darwin_scmi_perf_init(void)
 		darwin_say("scmi-perf: cannot map SCMI channel\n");
 		return;
 	}
-	if (scmi_query(SCMI_VERSION, NULL, 0, &version, 1, &words) != 0 || words < 1 ||
+	if (scmi_query(SCMI_VERSION, NULL, 0, &revision, 1, &words) != 0 || words < 1 ||
 	    scmi_query(SCMI_ATTRIBUTES, NULL, 0, &attributes, 1, &words) != 0 || words < 1) {
 		darwin_say("scmi-perf: SCMI performance protocol unavailable\n");
 		return;
@@ -147,7 +147,7 @@ darwin_scmi_perf_init(void)
 
 	uint32_t domains = MIN(attributes & 0xffff, SCMI_DOMAINS_MAX);
 	darwin_say("scmi-perf: SCMI performance %u.%u, %u domains\n",
-	    version >> 16, version & 0xffff, domains);
+	    revision >> 16, revision & 0xffff, domains);
 	for (uint32_t domain = 0; domain < domains; domain++) {
 		uint32_t level = 0, limits[2] = { 0, 0 }, attr[4];
 		bool have_level, have_limits, indexed = false;

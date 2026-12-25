@@ -313,9 +313,9 @@ command(const char *what, uint8_t service, uint16_t port, uint32_t opcode, const
  * vendor's kernel has it, the port's number + 0x100).
  */
 #define TDM                     ((uint32_t)darwin_board()->speaker.tdm)
-#define PORT                    (0x9000u + 0x10u * TDM)         /* *_TDM_RX_0 */
-#define GROUP                   (PORT + 0x100u)                 /* *_TDM_RX */
-#define GROUP_OTHER_PORT        (PORT + 2u)                     /* *_TDM_RX_1 */
+#define PORT                    ((uint16_t)(0x9000u + 0x10u * TDM))     /* *_TDM_RX_0 */
+#define GROUP                   ((uint16_t)(PORT + 0x100u))     /* *_TDM_RX */
+#define GROUP_OTHER_PORT        ((uint16_t)(PORT + 2u))         /* *_TDM_RX_1 */
 #define PORT_INVALID            0xffff
 #define CLOCK_TDM_IBIT          (0x200u + 2u * TDM)             /* Q6AFE_LPASS_CLK_ID_*_TDM_IBIT */
 #define CLOCK_INVERT_COUPLE_NO  4

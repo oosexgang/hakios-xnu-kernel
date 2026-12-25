@@ -804,9 +804,9 @@ ufs_is_var(dev_t dev)
 static uint64_t
 ufs_var_bytes(void)
 {
-	uint64_t total = ufs_part_bytes((uint32_t)ufs_var_part);
+	uint64_t size = ufs_part_bytes((uint32_t)ufs_var_part);
 
-	return total > ufs_var_part_off ? total - ufs_var_part_off : 0;
+	return size > ufs_var_part_off ? size - ufs_var_part_off : 0;
 }
 
 /* Whole blocks: through this kernel's own driver when it is in, else through the loader (flushed, read back) */
@@ -1555,12 +1555,12 @@ ufs_bench(__unused void *arg, __unused wait_result_t wr)
 		return;
 	}
 	for (unsigned z = 0; z < sizeof(sizes) / sizeof(sizes[0]); z++) {
-		uint64_t total = sizes[z] <= 16384 ? (16ULL << 20) : (128ULL << 20), done = 0, n = 0;
+		uint64_t span = sizes[z] <= 16384 ? (16ULL << 20) : (128ULL << 20), done = 0, n = 0;
 		uint64_t wait0 = ufs_wait_us, copy0 = ufs_copy_us, loader0 = ufs_page ? ufs_page->answer.ticks : 0;
 		uint64_t started = mach_absolute_time(), ns, loader_ns;
 		int error = 0;
 
-		while (done < total && error == 0) {
+		while (done < span && error == 0) {
 			error = ufs_read(part, base + done, dst, sizes[z]);
 			done += sizes[z];
 			n++;
@@ -1572,7 +1572,7 @@ ufs_bench(__unused void *arg, __unused wait_result_t wr)
 		    ns ? (done * 1000ULL) / ns : 0, n, ns / 1000 / n, loader_ns / 1000 / n,
 		    (ufs_wait_us - wait0 - loader_ns / 1000) / n, (ufs_copy_us - copy0) / n,
 		    error ? " (an error)" : "");
-		base += total;
+		base += span;
 	}
 	kfree_data(dst, ufs_buffer_size);
 	darwin_ufs_report("after the bench");
@@ -2096,7 +2096,7 @@ ufs_watch_start(void)
 static inline uint16_t
 ufs_le16(const uint8_t *p)
 {
-	return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+	return (uint16_t)(p[0] | p[1] << 8);
 }
 
 static inline uint32_t

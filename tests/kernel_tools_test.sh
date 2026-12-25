@@ -210,7 +210,7 @@ if command -v clang > /dev/null; then
 	printf 'int share(int n)\n{\n\tint parts = 0;\n\n\treturn n / parts;\n}\n' > "$R/bsd/broken.c"
 	says "the analyzer's finding in a file of the overlay is listed" "bsd/broken.c:5:.*Division by zero" \
 		"$K/syntax-check.sh" --tree "$T" --analyze
-	says "... counted, and the check does not fail on it" "the static analyzer: 1 findings in Darwin' files" \
+	says "... counted, and the check does not fail on it" "the static analyzer: 1 findings in our files" \
 		"$K/syntax-check.sh" --tree "$T" --analyze
 	printf 'int broken(void);\nint broken(void)\n{\n\treturn 0;\n}\n' > "$R/bsd/broken.c"
 	says "... and a file without one adds none" "the static analyzer: 0 findings" "$K/syntax-check.sh" --tree "$T" --analyze

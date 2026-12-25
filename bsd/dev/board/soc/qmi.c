@@ -816,7 +816,7 @@ qmi_receive(void *context, uint32_t node, uint32_t port, const void *data, size_
 
 /* The router says a server we asked about is there, or is gone. */
 static void
-qmi_server(void *context, bool arrived, uint32_t service, uint32_t version, uint32_t instance, uint32_t node, uint32_t port)
+qmi_server(void *context, bool arrived, uint32_t service, uint32_t revision, uint32_t instance, uint32_t node, uint32_t port)
 {
 	struct qmi_state *s = context;
 	struct qmi_service *svc, **p;
@@ -843,7 +843,7 @@ qmi_server(void *context, bool arrived, uint32_t service, uint32_t version, uint
 			return;
 		}
 		svc->service = service;
-		svc->version = version;
+		svc->version = revision;
 		svc->instance = instance;
 		svc->node = node;
 		svc->port = port;
@@ -950,7 +950,7 @@ qmi_handle_release(struct qmi_handle *qmi)
 }
 
 int
-qmi_add_lookup(struct qmi_handle *qmi, unsigned int service, unsigned int version, unsigned int instance)
+qmi_add_lookup(struct qmi_handle *qmi, unsigned int service, unsigned int revision, unsigned int instance)
 {
 	struct qmi_state *s = enter(qmi);
 	int error;
@@ -958,7 +958,7 @@ qmi_add_lookup(struct qmi_handle *qmi, unsigned int service, unsigned int versio
 	if (s == NULL) {
 		return -EINVAL;
 	}
-	error = s->transport->lookup(s->port, service, version, instance);
+	error = s->transport->lookup(s->port, service, revision, instance);
 	leave(s);
 	return error > 0 ? -error : error;
 }

@@ -331,7 +331,7 @@ dsi_reachable(bool may_enable)
 static bool
 dcs_start(void)
 {
-	uint32_t version, control;
+	uint32_t revision, control;
 
 	gcc = ml_io_map(profile.gcc, 0x80000);
 	dispcc = ml_io_map(profile.dispcc, 0x4000);
@@ -341,13 +341,13 @@ dcs_start(void)
 		    mode >= 2 ? "" : " (backlight=1 turns none on)");
 		return false;
 	}
-	version = rd(dsi + DSI_HW_VERSION);
+	revision = rd(dsi + DSI_HW_VERSION);
 	control = rd(dsi + DSI_CTRL);
 	say("backlight: dcs: DSI controller at %#x: version %u.%u (%#x), ctrl %#x (%s%s%s), status %#x, dma ctrl %#x, int %#x\n",
-	    profile.dsi, version >> 28, version >> 16 & 0xfff, version, control, control & DSI_CTRL_ENABLE ? "on" : "OFF",
+	    profile.dsi, revision >> 28, revision >> 16 & 0xfff, revision, control, control & DSI_CTRL_ENABLE ? "on" : "OFF",
 	    control & DSI_CTRL_VIDEO_MODE ? ", video" : "", control & DSI_CTRL_CMD_MODE ? ", command" : "", rd(dsi + DSI_STATUS),
 	    rd(dsi + DSI_COMMAND_MODE_DMA_CTRL), rd(dsi + DSI_INT_CTRL));
-	if (version >> 28 != 2 || (version >> 16 & 0xfff) < 2) {
+	if (revision >> 28 != 2 || (revision >> 16 & 0xfff) < 2) {
 		say("backlight: dcs: not a DSI controller of 2.2 or later (no command FIFO): nothing done\n");
 		return false;
 	}
