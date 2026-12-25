@@ -1,6 +1,8 @@
 //! A compiled stage held against what Adreno's packets can carry, a draw's two and a dispatch's one by the same rules.
 //! `adreno/stage_state.cpp` has the C++ and the sentence for each refusal.
 
+use crate::draw_packets::Prefetch;
+
 const VERTEX_PARAMS: u64 = 1;
 const KERNEL_PARAMS: u64 = 4;
 /// The vec4 of constants a compute stage can have.
@@ -41,7 +43,13 @@ pub struct State {
     pub data_bytes: u32,
     pub colours: u32,
     pub has: u32,
+    pub prefetches: u32,
+    pub prefetch: [Prefetch; MOST_PREFETCHES],
 }
+/// ir3's most of them.
+pub const MOST_PREFETCHES: usize = 4;
+/// `TEX_PREFETCH_SAM`.
+const SAMPLE: u8 = 1;
 const FRAGMENT: u32 = 1;
 const KERNEL: u32 = 2;
 
@@ -80,6 +88,10 @@ pub enum What {
     Has,
     NoPrivate,
     Private,
+    Prefetches,
+    Bindless,
+    NotASample,
+    Prefetch,
 }
 
 /// What refused it, and the numbers its sentence is made of.
@@ -166,6 +178,21 @@ pub fn check(s: &State) -> Result<(), Refusal> {
     }
     if s.has != 0 {
         return refuse(What::Has, [1 << s.has.trailing_zeros()]);
+    }
+    let Some(prefetches) = s.prefetch.get(..s.prefetches as usize) else {
+        return refuse(What::Prefetches, [s.prefetches]);
+    };
+    let named = |mask: u32, bit: u8| mask.checked_shr(bit.into()).unwrap_or(0) & 1 != 0;
+    for (i, p) in (0..).zip(prefetches) {
+        if p.bindless != 0 {
+            return refuse(What::Bindless, [i]);
+        }
+        if p.command != SAMPLE {
+            return refuse(What::NotASample, [i]);
+        }
+        if !named(s.sampled, p.texture) || !named(s.sampler_mask, p.sampler) {
+            return refuse(What::Prefetch, [i, p.texture.into(), p.sampler.into()]);
+        }
     }
     Ok(())
 }

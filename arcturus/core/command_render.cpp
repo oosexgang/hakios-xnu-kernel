@@ -722,7 +722,8 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         }
         open_->written |= render::drawnAttachments(program, pass) & ~open_->plan.dead;   // (a dead one's writes dropped)
         for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < program.fs.k.numTextureSlots; i++) {
-            if (program.fs.k.textures[i].fbTarget != 0) open_->read |= 1u << (program.fs.k.textures[i].fbTarget - 1u);
+            const uint32_t target = program.fs.k.textures[i].fbTarget;
+            if (target != 0 && render::attachmentOf(pass, target - 1u).texture != nullptr) open_->read |= 1u << (target - 1u);
         }
     }
     // (a barrier as render::encodeInPass puts it: in tiles before the first fetch of a run of them, in sysmem before each)

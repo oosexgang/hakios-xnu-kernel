@@ -673,7 +673,7 @@ TEST(rust_checks_a_stage_as_cpp_does) {
     std::mt19937 random(53);
     auto upTo = [&](uint32_t n) { return uint32_t(random() % n); };
     auto one = [&](uint32_t in) { return random() % in == 0; };
-    uint32_t wrong = 0, refused[Refusal::kPrivate + 1] = {}, had = 0;
+    uint32_t wrong = 0, refused[Refusal::kPrefetch + 1] = {}, had = 0;
     auto agree = [&](const Refusal& a, const Refusal& b) {
         refused[a.what]++;
         if (a.what == Refusal::kHas) had |= uint32_t(a.n[0]);
@@ -697,6 +697,13 @@ TEST(rust_checks_a_stage_as_cpp_does) {
         if (one(3)) s.dataUbo = one(20) ? 0 : 1 + upTo(4), s.dataBytes = upTo(65), s.dataAt = one(40) ? ~0u - upTo(80) : 4 * s.words - s.dataBytes + (one(20) ? 1 : 0);
         if (s.as == State::kFragment) s.colours = upTo(one(20) ? 11 : 9);
         if (one(12)) s.has = 1u << upTo(7) | (one(3) ? upTo(128) : 0);
+        if (s.as == State::kFragment) {
+            s.prefetches = upTo(one(20) ? 7 : 5);
+            for (SamplerPrefetch& p : s.prefetch) {
+                p.texId = uint8_t(s.sampled != 0 && !one(9) ? __builtin_ctz(s.sampled) : upTo(40)), p.sampId = uint8_t(s.samplerMask != 0 && !one(9) ? __builtin_ctz(s.samplerMask) : upTo(40));
+                p.cmd = uint8_t(one(30) ? upTo(8) : 1), p.bindless = one(30);
+            }
+        }
         agree(checkCpp(s), checkRust(s));
         Private p{one(9) ? 0 : 0x100000000ull * upTo(3) + 32 * upTo(1000) + (one(20) ? upTo(32) : 0), one(4) ? 0 : 512u << upTo(4), 512u << upTo(5), upTo(2), 0};
         p.waves = one(9) ? upTo(2) : p.wantsWaves;
@@ -704,7 +711,7 @@ TEST(rust_checks_a_stage_as_cpp_does) {
     }
     CHECK_EQ(wrong, 0u);
     CHECK_EQ(had, 127u);
-    for (uint32_t what = 0; what <= Refusal::kPrivate; what++) {
+    for (uint32_t what = 0; what <= Refusal::kPrefetch; what++) {
         if (refused[what] < 100) printf("  refused with %u %u times\n", what, refused[what]);
         CHECK(refused[what] >= 100);
     }
@@ -805,7 +812,7 @@ TEST(rust_clears_to_the_colours_cpp_does) {
 // every shape a stage can ask for against every type of texture, stored into and read, of each usage and element
 TEST(rust_checks_a_texture_as_cpp_does) {
     using namespace texture_state;
-    uint32_t wrong = 0, refused[Refusal::kUnmapped + 1] = {};
+    uint32_t wrong = 0, refused[Refusal::kSamples + 1] = {};
     for (uint32_t bits = 0; bits < 1u << 20; bits++) {
         uint32_t left = bits;
         auto take = [&](uint32_t count) { const uint32_t v = left % (1u << count); return left >>= count, v; };
@@ -816,6 +823,15 @@ TEST(rust_checks_a_texture_as_cpp_does) {
         const Refusal x = checkCpp(t, bits % 32, b), y = checkRust(t, bits % 32, b);
         refused[x.what]++;
         if (memcmp(&x, &y, sizeof x) != 0 && wrong++ == 0) printf("  %x: %s; %s\n", bits, words(x, "s", nullptr).c_str(), words(y, "s", nullptr).c_str());
+    }
+    // targets read back: each way a slot is read, each of the eight, of no samples to four
+    for (uint32_t bits = 0; bits < 1u << 9; bits++) {
+        KernelTexture t{};
+        t.kind = kTexSampled, t.dim = uint8_t(bits % 8), t.fbTarget = uint8_t(1 + (bits >> 3) % 8);
+        const uint32_t samples = (bits >> 6) % 5;
+        const Refusal x = checkTargetCpp(t, samples), y = checkTargetRust(t, samples);
+        refused[x.what]++;
+        if (memcmp(&x, &y, sizeof x) != 0 && wrong++ == 0) printf("  target %x: %s; %s\n", bits, words(x, "s", nullptr).c_str(), words(y, "s", nullptr).c_str());
     }
     CHECK_EQ(wrong, 0u);
     for (uint32_t times : refused) CHECK(times > 100);   // (the rarest: a store into what is not written, some hundreds)

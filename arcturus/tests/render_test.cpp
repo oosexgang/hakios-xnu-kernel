@@ -575,7 +575,7 @@ TEST(render_refuses_what_the_first_draw_does_not_serve_by_name) {
         refused(r, p, pass, d, "hand_fs reads the primitive id: not served");
         p = handProgram();
         p.fs.numSamplerPrefetch = 1;
-        refused(r, p, pass, d, "hand_fs prefetches a texture and loads none: ir3's tables disagree");
+        refused(r, p, pass, d, "hand_fs's prefetch 0 is not a plain sample (TEX_PREFETCH_SAM): no other prefetch is written here");
         // a varying the vertex stage does not write: render::link's sentence
         p = handProgram();
         p.fs.inputs[1] = StageInput{kSlotVar0, uint8_t(regid(0, 2)), 0xf, 0, 0, 1, 0, 0};
@@ -5517,6 +5517,36 @@ TEST(a_multisample_pass_draws_under_its_count) {
     Encoded m(r, p, mixed, wholeDraw());
     CHECK(!m.ok);
     expectRefusal(m.error, "colour attachment 1 has 1 sample(s), and the one before it another count: a pass's attachments share one sample count");
+}
+
+// A fetch reads the layer, face or plane the pass draws into, and zeros where the pass has no such attachment
+TEST(a_draw_reads_the_slice_of_its_target_it_draws_into) {
+    using namespace a6xx;
+    Rig r;
+    const Program fb{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "tri_fb"};
+    TextureDesc desc;
+    desc.type = TextureType::k2DArray, desc.format = PixelFormat::kBGRA8Unorm, desc.width = desc.height = 64, desc.depth = 3, desc.usage = kTextureUsageRead | kTextureUsageRenderTarget;
+    std::string why;
+    auto layers = Texture::make(*r.gpu, desc, &why);
+    CHECK(layers != nullptr);
+    if (layers == nullptr) return;
+    RenderPass pass;
+    pass.color0 = layers.get(), pass.slice = 2;
+    Encoded e(r, fb, pass, wholeDraw(6));
+    CHECK(e.ok);
+    if (!e.ok) std::printf("       %s\n", e.error.c_str());
+    const uint32_t* d = e.tableWords() + render::kTableFsAt / 4;
+    CHECK_EQ(d[4] | uint64_t(d[5] & A6XX_TEX_CONST_5_BASE_HI__MASK) << 32, layers->gpuAddress() + 2 * layers->sliceBytes());
+    const TexConst first = layers->levelDescriptor(0);
+    CHECK(memcmp(d, first.dword, 16) == 0 && (d[5] & ~A6XX_TEX_CONST_5_BASE_HI__MASK) == (first.dword[5] & ~A6XX_TEX_CONST_5_BASE_HI__MASK) && memcmp(d + 6, first.dword + 6, 40) == 0);
+    auto flat = target(r);
+    RenderPass other;
+    other.more[0].texture = flat.get();
+    Encoded none(r, fb, other, wholeDraw(6));
+    CHECK(none.ok);
+    if (!none.ok) std::printf("       %s\n", none.error.c_str());
+    const uint32_t zeros[16] = {};
+    CHECK(memcmp(none.tableWords() + render::kTableFsAt / 4, zeros, 64) == 0);
 }
 
 // A draw that reads a multisample target (framebuffer fetch: Maps' roads, shores and hillshade blend with what is under

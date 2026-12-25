@@ -292,7 +292,8 @@ void arcturus_rs_clear_colour(arcturus::engine::clears::Channels of, const doubl
 uint32_t arcturus_rs_copy_check(const arcturus::engine::copy_state::State* s);
 // pass_state.hpp's, the answer in REFUSED
 void arcturus_rs_pass_check(const arcturus::engine::pass_state::State* s, arcturus::engine::pass_state::Window* window, arcturus::engine::pass_state::Refusal* refused);
-// texture_state.hpp's, the answer in REFUSED
+// texture_state.hpp's, the answers in REFUSED
+void arcturus_rs_texture_check_target(const arcturus::engine::KernelTexture* asked, uint32_t samples, arcturus::engine::texture_state::Refusal* refused);
 void arcturus_rs_texture_check(const arcturus::engine::KernelTexture* asked, uint32_t at, const arcturus::engine::texture_state::Bound* bound,
                                arcturus::engine::texture_state::Refusal* refused);
 // dispatch_state.hpp's, the answer in REFUSED

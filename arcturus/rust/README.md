@@ -90,7 +90,6 @@ It says that a module means what the shader meant. It does not say that some pho
 
 ## What is next
 
-The rest of what decides whether a draw may be (`render.cpp`: what it fetches from its targets).
 Of the processor executor, what records a pass and shares it out among the cores (`cpu/render.cpp`) and the compiler of its programs (`cpu/compile.cpp`); the
 formats of textures (`cpu/texture.cpp`) stay.
 `gpu.cpp` stays: its calculations have moved, and what is left of it is calls of the driver. The compiled stages'

@@ -68,6 +68,7 @@ pub enum What {
     Rows,
     ReadOnly,
     Unmapped,
+    Samples,
 }
 
 /// What refused it, and the numbers its sentence is made of.
@@ -122,6 +123,15 @@ pub fn check(asked: &Asked, at: u32, b: &Bound) -> Result<(), Refusal> {
     }
     if is(FAR_AWAY) {
         return refuse(What::Unmapped, at, []);
+    }
+    Ok(())
+}
+
+/// Whether a stage that reads what it draws over was made for a target of `samples`; of none (0) it reads zeros.
+pub fn check_target(asked: &Asked, samples: u32) -> Result<(), Refusal> {
+    let several = asked.dimension == SAMPLES;
+    if samples != 0 && several != (samples > 1) {
+        return refuse(What::Samples, u32::from(asked.target).wrapping_sub(1), [samples, several.into()]);
     }
     Ok(())
 }

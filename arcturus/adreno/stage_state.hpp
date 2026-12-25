@@ -35,6 +35,8 @@ struct State {
     uint32_t dataUbo, dataAt, dataBytes;     // its constant data: the UBO it is read through plus one, and where in the program it is
     uint32_t colours;                  // it writes
     uint32_t has;
+    uint32_t prefetches;               // the samples made before a fragment stage's first instruction, out of these tables
+    SamplerPrefetch prefetch[kMaxSamplerPrefetch];
 };
 
 // The private memory a stage wants, and the one that is bound
@@ -64,6 +66,9 @@ struct Refusal {
         kHas,              // the bit N0
         kNoPrivate,        // N0 bytes wanted
         kPrivate,          // N0 bytes wanted, a wave at a time N1; N2 bound, a wave at a time N3, at N4
+        kPrefetches,       // N0
+        kBindless, kNotASample,   // prefetch N0
+        kPrefetch,         // N0 of texture N1 with sampler N2
     };
     uint32_t what = kNone, pad = 0;
     uint64_t n[6] = {};

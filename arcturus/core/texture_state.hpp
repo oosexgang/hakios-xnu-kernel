@@ -32,6 +32,7 @@ struct Refusal {
         kRows,             // at N0, compressed
         kReadOnly,         // at N0
         kUnmapped,         // at N0
+        kSamples,          // a target, colour N0 of N1 samples, read as one of several (N2) or of one
     };
     uint32_t what = kNone, pad = 0;
     uint64_t n[6] = {};
@@ -44,11 +45,16 @@ Bound boundOf(const Texture* t, uint32_t of);
 // The sentence of it, for the stage named NAME; T as it was given to boundOf
 std::string words(const Refusal& r, const char* name, const Texture* t);
 
-// ASKED for at index AT
-Refusal checkCpp(const KernelTexture& asked, uint32_t at, const Bound& bound);
+#define ARCTURUS_ENGINE_TEXTURE_STATE(WHO)                                                 \
+    /* ASKED for at index AT */                                                            \
+    Refusal check##WHO(const KernelTexture& asked, uint32_t at, const Bound& bound);       \
+    /* the target a stage reads what it draws over from, of SAMPLES; 0: the pass has none, and it reads zeros */ \
+    Refusal checkTarget##WHO(const KernelTexture& asked, uint32_t samples);
+ARCTURUS_ENGINE_TEXTURE_STATE(Cpp)
 #ifdef ARCTURUS_ENGINE_RUST
-Refusal checkRust(const KernelTexture& asked, uint32_t at, const Bound& bound);
+ARCTURUS_ENGINE_TEXTURE_STATE(Rust)
 #endif
-Refusal check(const KernelTexture& asked, uint32_t at, const Bound& bound);
+ARCTURUS_ENGINE_TEXTURE_STATE()
+#undef ARCTURUS_ENGINE_TEXTURE_STATE
 
 }  // namespace arcturus::engine::texture_state

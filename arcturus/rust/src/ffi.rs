@@ -911,6 +911,16 @@ pub unsafe extern "C" fn arcturus_rs_texture_check(asked: *const texture_state::
     unsafe { refused.write(texture_state::check(&*asked, at, &*bound).err().unwrap_or(texture_state::Refusal::NONE)) }
 }
 
+/// [`texture_state::check_target`], the same way.
+///
+/// # Safety
+/// `asked` is there, and `refused` is its alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_texture_check_target(asked: *const texture_state::Asked, samples: u32, refused: *mut texture_state::Refusal) {
+    // SAFETY: the caller's word.
+    unsafe { refused.write(texture_state::check_target(&*asked, samples).err().unwrap_or(texture_state::Refusal::NONE)) }
+}
+
 /// [`dispatch_state::check`]: what refused it, [`dispatch_state::Refusal::NONE`] where nothing did.
 ///
 /// # Safety
@@ -2680,8 +2690,8 @@ mod tests {
         assert_eq!((size_of::<crate::pass_packets::Fill>(), size_of::<crate::pass_packets::Copy>()), (72, 144));
         assert_eq!((size_of::<crate::shader_packets::Range>(), size_of::<crate::shader_packets::Shader>()), (40, 120));
         assert_eq!(size_of::<crate::dispatch_packets::Dispatch>(), 192);
-        assert_eq!((size_of::<crate::stage_state::State>(), size_of::<crate::stage_state::Private>(), size_of::<crate::stage_state::Refusal>()), (80, 24, 56));
-        assert_eq!(crate::stage_state::What::Private as u32, 17);
+        assert_eq!((size_of::<crate::stage_state::State>(), size_of::<crate::stage_state::Private>(), size_of::<crate::stage_state::Refusal>()), (116, 24, 56));
+        assert_eq!(crate::stage_state::What::Prefetch as u32, 21);
         assert_eq!((size_of::<crate::pass_state::Attachment>(), size_of::<crate::pass_state::State>(), size_of::<crate::pass_state::Window>()), (52, 32, 12));
         assert_eq!((size_of::<crate::pass_state::Refusal>(), crate::pass_state::What::StencilStore as u32), (8, 14));
         assert_eq!((size_of::<crate::copy_state::Side>(), size_of::<crate::copy_state::State>(), crate::copy_state::Refusal::Unmapped as u32), (60, 128, 15));

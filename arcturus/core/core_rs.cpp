@@ -551,8 +551,8 @@ uint32_t run(const Tests& t, uint32_t mask, uint32_t front, const float z[32], c
 
 namespace stage_state {
 
-static_assert(sizeof(State) == 80 && offsetof(State, samplerMask) == 36 && offsetof(State, params) == 56 && offsetof(State, has) == 76 && sizeof(Private) == 24 &&
-                  sizeof(Refusal) == 56 && Refusal::kPrivate == 17 && compute::kMaxIbos == 64 && kMaxVertexBuffers == 31 && kMaxDrawTextureSlots == 16 &&
+static_assert(sizeof(State) == 116 && offsetof(State, samplerMask) == 36 && offsetof(State, params) == 56 && offsetof(State, has) == 76 && sizeof(Private) == 24 &&
+                  sizeof(Refusal) == 56 && Refusal::kPrefetch == 21 && kMaxSamplerPrefetch == 4 && compute::kMaxIbos == 64 && kMaxVertexBuffers == 31 && kMaxDrawTextureSlots == 16 &&
                   kMaxTextureSlots == 32 && kMaxColorOutputs == 8,
               "rust/src/stage_state.rs");
 
@@ -604,12 +604,17 @@ Refusal checkRust(const State& s, Window* window) {
 namespace texture_state {
 
 static_assert(sizeof(KernelTexture) == 11 && offsetof(KernelTexture, write) == 6 && offsetof(KernelTexture, levelOf) == 9 && kTexImage == 2 && kTexDimMS == 5 &&
-                  sizeof(Bound) == 16 && sizeof(Refusal) == 56 && Refusal::kUnmapped == 6 && kTextureUsageWrite == 2 && uint32_t(TextureType::k3D) == 7,
+                  sizeof(Bound) == 16 && sizeof(Refusal) == 56 && Refusal::kSamples == 7 && kTextureUsageWrite == 2 && uint32_t(TextureType::k3D) == 7,
               "rust/src/texture_state.rs");
 
 Refusal checkRust(const KernelTexture& asked, uint32_t at, const Bound& bound) {
     Refusal refused;
     arcturus_rs_texture_check(&asked, at, &bound, &refused);
+    return refused;
+}
+Refusal checkTargetRust(const KernelTexture& asked, uint32_t samples) {
+    Refusal refused;
+    arcturus_rs_texture_check_target(&asked, samples, &refused);
     return refused;
 }
 

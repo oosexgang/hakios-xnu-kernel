@@ -327,7 +327,8 @@ bool storesTextures(const Program& program) {
 uint32_t gmemNeeds(const Program& program, const RenderPass& pass) {
     uint32_t mask = drawnAttachments(program, pass);
     for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < program.fs.k.numTextureSlots; i++) {
-        if (program.fs.k.textures[i].fbTarget != 0) mask |= 1u << (program.fs.k.textures[i].fbTarget - 1u);
+        const uint32_t target = program.fs.k.textures[i].fbTarget;
+        if (target != 0 && attachmentOf(pass, target - 1u).texture != nullptr) mask |= 1u << (target - 1u);
     }
     return mask;
 }

@@ -46,13 +46,6 @@ const char* stageName(const Stage& s) {
     return s.k.name != nullptr ? s.k.name : s.kind == kStageVertex ? "the vertex stage" : s.kind == kStageTessEval ? "the post-tessellation stage" : "the fragment stage";
 }
 
-// a stage's name at the head of a refusal's sentence, its string made only when one is (a std::string of it at the top
-// of vertexFetch and stageTextures was an allocation for each, every draw)
-struct StageNameOf {
-    const Stage& s;
-};
-std::string operator+(StageNameOf a, const char* b) { return std::string(stageName(a.s)) + b; }
-
 // The colour target as RB_MRT[0], SP_FS_MRT_REG[0] and the sRGB registers name it, off the Texture's own fields: the
 // format's .rb column is its .tex one for every served format (fd6_format_table.c's VTC rows: RGBA8 :163, BGRA8 :174,
 // R32Uint :132, R32Float :136, RGBA16F :249, RGBA32F :284, so FormatInfo::fmt6 and swap are the colour ones too), the
@@ -123,8 +116,6 @@ namespace {
 // the descriptors of the sampled textures at their Metal indices (64 bytes each; a slot the FS does not sample a zero
 // descriptor, Gallium's dummy_view), and at least one sampler descriptor whenever a texture is loaded (16 bytes each, a
 // slot without a sampler zeros, dummy_sampler) -- compute's rule (compute.cpp), the table in the pass's kTableFsAt.
-// Every prefetch's slots must name a loaded texture and a bound sampler: the prefetch reads them before the FS's
-// first instruction, and a slot past the count would be a stale descriptor.
 // The VS's, the same group into SB6_VS_TEX by CP_LOAD_STATE6_GEOM with SP_VS_TEX_* (fd6_texture.cc's VS_TEX): past the
 // FS's, as the VS's own part of the table is the 3D IBO table's (kIbosAt) and full with it.
 static_assert(kVsTexturesAt % 64 == 0 && kVsSamplersAt + kMaxDrawTextureSlots * 16 <= kTableFsAt + 4096, "the two stages' tables fit the FS's part of the pass's table");
@@ -140,15 +131,9 @@ struct StageTextures {
 
 bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, StageTextures* out, std::string* why, const GmemPlan* gmem = nullptr) {
     const Kernel& k = fs.k;
-    const StageNameOf name{fs};
     out->numTex = k.numTextureSlots;
     out->numSamp = 0;
-    if (out->numTex == 0) {
-        if (fs.numSamplerPrefetch != 0) {
-            return refuse(why, name + " prefetches a texture and loads none: ir3's tables disagree");
-        }
-        return true;
-    }
+    if (out->numTex == 0) return true;
     for (uint32_t t = 0; t < out->numTex; t++) {
         const KernelTexture& kt = k.textures[t];
         if (kt.kind != kTexSampled) {
@@ -158,24 +143,20 @@ bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, S
         if (kt.fbTarget != 0) {
             // a framebuffer fetch's slot (compiler.cpp: lowerFbRead): the attachment it reads, at the level the pass draws
             const Attachment a = attachmentOf(pass, kt.fbTarget - 1u);
+            const texture_state::Refusal r = texture_state::checkTarget(kt, a.texture != nullptr ? a.texture->samples() : 0);
+            if (r.what != texture_state::Refusal::kNone) return refuse(why, texture_state::words(r, stageName(fs), a.texture));
             if (a.texture == nullptr) {
-                return refuse(why, name + " reads [[color(" + n(kt.fbTarget - 1u) + ")]] through framebuffer fetch and the pass has no colour attachment " +
-                                       n(kt.fbTarget - 1u));
+                std::memset(out->texWords[t], 0, sizeof(out->texWords[t]));
+                continue;
             }
+            // A multisample attachment is read a sample at a time, as the 2D multisample texture it is (compiler.cpp lowerFbRead:
+            // kTexDimMS, txf_ms of the sample the stage runs for)
+            TexConst d = kt.dim == kTexDimMS ? a.texture->sampledDescriptor() : a.texture->levelDescriptor(a.level);
             if (a.slice != 0) {
-                return refuse(why, name + " reads [[color(" + n(kt.fbTarget - 1u) + ")]] through framebuffer fetch from slice " + n(a.slice) +
-                                       ": a fetch from a layer, face or plane past the first is not served");
+                const uint64_t at = a.texture->levelAddress(a.level) + a.slice * a.texture->sliceBytes();
+                d.dword[4] = uint32_t(at);
+                d.dword[5] = (d.dword[5] & ~A6XX_TEX_CONST_5_BASE_HI__MASK) | A6XX_TEX_CONST_5_BASE_HI(uint32_t(at >> 32));
             }
-            // A multisample attachment is read a sample at a time, as the 2D multisample texture it is (its samples side by
-            // side in its tiles: a 2D texel fetch at the pixel reads another place of the picture), by a stage compiled
-            // for it (compiler.cpp lowerFbRead: kTexDimMS, txf_ms of the sample the stage runs for)
-            const bool msFetch = kt.dim == kTexDimMS;
-            if (msFetch != (a.texture->samples() > 1)) {
-                return refuse(why, name + " reads [[color(" + n(kt.fbTarget - 1u) + ")]] through framebuffer fetch compiled for " +
-                                       (msFetch ? "a multisample" : "a single-sample") + " target, and the attachment has " + n(a.texture->samples()) +
-                                       " sample(s): the program is made for the pass's count (arcturus_engine_program_new_bitcode_samples)");
-            }
-            TexConst d = msFetch ? a.texture->sampledDescriptor() : a.texture->levelDescriptor(a.level);
             if (gmem != nullptr) {
                 // In a tile the attachment is its bin in GMEM, which the fetch reads where the draws before it in the
                 // tile left it (tu_emit_input_attachments' patch for GMEM): GMEM's layout, the bin's width a row, the bin
@@ -224,22 +205,6 @@ bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, S
             continue;
         }
         memcpy(out->sampWords[m], b.samplers[m]->words, 16);
-    }
-    if (fs.numSamplerPrefetch > kMaxSamplerPrefetch) {
-        return refuse(why, name + " has " + n(fs.numSamplerPrefetch) + " texture prefetches: ir3 makes at most " + n(kMaxSamplerPrefetch));
-    }
-    for (uint32_t i = 0; i < fs.numSamplerPrefetch; i++) {
-        const SamplerPrefetch& pf = fs.prefetch[i];
-        if (pf.bindless != 0) {
-            return refuse(why, name + "'s prefetch " + n(i) + " is bindless: the textures here are SB6_FS_TEX tables");
-        }
-        if (pf.cmd != TEX_PREFETCH_SAM) {
-            return refuse(why, name + "'s prefetch " + n(i) + " is not a plain sample (TEX_PREFETCH_SAM): no other prefetch is written here");
-        }
-        if (pf.texId >= out->numTex || k.textures[pf.texId].kind != kTexSampled || ((k.samplerMask >> pf.sampId) & 1) == 0) {
-            return refuse(why, name + "'s prefetch " + n(i) + " samples texture " + n(pf.texId) + " with sampler " + n(pf.sampId) +
-                                   ": not a texture and a sampler the FS declares");
-        }
     }
     return true;
 }

@@ -41,6 +41,8 @@ State stateOf(const Stage& stage) {
         return s;
     }
     auto is = [](uint32_t reg) { return reg != a6xx::kRegidNone; };
+    s.prefetches = stage.numSamplerPrefetch;
+    std::copy_n(stage.prefetch, kMaxSamplerPrefetch, s.prefetch);
     s.as = State::kFragment;
     s.colours = stage.numColorOutputs;
     s.has = (is(stage.stencilRefRegid) || stage.writesStencilref ? State::kStencilRef : 0) | (is(stage.sampleMaskRegid) || stage.writesSmask ? State::kSampleMask : 0) |
@@ -81,6 +83,14 @@ Refusal checkCpp(const State& s) {
     if (s.immediates != 0 && uint64_t(s.immediatesAt) + s.immediates > s.constants) return {R::kImmediates, 0, {s.immediates, s.immediatesAt, s.constants}};
     if (s.colours > kMaxColorOutputs) return {R::kColours, 0, {s.colours}};
     if (s.has != 0) return {R::kHas, 0, {s.has & (0 - s.has)}};
+    if (s.prefetches > kMaxSamplerPrefetch) return {R::kPrefetches, 0, {s.prefetches}};
+    for (uint32_t i = 0; i < s.prefetches; i++) {
+        const SamplerPrefetch& p = s.prefetch[i];
+        if (p.bindless != 0) return {R::kBindless, 0, {i}};
+        if (p.cmd != a6xx::TEX_PREFETCH_SAM) return {R::kNotASample, 0, {i}};
+        // (it reads a stale descriptor where the stage has none)
+        if (p.texId > 31 || (s.sampled >> p.texId & 1) == 0 || p.sampId > 31 || (s.samplerMask >> p.sampId & 1) == 0) return {R::kPrefetch, 0, {i, p.texId, p.sampId}};
+    }
     return {};
 }
 
@@ -127,6 +137,10 @@ std::string words(const Refusal& r, const char* name) {
         }
     case R::kNoPrivate: return who + " wants " + a(0) + " bytes of private memory a fiber and none is bound";
     case R::kPrivate: return who + " wants " + a(0) + " bytes of private memory a fiber" + waves(1) + ": the private memory bound has " + a(2) + waves(3) + " at " + a(4);
+    case R::kPrefetches: return who + " has " + a(0) + " texture prefetches: ir3 makes at most " + n(kMaxSamplerPrefetch);
+    case R::kBindless: return who + "'s prefetch " + a(0) + " is bindless: the textures here are SB6_FS_TEX tables";
+    case R::kNotASample: return who + "'s prefetch " + a(0) + " is not a plain sample (TEX_PREFETCH_SAM): no other prefetch is written here";
+    case R::kPrefetch: return who + "'s prefetch " + a(0) + " samples texture " + a(1) + " with sampler " + a(2) + ": not a texture and a sampler the FS declares";
     default: return "";
     }
 }

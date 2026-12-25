@@ -46,6 +46,13 @@ Refusal checkCpp(const KernelTexture& asked, uint32_t at, const Bound& b) {
     return {};
 }
 
+Refusal checkTargetCpp(const KernelTexture& asked, uint32_t samples) {
+    // (a multisample target's samples lie side by side: read as a plain one, a pixel is another place of the picture)
+    const bool several = asked.dim == kTexDimMS;
+    if (samples != 0 && several != (samples > 1)) return {Refusal::kSamples, 0, {asked.fbTarget - 1u, samples, several}};
+    return {};
+}
+
 std::string words(const Refusal& r, const char* name, const Texture* t) {
     using R = Refusal;
     using refusal::n;
@@ -63,14 +70,19 @@ std::string words(const Refusal& r, const char* name, const Texture* t) {
         return who + " addresses " + texture + " as an image, and it is compressed: an image is loaded and stored through linear rows alone on this GPU";
     case R::kReadOnly: return texture + " was made without shader-write usage; " + who + " writes it";
     case R::kUnmapped: return texture + "'s memory is mapped nowhere in this process";
+    case R::kSamples:
+        return who + " reads [[color(" + n(r.n[0]) + ")]] through framebuffer fetch compiled for " + (r.n[2] != 0 ? "a multisample" : "a single-sample") +
+               " target, and the attachment has " + n(r.n[1]) + " sample(s): the program is made for the pass's count (arcturus_engine_program_new_bitcode_samples)";
     default: return "";
     }
 }
 
 #ifdef ARCTURUS_ENGINE_RUST
 Refusal check(const KernelTexture& asked, uint32_t at, const Bound& bound) { return checkRust(asked, at, bound); }
+Refusal checkTarget(const KernelTexture& asked, uint32_t samples) { return checkTargetRust(asked, samples); }
 #else
 Refusal check(const KernelTexture& asked, uint32_t at, const Bound& bound) { return checkCpp(asked, at, bound); }
+Refusal checkTarget(const KernelTexture& asked, uint32_t samples) { return checkTargetCpp(asked, samples); }
 #endif
 
 }  // namespace arcturus::engine::texture_state

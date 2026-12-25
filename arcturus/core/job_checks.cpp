@@ -37,9 +37,10 @@ bool draw(const Program& program, const RenderPass& pass, const Draw& d, const B
     *window = Window{w, h, samples, seen.scissor, seen.drawn};
     for (uint32_t i = 0; fs.fbRead && i < kMaxTextureSlots; i++) {
         const KernelTexture& t = fs.k.textures[i];
-        if (t.fbTarget != 0 && (t.dim == kTexDimMS) != (samples > 1)) {
-            return refuse(why, std::string(nameOf(fs.k)) + " reads its target as one of " + (samples > 1 ? "one sample" : "several samples") + " a pixel, and it has " + n(samples));
-        }
+        if (t.fbTarget == 0) continue;
+        const Texture* target = render::attachmentOf(pass, t.fbTarget - 1u).texture;
+        const texture_state::Refusal no = texture_state::checkTarget(t, target != nullptr ? samples : 0);
+        if (no.what != texture_state::Refusal::kNone) return refuse(why, texture_state::words(no, nameOf(fs.k), target));
     }
     if (!render::checkAttributes(program.vs, program.vertexDescriptor, d, vsb, why)) return false;
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
