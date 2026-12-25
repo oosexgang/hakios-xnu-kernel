@@ -1213,6 +1213,7 @@ TEST(c_api_a_depth_texture_is_copied) {
     arcturus_engine_texture* from = arcturus_engine_texture_new(d, 2, 252, 200, 120, 5);
     arcturus_engine_texture* to = arcturus_engine_texture_new(d, 2, 252, 100, 60, 5);
     arcturus_engine_texture* both = arcturus_engine_texture_new(d, 2, 260, 200, 120, 5);
+    arcturus_engine_texture* twin = arcturus_engine_texture_new(d, 2, 260, 200, 120, 5);
     arcturus_engine_texture* many = arcturus_engine_texture_new_multisample(d, 252, 200, 120, 4, 4);
     arcturus_engine_texture* layers = arcturus_engine_texture_new_array(d, 252, 64, 64, 4, 5);
     arcturus_engine_buffer* rows = arcturus_engine_buffer_new(d, 200 * 120 * 4);
@@ -1228,6 +1229,12 @@ TEST(c_api_a_depth_texture_is_copied) {
     CHECK_EQ(arcturus_engine_cb_copy_rows_out(cb, rows, 200 * 120 * 4 - 40, 0, 0, from, 0, 190, 119, 0, 10, 1, 1), 0);
     CHECK_EQ(arcturus_engine_cb_copy_rows_in(cb, rows, 0, 800, 0, from, 0, 0, 0, 0, 200, 120, 1), 0);
     CHECK_EQ(arcturus_engine_cb_copy_rows_in(cb, rows, 12, 800, 0, to, 0, 50, 20, 0, 50, 40, 1), 0);
+    // (the other planes, and one combined texture into another)
+    for (const unsigned plane : {ARCTURUS_ENGINE_PLANE_DEPTH16, ARCTURUS_ENGINE_PLANE_STENCIL}) {
+        CHECK_EQ(arcturus_engine_cb_copy_plane_in(cb, rows, 2, 402, both, plane, 0, 10, 20, 0, 150, 90), 0);
+        CHECK_EQ(arcturus_engine_cb_copy_plane_out(cb, rows, 2, 402, both, plane, 0, 10, 20, 0, 150, 90), 0);
+    }
+    CHECK_EQ(arcturus_engine_cb_copy_slice(cb, both, 0, 0, 0, 0, 60, 60, twin, 0, 0, 30, 30), 0);
     // (a layer of a shadow map's cascades, into another of them too)
     CHECK_EQ(arcturus_engine_cb_copy_slice(cb, from, 0, 0, 0, 0, 64, 64, layers, 2, 0, 0, 0), 0);
     CHECK_EQ(arcturus_engine_cb_copy_slice(cb, layers, 2, 0, 0, 0, 64, 64, layers, 3, 0, 0, 0), 0);
@@ -1256,8 +1263,101 @@ TEST(c_api_a_depth_texture_is_copied) {
     refuses("do not lie", [&](auto* c) { return arcturus_engine_cb_copy_rows_out(c, rows, 4, 800, 0, from, 0, 0, 0, 0, 200, 120, 1); });
     refuses("do not lie", [&](auto* c) { return arcturus_engine_cb_copy_rows_out(c, rows, 0, 796, 0, from, 0, 0, 0, 0, 200, 2, 1); });
     refuses("do not lie", [&](auto* c) { return arcturus_engine_cb_copy_rows_out(c, rows, ~0ull - 3, 800, 0, from, 0, 0, 0, 0, 200, 1, 1); });
-    for (arcturus_engine_texture* t : {from, to, both, many, layers}) arcturus_engine_texture_free(t);
+    for (arcturus_engine_texture* t : {from, to, both, twin, many, layers}) arcturus_engine_texture_free(t);
     arcturus_engine_buffer_free(rows);
+    arcturus_engine_queue_free(q);
+    arcturus_engine_close(d);
+}
+
+// The planes of depth textures to and from a buffer's rows, by the bytes: the processor's device runs what a GPU would
+TEST(c_api_the_planes_of_a_depth_texture_are_rows) {
+    if (!arcturus_engine_has_compiler()) return;
+    arcturus_engine_device* d = arcturus_engine_open_processor();
+    CHECK(d != nullptr);
+    if (d == nullptr) return;
+    arcturus_engine_queue* q = arcturus_engine_queue_new(d);
+    constexpr unsigned W = 100, H = 60, kRow = 128;                // (a row's texels in the buffers)
+    arcturus_engine_texture* both[2] = {arcturus_engine_texture_new(d, 2, 260, W, H, 5), arcturus_engine_texture_new(d, 2, 260, W, H, 5)};
+    arcturus_engine_texture* deep = arcturus_engine_texture_new(d, 2, 252, W, H, 5);
+    arcturus_engine_buffer *in = arcturus_engine_buffer_new(d, kRow * H * 4), *out = arcturus_engine_buffer_new(d, kRow * H * 4);
+    CHECK(both[0] != nullptr && both[1] != nullptr && deep != nullptr && in != nullptr && out != nullptr);
+    uint8_t *from = static_cast<uint8_t*>(arcturus_engine_buffer_contents(in)), *to = static_cast<uint8_t*>(arcturus_engine_buffer_contents(out));
+    for (uint32_t i = 0; i < kRow * H * 4; i++) from[i] = uint8_t((i * 2654435761u) >> 13);
+    const auto run = [&](auto work) {
+        arcturus_engine_cb* cb = arcturus_engine_cb_new(q);
+        work(cb);
+        arcturus_engine_cb_commit(cb, nullptr, nullptr);
+        arcturus_engine_cb_wait(cb);
+        CHECK(arcturus_engine_cb_status(cb) == ARCTURUS_ENGINE_COMPLETED);
+        if (arcturus_engine_cb_status(cb) != ARCTURUS_ENGINE_COMPLETED) std::printf("       %s\n", arcturus_engine_cb_error(cb));
+        arcturus_engine_cb_free(cb);
+    };
+    const auto clear = [&](arcturus_engine_cb* cb, arcturus_engine_texture* t, bool stencil) {
+        arcturus_engine_render_pass pass{};
+        pass.depth = t, pass.depth_load_action = 2, pass.clear_depth = 0.25, pass.depth_store_action = 1;
+        if (stencil) pass.stencil = t, pass.stencil_load_action = 2, pass.clear_stencil = 0x77, pass.stencil_store_action = 1;
+        CHECK_EQ(arcturus_engine_cb_clear(cb, &pass), 0);
+    };
+    // the texels of BYTES each in the W x H at X, Y of the texture are the source's, those outside it REST
+    const auto rowsAre = [&](uint32_t bytes, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t offset, uint32_t rest) {
+        uint32_t wrong = 0;
+        for (uint32_t v = 0; v < H; v++) {
+            for (uint32_t u = 0; u < W; u++) {
+                const bool inside = u >= x && u < x + w && v >= y && v < y + h;
+                const void* is = inside ? static_cast<const void*>(from + offset + ((v - y) * kRow + u - x) * bytes) : &rest;
+                wrong += memcmp(to + (v * kRow + u) * bytes, is, bytes) != 0;
+            }
+        }
+        return wrong;
+    };
+    for (const uint32_t skew : {0u, 1u, 3u}) {
+        // 16 bits a depth, each of them back as it went, from a place that is no whole word
+        run([&](auto* cb) {
+            clear(cb, deep, false);
+            CHECK_EQ(arcturus_engine_cb_copy_plane_in(cb, in, 2 * skew, 2 * kRow, deep, ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 9, 5, 0, 70, 41), 0);
+            CHECK_EQ(arcturus_engine_cb_copy_plane_out(cb, out, 0, 2 * kRow, deep, ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 0, 0, 0, W, H), 0);
+        });
+        CHECK_EQ(rowsAre(2, 9, 5, 70, 41, 2 * skew, 16384), 0u);
+        // a stencil's bytes, and the depth beside them as it was
+        run([&](auto* cb) {
+            clear(cb, both[0], true);
+            CHECK_EQ(arcturus_engine_cb_copy_plane_in(cb, in, skew, kRow, both[0], ARCTURUS_ENGINE_PLANE_STENCIL, 0, 3, 7, 0, 61, 33), 0);
+            CHECK_EQ(arcturus_engine_cb_copy_plane_out(cb, out, 0, kRow, both[0], ARCTURUS_ENGINE_PLANE_STENCIL, 0, 0, 0, 0, W, H), 0);
+        });
+        CHECK_EQ(rowsAre(1, 3, 7, 61, 33, skew, 0x77), 0u);
+        run([&](auto* cb) { CHECK_EQ(arcturus_engine_cb_copy_plane_out(cb, out, 0, 4 * kRow, both[0], ARCTURUS_ENGINE_PLANE_DEPTH, 0, 0, 0, 0, W, H), 0); });
+        CHECK_EQ(rowsAre(4, 0, 0, 0, 0, 0, 0x3e800000), 0u);
+        // out to a place that is no whole word either, and nothing beside it
+        memset(to, 0xee, kRow * H);
+        run([&](auto* cb) { CHECK_EQ(arcturus_engine_cb_copy_plane_out(cb, out, kRow + skew, kRow, both[0], ARCTURUS_ENGINE_PLANE_STENCIL, 0, 3, 7, 0, 61, 33), 0); });
+        uint32_t wrong = 0;
+        for (uint32_t i = 0; i < kRow * H; i++) {
+            const uint32_t u = (i - skew) % kRow, v = (i - skew) / kRow - 1;
+            wrong += to[i] != (i >= kRow + skew && u < 61 && v < 33 ? from[skew + v * kRow + u] : 0xee);
+        }
+        CHECK_EQ(wrong, 0u);
+    }
+    // one texture into another: its depths and its stencil
+    run([&](auto* cb) {
+        clear(cb, both[0], true), clear(cb, both[1], true);
+        CHECK_EQ(arcturus_engine_cb_copy_plane_in(cb, in, 0, kRow, both[0], ARCTURUS_ENGINE_PLANE_STENCIL, 0, 0, 0, 0, W, H), 0);
+        CHECK_EQ(arcturus_engine_cb_copy_plane_in(cb, in, 0, 2 * kRow, both[0], ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 0, 0, 0, W, H), 0);
+        CHECK_EQ(arcturus_engine_cb_copy_slice(cb, both[0], 0, 0, 0, 0, 50, 40, both[1], 0, 0, 20, 10), 0);
+        CHECK_EQ(arcturus_engine_cb_copy_plane_out(cb, out, 0, kRow, both[1], ARCTURUS_ENGINE_PLANE_STENCIL, 0, 0, 0, 0, W, H), 0);
+    });
+    CHECK_EQ(rowsAre(1, 20, 10, 50, 40, 0, 0x77), 0u);
+    run([&](auto* cb) { CHECK_EQ(arcturus_engine_cb_copy_plane_out(cb, out, 0, 2 * kRow, both[1], ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 0, 0, 0, W, H), 0); });
+    CHECK_EQ(rowsAre(2, 20, 10, 50, 40, 0, 16384), 0u);
+    arcturus_engine_cb* bad = arcturus_engine_cb_new(q);
+    CHECK_EQ(arcturus_engine_cb_copy_plane_out(bad, out, 0, kRow, deep, ARCTURUS_ENGINE_PLANE_STENCIL, 0, 0, 0, 0, W, H), -1);
+    CHECK(std::strstr(arcturus_engine_error(), "has no plane 2") != nullptr);
+    CHECK_EQ(arcturus_engine_cb_copy_plane_out(bad, out, 1, 2 * kRow, deep, ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 0, 0, 0, W, H), -1);
+    CHECK_EQ(arcturus_engine_cb_copy_plane_in(bad, in, kRow * H * 4 - 60, kRow, both[0], ARCTURUS_ENGINE_PLANE_STENCIL, 0, 0, 0, 0, 61, 1), -1);
+    CHECK(std::strstr(arcturus_engine_error(), "stencil bytes") != nullptr);
+    arcturus_engine_cb_free(bad);
+    for (arcturus_engine_texture* t : {both[0], both[1], deep}) arcturus_engine_texture_free(t);
+    arcturus_engine_buffer_free(in);
+    arcturus_engine_buffer_free(out);
     arcturus_engine_queue_free(q);
     arcturus_engine_close(d);
 }

@@ -301,6 +301,8 @@ uint8_t* FakeGpu::at(uint64_t iova, uint64_t length) {
 void FakeGpu::fault(const std::string& why) {
     stats_.faults++;
     stats_.lastFault = why;
+    // (a test over the C interface has no stats to look at: ARCTURUS_ENGINE_FAKE_SAYS=1)
+    if (static const bool says = getenv("ARCTURUS_ENGINE_FAKE_SAYS") != nullptr; says) fprintf(stderr, "the fake GPU stopped: %s\n", why.c_str());
 }
 
 // UBWC images. The hardware's compressed form is not reproduced: each byte of an image lies where linear rows of the
@@ -668,13 +670,15 @@ bool FakeGpu::check2d(const uint32_t* d, const char* what, uint32_t i, bool samp
         return true;
     }
     if (tile == TILE6_LINEAR && linearOverUbwc(base, who)) return false;
-    // (a multisample one's texel is its samples: 32 bits each)
-    if (tile != TILE6_LINEAR && (tile != TILE6_3 || !sampled || bpp != 4 * ns || (d[3] & A6XX_TEX_CONST_3_TILE_ALL) == 0)) {
+    // (a multisample one's texel is its samples: 32 bits each. Or a stencil's plane, a byte a texel: fd6_format_table.c's S8_UINT)
+    const bool stencil = fmt == FMT6_8_UINT && ns == 1 && pitchalign == 1;
+    if (tile != TILE6_LINEAR && (tile != TILE6_3 || !sampled || (bpp != 4 * ns && !stencil) || (d[3] & A6XX_TEX_CONST_3_TILE_ALL) == 0)) {
         fault(who + text(": tile mode %llu", tile) + ((d[3] & A6XX_TEX_CONST_3_TILE_ALL) ? " with TILE_ALL" : " without TILE_ALL") +
-              ": linear, or a sampled 32-bit depth layout (TILE6_3, TILE_ALL), is what this GPU model reads");
+              ": linear, or a sampled 32-bit depth or 8-bit stencil layout (TILE6_3, TILE_ALL), is what this GPU model reads");
         return false;
     }
-    uint64_t rows = tile == TILE6_3 ? (uint64_t(height) + 15) & ~uint64_t(15) : (uint64_t(height) + 3) & ~uint64_t(3);
+    const uint64_t counted = tile != TILE6_3 ? 4 : bpp == 1 ? 32 : 16;     // (fdl6_tile_alignment)
+    uint64_t rows = (uint64_t(height) + counted - 1) / counted * counted;
     uint64_t reach = (rows - 1) * pitch + uint64_t(width) * bpp;
     if (base % 64 != 0 || at(base, reach) == nullptr) {
         fault(who + text(": %llu rows (%llu counted) of %llu bytes", height, rows, pitch) +

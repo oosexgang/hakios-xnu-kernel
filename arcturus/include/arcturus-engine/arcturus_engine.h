@@ -604,7 +604,7 @@ int arcturus_engine_cb_blit(arcturus_engine_cb *cb, arcturus_engine_texture *fro
 int arcturus_engine_cb_resolve_depth(arcturus_engine_cb *cb, arcturus_engine_texture *from, arcturus_engine_texture *to, unsigned to_level,
     unsigned to_slice, unsigned filter);
 /* arcturus_engine_cb_blit, texel for texel, out of FROM's slice FROM_SLICE into TO's slice TO_SLICE: an array's layer, a cube's face or a
- * 3D texture's plane, 0 of anything else. A depth texture's (one sample, no stencil) is drawn into the other. */
+ * 3D texture's plane, 0 of anything else. A depth texture's (one sample) is drawn into the other, and its stencil too. */
 int arcturus_engine_cb_copy_slice(arcturus_engine_cb *cb, arcturus_engine_texture *from, unsigned from_slice, unsigned from_level, unsigned sx,
     unsigned sy, unsigned w, unsigned h, arcturus_engine_texture *to, unsigned to_slice, unsigned to_level, unsigned dx, unsigned dy);
 /* -copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:...: BUFFER's rows from OFFSET,
@@ -617,6 +617,16 @@ int arcturus_engine_cb_copy_rows_in(arcturus_engine_cb *cb, arcturus_engine_buff
     uint64_t bytes_per_image, arcturus_engine_texture *texture, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d);
 int arcturus_engine_cb_copy_rows_out(arcturus_engine_cb *cb, arcturus_engine_buffer *buffer, uint64_t offset, uint64_t bytes_per_row,
     uint64_t bytes_per_image, arcturus_engine_texture *texture, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d);
+/* the same of one plane of a depth texture, its rows in the buffer being: PLANE_DEPTH, floats; PLANE_DEPTH16, 16 bits a depth, 0
+ * to 1 in 65535 steps (a Depth16Unorm texture is kept as Depth32Float); PLANE_STENCIL, a byte a pixel (of the first level and
+ * slice, which alone have one). The other plane is left alone. OFFSET and BYTES_PER_ROW are whole texels of it */
+#define ARCTURUS_ENGINE_PLANE_DEPTH 0
+#define ARCTURUS_ENGINE_PLANE_DEPTH16 1
+#define ARCTURUS_ENGINE_PLANE_STENCIL 2
+int arcturus_engine_cb_copy_plane_in(arcturus_engine_cb *cb, arcturus_engine_buffer *buffer, uint64_t offset, uint64_t bytes_per_row,
+    arcturus_engine_texture *texture, unsigned plane, unsigned level, unsigned x, unsigned y, unsigned slice, unsigned w, unsigned h);
+int arcturus_engine_cb_copy_plane_out(arcturus_engine_cb *cb, arcturus_engine_buffer *buffer, uint64_t offset, uint64_t bytes_per_row,
+    arcturus_engine_texture *texture, unsigned plane, unsigned level, unsigned x, unsigned y, unsigned slice, unsigned w, unsigned h);
 unsigned arcturus_engine_texture_slices(arcturus_engine_texture *texture);   /* how many of them */
 /* FROM's level 0 into TO's level 0 turned by the 2D engine (a6xx_rotation ROTATION: 1 and 3 quarter turns, which take
  * a TO of FROM's sides swapped, 2 a half turn, 4 and 5 the flips): one pixel format, copied pixel for pixel. A
