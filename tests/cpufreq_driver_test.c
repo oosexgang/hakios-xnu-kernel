@@ -596,6 +596,32 @@ small_cores_kept_parked(void)
 	CHECK(recommended() == 0xf0, "a big core has room: still parked: %#x", recommended());
 }
 
+/* while the interface moves they stay parked with every big core busy, are taken when it no longer does, and are parked
+ * again by the next touch at once; park_moving=0: they are taken all the same */
+static void
+small_cores_parked_while_moving(void)
+{
+	parking_phone("cpufreq=1", 0x0f);
+	WAIT_FOR(recommended() == 0xf0, 1000);
+	big_cores_busy(95);
+	for (int i = 0; i < 20; i++) {
+		darwin_cpufreq_hint();
+		usleep(10000);
+		CHECK(recommended() == 0xf0, "moving and busy: still parked: %#x", recommended());
+	}
+	WAIT_FOR(recommended() == 0xff, 1000);
+	CHECK(recommended() == 0xff, "busy and nothing moves: every core: %#x", recommended());
+	darwin_cpufreq_hint();
+	WAIT_FOR(recommended() == 0xf0, 100);
+	CHECK(recommended() == 0xf0, "a finger again: %#x", recommended());
+	park_moving = 0;
+	for (int i = 0; i < 20 && recommended() != 0xff; i++) {
+		darwin_cpufreq_hint();
+		usleep(10000);
+	}
+	CHECK(recommended() == 0xff, "park_moving=0: %#x", recommended());
+}
+
 /* park_small=0: never parked */
 static void
 small_cores_not_parked(void)
@@ -624,7 +650,7 @@ main(int argc, char **argv)
 		{ "governor_goes_down_slowly", governor_goes_down_slowly }, { "governor_goes_up_at_once", governor_goes_up_at_once },
 		{ "governor_quiesced", governor_quiesced }, { "governor_leaves_a_shared_group", governor_leaves_a_shared_group },
 		{ "governor_and_the_screen", governor_and_the_screen }, { "governor_under_the_thermal_limit", governor_under_the_thermal_limit }, { "small_cores_parked", small_cores_parked },
-		{ "small_cores_kept_parked", small_cores_kept_parked }, { "small_cores_not_parked", small_cores_not_parked },
+		{ "small_cores_kept_parked", small_cores_kept_parked }, { "small_cores_parked_while_moving", small_cores_parked_while_moving }, { "small_cores_not_parked", small_cores_not_parked },
 		{ "nothing_to_park", nothing_to_park },
 	};
 
