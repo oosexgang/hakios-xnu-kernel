@@ -414,7 +414,7 @@ int arcturus_engine_program_resource(arcturus_engine_program *program, unsigned 
     unsigned *kind, unsigned *index, unsigned *size_bytes);
 
 /* the program's vertex descriptor (MTLRenderPipelineDescriptor.vertexDescriptor), Metal's numbers: [[attribute(INDEX)]]
- * is FORMAT (MTLVertexFormat; Float..Float4, Half2, Half4, UChar4Normalized served) at OFFSET bytes into each vertex of
+ * is FORMAT (MTLVertexFormat; all but FloatRGB9E5 served) at OFFSET bytes into each vertex of
  * [[buffer(BUFFER_INDEX)]]; that buffer's layout is STRIDE bytes a vertex and STEP_FUNCTION (MTLVertexStepFunction;
  * PerVertex 1 served). -1 with the reason for an index past 30. What is not served is refused by the draw, by name. */
 int arcturus_engine_program_set_vertex_attribute(arcturus_engine_program *program, unsigned index, unsigned format, unsigned offset,

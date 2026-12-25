@@ -2419,6 +2419,9 @@ TEST(each_vertex_format_family_decodes_as_metal_names_it) {
         {12, FMT6_8_8_8_8_SNORM, WZYX, true, true},        // Char4Normalized
         {3, FMT6_8_8_8_8_UINT, WZYX, false, true},         // UChar4
         {42, FMT6_8_8_8_8_UNORM, WXYZ, true, true},        // UChar4Normalized_BGRA: R and B swapped on the way in
+        {40, FMT6_10_10_10_2_SNORM, WZYX, true, true},     // Int1010102Normalized
+        {41, FMT6_10_10_10_2_UNORM, WZYX, true, true},     // UInt1010102Normalized
+        {54, FMT6_11_11_10_FLOAT, WZYX, true, true},       // FloatRG11B10
         {19, FMT6_16_16_UNORM, WZYX, true, true},          // UShort2Normalized (sokol-debugtext's texture coordinate)
         {22, FMT6_16_16_SNORM, WZYX, true, true},          // Short2Normalized
         {16, FMT6_16_16_SINT, WZYX, false, true},          // Short2
@@ -2464,8 +2467,8 @@ TEST(a_draw_refuses_a_vertex_fetch_it_cannot_serve_by_name) {
     p.vertexDescriptor.attributes[1] = VertexAttribute{};
     refusedWith(p, vsb, 6, "tri_attr_vs_air reads [[attribute(1)]], which the vertex descriptor does not describe");
     p = attrProgram();
-    p.vertexDescriptor.attributes[1].format = VertexFormat(41);   // UInt1010102Normalized
-    refusedWith(p, vsb, 6, "tri_attr_vs_air: [[attribute(1)]] is MTLVertexFormat 41: the 1010102, RG11B10 and RGB9E5 formats are not served");
+    p.vertexDescriptor.attributes[1].format = VertexFormat(55);   // FloatRGB9E5
+    refusedWith(p, vsb, 6, "tri_attr_vs_air: [[attribute(1)]] is MTLVertexFormat 55: the vertex fetch reads no such format");
     p = attrProgram();
     p.vertexDescriptor.layouts[0].step = VertexStep(3);   // PerPatch
     refusedWith(p, vsb, 6, "tri_attr_vs_air: buffer 0 steps by function 3: constant (0), per vertex (1) and per instance (2) are served");

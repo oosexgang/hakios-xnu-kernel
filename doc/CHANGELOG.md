@@ -22,6 +22,10 @@ tags yet, so the current work is one section.
   `reverse_bits` and the bit-field functions of anything but a 32-bit integer. A phone compiles its shaders again once.
   **Not seen on a phone yet.** What went where: [migrating.md](building/migrating.md).
 
+- **Packed vertex formats.** A vertex descriptor may name `Int1010102Normalized`, `UInt1010102Normalized` and `FloatRG11B10`:
+  a draw with one was refused before. Every vertex format Metal has but `FloatRGB9E5`, which Adreno's vertex fetch cannot
+  read, is now compared with a Mac's GPU to the last bit but one. **Not seen on a phone yet.**
+
 - **Metal over Vulkan.** The graphics engine can turn Metal's shaders into SPIR-V and its commands into Vulkan's, for GPUs it
   has no packets for: Mali, PowerVR, Xclipse. On a Mac, through a Vulkan driver written for the tests, 177 scenes come out as
   the Mac's own GPU draws them. **No real Vulkan driver and no phone has run it yet**, and nothing chooses it by itself.

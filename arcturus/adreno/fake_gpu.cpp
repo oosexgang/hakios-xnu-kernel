@@ -159,6 +159,7 @@ uint32_t vertexElementBytes(uint32_t fmt) {
     case a6xx::FMT6_16_16_SINT: return 4;
     case a6xx::FMT6_16_16_FLOAT: return 4;
     case a6xx::FMT6_11_11_10_FLOAT: return 4;
+    case a6xx::FMT6_10_10_10_2_SNORM: return 4;
     case a6xx::FMT6_10_10_10_2_UNORM: return 4;
     case a6xx::FMT6_10_10_10_2_UNORM_DEST: return 4;
     case a6xx::FMT6_16_16_16_UNORM: return 6;

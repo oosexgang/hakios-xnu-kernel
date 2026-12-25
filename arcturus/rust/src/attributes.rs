@@ -58,13 +58,14 @@ pub fn fetch(f: &Attribute, element: &Row, count: u32, out: &mut [Row; 4]) {
             _ => words::<4>(f, 16, elements, out),
         };
     }
+    // (or 10, 10, 10 and 2 bits, or 11, 11 and 10, in a word)
     let bits = u32::from(f.bits);
-    let bytes = bits / 8 * channels as u32;
+    let bytes = if bits % 8 != 0 { 4 } else { bits / 8 * channels as u32 };
     let mut raw = [[0; LANES]; 4];
     if bytes <= 4 { words::<1>(f, bytes, elements, &mut raw) } else { words::<2>(f, bytes, elements, &mut raw) }
     for (c, out) in out.iter_mut().enumerate().take(channels) {
         let at = bits * c as u32;
-        channel(f.number, bits, &raw[at as usize / 32 % 2], at % 32, out);
+        channel(f.number, bits.min(32 - at % 32), &raw[at as usize / 32 % 2], at % 32, out);
     }
     if f.bgra {
         out.swap(0, 2);
@@ -98,7 +99,8 @@ fn channel(number: Number, bits: u32, raw: &Row, at: u32, out: &mut Row) {
                 let v = ((v << up) as i32 >> down) as f32 / most;
                 if v > -1.0 { v } else { -1.0 }.to_bits()
             }),
-            Number::Float => of_half(raw.map(|v| v << up >> down)).map(f32::to_bits),
+            // (a small one is a half with no sign and less fraction)
+            Number::Float => of_half(raw.map(|v| v << up >> down << if bits < 16 { 15 - bits } else { 0 })).map(f32::to_bits),
         };
     }
 }

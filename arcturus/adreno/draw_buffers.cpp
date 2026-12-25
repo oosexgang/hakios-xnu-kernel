@@ -78,6 +78,8 @@ const VertexFormatInfo kVertexFormats[] = {
     {VertexFormat::kUInt2, FMT6_32_32_UINT, WZYX, 8, false, "UInt2"},   // fd6_format_table.c:254
     {VertexFormat::kUInt3, FMT6_32_32_32_UINT, WZYX, 12, false, "UInt3"},   // fd6_format_table.c:268
     {VertexFormat::kUInt4, FMT6_32_32_32_32_UINT, WZYX, 16, false, "UInt4"},   // fd6_format_table.c:278
+    {VertexFormat::kInt1010102Normalized, FMT6_10_10_10_2_SNORM, WZYX, 4, true, "Int1010102Normalized"},   // fd6_format_table.c:205
+    {VertexFormat::kUInt1010102Normalized, FMT6_10_10_10_2_UNORM, WZYX, 4, true, "UInt1010102Normalized"},   // fd6_format_table.c:202
     {VertexFormat::kUChar4Normalized_BGRA, FMT6_8_8_8_8_UNORM, WXYZ, 4, true, "UChar4Normalized_BGRA"},   // fd6_format_table.c:174
     {VertexFormat::kUChar, FMT6_8_UINT, WZYX, 1, false, "UChar"},   // fd6_format_table.c:46
     {VertexFormat::kChar, FMT6_8_SINT, WZYX, 1, false, "Char"},   // fd6_format_table.c:47
@@ -88,6 +90,7 @@ const VertexFormatInfo kVertexFormats[] = {
     {VertexFormat::kUShortNormalized, FMT6_16_UNORM, WZYX, 2, true, "UShortNormalized"},   // fd6_format_table.c:70
     {VertexFormat::kShortNormalized, FMT6_16_SNORM, WZYX, 2, true, "ShortNormalized"},   // fd6_format_table.c:71
     {VertexFormat::kHalf, FMT6_16_FLOAT, WZYX, 2, true, "Half"},   // fd6_format_table.c:76
+    {VertexFormat::kFloatRG11B10, FMT6_11_11_10_FLOAT, WZYX, 4, true, "FloatRG11B10"},   // fd6_format_table.c:216
 };
 const VertexFormatInfo* vertexFormatInfo(VertexFormat f) {
     for (const VertexFormatInfo& i : kVertexFormats) {
@@ -350,7 +353,7 @@ std::string words(const Refusal& r, const char* stage, uint32_t constants) {
         case Refusal::kTooManyBuffers: return of + " indexes " + first + " constant and " + second + " device buffers: Metal's buffer table has " + n(kMaxVertexBuffers);
         case Refusal::kNotAnAttribute: return of + ": an input at slot " + first + " that is not a [[stage_in]] attribute";
         case Refusal::kNotDescribed: return of + " reads [[attribute(" + first + ")]], which the vertex descriptor does not describe";
-        case Refusal::kFormat: return attribute + " is MTLVertexFormat " + second + ": the 1010102, RG11B10 and RGB9E5 formats are not served";
+        case Refusal::kFormat: return attribute + " is MTLVertexFormat " + second + ": the vertex fetch reads no such format";
         case Refusal::kFarBuffer: return attribute + " is fetched from buffer " + second + ": the layouts are 0 to 30";
         case Refusal::kFarOffset: return attribute + " at offset " + second + ": VFD_DECODE_INSTR.OFFSET holds 12 bits";
         case Refusal::kStep: return of + ": buffer " + first + " steps by function " + second + ": constant (0), per vertex (1) and per instance (2) are served";

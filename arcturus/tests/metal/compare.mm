@@ -761,7 +761,7 @@ void vertices() {
     for (uint8_t& b : bytes) b = uint8_t(rng());
     Both vb(bytes.data(), bytes.size());
     for (unsigned format = 1; format <= 54; format++) {
-        if (format == 40 || format == 41 || format == 43 || format == 44 || format == 54) continue;   // (not served, and no such ones)
+        if (format == 43 || format == 44) continue;   // (no such ones; 55, RGB9E5, is one Adreno's fetch has not)
         const std::string name = "vertex-format-" + std::to_string(format);
         if (!wanted(name.c_str())) continue;
         // (MTLVertexFormat's whole numbers: 1 to 6, 13 to 18, 32 to 39 and the single ones of 8 and 16 bits)

@@ -195,6 +195,8 @@ enum class VertexFormat : uint32_t {   // MTLVertexFormat (MTLVertexDescriptor.h
     kUInt2 = 37,
     kUInt3 = 38,
     kUInt4 = 39,
+    kInt1010102Normalized = 40,
+    kUInt1010102Normalized = 41,
     kUChar4Normalized_BGRA = 42,
     kUChar = 45,
     kChar = 46,
@@ -205,6 +207,7 @@ enum class VertexFormat : uint32_t {   // MTLVertexFormat (MTLVertexDescriptor.h
     kUShortNormalized = 51,
     kShortNormalized = 52,
     kHalf = 53,
+    kFloatRG11B10 = 54,
 };
 enum class VertexStep : uint32_t { kConstant = 0, kPerVertex = 1, kPerInstance = 2 };   // MTLVertexStepFunction
 

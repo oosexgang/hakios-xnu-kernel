@@ -183,6 +183,9 @@ VertexFormat vertexOf(VkFormat f) {
     case VK_FORMAT_R8G8B8A8_UINT: return VertexFormat::kUChar4;
     case VK_FORMAT_R8G8B8A8_SINT: return VertexFormat::kChar4;
     case VK_FORMAT_B8G8R8A8_UNORM: return VertexFormat::kUChar4Normalized_BGRA;
+    case VK_FORMAT_A2B10G10R10_SNORM_PACK32: return VertexFormat::kInt1010102Normalized;
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: return VertexFormat::kUInt1010102Normalized;
+    case VK_FORMAT_B10G11R11_UFLOAT_PACK32: return VertexFormat::kFloatRG11B10;
     case VK_FORMAT_R16_UNORM: return VertexFormat::kUShortNormalized;
     case VK_FORMAT_R16_SNORM: return VertexFormat::kShortNormalized;
     case VK_FORMAT_R16_UINT: return VertexFormat::kUShort;

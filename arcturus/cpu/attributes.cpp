@@ -32,6 +32,9 @@ bool describe(VertexFormat f, Attribute* out) {
         if (v >= uint32_t(r.first) && v < uint32_t(r.first) + 3) return is(r.number, r.bits, 2 + v - uint32_t(r.first));
     }
     switch (f) {
+    case V::kInt1010102Normalized: return is(Number::kSnorm, 10, 4);
+    case V::kUInt1010102Normalized: return is(Number::kUnorm, 10, 4);
+    case V::kFloatRG11B10: return is(Number::kFloat, 11, 3);
     case V::kUChar4Normalized_BGRA: out->bgra = true; return is(Number::kUnorm, 8, 4);
     case V::kUChar: return is(Number::kUint, 8, 1);
     case V::kChar: return is(Number::kSint, 8, 1);
@@ -50,7 +53,8 @@ bool describe(VertexFormat f, Attribute* out) {
 }
 void fetchCpp(const Attribute& f, const uint32_t* element, uint32_t count, uint32_t (*out)[kLanes]) {
     const bool whole = f.number == Number::kUint || f.number == Number::kSint;
-    const uint32_t width = f.bits / 8u, bytes = width * f.channels;
+    const bool packed = f.bits % 8 != 0;                           // (10, 10, 10 and 2 bits, or 11, 11 and 10, in a word)
+    const uint32_t width = f.bits / 8u, bytes = packed ? 4 : width * f.channels;
     for (uint32_t c = f.channels; c < 4; c++) {
         const uint32_t v = c < 3 ? 0 : whole ? 1 : bitsOf(1.0f);
         LANES out[c][i] = v;
@@ -60,15 +64,20 @@ void fetchCpp(const Attribute& f, const uint32_t* element, uint32_t count, uint3
         const uint64_t at = uint64_t(element[i]) * f.stride + f.offset;
         if (at <= f.from.bytes && bytes <= f.from.bytes - at) memcpy(raw, f.from.data + at, bytes);   // (past the end: zeros)
         for (uint32_t c = 0; c < f.channels; c++) {
-            uint32_t v = 0;
-            memcpy(&v, raw + c * width, width);
-            const int32_t s = f.bits == 32 ? int32_t(v) : int32_t(v << (32 - f.bits)) >> (32 - f.bits);
+            uint32_t v = 0, bits = f.bits;
+            if (packed) {
+                memcpy(&v, raw, 4);
+                bits = std::min(bits, 32 - c * f.bits), v = v >> c * f.bits & ((1u << bits) - 1);
+            } else {
+                memcpy(&v, raw + c * width, width);
+            }
+            const int32_t s = bits == 32 ? int32_t(v) : int32_t(v << (32 - bits)) >> (32 - bits);
             switch (f.number) {
             case Number::kUint: break;
             case Number::kSint: v = uint32_t(s); break;
-            case Number::kUnorm: v = bitsOf(float(v) / float((1u << f.bits) - 1)); break;
-            case Number::kSnorm: v = bitsOf(std::max(float(s) / float((1u << (f.bits - 1)) - 1), -1.0f)); break;
-            case Number::kFloat: if (f.bits == 16) v = bitsOf(half::toFloat(v)); break;
+            case Number::kUnorm: v = bitsOf(float(v) / float((1u << bits) - 1)); break;
+            case Number::kSnorm: v = bitsOf(std::max(float(s) / float((1u << (bits - 1)) - 1), -1.0f)); break;
+            case Number::kFloat: if (bits <= 16) v = bitsOf(half::toFloat(bits == 16 ? v : v << (15 - bits))); break;   // (a small one is a half with no sign and less fraction)
             }
             out[f.bgra && c < 3 ? 2 - c : c][i] = v;
         }

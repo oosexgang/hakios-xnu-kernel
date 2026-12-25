@@ -16,7 +16,7 @@ struct Attribute {
     uint32_t stride, offset;
     uint32_t location, rate;       // [[attribute(location)]]; the instances that share an element
     Number number;
-    uint8_t bits, channels;        // of a channel, 8 to 32; how many, 1 to 4
+    uint8_t bits, channels;        // of a channel, 8 to 32, or 10 or 11 of the first ones of a packed word; how many, 1 to 4
     bool bgra, perInstance;
 };
 // F as numbers; false for a format that is not served

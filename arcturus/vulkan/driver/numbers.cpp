@@ -127,8 +127,9 @@ VkFormat vertexFormatOf(uint32_t f) {
         VK_FORMAT_A2B10G10R10_SNORM_PACK32, VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED,
         VK_FORMAT_R8_UINT, VK_FORMAT_R8_SINT, VK_FORMAT_R8_UNORM, VK_FORMAT_R8_SNORM,
         VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT, VK_FORMAT_R16_UNORM, VK_FORMAT_R16_SNORM, VK_FORMAT_R16_SFLOAT,
+        VK_FORMAT_B10G11R11_UFLOAT_PACK32,
     };
-    static_assert(sizeof kFormats / sizeof *kFormats == 54, "MTLVertexFormat, up to Half");
+    static_assert(sizeof kFormats / sizeof *kFormats == 55, "MTLVertexFormat, up to FloatRG11B10");
     return f < sizeof kFormats / sizeof *kFormats ? kFormats[f] : VK_FORMAT_UNDEFINED;
 }
 

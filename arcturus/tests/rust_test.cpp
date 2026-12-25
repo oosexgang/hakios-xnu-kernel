@@ -662,7 +662,7 @@ TEST(rust_takes_a_draws_buffers_as_cpp_does) {
             l.stride = one(200) ? upTo(5000) : 4 * (1 + upTo(16)), l.stepRate = one(100) ? 0 : 1 + upTo(3);
         }
         for (VertexAttribute& a : how.attributes) {
-            a = {VertexFormat(one(200) ? upTo(60) : 1 + upTo(39)), one(200) ? upTo(5000) : 4 * upTo(16), one(200) ? upTo(40) : upTo(4)};
+            a = {VertexFormat(one(200) ? upTo(60) : 1 + upTo(42)), one(200) ? upTo(5000) : 4 * upTo(16), one(200) ? upTo(40) : upTo(4)};
         }
         for (StageInput& in : inputs) {
             in.slot = uint8_t(one(300) ? upTo(256) : 15 + upTo(12)), in.regid = uint8_t(one(10) ? 0xfc : upTo(200)), in.compmask = uint8_t(upTo(one(9) ? 256 : 16));
@@ -1554,7 +1554,7 @@ TEST(rust_fetches_attributes_as_cpp_does) {
         CHECK_EQ(wrong, 0u);
         if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  MTLVertexFormat %2u: %5.1f ns by C++, %5.1f by Rust\n", format, took[0] / 4000, took[1] / 4000);
     }
-    CHECK(served > 40);
+    CHECK_EQ(served, 52u);
 }
 
 TEST(rust_gives_pixels_what_cpp_does) {

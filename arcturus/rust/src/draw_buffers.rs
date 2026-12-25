@@ -197,7 +197,7 @@ struct Format(u8, u8, bool, bool);
 
 /// `MTLVertexFormat`'s, from 1 on (0 bytes: not served).
 #[rustfmt::skip]
-const FORMATS: [Format; 53] = {
+const FORMATS: [Format; 54] = {
     const fn u(gpu: u8, bytes: u8) -> Format { Format(gpu, bytes, false, false) }
     const fn f(gpu: u8, bytes: u8) -> Format { Format(gpu, bytes, true, false) }
     const NONE: Format = u(0, 0);
@@ -210,10 +210,10 @@ const FORMATS: [Format; 53] = {
         f(74, 4), f(103, 8), f(116, 12), f(130, 16),                       // Float ..
         u(76, 4), u(105, 8), u(115, 12), u(132, 16),                       // Int ..
         u(75, 4), u(104, 8), u(114, 12), u(131, 16),                       // UInt ..
-        NONE, NONE, Format(48, 4, true, true), NONE, NONE,                 // UChar4Normalized_BGRA
+        f(57, 4), f(54, 4), Format(48, 4, true, true), NONE, NONE,         // Int1010102, UInt1010102 and UChar4 as BGRA, normalized
         u(5, 1), u(6, 1), f(3, 1), f(4, 1),                                // UChar, Char, normalized
         u(24, 2), u(25, 2), f(21, 2), f(22, 2),                            // UShort, Short, normalized
-        f(23, 2),                                                          // Half
+        f(23, 2), f(66, 4),                                                // Half, FloatRG11B10
     ]
 };
 
@@ -501,8 +501,8 @@ mod tests {
 
     #[test]
     fn what_is_not_served_is_named() {
-        assert_eq!(one(40, LAYOUT, 1), Err(Refusal::new(What::Format, [0, 40])));
-        assert_eq!(one(54, LAYOUT, 1), Err(Refusal::new(What::Format, [0, 54])));
+        assert_eq!(one(43, LAYOUT, 1), Err(Refusal::new(What::Format, [0, 43])));
+        assert_eq!(one(55, LAYOUT, 1), Err(Refusal::new(What::Format, [0, 55])));
         assert_eq!(one(0, LAYOUT, 1), Err(Refusal::new(What::NotDescribed, [0])));
         assert_eq!(one(30, Layout { stride: 4096, ..LAYOUT }, 1), Err(Refusal::new(What::Stride, [2, 4096])));
         assert_eq!(one(30, Layout { step: 2, rate: 0, ..LAYOUT }, 1), Err(Refusal::new(What::NoRate, [2])));
