@@ -34,6 +34,7 @@
 #include "tests/fixtures/depth_rows_bc.hpp"
 #include "tests/fixtures/null_fs_bc.hpp"
 #include "tests/fixtures/resolve_depth_fs_bc.hpp"
+#include "tests/fixtures/rows_depth_fs_bc.hpp"
 #include "tests/fixtures/window_vs_bc.hpp"
 #include "core/command_render.hpp"
 #include "core/texture.hpp"
@@ -1088,57 +1089,86 @@ std::unique_ptr<arcturus_engine_buffer> ownWords(arcturus_engine_cb* cb, const u
 }
 
 // Copies of depth textures. They are tiled, as the hardware has every depth buffer, so there are no rows for the 2D
-// engine's copy: into another depth texture they are drawn, and into a buffer a kernel writes them.
+// engine's copy: into one they are drawn, and out of one into a buffer a kernel writes them.
 int leftOut(arcturus_engine_cb* cb, const std::string& why) {
     failed("a copy of a depth texture: " + why);
     return arcturus_engine_cb_refuse(cb, arcturus_engine_error());
 }
-const char* unreadableDepth(const Texture& t, unsigned level, const render::BlitRect& r) {
-    if (t.samples() != 1 || t.type() != TextureType::k2D || level != 0 || r.slice != 0) return "out of level 0 of a 2D one of one sample is what is served";
-    if (r.w == 0 || r.h == 0 || uint64_t(r.x) + r.w > t.width() || uint64_t(r.y) + r.h > t.height()) return "a rectangle outside it or empty";
-    return nullptr;
+const char* outsideDepth(const Texture& t, unsigned level, const render::BlitRect& r) {
+    if (t.samples() != 1) return "one sample is what is copied";
+    if (level >= t.levels() || r.slice >= t.slices()) return "a level or a slice it has not";
+    const TextureLevel l = t.level(level);
+    return r.w == 0 || r.h == 0 || uint64_t(r.x) + r.w > l.width || uint64_t(r.y) + r.h > l.height ? "a rectangle outside it or empty" : nullptr;
+}
+// T as a shader of ours reads it, a plain 2D one: a layer of an array is one by itself. Null with the reason.
+std::shared_ptr<Texture> flatDepth(const std::shared_ptr<Texture>& t, unsigned level, unsigned slice) {
+    if (t->type() == TextureType::k2D && level == 0) return t;
+    std::string why;
+    std::shared_ptr<Texture> one = Texture::view(t, t->format(), TextureType::k2D, level, 1, slice, 1, &why);
+    if (one == nullptr) failed(why);
+    return one;
+}
+// FS over the rectangle D of TO, whose depths it writes
+int drawDepths(arcturus_engine_cb* cb, arcturus_engine_program* p, arcturus_engine_texture* to, unsigned level, const render::BlitRect& d,
+               arcturus_engine_buffer* const* buffers, const uint64_t* offsets, unsigned count, arcturus_engine_texture* from) {
+    const TextureLevel l = to->texture->level(level);
+    arcturus_engine_render_pass pass{};
+    pass.depth = to, pass.depth_level = level, pass.depth_slice = d.slice, pass.depth_store_action = 1;
+    pass.depth_load_action = d.w == l.width && d.h == l.height ? 0 : 1;
+    pass.depth_state_set = 1, pass.depth_compare = 7, pass.depth_write = 1;
+    const arcturus_engine_viewport whole{0, 0, double(l.width), double(l.height), 0, 1};
+    const arcturus_engine_scissor there{d.x, d.y, d.w, d.h};
+    return arcturus_engine_cb_draw2(cb, p, &pass, &whole, &there, 3, 0, 3, 1, nullptr, nullptr, 0, buffers, offsets, count, &from, from != nullptr, nullptr, 0);
 }
 int copyDepth(arcturus_engine_cb* cb, arcturus_engine_texture* from, unsigned fromLevel, const render::BlitRect& s, arcturus_engine_texture* to, unsigned toLevel,
               const render::BlitRect& d) {
-    const Texture& t = *to->texture;
-    if (const char* why = unreadableDepth(*from->texture, fromLevel, s)) return leftOut(cb, why);
-    if (from->texture == to->texture) return leftOut(cb, "into itself");
-    if (from->texture->info().stencil || t.info().stencil) return leftOut(cb, "its stencil would be left behind");
-    if (t.samples() != 1 || d.w != s.w || d.h != s.h || toLevel >= t.levels() || d.slice >= t.slices() ||
-        uint64_t(d.x) + d.w > t.level(toLevel).width || uint64_t(d.y) + d.h > t.level(toLevel).height) {
-        return leftOut(cb, "into a rectangle of its size of one of one sample is what is served");
-    }
-    arcturus_engine_program* p = ownProgram(kernels::copy_depth_fs_bc, sizeof kernels::copy_depth_fs_bc, nullptr, 0);
+    const Texture &f = *from->texture, &t = *to->texture;
+    const char* why = outsideDepth(f, fromLevel, s);
+    if (why == nullptr) why = outsideDepth(t, toLevel, d);
+    if (why == nullptr && (d.w != s.w || d.h != s.h)) why = "a copy keeps its size";
+    if (why == nullptr && &f == &t && fromLevel == toLevel && s.slice == d.slice) why = "from an image into itself";
+    if (why == nullptr && (f.info().stencil || t.info().stencil)) why = "its stencil would be left behind";
+    if (why != nullptr) return leftOut(cb, why);
+    arcturus_engine_texture flat;
+    flat.texture = flatDepth(from->texture, fromLevel, s.slice);
+    arcturus_engine_program* p = flat.texture != nullptr ? ownProgram(kernels::copy_depth_fs_bc, sizeof kernels::copy_depth_fs_bc, nullptr, 0) : nullptr;
     const uint32_t shift[2] = {s.x - d.x, s.y - d.y};
-    std::unique_ptr<arcturus_engine_buffer> words = p != nullptr ? ownWords(cb, shift, 2) : nullptr;
+    const std::unique_ptr<arcturus_engine_buffer> words = p != nullptr ? ownWords(cb, shift, 2) : nullptr;
     if (words == nullptr) return leftOut(cb, arcturus_engine_error());
-    const bool all = d.w == t.level(toLevel).width && d.h == t.level(toLevel).height;
-    arcturus_engine_render_pass pass{};
-    pass.depth = to, pass.depth_level = toLevel, pass.depth_slice = d.slice, pass.depth_load_action = all ? 0 : 1, pass.depth_store_action = 1;
-    pass.depth_state_set = 1, pass.depth_compare = 7, pass.depth_write = 1;
-    const arcturus_engine_viewport whole{0, 0, double(t.level(toLevel).width), double(t.level(toLevel).height), 0, 1};
-    const arcturus_engine_scissor there{d.x, d.y, d.w, d.h};
     arcturus_engine_buffer* one[1] = {words.get()};
     const uint64_t zero = 0;
-    return arcturus_engine_cb_draw2(cb, p, &pass, &whole, &there, 3, 0, 3, 1, nullptr, nullptr, 0, one, &zero, 1, &from, 1, nullptr, 0);
+    return drawDepths(cb, p, to, toLevel, d, one, &zero, 1, &flat);
 }
-int copyDepthRows(arcturus_engine_cb* cb, arcturus_engine_buffer* to, uint64_t offset, uint64_t bytesPerRow, arcturus_engine_texture* from, unsigned level,
-                  const render::BlitRect& r, unsigned depth) {
-    if (const char* why = unreadableDepth(*from->texture, level, r)) return leftOut(cb, why);
-    const uint64_t row = r.h > 1 ? bytesPerRow : 4ull * r.w, length = to->buffer->length();
-    if (depth != 1 || offset % 4 != 0 || row % 4 != 0 || row < 4ull * r.w || row / 4 > UINT32_MAX || offset > length ||
-        (r.h - 1) > (length - offset) / row || (r.h - 1) * row + 4ull * r.w > length - offset) {
-        return leftOut(cb, std::to_string(r.h) + " rows of " + std::to_string(r.w) + " floats, " + std::to_string(row) +
-                      " bytes apart at " + std::to_string(offset) + ", do not lie in the buffer's " + std::to_string(length) + " bytes");
+int copyDepthRows(arcturus_engine_cb* cb, arcturus_engine_buffer* rows, uint64_t offset, uint64_t bytesPerRow, arcturus_engine_texture* t, unsigned level,
+                  const render::BlitRect& r, unsigned depth, bool intoTexture) {
+    if (const char* why = outsideDepth(*t->texture, level, r)) return leftOut(cb, why);
+    if (depth != 1) return leftOut(cb, "one image at a time is what is served");
+    const uint64_t row = r.h > 1 ? bytesPerRow : 4ull * r.w, length = rows->buffer->length();
+    if (offset % 4 != 0 || row % 4 != 0 || row < 4ull * r.w || row / 4 > UINT32_MAX || offset > length || r.h - 1 > (length - offset) / row ||
+        (r.h - 1) * row + 4ull * r.w > length - offset) {
+        return leftOut(cb, std::to_string(r.h) + " rows of " + std::to_string(r.w) + " floats, " + std::to_string(row) + " bytes apart at " +
+                               std::to_string(offset) + ", do not lie in the buffer's " + std::to_string(length) + " bytes");
     }
-    arcturus_engine_kernel* k = ownKernelOf(kernels::depth_rows_bc, sizeof kernels::depth_rows_bc);
-    const uint32_t how[8] = {r.x, r.y, r.w, r.h, uint32_t(row / 4), 0, 0, 0};
-    std::unique_ptr<arcturus_engine_buffer> words = k != nullptr ? ownWords(cb, how, 8) : nullptr;
+    const uint32_t floats = uint32_t(row / 4);
+    const uint64_t offsets[2] = {offset, 0};
+    if (intoTexture) {
+        arcturus_engine_program* p = ownProgram(kernels::rows_depth_fs_bc, sizeof kernels::rows_depth_fs_bc, nullptr, 0);
+        const uint32_t how[4] = {r.x, r.y, floats, 0};
+        const std::unique_ptr<arcturus_engine_buffer> words = p != nullptr ? ownWords(cb, how, 4) : nullptr;
+        if (words == nullptr) return leftOut(cb, arcturus_engine_error());
+        arcturus_engine_buffer* both[2] = {rows, words.get()};
+        return drawDepths(cb, p, t, level, r, both, offsets, 2, nullptr);
+    }
+    arcturus_engine_texture flat;
+    flat.texture = flatDepth(t->texture, level, r.slice);
+    arcturus_engine_kernel* k = flat.texture != nullptr ? ownKernelOf(kernels::depth_rows_bc, sizeof kernels::depth_rows_bc) : nullptr;
+    const uint32_t how[8] = {r.x, r.y, r.w, r.h, floats, 0, 0, 0};
+    const std::unique_ptr<arcturus_engine_buffer> words = k != nullptr ? ownWords(cb, how, 8) : nullptr;
     if (words == nullptr) return leftOut(cb, arcturus_engine_error());
     const unsigned groups[3] = {(r.w + 7) / 8, (r.h + 7) / 8, 1}, local[3] = {8, 8, 1};
-    arcturus_engine_buffer* both[2] = {to, words.get()};
-    const uint64_t offsets[2] = {offset, 0};
-    return arcturus_engine_cb_dispatch2(cb, k, groups, local, both, offsets, 2, &from, 1, nullptr, 0);
+    arcturus_engine_buffer* both[2] = {rows, words.get()};
+    arcturus_engine_texture* one = &flat;
+    return arcturus_engine_cb_dispatch2(cb, k, groups, local, both, offsets, 2, &one, 1, nullptr, 0);
 }
 }  // namespace
 }  // extern "C++"
@@ -1179,12 +1209,13 @@ static int copyRows(arcturus_engine_cb* cb, arcturus_engine_buffer* b, const Com
 
 int arcturus_engine_cb_copy_rows_in(arcturus_engine_cb* cb, arcturus_engine_buffer* b, uint64_t offset, uint64_t bytesPerRow, uint64_t bytesPerImage,
                                   arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d) {
+    if (t->texture->info().depth) return copyDepthRows(cb, b, offset, bytesPerRow, t, level, {x, y, w, h, z}, d, true);
     return copyRows(cb, b, {b->buffer.get(), offset, bytesPerRow, bytesPerImage, t->texture.get(), level, d, {x, y, w, h, z}}, t, true);
 }
 
 int arcturus_engine_cb_copy_rows_out(arcturus_engine_cb* cb, arcturus_engine_buffer* b, uint64_t offset, uint64_t bytesPerRow, uint64_t bytesPerImage,
                                   arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d) {
-    if (t->texture->info().depth) return copyDepthRows(cb, b, offset, bytesPerRow, t, level, {x, y, w, h, z}, d);
+    if (t->texture->info().depth) return copyDepthRows(cb, b, offset, bytesPerRow, t, level, {x, y, w, h, z}, d, false);
     return copyRows(cb, b, {b->buffer.get(), offset, bytesPerRow, bytesPerImage, t->texture.get(), level, d, {x, y, w, h, z}}, t, false);
 }
 

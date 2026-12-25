@@ -604,15 +604,15 @@ int arcturus_engine_cb_blit(arcturus_engine_cb *cb, arcturus_engine_texture *fro
 int arcturus_engine_cb_resolve_depth(arcturus_engine_cb *cb, arcturus_engine_texture *from, arcturus_engine_texture *to, unsigned to_level,
     unsigned to_slice, unsigned filter);
 /* arcturus_engine_cb_blit, texel for texel, out of FROM's slice FROM_SLICE into TO's slice TO_SLICE: an array's layer, a cube's face or a
- * 3D texture's plane, 0 of anything else. A depth texture's (2D, one sample, no stencil) is drawn into the other. */
+ * 3D texture's plane, 0 of anything else. A depth texture's (one sample, no stencil) is drawn into the other. */
 int arcturus_engine_cb_copy_slice(arcturus_engine_cb *cb, arcturus_engine_texture *from, unsigned from_slice, unsigned from_level, unsigned sx,
     unsigned sy, unsigned w, unsigned h, arcturus_engine_texture *to, unsigned to_slice, unsigned to_level, unsigned dx, unsigned dy);
 /* -copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:...: BUFFER's rows from OFFSET,
  * BYTES_PER_ROW and BYTES_PER_IMAGE apart (any strides that hold them), into W x H at (X, Y) of TEXTURE's level LEVEL,
  * slices Z to Z + D - 1; the other way, -copyFromTexture:...toBuffer:.... The bits as they are when the GPU gets to it, a
  * block format's blocks. -1 with the reason: a region either does not hold, or a texture that is no rows of its format
- * (depth, two planes, several samples, PVRTC). Out of a depth texture, 2D and of one sample, a kernel writes the floats;
- * the stencil of one that has it is not in them. */
+ * (two planes, several samples, PVRTC). A depth texture's are its floats, an image at a time: a kernel writes them, a draw
+ * puts them back (within 0 to 1, as a depth is), and the stencil of one that has it is left alone. */
 int arcturus_engine_cb_copy_rows_in(arcturus_engine_cb *cb, arcturus_engine_buffer *buffer, uint64_t offset, uint64_t bytes_per_row,
     uint64_t bytes_per_image, arcturus_engine_texture *texture, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d);
 int arcturus_engine_cb_copy_rows_out(arcturus_engine_cb *cb, arcturus_engine_buffer *buffer, uint64_t offset, uint64_t bytes_per_row,

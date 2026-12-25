@@ -572,7 +572,7 @@ void draws(const Scene& x) {
     id<MTLDepthStencilState> ds = nil;
     Image deep;                                  // the resolved depth, and the kernel that puts it into DEPTHS
     Kernel taken;
-    Both depths(nullptr, size_t(x.size) * x.size * 4);
+    Both depths(nullptr, size_t(x.size) * x.size * 4), between(nullptr, 4 * 53 * 41);
     if (x.depth != MTLPixelFormatInvalid) {
         const Format f{"depth", x.depth, 4, Format::kFloat32};
         MTLTextureDescriptor* dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:x.depth width:x.size height:x.size mipmapped:NO];
@@ -627,6 +627,17 @@ void draws(const Scene& x) {
         id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder];
         [be copyFromTexture:rd.depthAttachment.texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(n / 8, n / 5, 0) sourceSize:MTLSizeMake(n / 2, n / 3, 1)
                   toTexture:deep.metal destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(n / 4, 3, 0)];
+        MTLTextureDescriptor* ld = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:x.depth width:n height:n mipmapped:NO];
+        ld.textureType = MTLTextureType2DArray, ld.arrayLength = 3, ld.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead, ld.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> layers = [gMetal newTextureWithDescriptor:ld];
+        [be copyFromTexture:rd.depthAttachment.texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(n, n, 1)
+                  toTexture:layers destinationSlice:2 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [be copyFromTexture:layers sourceSlice:2 sourceLevel:0 sourceOrigin:MTLOriginMake(3, 7, 0) sourceSize:MTLSizeMake(50, 40, 1)
+                  toTexture:layers destinationSlice:1 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [be copyFromTexture:layers sourceSlice:1 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(50, 40, 1)
+                   toBuffer:between.metal destinationOffset:12 destinationBytesPerRow:4 * 53 destinationBytesPerImage:4 * 53 * 40];
+        [be copyFromBuffer:between.metal sourceOffset:12 sourceBytesPerRow:4 * 53 sourceBytesPerImage:4 * 53 * 40 sourceSize:MTLSizeMake(50, 40, 1)
+                 toTexture:deep.metal destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(5, n - 45, 0)];
         [be copyFromTexture:deep.metal sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(n, n, 1)
                    toBuffer:depths.metal destinationOffset:0 destinationBytesPerRow:row destinationBytesPerImage:row * n];
         [be copyFromTexture:rd.depthAttachment.texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(n / 3, n / 3, 0) sourceSize:MTLSizeMake(21, 11, 1)
@@ -649,9 +660,15 @@ void draws(const Scene& x) {
     const uint64_t grid[3] = {x.size, x.size, 1}, group[3] = {8, 8, 1};
     if (x.copyDepth) {
         arcturus_engine_render_pass clear{};
+        arcturus_engine_texture* layers = arcturus_engine_texture_new_array(gDevice, unsigned(x.depth), n, n, 3, 5);
+        if (layers == nullptr) return refused(x.name, "layers");
         clear.depth = deep.ours, clear.depth_load_action = 2, clear.clear_depth = 0.25, clear.depth_store_action = 1;
         if (arcturus_engine_cb_clear(mine, &clear) != 0 ||
             arcturus_engine_cb_copy_slice(mine, pass.depth, 0, 0, n / 8, n / 5, n / 2, n / 3, deep.ours, 0, 0, n / 4, 3) != 0 ||
+            arcturus_engine_cb_copy_slice(mine, pass.depth, 0, 0, 0, 0, n, n, layers, 2, 0, 0, 0) != 0 ||
+            arcturus_engine_cb_copy_slice(mine, layers, 2, 0, 3, 7, 50, 40, layers, 1, 0, 0, 0) != 0 ||
+            arcturus_engine_cb_copy_rows_out(mine, between.ours, 12, 4 * 53, 4 * 53 * 40, layers, 0, 0, 0, 1, 50, 40, 1) != 0 ||
+            arcturus_engine_cb_copy_rows_in(mine, between.ours, 12, 4 * 53, 4 * 53 * 40, deep.ours, 0, 5, n - 45, 0, 50, 40, 1) != 0 ||
             arcturus_engine_cb_copy_rows_out(mine, depths.ours, 0, row, row * n, deep.ours, 0, 0, 0, 0, n, n, 1) != 0 ||
             arcturus_engine_cb_copy_rows_out(mine, depths.ours, rowsAt, row, row * 11, pass.depth, 0, n / 3, n / 3, 0, 21, 11, 1) != 0) return refused(x.name, "copy");
     } else if (deep.metal != nil && (arcturus_engine_cb_resolve_depth(mine, pass.depth, deep.ours, 0, 0, unsigned(x.resolveDepth)) != 0 ||

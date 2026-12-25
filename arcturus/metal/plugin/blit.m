@@ -57,6 +57,8 @@ hm_is_pvrtc(arcturus_engine_texture *texture)
 	return format >= MTLPixelFormatPVRTC_RGB_2BPP && format <= MTLPixelFormatPVRTC_RGBA_4BPP_sRGB;
 }
 
+static const char hm_depth16_rows[] = "a Depth16Unorm texture is kept in floats here, not in the 16 bits a buffer's rows have";
+
 /* a refusal, said and given to the command buffer */
 static void
 hm_refuse_copy(arcturus_engine_cb *cb, const char *what, MTLSize size, NSUInteger slice, NSUInteger z, const char *why)
@@ -207,19 +209,28 @@ HM_REFUSES_OUT_LOUD
 	}
 }
 
-/* the same copy with blit options: MTLBlitOptionNone is the copy above; the others (a depth or stencil plane of a
- * combined format, PVRTC rows) are layouts this device does not have, refused by name */
+/* the options a copy between a buffer and a texture is served with: none, and DepthFromDepthStencil, a combined format's
+ * depth being what the engine copies of one. Its stencil, and PVRTC's rows, are refused by name */
+static BOOL
+hm_blit_options(arcturus_engine_cb *cb, MTLBlitOption options)
+{
+	char why[120];
+
+	if (options == MTLBlitOptionNone || options == MTLBlitOptionDepthFromDepthStencil) {
+		return YES;
+	}
+	snprintf(why, sizeof(why), "a copy with blit options %#lx: none and DepthFromDepthStencil are served", (unsigned long)options);
+	hm_print("refused: %s\n", why);
+	arcturus_engine_cb_refuse(cb, why);
+	return NO;
+}
+
 - (void)copyFromBuffer:(id)sourceBuffer sourceOffset:(NSUInteger)sourceOffset sourceBytesPerRow:(NSUInteger)sourceBytesPerRow
    sourceBytesPerImage:(NSUInteger)sourceBytesPerImage sourceSize:(MTLSize)sourceSize toTexture:(id)destinationTexture
       destinationSlice:(NSUInteger)destinationSlice destinationLevel:(NSUInteger)destinationLevel
      destinationOrigin:(MTLOrigin)destinationOrigin options:(MTLBlitOption)options
 {
-	if (options != MTLBlitOptionNone) {
-		char why[120];
-
-		snprintf(why, sizeof(why), "a buffer-to-texture copy with blit options %#lx: only MTLBlitOptionNone is served", (unsigned long)options);
-		hm_print("refused: %s\n", why);
-		arcturus_engine_cb_refuse([_commandBuffer darwinCommandBuffer], why);
+	if (!hm_blit_options([_commandBuffer darwinCommandBuffer], options)) {
 		return;
 	}
 	[self copyFromBuffer:sourceBuffer sourceOffset:sourceOffset sourceBytesPerRow:sourceBytesPerRow sourceBytesPerImage:sourceBytesPerImage
@@ -248,6 +259,10 @@ HM_REFUSES_OUT_LOUD
 		return;
 	}
 	hm_shadow_target(destinationTexture, (id<MTLCommandBuffer>)_commandBuffer);
+	if ([destinationTexture pixelFormat] == MTLPixelFormatDepth16Unorm) {
+		hm_refuse_copy(cb, "a buffer-to-texture copy", sourceSize, destinationSlice, destinationOrigin.z, hm_depth16_rows);
+		return;
+	}
 	if (!hm_place(to, destinationSlice, destinationOrigin.z, sourceSize.depth, &first)) {
 		hm_refuse_copy(cb, "a buffer-to-texture copy", sourceSize, destinationSlice, destinationOrigin.z,
 			       "a depth and a z are a 3D texture's, a slice any other's");
@@ -297,8 +312,7 @@ HM_REFUSES_OUT_LOUD
 		return;
 	}
 	if ([sourceTexture pixelFormat] == MTLPixelFormatDepth16Unorm) {
-		hm_refuse_copy(cb, "a texture-to-buffer copy", sourceSize, sourceSlice, sourceOrigin.z,
-			       "a Depth16Unorm texture is kept in floats here, twice the bytes the buffer is to get");
+		hm_refuse_copy(cb, "a texture-to-buffer copy", sourceSize, sourceSlice, sourceOrigin.z, hm_depth16_rows);
 		return;
 	}
 	if (!hm_place(from, sourceSlice, sourceOrigin.z, sourceSize.depth, &first)) {
@@ -314,19 +328,12 @@ HM_REFUSES_OUT_LOUD
 	}
 }
 
-/* the same with blit options: the depth of a Depth32Float_Stencil8 is what the copy above writes of one; its stencil, and
- * PVRTC's rows, are refused by name */
 - (void)copyFromTexture:(id)sourceTexture sourceSlice:(NSUInteger)sourceSlice sourceLevel:(NSUInteger)sourceLevel
 	   sourceOrigin:(MTLOrigin)sourceOrigin sourceSize:(MTLSize)sourceSize toBuffer:(id)destinationBuffer
       destinationOffset:(NSUInteger)destinationOffset destinationBytesPerRow:(NSUInteger)destinationBytesPerRow
     destinationBytesPerImage:(NSUInteger)destinationBytesPerImage options:(MTLBlitOption)options
 {
-	if (options != MTLBlitOptionNone && options != MTLBlitOptionDepthFromDepthStencil) {
-		char why[140];
-
-		snprintf(why, sizeof(why), "a texture-to-buffer copy with blit options %#lx: none and DepthFromDepthStencil are served", (unsigned long)options);
-		hm_print("refused: %s\n", why);
-		arcturus_engine_cb_refuse([_commandBuffer darwinCommandBuffer], why);
+	if (!hm_blit_options([_commandBuffer darwinCommandBuffer], options)) {
 		return;
 	}
 	[self copyFromTexture:sourceTexture sourceSlice:sourceSlice sourceLevel:sourceLevel sourceOrigin:sourceOrigin sourceSize:sourceSize
