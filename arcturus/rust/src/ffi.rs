@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{assemble, attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target, tile};
+use crate::{assemble, attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target, tile, vertices};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -1534,6 +1534,44 @@ pub struct Batch<'a> {
     pub(crate) turns: u32,
     pub(crate) frames: [Frame; program::DEPTH],
 }
+impl Batch<'_> {
+    const NONE: Self = Batch {
+        words: ptr::null(),
+        slots: ptr::null(),
+        env: ptr::null(),
+        shared: ptr::null_mut(),
+        shared_bytes: 0,
+        scratch: ptr::null_mut(),
+        active: 0,
+        covered: !0,
+        killed: 0,
+        system: ptr::null(),
+        attributes: ptr::null(),
+        outputs: ptr::null(),
+        quads: [Corners { at: [ptr::null(); 3], flat: ptr::null() }; 8],
+        shares: [ptr::null(); 4],
+        right: [ptr::null(); 4],
+        down: [ptr::null(); 4],
+        targets: ptr::null(),
+        one: false,
+        pc: 0,
+        mask: 0,
+        depth: 0,
+        turns: 0,
+        frames: [Frame { other: 0, joined: 0, turns: 0 }; program::DEPTH],
+    };
+    /// From the beginning of what is the same for all of its work.
+    fn preamble(&mut self) {
+        (self.pc, self.active, self.mask, self.depth, self.turns) = (program::HEADER as u32, !0, !0, 0, 0);
+        exec::run(self);
+    }
+    /// From the beginning of what is run for each, the first `count` lanes.
+    fn start(&mut self, count: usize) {
+        let active = if count >= exec::LANES { !0 } else { (1 << count) - 1 };
+        self.pc = self.header()[4];
+        (self.active, self.covered, self.mask, self.depth, self.turns, self.killed) = (active, active, active, 0, 0, 0);
+    }
+}
 // SAFETY, for all of them: what C++ promised of a batch; and a number is held to how many there are, here or by the program's check.
 impl<'a> Batch<'a> {
     fn header(&self) -> &'a [u32; program::HEADER] {
@@ -1684,47 +1722,44 @@ pub(crate) struct Stage<'a> {
     pub(crate) targets: [target::Colour; 8],
     pub(crate) outputs: Outputs,
 }
+impl<'a> Vertices<'a> {
+    /// Which vertices they are, less the base; none: they follow `first_vertex`.
+    pub(crate) fn named(&self) -> &'a [u32] {
+        // SAFETY: C++ names as many as an instance has, or none.
+        unsafe { given(self.named, self.per_instance as usize) }
+    }
+}
+/// Where the vertices of one run are left: the position, the size, the clip distances and the varyings.
+pub(crate) struct Kept {
+    to: [*mut u32; 4],
+    first: u64,
+    last: u64,
+}
+impl Kept {
+    /// Room for `channels` words of each of `count` vertices from `first` on; `None` where the stage leaves none.
+    pub(crate) fn room(&mut self, which: usize, channels: usize, first: u64, count: usize) -> Option<&mut [u32]> {
+        let to = self.to[which];
+        if to.is_null() || first < self.first || first + count as u64 > self.last {
+            return None;
+        }
+        // SAFETY: C++ gave room for all of them, and no other run has these.
+        Some(unsafe { slice::from_raw_parts_mut(to.add(first as usize * channels), count * channels) })
+    }
+}
 impl<'a> Stage<'a> {
     /// # Safety
     /// `slots` and `scratch` are as this says, and nobody else's.
     #[inline(always)]
     unsafe fn new(slots: *const exec::Lanes, scratch: *mut u8) -> Self {
-        const NONE: Corners = Corners { at: [ptr::null(); 3], flat: ptr::null() };
         let mut stage = Stage {
-            batch: Batch {
-                words: ptr::null(),
-                slots,
-                env: ptr::null(),
-                shared: ptr::null_mut(),
-                shared_bytes: 0,
-                scratch,
-                active: 0,
-                covered: !0,
-                killed: 0,
-                system: ptr::null(),
-                attributes: ptr::null(),
-                outputs: ptr::null(),
-                quads: [NONE; 8],
-                shares: [ptr::null(); 4],
-                right: [ptr::null(); 4],
-                down: [ptr::null(); 4],
-                targets: ptr::null(),
-                one: false,
-                pc: 0,
-                mask: 0,
-                depth: 0,
-                turns: 0,
-                frames: [Frame { other: 0, joined: 0, turns: 0 }; program::DEPTH],
-            },
+            batch: Batch { slots, scratch, ..Batch::NONE },
             values: pixels::Values { line: [[0.0; 32]; 2], correct: [[0.0; 32]; 2], w: [0.0; 32], right: [[0.0; 32]; 4], down: [[0.0; 32]; 4] },
             level: false,
             systems: [[0; 32]; program::SYSTEMS as usize],
             targets: [[[0.0; 32]; 4]; 8],
             outputs: Outputs { colours: [[[0.0; 32]; 4]; 8], second: [[0.0; 32]; 4], depth: [0.0; 32], stencil: [0; 32], mask: [0; 32], spare: [0; 32] },
         };
-        // (cpu.hpp: `kSysLane`, `kSysLanes`)
-        stage.systems[35].iter_mut().zip(0..).for_each(|(lane, i)| *lane = i);
-        stage.systems[37] = [exec::LANES as u32; exec::LANES];
+        number(&mut stage.systems);
         stage
     }
     /// The vertices' shares, 1 / w, and the numbers of the pipeline, to be written.
@@ -1765,6 +1800,180 @@ impl<'a> Stage<'a> {
         b.targets = self.targets.as_ptr().cast();
         b.outputs = (&raw mut self.outputs).cast_const().cast();
         while exec::run(b) as u32 != 0 {}
+    }
+}
+type Systems = [Row; program::SYSTEMS as usize];
+/// Which lane each is, and of how many.
+fn number(systems: &mut Systems) {
+    systems[program::system::LANE].iter_mut().zip(0..).for_each(|(lane, i)| *lane = i);
+    systems[program::system::LANES] = [exec::LANES as u32; exec::LANES];
+}
+
+/// A draw's vertices (vertices.hpp: `Draw`).
+#[repr(C)]
+pub struct Vertices<'a> {
+    words: *const u32,
+    env: *const Environment<'a>,
+    pub(crate) fetches: Span<'a, attributes::Attribute<'a>>,
+    named: *const u32,
+    left: [*mut u32; 4],
+    total: u64,
+    pub(crate) per_instance: u32,
+    pub(crate) stride: u32,
+    pub(crate) first_vertex: u32,
+    pub(crate) base_vertex: u32,
+    pub(crate) base_instance: u32,
+    pad: u32,
+}
+/// What a worker has for them (vertices.hpp: `Rows`).
+#[repr(C)]
+pub struct VertexRows {
+    pub(crate) systems: Systems,
+    pub(crate) given: [Row; 4 * program::ATTRIBUTES as usize],
+    pub(crate) outputs: [Row; program::out::ALL as usize],
+}
+/// A vertex stage and what it works with: its program is one C++ has verified, and its slots and scratch as large as that asks
+/// for.
+pub(crate) struct VertexStage<'a, 'r> {
+    batch: Batch<'a>,
+    rows: &'r mut VertexRows,
+}
+impl VertexStage<'_, '_> {
+    /// Its rows cleared, and the numbers of the pipeline to be written before [`VertexStage::preamble`].
+    pub(crate) fn begin(&mut self) -> &mut Systems {
+        self.rows.systems = [[0; exec::LANES]; program::SYSTEMS as usize];
+        self.rows.outputs = [[0; exec::LANES]; program::out::ALL as usize];
+        number(&mut self.rows.systems);
+        &mut self.rows.systems
+    }
+    pub(crate) fn rows(&mut self) -> &mut VertexRows {
+        self.rows
+    }
+    fn point(&mut self) -> &mut Batch<'_> {
+        let (b, r) = (&mut self.batch, &mut *self.rows);
+        (b.system, b.attributes) = (r.systems.as_ptr(), r.given.as_ptr());
+        b.outputs = r.outputs.as_mut_ptr().cast_const().cast();
+        // SAFETY: the same batch, for as long as it is lent.
+        unsafe { &mut *(&raw mut self.batch).cast() }
+    }
+    /// What is the same for all of the draw.
+    pub(crate) fn preamble(&mut self) {
+        self.point().preamble();
+    }
+    /// The stage over the first `count` lanes.
+    pub(crate) fn run(&mut self, count: usize) {
+        let b = self.point();
+        b.start(count);
+        while exec::run(b) as u32 != 0 {}
+    }
+}
+/// [`vertices::shade`].
+///
+/// # Safety
+/// `d` is there with all it names, `total` vertices to be written among it, of which nobody else touches those from `first` up to
+/// `last` meanwhile; the rest is as large as the program asks for, and nobody else's.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_vertices(
+    d: *const Vertices,
+    first: u64,
+    last: u64,
+    slots: *const exec::Lanes,
+    scratch: *mut u8,
+    rows: *mut VertexRows,
+    fresh: bool,
+) {
+    // SAFETY: the caller's word.
+    unsafe {
+        let d = &*d;
+        let mut stage = VertexStage { batch: Batch { words: d.words, env: d.env, slots, scratch, ..Batch::NONE }, rows: &mut *rows };
+        let mut kept = Kept { to: d.left, first, last: last.min(d.total) };
+        vertices::shade(d, first, last, &mut stage, &mut kept, fresh);
+    }
+}
+
+/// A dispatch (groups.hpp: `Dispatch`).
+#[repr(C)]
+pub struct Dispatch<'a> {
+    words: *const u32,
+    env: *const Environment<'a>,
+    shape: groups::Shape,
+}
+/// The batches of a group that run together, each with slots, numbers of the pipeline and scratch of its own, and the group's
+/// memory.
+pub(crate) struct Team<'a, 'r> {
+    of: &'r Dispatch<'a>,
+    slots: *const exec::Lanes,
+    scratch: *mut u8,
+    shared: *mut u8,
+    batches: &'r mut [MaybeUninit<Batch<'a>>],
+    systems: &'r mut [Systems],
+}
+impl Team<'_, '_> {
+    /// Batch `b` made, `still` having written the numbers of the pipeline that stay, and what is the same for all of the
+    /// dispatch worked out.
+    pub(crate) fn begin(&mut self, b: usize, still: impl FnOnce(&mut [Row])) {
+        let systems = &mut self.systems[b];
+        *systems = [[0; exec::LANES]; program::SYSTEMS as usize];
+        number(systems);
+        still(systems);
+        let (words, env, shared_bytes) = (self.of.words, self.of.env, self.of.shape.shared_bytes);
+        // SAFETY: a verified program has a header; and C++ gave slots and scratch for each batch that it gave room for.
+        let (slots, scratch) = unsafe {
+            let h = &*words.cast::<[u32; program::HEADER]>();
+            (self.slots.add(b * h[3] as usize), self.scratch.add(b * exec::LANES * h[7] as usize))
+        };
+        let batch = self.batches[b].write(Batch { words, env, slots, scratch, shared: self.shared, shared_bytes, system: systems.as_ptr(), ..Batch::NONE });
+        batch.preamble();
+    }
+    pub(crate) fn systems(&mut self, b: usize) -> &mut [Row] {
+        &mut self.systems[b]
+    }
+    #[inline(always)]
+    fn batch(&mut self, b: usize) -> &mut Batch<'_> {
+        let system = self.systems[b].as_ptr();
+        // SAFETY: [`Team::begin`] has made it, on this run or on the one before that C++ says there was; lent as what it is.
+        let batch = unsafe { &mut *self.batches[b].as_mut_ptr().cast::<Batch>() };
+        batch.system = system;
+        batch
+    }
+    pub(crate) fn start(&mut self, b: usize, count: usize) {
+        self.batch(b).start(count);
+    }
+    /// On from where batch `b` is: whether it is at its end, and not at a barrier.
+    pub(crate) fn run(&mut self, b: usize) -> bool {
+        exec::run(self.batch(b)) as u32 == 0
+    }
+    pub(crate) fn clear_shared(&mut self) {
+        if self.of.shape.shared_bytes != 0 {
+            // SAFETY: as many bytes as C++ gave, and no batch runs.
+            unsafe { self.shared.write_bytes(0, self.of.shape.shared_bytes as usize) }
+        }
+    }
+}
+/// What a worker has for it (groups.hpp: `Room`).
+#[repr(C)]
+pub struct TeamRoom<'a> {
+    slots: *const exec::Lanes,
+    systems: *mut Systems,
+    scratch: *mut u8,
+    shared: *mut u8,
+    batches: *mut MaybeUninit<Batch<'a>>,
+    fresh: bool,
+}
+/// [`groups::run`].
+///
+/// # Safety
+/// `d` and `plan` are there with all they name, `room` has what groups.hpp says for as many batches as are together, and nobody
+/// else has it; without `fresh`, the last to have it was a run of this dispatch.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_groups(d: *const Dispatch, plan: *const groups::Plan, first: u64, last: u64, room: *const TeamRoom) {
+    // SAFETY: the caller's word.
+    unsafe {
+        let (of, plan, room) = (&*d, &*plan, &*room);
+        let together = plan.together as usize;
+        let (batches, systems) = (given_mut(room.batches.cast(), together), given_mut(room.systems, together));
+        let mut team = Team { of, slots: room.slots, scratch: room.scratch, shared: room.shared, batches, systems };
+        groups::run(&of.shape, plan, first, last, &mut team, room.fresh);
     }
 }
 /// Whether the words `which` of a vertex are the same at every corner of `t`, and come out of the plane's equation as they went
@@ -2300,6 +2509,7 @@ mod tests {
         assert_eq!(size_of::<crate::blend::How>(), 52);
         assert_eq!((size_of::<super::Texture>(), core::mem::offset_of!(super::Texture, plain), size_of::<super::Sampler>()), (464, 460, 48));
         assert_eq!((size_of::<super::Batch>(), core::mem::offset_of!(super::Batch, frames)), (1280, 468));
+        assert_eq!((size_of::<super::Vertices>(), size_of::<super::VertexRows>(), size_of::<super::Dispatch>(), size_of::<crate::groups::Plan>()), (104, 39168, 56, 24));
         assert_eq!((size_of::<super::Pass>(), core::mem::offset_of!(super::Pass, watched), size_of::<super::Item>()), (416, 413, 16));
         assert_eq!((size_of::<super::Draw>(), core::mem::offset_of!(super::Draw, blend), core::mem::offset_of!(super::Draw, hides)), (560, 56, 556));
         assert_eq!((size_of::<super::Indices>(), core::mem::offset_of!(super::Indices, wide)), (32, 24));

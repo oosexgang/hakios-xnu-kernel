@@ -29,6 +29,17 @@ pub struct Attribute<'a> {
     per_instance: bool,
 }
 
+impl Attribute<'_> {
+    /// Its number in the stage.
+    pub(crate) fn location(&self) -> usize {
+        self.location as usize
+    }
+    /// The instances that share an element, where they do and not a vertex has one each.
+    pub(crate) fn rate(&self) -> Option<u32> {
+        self.per_instance.then_some(self.rate)
+    }
+}
+
 /// Four channels of the first `count` of the vertices whose elements `element` names: zeros where one ends past the buffer, and
 /// 0, 0, 0 and 1 for channels the format has not.
 pub fn fetch(f: &Attribute, element: &Row, count: u32, out: &mut [Row; 4]) {

@@ -37,7 +37,9 @@
 #include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
 #include "cpu/target.hpp"
+#include "cpu/groups.hpp"
 #include "cpu/tile.hpp"
+#include "cpu/vertices.hpp"
 #include "adreno/a6xx.hpp"
 #include "core/metallib.hpp"
 #include "adreno/pm4.hpp"
@@ -1638,6 +1640,8 @@ struct Writer {
     std::mt19937& random;
     std::vector<uint32_t> w = std::vector<uint32_t>(cpu::kHeaderWords);
     uint32_t loops = 0;
+    bool elsewhere = false;   // not in a fragment stage: none of what only one has; and a kernel leaves nothing
+    bool kernel = false;
     bool plain = false;    // words alone, where words begin: what is timed
     explicit Writer(std::mt19937& r) : random(r) {}
     uint32_t op(uint32_t o, const std::vector<uint32_t>& v) {
@@ -1733,12 +1737,13 @@ struct Writer {
             } else if (what == 3 && looped) {
                 op(random() % 2 ? kBreak : kContinue, {});
             } else if (what == 4 && random() % 4 == 0) {
-                if (random() % 4) op(kKillIf, {slot});
-                else op(random() % 3 ? kBarrier : kKill, {});
+                if (!elsewhere && random() % 4) op(kKillIf, {slot});
+                else if (!elsewhere || kernel) op(elsewhere || random() % 3 ? kBarrier : kKill, {});
             } else {
                 uint32_t o;
                 do o = random() % kOpCount;
-                while (way(o) || samples(o) || makesFloats(o) || o == kReduce || o == kSsboAtomic || o == kSharedAtomic);
+                while (way(o) || samples(o) || makesFloats(o) || o == kReduce || o == kSsboAtomic || o == kSharedAtomic ||
+                      (elsewhere && (o == kTarget || o == kDdx || o == kDdy || o == (kernel ? kOutput : kBarrier))) || (kernel && o == kAttribute) || (!kernel && elsewhere && (o == kLoadShared || o == kStoreShared)));
                 any(o);
             }
         }
@@ -1918,6 +1923,142 @@ TEST(rust_paints_a_tile_as_cpp_does) {
     }
     CHECK_EQ(wrong, 0u);
     CHECK(changed > 1000 && counted > 150 && washed > 150 && hidden > 60);
+}
+
+// what a program's instructions are, by a look at each
+static void eachOp(const std::vector<uint32_t>& words, const std::function<void(uint32_t, const uint32_t*)>& look) {
+    const cpu::ProgramHeader& h = cpu::headerOf(words.data());
+    for (uint32_t at = cpu::kHeaderWords; at < h.constantAt; at += words[at] >> 16) look(words[at] & 0xffff, &words[at + 1]);
+}
+
+TEST(rust_shades_vertices_as_cpp_does) {
+    using namespace cpu;
+    using Clock = std::chrono::steady_clock;
+    std::mt19937 random(37);
+    const auto rows = std::make_unique<vertices::Rows[]>(2);
+    uint32_t wrong = 0, named = 0, stepped = 0;
+    uint64_t shaded = 0;
+    double took[2] = {};
+    for (uint32_t round = 0; round < 6000; round++) {
+        // a stage that hands its attributes on, and does anything besides
+        Writer p(random);
+        p.elsewhere = true;
+        if (random() % 2) p.any(kIadd);
+        const uint32_t mainAt = p.op(kEnd, {}) + 1;
+        std::vector<attributes::Attribute> fetches(random() % 5);
+        std::vector<uint8_t> buffer(16 + random() % 4000);
+        for (uint8_t& b : buffer) b = uint8_t(random());
+        for (attributes::Attribute& f : fetches) {
+            static const VertexFormat formats[] = {VertexFormat::kFloat, VertexFormat::kFloat2, VertexFormat::kFloat3, VertexFormat::kFloat4, VertexFormat::kUChar4Normalized, VertexFormat::kShort2, VertexFormat::kUInt};
+            f = {};
+            CHECK(attributes::describe(formats[random() % 7], &f));
+            f.from = BufferView{buffer.data(), buffer.size()}, f.stride = random() % 40, f.offset = random() % 20, f.location = random() % 31;
+            f.perInstance = random() % 3 == 0, f.rate = 1 + random() % 3, stepped += f.perInstance;
+            for (uint32_t c = 0; c < 4; c++) p.op(kAttribute, {random() % 12, 4 * f.location + c});
+        }
+        for (uint32_t which : {kSysVertexId, kSysInstanceId, kSysBaseVertex, kSysBaseInstance}) if (random() % 2) p.op(kSystem, {random() % 12, which});
+        if (random() % 2) p.block(2, false, nullptr);
+        for (uint32_t n = random() % 24; n != 0; n--) p.op(kOutput, {random() % 4 ? kOutVaryings + random() % 12 : random() % 4 == 0 ? uint32_t(kOutPointSize) : random() % 2 ? kOutPosition + random() % 4 : kOutClip + random() % 8, random() % 12});
+        p.done(mainAt);
+        std::string why;
+        CHECK(verify(p.w.data(), p.w.size(), &why) && (runsAs(p.w.data()) & kRunsAsVertex) != 0);
+        const uint32_t each = 1 + random() % (random() % 3 ? 90 : 7), instances = 1 + random() % (random() % 2 ? 40 : 2), stride = random() % 13;
+        std::vector<uint32_t> names(each);
+        for (uint32_t& n : names) n = random() % 8 ? random() % 200 : uint32_t(random());
+        vertices::Draw d{};
+        d.words = p.w.data(), d.fetches = fetches.data(), d.fetchCount = fetches.size(), d.named = random() % 2 ? names.data() : nullptr;
+        d.total = uint64_t(each) * instances, d.perInstance = each, d.stride = stride;
+        d.firstVertex = random() % 100, d.baseVertex = random() % 4 ? random() % 50 : uint32_t(-3), d.baseInstance = random() % 5;
+        named += d.named != nullptr, shaded += d.total;
+        const uint32_t seed = uint32_t(random()), channels[4] = {4, 1, 8, stride}, leaves = random() % 16;
+        std::vector<float> left[2][4];
+        Lab labs[2] = {Lab(seed), Lab(seed)};
+        for (uint32_t w = 0; w < 2; w++) {
+            for (uint32_t k = 0; k < 4; k++) left[w][k].assign(d.total * channels[k] + 1, -7.0f);
+            auto at = [&](uint32_t k) { return leaves >> k & 1 ? left[w][k].data() : nullptr; };
+            d.env = labs[w].env.get(), d.position = at(0), d.sizes = at(1), d.distances = at(2), d.varyings = at(3);
+            // (in runs, as workers take them)
+            const auto t0 = Clock::now();
+            for (uint64_t from = 0; from < d.total; from += 4 * kLanes) {
+                (w ? vertices::shadeRust : vertices::shadeCpp)(d, from, std::min(d.total, from + 4 * kLanes), {labs[w].slots[0], labs[w].scratch, &rows[w], from == 0});
+            }
+            took[w] += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        }
+        bool same = labs[0].same(labs[1], false);
+        for (uint32_t k = 0; k < 4; k++) same = same && memcmp(left[0][k].data(), left[1][k].data(), left[0][k].size() * 4) == 0;
+        wrong += !same;
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(named > 2000 && stepped > 2000);
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %llu vertices: %.1f ms by C++, %.1f by Rust\n", (unsigned long long)shaded, took[0], took[1]);
+}
+
+TEST(rust_runs_groups_as_cpp_does) {
+    using namespace cpu;
+    using Clock = std::chrono::steady_clock;
+    std::mt19937 random(41);
+    constexpr uint32_t kTogether = 6;
+    struct Memory {
+        alignas(64) uint32_t slots[kTogether * Lab::kSlots][kLanes], systems[kTogether][kSystemCount][kLanes];
+        alignas(64) uint8_t scratch[kTogether * Lab::kScratch * kLanes], shared[256];
+        Batch batches[kTogether];
+    };
+    const auto memory = std::make_unique<Memory[]>(2);
+    uint32_t wrong = 0, packed = 0, turned = 0, sharing = 0;
+    double took[2] = {};
+    for (uint32_t round = 0; round < 6000; round++) {
+        // a kernel that says which thread it is, in a buffer and to its group, and does anything besides
+        Writer p(random);
+        p.elsewhere = p.kernel = true;
+        if (random() % 2) p.any(kIadd);
+        const uint32_t mainAt = p.op(kEnd, {}) + 1;
+        const bool shares = random() % 2;
+        auto some = [&] {
+            for (uint32_t n = 1 + random() % 4; n != 0; n--) p.op(kSystem, {random() % 12, kSysLocalX + random() % (kSysLanes - kSysLocalX + 1)});
+            p.op(kSystem, {13, kSysLocalIndex}), p.op(kSystem, {14, kSysGroupX});
+            p.op(kIadd, {13, 13, 14}), p.op(kIadd, {13, 13, 13}), p.op(kIadd, {13, 13, 13});
+            if (random() % 2) p.op(kStoreSsbo, {random() % 2, 13, 0, 4, random() % 12});
+            if (random() % 2) p.op(kSsboAtomic, {random() % 12, uint32_t(random() % 2 ? kAtomicAdd : kAtomicXor), random() % 2, 13, 0, random() % 12, kNoSlot});
+            if (shares) p.op(kStoreShared, {13, 0, 4, random() % 12}), p.op(kLoadShared, {random() % 12, 13, random() % 16 * 4, 4});
+        };
+        some();
+        if (random() % 2) p.block(2, false, nullptr);
+        if (random() % 2) p.op(kBarrier, {}), some();
+        some();
+        p.done(mainAt);
+        groups::Dispatch d{};
+        ProgramHeader h = headerOf(p.w.data());
+        eachOp(p.w, [&](uint32_t op, const uint32_t* a) {
+            if (op == kBarrier) h.flags |= kHasBarrier;
+            if (op == kSystem) d.systems |= uint64_t(1) << a[1];
+        });
+        memcpy(p.w.data(), &h, sizeof h);
+        std::string why;
+        CHECK(verify(p.w.data(), p.w.size(), &why) && (runsAs(p.w.data()) & kRunsAsKernel) != 0);
+        d.words = p.w.data(), d.sharedBytes = shares ? 4 * (1 + random() % 64) : 0, d.crosses = random() % 4 == 0;
+        const uint32_t most = random() % 3 ? 7 : 3;
+        for (uint32_t a = 0; a < 3; a++) d.groups[a] = 1 + random() % 4, d.local[a] = 1 + random() % (a == 2 ? 3 : most);
+        const groups::Plan plan = groups::planOf(d);
+        CHECK(plan.together <= kTogether);
+        packed += plan.packed, turned += plan.together > 1, sharing += shares;
+        const uint32_t seed = uint32_t(random());
+        Lab labs[2] = {Lab(seed), Lab(seed)};
+        for (uint32_t w = 0; w < 2; w++) {
+            Memory& m = memory[w];
+            memset(m.slots, 0, sizeof m.slots), memset(m.scratch, 0, sizeof m.scratch), memset(m.shared, 0x5a, sizeof m.shared);
+            d.env = labs[w].env.get();
+            const auto t0 = Clock::now();
+            for (uint64_t from = 0; from < plan.work; from += plan.share) {
+                (w ? groups::runRust : groups::runCpp)(d, plan, from, std::min(plan.work, from + plan.share), {m.slots[0], m.systems, m.scratch, m.shared, m.batches, from == 0});
+            }
+            took[w] += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+        }
+        wrong += !labs[0].same(labs[1], false) || memcmp(memory[0].slots, memory[1].slots, sizeof memory[0].slots) != 0 ||
+                 memcmp(memory[0].scratch, memory[1].scratch, sizeof memory[0].scratch) != 0 || memcmp(memory[0].shared, memory[1].shared, sizeof memory[0].shared) != 0;
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(packed > 300 && turned > 500 && sharing > 2000);
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %u in packs, %u in turns: %.1f ms by C++, %.1f by Rust\n", packed, turned, took[0], took[1]);
 }
 
 TEST(rust_does_each_instruction_as_cpp_does) {

@@ -6,6 +6,7 @@ use crate::depth::done;
 use crate::ffi::{one_colour, spent, Draw, Item, Pass, Stage, Surface, Washes};
 use crate::float::{least, most};
 use crate::pixels::{self, Quads};
+use crate::program::system;
 use crate::setup::Tri;
 use crate::target;
 
@@ -23,24 +24,6 @@ mod bits {
     pub const WASHES: u32 = 512;
     pub const KEEPS_DEPTH: u32 = 1024;
 }
-/// The numbers of the pipeline that a fragment stage may ask for (cpu.hpp: `System`).
-mod system {
-    pub const X: usize = 6;
-    pub const Y: usize = 7;
-    pub const Z: usize = 8;
-    pub const W: usize = 9;
-    pub const FRONT: usize = 10;
-    pub const SAMPLE: usize = 11;
-    pub const MASK_IN: usize = 12;
-    pub const POINT_X: usize = 13;
-    pub const POINT_Y: usize = 14;
-    pub const PRIMITIVE: usize = 15;
-    pub const HELPER: usize = 16;
-    pub const BARY_X: usize = 17;
-    pub const BARY_Y: usize = 18;
-    pub const BARY_Z: usize = 19;
-}
-
 type Cover = [u32; MOST_SAMPLES];
 /// The least of a tile a triangle has to reach for a wash to be worth it, in pixels.
 const LEAST_WASH: i32 = 256;

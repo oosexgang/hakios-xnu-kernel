@@ -21,6 +21,38 @@ pub const VARYINGS: u32 = 32;
 pub const COLORS: u32 = 8;
 /// The numbers of the pipeline there are to ask for.
 pub const SYSTEMS: u32 = 38;
+/// Which each is (cpu.hpp: `System`); of three sides, the first.
+pub mod system {
+    #![allow(missing_docs)] // (the header has them)
+    pub const VERTEX: usize = 0;
+    pub const INSTANCE: usize = 1;
+    pub const BASE_VERTEX: usize = 2;
+    pub const FIRST_VERTEX: usize = 3;
+    pub const BASE_INSTANCE: usize = 4;
+    pub const X: usize = 6;
+    pub const Y: usize = 7;
+    pub const Z: usize = 8;
+    pub const W: usize = 9;
+    pub const FRONT: usize = 10;
+    pub const SAMPLE: usize = 11;
+    pub const MASK_IN: usize = 12;
+    pub const POINT_X: usize = 13;
+    pub const POINT_Y: usize = 14;
+    pub const PRIMITIVE: usize = 15;
+    pub const HELPER: usize = 16;
+    pub const BARY_X: usize = 17;
+    pub const BARY_Y: usize = 18;
+    pub const BARY_Z: usize = 19;
+    pub const LOCAL: usize = 20;
+    pub const LOCAL_INDEX: usize = 23;
+    pub const GROUP: usize = 24;
+    pub const GROUPS: usize = 27;
+    pub const SIZE: usize = 30;
+    pub const SUBGROUP: usize = 33;
+    pub const SUBGROUPS: usize = 34;
+    pub const LANE: usize = 35;
+    pub const LANES: usize = 37;
+}
 /// A stage's device buffers, and its constant ones.
 pub const BUFFERS: u32 = 32;
 /// Where a vertex stage's outputs are: `kOutput`'s numbers.

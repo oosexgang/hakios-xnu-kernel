@@ -24,6 +24,7 @@ pub mod exec;
 pub mod ffi;
 mod float;
 pub mod gpu_lists;
+pub mod groups;
 pub mod layout;
 pub mod link;
 pub mod metallib;
@@ -42,6 +43,7 @@ pub mod shader_packets;
 pub mod spirv;
 mod tile;
 pub mod tile_packets;
+mod vertices;
 pub mod tiles;
 pub mod to_spirv;
 

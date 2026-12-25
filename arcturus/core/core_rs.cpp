@@ -36,6 +36,8 @@
 #include "cpu/pixels.hpp"
 #include "cpu/target.hpp"
 #include "cpu/tile.hpp"
+#include "cpu/groups.hpp"
+#include "cpu/vertices.hpp"
 #include "cpu/setup.hpp"
 
 namespace arcturus::engine {
@@ -408,6 +410,24 @@ void colours(const How& h, const uint32_t color[4][32], const uint32_t (*second)
 void words(const How& h, bool bgra, const uint32_t color[4][32], const uint32_t (*second)[32], uint32_t raw[32]) { wordsRust(h, bgra, color, second, raw); }
 
 }  // namespace cpu::blend
+
+namespace cpu::vertices {
+
+static_assert(sizeof(Draw) == 104 && sizeof(Rows) == 39168, "rust/src/ffi.rs: Vertices, VertexRows");
+
+void shadeRust(const Draw& d, uint64_t first, uint64_t last, const Room& r) { arcturus_rs_vertices(&d, first, last, r.slots, r.scratch, r.rows, r.fresh); }
+void shade(const Draw& d, uint64_t first, uint64_t last, const Room& r) { shadeRust(d, first, last, r); }
+
+}  // namespace cpu::vertices
+
+namespace cpu::groups {
+
+static_assert(sizeof(Dispatch) == 56 && sizeof(Plan) == 24 && offsetof(Plan, packed) == 20 && offsetof(Room, fresh) == 40, "rust/src/ffi.rs: Dispatch, TeamRoom; rust/src/groups.rs: Plan");
+
+void runRust(const Dispatch& d, const Plan& plan, uint64_t first, uint64_t last, const Room& room) { arcturus_rs_groups(&d, &plan, first, last, &room); }
+void run(const Dispatch& d, const Plan& plan, uint64_t first, uint64_t last, const Room& room) { runRust(d, plan, first, last, room); }
+
+}  // namespace cpu::groups
 
 namespace cpu::tile {
 

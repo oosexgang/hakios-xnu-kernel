@@ -27,10 +27,12 @@
 #include "cpu/blend.hpp"
 #include "cpu/blit.hpp"
 #include "cpu/cover.hpp"
+#include "cpu/groups.hpp"
 #include "cpu/depth.hpp"
 #include "cpu/setup.hpp"
 #include "cpu/target.hpp"
 #include "cpu/tile.hpp"
+#include "cpu/vertices.hpp"
 #include "core/job_checks.hpp"
 #include "core/refusal.hpp"
 #include "core/render_shared.hpp"
@@ -45,7 +47,7 @@ using target::Target;
 #define LANES for (uint32_t i = 0; i < kLanes; i++)
 
 using cover::kTile;
-constexpr uint32_t kAttributeLanes = 4 * kMaxVertexAttributes;
+static_assert(vertices::kAttributeRows == 4 * kMaxVertexAttributes);
 constexpr uint32_t kVaryingWords = 4 * kMaxVaryings;
 
 using refusal::n;
@@ -236,16 +238,6 @@ struct Dispatch {
     void run();
 };
 
-struct ComputeRoom {
-    Room<uint32_t> slots, systems;
-    Room<uint8_t> scratch, shared;
-    Room<Batch> batches;
-};
-ComputeRoom& computeRoom() {
-    static thread_local ComputeRoom r;
-    return r;
-}
-
 void Dispatch::run() {
     if (indirect != nullptr) memcpy(groups, indirect, sizeof groups);
     if (groups[0] == 0 || groups[1] == 0 || groups[2] == 0) return;
@@ -258,98 +250,26 @@ void Dispatch::run() {
     uint64_t left = kMostThreads / threads;
     for (uint32_t g : groups) left /= g;
     if (left == 0) return;
-    const uint64_t total = uint64_t(groups[0]) * groups[1] * groups[2];
-    const bool takesTurns = (h.flags & kHasBarrier) != 0;
-    // small groups that keep nothing of their own share a batch: a kernel dispatched a thread a group still runs 32 at a time
-    const bool packed = threads < kLanes && !takesTurns && sharedBytes == 0 && !code->crosses;
-    const uint32_t perGroup = packed ? 1 : (threads + kLanes - 1) / kLanes;
-    const uint32_t together = takesTurns ? perGroup : 1;
-    const uint64_t lanes = total * threads;
-    const uint64_t work = packed ? (lanes + kLanes - 1) / kLanes : total;
-    const uint32_t share = uint32_t(std::max<uint64_t>(std::max<uint64_t>(1, 16 / perGroup), (work + 0xffffff) / 0x1000000));
-    const uint64_t shares = (work + share - 1) / share;
+    cpu::groups::Dispatch d{};
+    d.words = code->words.data(), d.env = &env, d.systems = code->systems, d.sharedBytes = sharedBytes, d.crosses = code->crosses;
+    memcpy(d.groups, groups, sizeof groups), memcpy(d.local, local, sizeof local);
+    const cpu::groups::Plan plan = cpu::groups::planOf(d);
     static std::atomic<uint64_t> serials{0};
     const uint64_t serial = ++serials;
-
-    parallel(uint32_t(shares), [&](uint32_t part, uint32_t) {
-        static thread_local uint64_t prepared = 0;
-        ComputeRoom& room = computeRoom();
-        uint32_t* slots = room.slots.take(size_t(h.slots) * kLanes * together);
-        uint32_t* systems = room.systems.take(size_t(kSystemCount) * kLanes * together);
-        uint8_t* scratch = room.scratch.take(size_t(h.scratchBytes) * kLanes * together + 64);
-        uint8_t* shared = room.shared.take(sharedBytes + 64);
-        Batch* batches = room.batches.take(together);
-        if (prepared != serial) {
-            for (uint32_t b = 0; b < together; b++) {
-                Batch& x = *new (&batches[b]) Batch;
-                x.words = code->words.data();
-                x.slots = slots + size_t(b) * h.slots * kLanes;
-                x.env = &env;
-                x.shared = shared, x.sharedBytes = sharedBytes;
-                x.scratch = scratch + size_t(b) * h.scratchBytes * kLanes;
-                uint32_t (*s)[kLanes] = reinterpret_cast<uint32_t (*)[kLanes]>(systems + size_t(b) * kSystemCount * kLanes);
-                memset(s, 0, sizeof(uint32_t) * kSystemCount * kLanes);
-                for (uint32_t a = 0; a < 3; a++) {
-                    LANES s[kSysGroupsX + a][i] = groups[a];
-                    LANES s[kSysSizeX + a][i] = local[a];
-                }
-                LANES s[kSysNumSubgroups][i] = (threads + kLanes - 1) / kLanes;
-                LANES s[kSysLane][i] = i;
-                LANES s[kSysLanes][i] = kLanes;
-                x.system = s;
-                runPreamble(x);
-            }
-            prepared = serial;
-        }
-        // the lanes of batch B: COUNT threads from thread FIRST of group GROUP on
-        auto fill = [&](Batch& x, uint64_t group, uint32_t first, uint32_t count) {
-            uint32_t (*s)[kLanes] = const_cast<uint32_t (*)[kLanes]>(x.system);
-            uint32_t g[3] = {uint32_t(group % groups[0]), uint32_t(group / groups[0] % groups[1]), uint32_t(group / groups[0] / groups[1])};
-            uint32_t t[3] = {first % local[0], first / local[0] % local[1], first / local[0] / local[1]};
-            uint32_t index = first;
-            for (uint32_t i = 0; i < count; i++) {
-                for (uint32_t a = 0; a < 3; a++) s[kSysLocalX + a][i] = t[a], s[kSysGroupX + a][i] = g[a];
-                s[kSysLocalIndex][i] = index;
-                s[kSysSubgroupId][i] = first / kLanes;
-                if (++t[0] == local[0]) t[0] = 0, t[1]++;
-                if (t[1] == local[1]) t[1] = 0, t[2]++;
-                if (++index == threads) {
-                    index = t[0] = t[1] = t[2] = 0;
-                    if (++g[0] == groups[0]) g[0] = 0, g[1]++;
-                    if (g[1] == groups[1]) g[1] = 0, g[2]++;
-                }
-            }
-            x.active = x.covered = count == kLanes ? ~0u : (1u << count) - 1;
-            start(x);
+    parallel(uint32_t((plan.work + plan.share - 1) / plan.share), [&](uint32_t part, uint32_t) {
+        struct Mine {
+            Room<uint32_t> slots;
+            Room<uint32_t[kSystemCount][kLanes]> systems;
+            Room<uint8_t> scratch, shared;
+            Room<Batch> batches;
+            uint64_t serial = 0;
         };
-        const uint64_t from = uint64_t(part) * share, to = std::min(work, from + share);
-        for (uint64_t w = from; w < to; w++) {
-            if (packed) {
-                const uint64_t first = w * kLanes;
-                fill(batches[0], first / threads, uint32_t(first % threads), uint32_t(std::min<uint64_t>(kLanes, lanes - first)));
-                engine::cpu::run(batches[0]);
-                continue;
-            }
-            if (sharedBytes != 0) memset(shared, 0, sharedBytes);
-            if (!takesTurns) {
-                for (uint32_t b = 0; b < perGroup; b++) {
-                    fill(batches[0], w, b * kLanes, std::min(kLanes, threads - b * kLanes));
-                    engine::cpu::run(batches[0]);
-                }
-                continue;
-            }
-            uint32_t waiting = 0;   // (at most 32 batches: 1024 threads)
-            for (uint32_t b = 0; b < perGroup; b++) {
-                fill(batches[b], w, b * kLanes, std::min(kLanes, threads - b * kLanes));
-                waiting |= 1u << b;
-            }
-            while (waiting != 0) {
-                for (uint32_t m = waiting; m != 0; m &= m - 1) {
-                    const uint32_t b = uint32_t(__builtin_ctz(m));
-                    if (!engine::cpu::run(batches[b])) waiting &= ~(1u << b);
-                }
-            }
-        }
+        static thread_local Mine mine;
+        const cpu::groups::Room room{mine.slots.take(size_t(h.slots) * kLanes * plan.together), mine.systems.take(plan.together), mine.scratch.take(size_t(h.scratchBytes) * kLanes * plan.together + 64),
+                                mine.shared.take(sharedBytes + 64), mine.batches.take(plan.together), mine.serial != serial};
+        mine.serial = serial;
+        const uint64_t from = uint64_t(part) * plan.share;
+        cpu::groups::run(d, plan, from, std::min(plan.work, from + plan.share), room);
     });
 }
 
@@ -406,21 +326,11 @@ struct DrawJob {
     tile::Draw look{};             // what the tiles are told of it
 
     bool geometry();               // false: nothing of it can be seen
-    void shade(uint32_t instances, const uint32_t* vertices, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex, uint32_t baseInstance);
+    void shade(uint32_t instances, const uint32_t* named, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex, uint32_t baseInstance);
 };
 
-struct VertexRoom {
-    Room<uint32_t> slots, systems, attributes, outputs;
-    Room<uint8_t> scratch;
-    uint64_t serial = 0;
-};
-VertexRoom& vertexRoom() {
-    static thread_local VertexRoom r;
-    return r;
-}
-
-// VERTICES: which each is, or nullptr where they follow FIRST_VERTEX
-void DrawJob::shade(uint32_t instances, const uint32_t* vertices, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex,
+// NAMED: which each is, or nullptr where they follow FIRST_VERTEX
+void DrawJob::shade(uint32_t instances, const uint32_t* named, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex,
                     uint32_t baseInstance) {
     const ProgramHeader& h = vs->header();
     const uint64_t total = uint64_t(instances) * vertexCount;
@@ -428,65 +338,24 @@ void DrawJob::shade(uint32_t instances, const uint32_t* vertices, uint32_t first
     if (pointSize) make(sizes, total);
     if (clips != 0) make(distances, 8 * total);
     make(varyings, stride * total);
-    const uint64_t batches = (total + kLanes - 1) / kLanes;
-    const uint32_t share = 4;
-    parallel(uint32_t((batches + share - 1) / share), [&](uint32_t part, uint32_t) {
-        VertexRoom& room = vertexRoom();
-        uint32_t* slots = room.slots.take(size_t(h.slots) * kLanes);
-        auto* systems = reinterpret_cast<uint32_t (*)[kLanes]>(room.systems.take(size_t(kSystemCount) * kLanes));
-        auto* given = reinterpret_cast<uint32_t (*)[kLanes]>(room.attributes.take(size_t(kAttributeLanes) * kLanes));
-        auto* outputs = reinterpret_cast<uint32_t (*)[kLanes]>(room.outputs.take(size_t(kMaxOutputs) * kLanes));
-        Batch x;
-        x.words = vs->words.data();
-        x.slots = slots;
-        x.env = &vsEnv;
-        x.scratch = room.scratch.take(size_t(h.scratchBytes) * kLanes + 64);
-        x.system = systems;
-        x.attributes = given;
-        x.outputs = outputs;
-        if (room.serial != serial) {
-            memset(systems, 0, sizeof(uint32_t) * kSystemCount * kLanes);
-            memset(outputs, 0, sizeof(uint32_t) * kMaxOutputs * kLanes);
-            LANES systems[kSysBaseVertex][i] = baseVertex;
-            LANES systems[kSysFirstVertex][i] = baseVertex;
-            LANES systems[kSysBaseInstance][i] = baseInstance;
-            LANES systems[kSysLane][i] = i;
-            LANES systems[kSysLanes][i] = kLanes;
-            runPreamble(x);
-            room.serial = serial;
-        }
-        for (uint64_t b = uint64_t(part) * share; b < std::min(batches, uint64_t(part + 1) * share); b++) {
-            const uint64_t first = b * kLanes;
-            const uint32_t count = uint32_t(std::min<uint64_t>(kLanes, total - first));
-            uint32_t vertex[kLanes] = {}, instance[kLanes] = {};
-            for (uint32_t i = 0; i < count; i++) {
-                const uint64_t at = first + i;
-                const uint32_t v = uint32_t(at % vertexCount);
-                vertex[i] = vertices == nullptr ? firstVertex + v : vertices[v] + baseVertex;
-                instance[i] = uint32_t(at / vertexCount);
-            }
-            memcpy(systems[kSysVertexId], vertex, sizeof vertex);
-            memcpy(systems[kSysInstanceId], instance, sizeof instance);
-            for (const attributes::Attribute& f : fetches) {
-                if (!f.perInstance) {
-                    attributes::fetch(f, vertex, count, given + 4 * f.location);
-                    continue;
-                }
-                uint32_t step[kLanes] = {};
-                for (uint32_t i = 0; i < count; i++) step[i] = baseInstance + instance[i] / f.rate;
-                attributes::fetch(f, step, count, given + 4 * f.location);
-            }
-            x.active = x.covered = count == kLanes ? ~0u : (1u << count) - 1;
-            start(x);
-            while (run(x)) {}
-            auto kept = [&](uint32_t output, uint32_t channels, Words<float>& to) {
-                assemble::keep(outputs + output, channels, count, reinterpret_cast<uint32_t*>(to.get()) + first * channels);
-            };
-            kept(kOutPosition, 4, position);
-            if (pointSize) kept(kOutPointSize, 1, sizes);
-            if (clips != 0) kept(kOutClip, 8, distances);
-            kept(kOutVaryings, stride, varyings);
-        }
+    vertices::Draw in{};
+    in.words = vs->words.data(), in.env = &vsEnv, in.fetches = fetches.data(), in.fetchCount = fetches.size(), in.named = named;
+    in.position = position.get(), in.sizes = sizes.get(), in.distances = distances.get(), in.varyings = varyings.get();
+    in.total = total, in.perInstance = vertexCount, in.stride = stride;
+    in.firstVertex = firstVertex, in.baseVertex = baseVertex, in.baseInstance = baseInstance;
+    constexpr uint32_t kShare = 4 * kLanes;
+    parallel(uint32_t((total + kShare - 1) / kShare), [&](uint32_t part, uint32_t) {
+        struct Mine {
+            Room<uint32_t> slots;
+            Room<uint8_t> scratch;
+            Room<vertices::Rows> rows;
+            uint64_t serial = 0;
+        };
+        static thread_local Mine mine;
+        const vertices::Room room{mine.slots.take(size_t(h.slots) * kLanes), mine.scratch.take(size_t(h.scratchBytes) * kLanes + 64), mine.rows.take(1), mine.serial != serial};
+        mine.serial = serial;
+        const uint64_t from = uint64_t(part) * kShare;
+        vertices::shade(in, from, std::min(total, from + kShare), room);
     });
 }
 

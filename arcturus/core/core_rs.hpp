@@ -69,6 +69,15 @@ namespace cpu::tile {
 struct Pass;          // (cpu/tile.hpp)
 struct Item;
 }  // namespace cpu::tile
+namespace cpu::vertices {
+struct Draw;          // (cpu/vertices.hpp)
+struct Rows;
+}  // namespace cpu::vertices
+namespace cpu::groups {
+struct Dispatch;      // (cpu/groups.hpp)
+struct Plan;
+struct Room;
+}  // namespace cpu::groups
 namespace cpu::assemble {
 struct Indices;       // (cpu/assemble.hpp)
 }  // namespace cpu::assemble
@@ -204,6 +213,9 @@ void arcturus_rs_wash(const arcturus::engine::cpu::target::Target* t, const arct
 // tile.hpp's, and what it calls
 void arcturus_rs_tile(const arcturus::engine::cpu::tile::Pass* pass, uint32_t tx, uint32_t ty, const arcturus::engine::cpu::tile::Item* list, size_t count, uint32_t* slots, uint8_t* scratch);
 void arcturus_cpp_spent(const char* name, uint64_t shaded);
+// vertices.hpp's, and groups.hpp's
+void arcturus_rs_vertices(const arcturus::engine::cpu::vertices::Draw* d, uint64_t first, uint64_t last, uint32_t* slots, uint8_t* scratch, arcturus::engine::cpu::vertices::Rows* rows, bool fresh);
+void arcturus_rs_groups(const arcturus::engine::cpu::groups::Dispatch* d, const arcturus::engine::cpu::groups::Plan* plan, uint64_t first, uint64_t last, const arcturus::engine::cpu::groups::Room* room);
 // assemble.hpp's, one for one
 bool arcturus_rs_read_indices(const arcturus::engine::cpu::assemble::Indices* in, uint32_t* out, uint32_t* range);
 uint32_t arcturus_rs_once(uint32_t* index, uint32_t count, uint32_t restart, const uint32_t* range, uint32_t* places, size_t room, uint32_t* vertices);
