@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
+use crate::{attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -233,8 +233,23 @@ pub(crate) fn to_bytes(channels: [[f32; 4]; 4]) -> [u32; 4] {
 #[inline(always)]
 pub(crate) fn to_halves(channels: [[f32; 4]; 4]) -> [u64; 4] {
     let mut to = [0; 4];
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{uint16x4x4_t, vaddq_u32, vbslq_u32, vcagtq_f32, vceqq_f32, vcvt_f16_f32, vcvt_f32_f16, vdupq_n_u32, vld1q_f32, vmovl_u16, vmovn_u32, vreinterpret_u16_f16, vst4_u16};
+        // SAFETY: as in [`of_halves`].
+        unsafe {
+            // (the nearest, and where that is further from 0 the one before it)
+            let cut = |f: &[f32; 4]| {
+                let f = vld1q_f32(f.as_ptr());
+                let near = vcvt_f16_f32(f);
+                let cut = vaddq_u32(vmovl_u16(vreinterpret_u16_f16(near)), vcagtq_f32(vcvt_f32_f16(near), f));
+                vmovn_u32(vbslq_u32(vceqq_f32(f, f), cut, vdupq_n_u32(0x7e00)))
+            };
+            vst4_u16(to.as_mut_ptr().cast(), uint16x4x4_t(cut(&channels[0]), cut(&channels[1]), cut(&channels[2]), cut(&channels[3])));
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
     for (c, f) in channels.into_iter().enumerate() {
-        // (the nearest, and where that is further from 0 the one before it)
         let near = half_of(f);
         let back = of_half(near);
         for i in 0..4 {
@@ -840,6 +855,9 @@ pub struct RsQuads {
     whole: u32,
 }
 impl RsQuads {
+    fn spots(&self, samples: u32, sample: u32) -> target::Spots<'_> {
+        target::Spots { x: &self.x, y: &self.y, whole: self.whole != 0, samples, sample }
+    }
     /// # Safety
     /// The first `count` triangles are there.
     unsafe fn read(&self) -> pixels::Quads<'_> {
@@ -980,9 +998,6 @@ impl Blit {
         let (at, mask) = (x.map(|x| u64::from(x) * u64::from(self.bpp)), first_of(n));
         #[cfg(not(test))]
         {
-            unsafe extern "C" {
-                fn arcturus_cpp_texels(format: u32, base: *const u8, at: *const u64, mask: u32, out: *mut Row);
-            }
             // SAFETY: samples that are there, and four rows.
             unsafe { arcturus_cpp_texels(self.format, row, at.as_ptr(), mask, out.as_mut_ptr()) }
         }
@@ -997,16 +1012,211 @@ impl Blit {
         at.iter_mut().zip(0..n).for_each(|(at, i)| *at = u64::from(i) * u64::from(self.bpp));
         #[cfg(not(test))]
         {
-            unsafe extern "C" {
-                fn arcturus_cpp_put_texels(format: u32, base: *mut u8, at: *const u64, mask: u32, texels: *const Row);
-            }
             // SAFETY: as above.
-            unsafe { arcturus_cpp_put_texels(self.format, first, at.as_ptr(), first_of(n), texels.as_ptr()) }
+            unsafe { arcturus_cpp_put_texels(self.format, first, at.as_ptr(), first_of(n), 15, texels.as_ptr()) }
         }
         #[cfg(test)]
         let _ = (first, texels, first_of(n));
     }
 }
+// (cpu/texture.cpp: `decodeTexels`, `encodeTexels`)
+#[cfg(not(test))]
+unsafe extern "C" {
+    fn arcturus_cpp_texels(format: u32, base: *const u8, at: *const u64, mask: u32, out: *mut Row);
+    fn arcturus_cpp_put_texels(format: u32, base: *mut u8, at: *const u64, mask: u32, channels: u32, texels: *const Row);
+}
+
+/// What is drawn into: a level and slice of a texture, or a plane of one (target.hpp: `Target`). Whoever has it alone reads and
+/// writes the pixels it is asked for.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct Surface<'a> {
+    data: *mut u8,
+    pitch: u64,
+    pub(crate) format: u32,
+    pub(crate) bpp: u32,
+    width: u32,
+    height: u32,
+    /// 1 for RGBA8Unorm, 2 for BGRA8Unorm, 5 and 6 for theirs of sRGB, 0 for others
+    pub(crate) bytes: u32,
+    range: u8,
+    of: PhantomData<&'a mut [u8]>,
+}
+impl Surface<'_> {
+    /// How far sample `s` of pixel `x`, `y` is, if it and the `n` - 1 samples after it are there.
+    #[inline(always)]
+    fn place(&self, [x, y]: [i32; 2], samples: u32, s: u32, n: u32) -> Option<u64> {
+        // (what is below 0 is far past the end as well)
+        let (x, y) = (u64::from(x as u32) * u64::from(samples) + u64::from(s), y as u32);
+        let inside = x + u64::from(n) <= u64::from(self.width) * u64::from(samples) && y < self.height && !self.data.is_null();
+        inside.then(|| u64::from(y).wrapping_mul(self.pitch).wrapping_add(x * u64::from(self.bpp)))
+    }
+    /// A sample, 0 where there is none; `T` is of its size.
+    #[inline(always)]
+    pub(crate) fn get<T: Copy + Default>(&self, at: [i32; 2], samples: u32, s: u32) -> T {
+        match self.place(at, samples, s, 1) {
+            // SAFETY: inside what C++ said is there.
+            Some(at) if size_of::<T>() == self.bpp as usize => unsafe { self.data.add(at as usize).cast::<T>().read_unaligned() },
+            _ => T::default(),
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn put<T: Copy>(&mut self, at: [i32; 2], samples: u32, s: u32, v: T) {
+        if let Some(at) = self.place(at, samples, s, 1).filter(|_| size_of::<T>() == self.bpp as usize) {
+            // SAFETY: as above.
+            unsafe { self.data.add(at as usize).cast::<T>().write_unaligned(v) }
+        }
+    }
+    /// Eight pixels of a sample each in a row, and those of the three rows below, if they are all there.
+    #[inline(always)]
+    pub(crate) fn block<T: Copy>(&self, x: i32, y: i32) -> Option<[[T; 8]; 4]> {
+        let first = self.place([x, y], 1, 0, 8).filter(|_| size_of::<T>() == self.bpp as usize && y as u32 + 3 < self.height)?;
+        let mut at = first;
+        Some([(); 4].map(|()| {
+            // SAFETY: as above.
+            let row = unsafe { self.data.add(at as usize).cast::<[T; 8]>().read_unaligned() };
+            at = at.wrapping_add(self.pitch);
+            row
+        }))
+    }
+    #[inline(always)]
+    pub(crate) fn put_block<T: Copy>(&mut self, x: i32, y: i32, rows: &[[T; 8]; 4]) {
+        let Some(mut at) = self.place([x, y], 1, 0, 8).filter(|_| size_of::<T>() == self.bpp as usize && y as u32 + 3 < self.height) else { return };
+        for row in rows {
+            // SAFETY: as above.
+            unsafe { self.data.add(at as usize).cast::<[T; 8]>().write_unaligned(*row) }
+            at = at.wrapping_add(self.pitch);
+        }
+    }
+    /// The bytes of the pixels from `from` up to `to` of row `y`; none if one is not there.
+    pub(crate) fn row(&mut self, from: i32, to: i32, y: i32) -> &mut [u8] {
+        let n = to.saturating_sub(from).max(0) as u32;
+        match self.place([from, y], 1, 0, n) {
+            // SAFETY: as above; the borrow is of the whole of this.
+            Some(at) if from >= 0 => unsafe { slice::from_raw_parts_mut(self.data.add(at as usize), n as usize * self.bpp as usize) },
+            _ => &mut [],
+        }
+    }
+    /// The places of the lanes of `mask`, those that there are.
+    #[inline(always)]
+    pub(crate) fn places(&self, q: &target::Spots, mask: u32) -> Lanes {
+        let mut to = Lanes { at: [0; exec::LANES], mask: 0 };
+        let step = u64::from(q.samples) * u64::from(self.bpp);
+        for (k, four) in to.at.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = (q.x[k % 8], q.y[k % 8]);
+            // (nearly every quad is there whole: asked of its last pixel, and its first is no further)
+            if x >= 0 && y >= 0 && self.place([x.wrapping_add(1), y.wrapping_add(1)], q.samples, q.sample, 1).is_some() {
+                if let Some(at) = self.place([x, y], q.samples, q.sample, 1) {
+                    let below = at.wrapping_add(self.pitch);
+                    *four = [at, at.wrapping_add(step), below, below.wrapping_add(step)];
+                    to.mask |= mask & (15 << (4 * k));
+                }
+                continue;
+            }
+            for (i, to_at) in four.iter_mut().enumerate().filter(|(i, _)| mask >> (4 * k + i) & 1 != 0) {
+                if let Some(at) = self.place(q.lane(4 * k + i), q.samples, q.sample, 1) {
+                    (*to_at, to.mask) = (at, to.mask | 1 << (4 * k + i));
+                }
+            }
+        }
+        to
+    }
+    /// The channels, by the format, of what is at `lanes`.
+    #[allow(unused_variables)]
+    pub(crate) fn texels(&self, lanes: &Lanes, out: &mut [[f32; 32]; 4]) {
+        #[cfg(not(test))]
+        if !self.data.is_null() {
+            // SAFETY: samples that are there, and four rows. (`lanes` is this surface's: target.rs asks for no other)
+            unsafe { arcturus_cpp_texels(self.format, self.data, lanes.at.as_ptr(), lanes.mask, out.as_mut_ptr().cast()) }
+        }
+    }
+    /// And into them those of `channels`.
+    #[allow(unused_variables)]
+    pub(crate) fn put_texels(&mut self, lanes: &Lanes, channels: u32, texels: &[[f32; 32]; 4]) {
+        #[cfg(not(test))]
+        if !self.data.is_null() {
+            // SAFETY: as above.
+            unsafe { arcturus_cpp_put_texels(self.format, self.data, lanes.at.as_ptr(), lanes.mask, channels, texels.as_ptr().cast()) }
+        }
+    }
+}
+/// Where the lanes of a batch are in a [`Surface`], and which of them there are.
+pub(crate) struct Lanes {
+    at: [u64; exec::LANES],
+    mask: u32,
+}
+/// The bytes of a pixel of `format`, which has no more than 16: the first lane of `texels`.
+pub(crate) fn encode_one(format: u32, texels: &[[f32; 32]; 4]) -> [u8; 16] {
+    #[allow(unused_mut)]
+    let mut to = [0; 16];
+    #[cfg(not(test))]
+    // SAFETY: 16 bytes, of which one pixel is written.
+    unsafe {
+        arcturus_cpp_put_texels(format, to.as_mut_ptr(), [0; exec::LANES].as_ptr(), 1, 15, texels.as_ptr().cast());
+    }
+    #[cfg(test)]
+    let _ = (format, texels);
+    to
+}
+#[cfg(not(test))]
+const WORDS: [u64; exec::LANES] = {
+    let (mut at, mut i) = ([0; exec::LANES], 0);
+    while i < exec::LANES {
+        at[i] = 4 * i as u64;
+        i += 1;
+    }
+    at
+};
+/// 32 texels of a `format` of four bytes as channels.
+pub(crate) fn decode_words(format: u32, words: &[u32; 32], out: &mut [[f32; 32]; 4]) {
+    #[cfg(not(test))]
+    // SAFETY: 32 words, and four rows.
+    unsafe {
+        arcturus_cpp_texels(format, words.as_ptr().cast(), WORDS.as_ptr(), u32::MAX, out.as_mut_ptr().cast());
+    }
+    #[cfg(test)]
+    let _ = (format, words, out);
+}
+/// And back, the ones of `channels`.
+pub(crate) fn encode_words(format: u32, channels: u32, texels: &[[f32; 32]; 4], words: &mut [u32; 32]) {
+    #[cfg(not(test))]
+    // SAFETY: as above.
+    unsafe {
+        arcturus_cpp_put_texels(format, words.as_mut_ptr().cast(), WORDS.as_ptr(), u32::MAX, channels, texels.as_ptr().cast());
+    }
+    #[cfg(test)]
+    let _ = (format, channels, texels, words);
+}
+/// Each byte of pixels of four through the table of its place in the pixel.
+pub(crate) fn through(to: &[[u8; 256]; 4], pixels: &mut [u8]) {
+    #[allow(unused_mut)]
+    let mut rest = pixels;
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{uint8x16_t, uint8x16x4_t, vdupq_n_u8, vld1q_u8_x4, vld4q_u8, vqtbl4q_u8, vqtbx4q_u8, vst4q_u8, vsubq_u8};
+        let (sixteens, last) = rest.as_chunks_mut::<64>();
+        // SAFETY: as in [`fused`]; 256 bytes are read of each table, 64 read and written of each of the pixels'.
+        unsafe {
+            let tables = [0, 1, 2, 3].map(|c| [0, 64, 128, 192].map(|at| vld1q_u8_x4(to[c].as_ptr().add(at))));
+            let next = vdupq_n_u8(64);
+            // (an index past a table's 64 leaves what the last one gave)
+            let look = |t: &[uint8x16x4_t; 4], x: uint8x16_t| {
+                let (b, c, d) = (vsubq_u8(x, next), vsubq_u8(x, vdupq_n_u8(128)), vsubq_u8(x, vdupq_n_u8(192)));
+                vqtbx4q_u8(vqtbx4q_u8(vqtbx4q_u8(vqtbl4q_u8(t[0], x), t[1], b), t[2], c), t[3], d)
+            };
+            for sixteen in sixteens {
+                let p = vld4q_u8(sixteen.as_ptr());
+                let p = uint8x16x4_t(look(&tables[0], p.0), look(&tables[1], p.1), look(&tables[2], p.2), look(&tables[3], p.3));
+                vst4q_u8(sixteen.as_mut_ptr(), p);
+            }
+        }
+        rest = last;
+    }
+    for pixel in rest.as_chunks_mut::<4>().0 {
+        pixel.iter_mut().zip(to).for_each(|(byte, to)| *byte = to[usize::from(*byte)]);
+    }
+}
+
 /// The lowest `n` bits.
 fn first_of(n: u32) -> u32 {
     u32::MAX.checked_shl(n).map_or(u32::MAX, |above| !above)
@@ -1391,6 +1601,80 @@ pub unsafe extern "C" fn arcturus_rs_run(b: *mut Batch) -> u32 {
     unsafe { exec::run(&mut *b) as u32 }
 }
 
+/// [`target::lay`].
+///
+/// # Safety
+/// `t` is there with the memory it names, which nobody else touches meanwhile, and so are `h`, the quads of `q` and four rows of
+/// `color`; `second` has as many, or is null.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_lay(
+    t: *const Surface,
+    h: *const blend::How,
+    q: *const RsQuads,
+    samples: u32,
+    sample: u32,
+    mask: u32,
+    color: *const target::Colour,
+    second: *const target::Colour,
+) {
+    // SAFETY: the caller's word.
+    unsafe { target::lay(&mut { *t }, &*h, &(*q).spots(samples, sample), mask, &*color, second.as_ref()) }
+}
+/// [`target::held`].
+///
+/// # Safety
+/// As [`arcturus_rs_lay`]; nobody else reads or writes `out`.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_held(t: *const Surface, q: *const RsQuads, samples: u32, sample: u32, mask: u32, out: *mut target::Colour) {
+    // SAFETY: the caller's word.
+    unsafe { target::held(&*t, &(*q).spots(samples, sample), mask, &mut *out) }
+}
+/// [`target::test`].
+///
+/// # Safety
+/// As [`arcturus_rs_lay`], of both that are tested; `z` is 32.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_test(
+    depth: *const Surface,
+    stencil: *const Surface,
+    asked: *const depth::Tests,
+    writes: bool,
+    q: *const RsQuads,
+    samples: u32,
+    sample: u32,
+    mask: u32,
+    z: *const [f32; 32],
+) -> u32 {
+    // SAFETY: the caller's word.
+    unsafe {
+        let q = &*q;
+        let mut front = 0;
+        if (*asked).is & depth::done::STENCIL != 0 {
+            let tris = q.tri.iter().enumerate().take(q.count as usize);
+            front = tris.fold(0, |front, (k, tri)| if (**tri).front != 0 { front | 15 << (4 * k) } else { front });
+        }
+        target::test(&mut [*depth, *stencil], &*asked, writes, &q.spots(samples, sample), mask, front, &*z)
+    }
+}
+/// [`target::mix`].
+///
+/// # Safety
+/// As [`arcturus_rs_lay`]; nobody else reads or writes `w`.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_mix(t: *const Surface, h: *const blend::How, color: *const target::Colour, w: *mut target::Wash) {
+    // SAFETY: the caller's word.
+    unsafe { target::mix(&*t, &*h, &*color, &mut *w) }
+}
+/// [`target::wash`].
+///
+/// # Safety
+/// As [`arcturus_rs_lay`].
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_wash(t: *const Surface, w: *const target::Wash, r: *const cover::Rect) {
+    // SAFETY: the caller's word.
+    unsafe { target::wash(&mut { *t }, &*w, &*r) }
+}
+
 /// [`blit::rows`].
 ///
 /// # Safety
@@ -1725,6 +2009,7 @@ mod tests {
         assert_eq!(size_of::<crate::blend::How>(), 52);
         assert_eq!((size_of::<super::Texture>(), core::mem::offset_of!(super::Texture, plain), size_of::<super::Sampler>()), (464, 460, 48));
         assert_eq!((size_of::<super::Batch>(), core::mem::offset_of!(super::Batch, frames)), (1280, 468));
+        assert_eq!((size_of::<super::Surface>(), core::mem::offset_of!(super::Surface, bytes), size_of::<crate::target::Wash>()), (40, 32, 1060));
         assert_eq!((size_of::<super::Blit>(), core::mem::offset_of!(super::Blit, from_width), core::mem::offset_of!(super::Blit, way)), (72, 32, 64));
         assert_eq!((size_of::<crate::attributes::Attribute>(), core::mem::offset_of!(crate::attributes::Attribute, number)), (40, 32));
         assert_eq!((size_of::<super::RsQuads>(), size_of::<crate::pixels::Values>()), (136, 1664));

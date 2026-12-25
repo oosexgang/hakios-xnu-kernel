@@ -35,6 +35,7 @@
 #include "cpu/blit.hpp"
 #include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
+#include "cpu/target.hpp"
 #include "adreno/a6xx.hpp"
 #include "core/metallib.hpp"
 #include "adreno/pm4.hpp"
@@ -1110,6 +1111,163 @@ TEST(rust_blends_as_cpp_does) {
     CHECK_EQ(wrongWords, 0u);
     CHECK_EQ(unlike, 0u);
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  a block's floats: %.0f ns by C++, %.0f by Rust; its words: %.0f and %.0f\n", cpp[0], rust[0], cpp[1], rust[1]);
+}
+
+TEST(rust_draws_into_a_target_as_cpp_does) {
+    using namespace cpu;
+    using target::Target;
+    using Clock = std::chrono::steady_clock;
+    std::mt19937 random(29);
+    static const struct { PixelFormat format; uint32_t bpp; const char* name; } kinds[] = {
+        {PixelFormat::kRGBA8Unorm, 4, "RGBA8"}, {PixelFormat::kBGRA8Unorm, 4, "BGRA8"}, {PixelFormat::kRGBA16Float, 8, "RGBA16Float"}, {PixelFormat::kR32Float, 4, "R32Float"},
+        {PixelFormat::kBGRA8UnormSrgb, 4, "BGRA8 sRGB"}, {PixelFormat::kR8Unorm, 1, "R8"}, {PixelFormat::kRG8Unorm, 2, "RG8"}, {PixelFormat::kRG11B10Float, 4, "RG11B10Float"}};
+    constexpr uint32_t kWide = 40, kHigh = 24;
+    setup::Tri tris[2]{};
+    tris[0].front = 1;
+    // a target in the middle of bytes that are nobody's
+    struct Held {
+        std::vector<uint8_t> bytes;
+        Target t{};
+        Held(PixelFormat format, uint32_t bpp, uint32_t samples, uint32_t spare, std::mt19937& random) {
+            t.format = format, t.bpp = bpp, t.width = kWide, t.height = kHigh, t.bytes = bytesOf(format), t.range = rangeOf(format);
+            t.pitch = uint64_t(kWide) * samples * bpp + spare;
+            bytes.resize(t.pitch * kHigh + 128);
+            for (uint8_t& b : bytes) b = uint8_t(random());
+            t.data = bytes.data() + 64;
+        }
+        Held(const Held& h) : bytes(h.bytes), t(h.t) { t.data = bytes.data() + 64; }
+    };
+    auto batch = [&](pixels::Quads* q, uint32_t* mask) {
+        q->whole = random() % 2, q->count = q->whole ? 8 : 1 + random() % 8;
+        const int32_t x = int32_t(random() % ((kWide - 8) / 2 + 1)) * 2, y = int32_t(random() % ((kHigh - 4) / 2 + 1)) * 2;
+        const uint32_t from = random() % (kWide / 2 * (kHigh / 2));
+        for (uint32_t k = 0; k < 8; k++) {
+            // (no pixel twice, as the walk has it)
+            const uint32_t at = (from + 7 * k) % (kWide / 2 * (kHigh / 2));
+            q->tri[k] = &tris[random() % 2];
+            q->x[k] = q->whole ? x + int32_t(k & 3) * 2 : int32_t(at % (kWide / 2)) * 2, q->y[k] = q->whole ? y + int32_t(k >> 2) * 2 : int32_t(at / (kWide / 2)) * 2;
+        }
+        *mask = (random() % 2 ? ~0u : uint32_t(random())) & (q->count == 8 ? ~0u : (1u << (4 * q->count)) - 1);
+    };
+    auto howOf = [&] {
+        blend::How h{};
+        h.is = random() % 2, h.channels = random() % 2 ? 15 : random() % 16;
+        h.rgbOp = random() % 5, h.alphaOp = random() % 5, h.srcRgb = random() % 19, h.dstRgb = random() % 19, h.srcAlpha = random() % 19, h.dstAlpha = random() % 19;
+        if (random() % 3 == 0) h.rgbOp = h.alphaOp = 0, h.srcRgb = h.srcAlpha = 1, h.dstRgb = h.dstAlpha = 5;
+        for (float& f : h.constant) f = float(random() % 256) / 255.0f;
+        return h;
+    };
+    const float some[] = {-0.0f, 1.0f, -0.25f, 1.5f, 1e-7f, 7e4f, INFINITY, NAN};
+    auto number = [&] { return random() % 8 == 0 ? some[random() % 8] : float(random() % 65536) / 65535.0f; };
+    uint32_t washed = 0;
+    for (const auto& kind : kinds) {
+        uint32_t laid = 0, read = 0, mixed = 0;
+        for (uint32_t round = 0; round < 6000; round++) {
+            const uint32_t samples = 1u << (random() % 2 ? 0 : random() % 3), s = random() % samples;
+            Held a(kind.format, kind.bpp, samples, uint32_t(random() % 32), random), b(a);
+            blend::How h = howOf();
+            h.range = uint32_t(a.t.range);
+            // (a sum that is no number is any such where the target keeps all of its bits)
+            if (kind.format == PixelFormat::kR32Float) h.is = 0;
+            alignas(64) uint32_t color[4][32], second[4][32], ha[4][32] = {}, hb[4][32] = {};
+            for (uint32_t i = 0; i < 128; i++) {
+                const float f = number(), g = number();
+                memcpy(&color[0][0] + i, &f, 4), memcpy(&second[0][0] + i, &g, 4);
+            }
+            pixels::Quads q{};
+            uint32_t mask;
+            batch(&q, &mask);
+            target::heldCpp(a.t, q, samples, s, mask, ha), target::heldRust(b.t, q, samples, s, mask, hb);
+            for (uint32_t i = 0; i < 128; i++) read += (mask >> (i % 32) & 1) != 0 && ha[i / 32][i % 32] != hb[i / 32][i % 32];
+            const uint32_t(*with)[32] = random() % 2 ? second : nullptr;
+            target::layCpp(a.t, h, q, samples, s, mask, color, with), target::layRust(b.t, h, q, samples, s, mask, color, with);
+            laid += a.bytes != b.bytes;
+            if (samples != 1 || !target::washes(a.t, h)) continue;
+            washed++;
+            for (uint32_t c = 0; c < 4; c++) std::fill(color[c], color[c] + 32, color[c][0]);
+            target::Wash wa{}, wb{};
+            target::mixCpp(a.t, h, color, &wa), target::mixRust(b.t, h, color, &wb);
+            const int32_t x = int32_t(random() % kWide), y = int32_t(random() % kHigh);
+            const cover::Rect r{x, y, x + 1 + int32_t(random() % (kWide - uint32_t(x))), y + 1 + int32_t(random() % (kHigh - uint32_t(y)))};
+            target::washCpp(a.t, wa, r), target::washRust(b.t, wb, r);
+            mixed += wa.fills != wb.fills || memcmp(wa.key, wb.key, sizeof wa.key) != 0 || a.bytes != b.bytes;
+        }
+        if (laid + read + mixed != 0) printf("  %s: %u laid, %u read, %u washed differ\n", kind.name, laid, read, mixed);
+        CHECK_EQ(laid + read + mixed, 0u);
+    }
+    CHECK(washed > 2000);
+    uint32_t wrong = 0;
+    for (uint32_t round = 0; round < 20000; round++) {
+        const uint32_t samples = 1u << (random() % 2 ? 0 : random() % 3), s = random() % samples;
+        Held a(PixelFormat::kDepth32Float, 4, samples, uint32_t(random() % 32), random), sa(PixelFormat::kR8Unorm, 1, samples, uint32_t(random() % 32), random);
+        for (size_t i = 0; i + 4 <= a.bytes.size(); i += 4) {
+            const float f = float(random() % 8) / 8.0f;
+            memcpy(&a.bytes[i], &f, 4);
+        }
+        Held b(a), sb(sa);
+        depth::Tests t{1 + uint32_t(random() % 3), uint32_t(random() % 8), {}};
+        for (depth::Face& f : t.faces) {
+            f = {uint32_t(random() % 8), {uint32_t(random() % 8), uint32_t(random() % 8), uint32_t(random() % 8)}, uint32_t(random() % 256), uint32_t(random() % 256), uint32_t(random() % 256)};
+        }
+        alignas(64) float z[32];
+        for (float& f : z) f = float(random() % 8) / 8.0f;
+        pixels::Quads q{};
+        uint32_t mask;
+        batch(&q, &mask);
+        const bool writes = random() % 2;
+        const uint32_t pa = target::testCpp(a.t, sa.t, t, writes, q, samples, s, mask, z), pb = target::testRust(b.t, sb.t, t, writes, q, samples, s, mask, z);
+        wrong += pa != pb || a.bytes != b.bytes || sa.bytes != sb.bytes;
+    }
+    CHECK_EQ(wrong, 0u);
+
+    if (getenv("ARCTURUS_ENGINE_BENCH") == nullptr) return;
+    alignas(64) uint32_t color[4][32], got[4][32];
+    for (uint32_t i = 0; i < 128; i++) {
+        const float f = float(i) / 128.0f;
+        memcpy(&color[0][0] + i, &f, 4);
+    }
+    constexpr uint32_t kTimes = 200000;
+    auto time = [&](const char* what, const char* of, auto cpp, auto rust) {
+        const auto t0 = Clock::now();
+        for (uint32_t i = 0; i < kTimes; i++) cpp();
+        const auto t1 = Clock::now();
+        for (uint32_t i = 0; i < kTimes; i++) rust();
+        const auto t2 = Clock::now();
+        printf("  %-12s %-12s %6.1f ns by C++, %6.1f by Rust\n", of, what, std::chrono::duration<double, std::nano>(t1 - t0).count() / kTimes, std::chrono::duration<double, std::nano>(t2 - t1).count() / kTimes);
+    };
+    for (const auto& kind : kinds) {
+        Held a(kind.format, kind.bpp, 1, 0, random);
+        pixels::Quads whole{}, apart{};
+        for (uint32_t k = 0; k < 8; k++) {
+            whole.tri[k] = apart.tri[k] = tris;
+            whole.x[k] = int32_t(k & 3) * 2, whole.y[k] = int32_t(k >> 2) * 2, apart.x[k] = int32_t(4 * k), apart.y[k] = int32_t(2 * k);
+        }
+        whole.count = apart.count = 8, whole.whole = 1;
+        blend::How plain{}, over{};
+        plain.channels = over.channels = 15, over.is = 1, over.srcRgb = over.srcAlpha = 1, over.dstRgb = over.dstAlpha = 5, over.range = uint32_t(a.t.range);
+        time("a block", kind.name, [&] { target::layCpp(a.t, plain, whole, 1, 0, ~0u, color, nullptr); }, [&] { target::layRust(a.t, plain, whole, 1, 0, ~0u, color, nullptr); });
+        time("blended", kind.name, [&] { target::layCpp(a.t, over, whole, 1, 0, ~0u, color, nullptr); }, [&] { target::layRust(a.t, over, whole, 1, 0, ~0u, color, nullptr); });
+        time("quads apart", kind.name, [&] { target::layCpp(a.t, over, apart, 1, 0, 0x7bde7bde, color, nullptr); }, [&] { target::layRust(a.t, over, apart, 1, 0, 0x7bde7bde, color, nullptr); });
+        time("read", kind.name, [&] { target::heldCpp(a.t, whole, 1, 0, ~0u, got); }, [&] { target::heldRust(a.t, whole, 1, 0, ~0u, got); });
+        if (!target::washes(a.t, over)) continue;
+        target::Wash w{};
+        time("mixed", kind.name, [&] { target::mixCpp(a.t, over, color, &w); }, [&] { target::mixRust(a.t, over, color, &w); });
+        w.fills = false;
+        const cover::Rect r{0, 0, int32_t(kWide), int32_t(kHigh)};
+        time("washed", kind.name, [&] { target::washCpp(a.t, w, r); }, [&] { target::washRust(a.t, w, r); });
+        w.fills = true;
+        time("filled", kind.name, [&] { target::washCpp(a.t, w, r); }, [&] { target::washRust(a.t, w, r); });
+    }
+    Held d(PixelFormat::kDepth32Float, 4, 1, 0, random), st(PixelFormat::kR8Unorm, 1, 1, 0, random);
+    pixels::Quads whole{};
+    for (uint32_t k = 0; k < 8; k++) whole.tri[k] = tris, whole.x[k] = int32_t(k & 3) * 2, whole.y[k] = int32_t(k >> 2) * 2;
+    whole.count = 8, whole.whole = 1;
+    alignas(64) float z[32] = {};
+    for (uint32_t is = 1; is < 4; is++) {
+        depth::Tests t{is, 3, {}};
+        t.faces[0] = t.faces[1] = {7, {0, 0, 2}, 255, 255, 1};
+        time(is == 1 ? "depth" : is == 2 ? "stencil" : "both", "a test", [&] { target::testCpp(d.t, st.t, t, true, whole, 1, 0, ~0u, z); }, [&] { target::testRust(d.t, st.t, t, true, whole, 1, 0, ~0u, z); });
+    }
 }
 
 TEST(rust_writes_rectangles_as_cpp_does) {

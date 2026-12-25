@@ -15,6 +15,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/blend.rs`, `src/float.rs` | `cpu/blend.cpp`, `core/texel.hpp` in part | 32 colours laid on what a target holds, as an attachment's blend has it |
 | `src/cover.rs` | `cpu/cover.cpp` | The pixels of a tile that a triangle covers, eight by four at a time or as runs of a row |
 | `src/pixels.rs` | `cpu/pixels.cpp` | What a pixel is given by its triangle: its vertices' shares, their change, the depth |
+| `src/target.rs` | `cpu/target.cpp` | What a pass draws into: colours laid there by a blend, tested by depth and stencil, washed over whole rows |
 | `src/blit.rs` | `cpu/blit.cpp` | A rectangle of pixels written from another: turned, scaled, or each from its samples |
 | `src/attributes.rs` | `cpu/attributes.cpp` | What a vertex stage is given of each vertex, out of its buffers |
 | `src/exec.rs` | `cpu/exec.cpp` | The shader core: a program's instructions over 32 lanes at a time |

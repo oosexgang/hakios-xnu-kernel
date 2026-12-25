@@ -65,6 +65,10 @@ struct Run;
 namespace cpu::blend {
 struct How;           // (cpu/blend.hpp)
 }
+namespace cpu::target {
+struct Target;        // (cpu/target.hpp)
+struct Wash;
+}  // namespace cpu::target
 namespace cpu::blit {
 struct Blit;          // (cpu/blit.hpp)
 }  // namespace cpu::blit
@@ -181,7 +185,15 @@ void arcturus_cpp_planes(const arcturus::engine::cpu::TextureView* t, arcturus::
 // blit.hpp's, and what it calls for the formats it does not read itself: texels at BASE + AT
 void arcturus_rs_blit(const arcturus::engine::cpu::blit::Blit* b, uint32_t first, uint32_t last);
 void arcturus_cpp_texels(uint32_t format, const uint8_t* base, const uint64_t* at, uint32_t mask, uint32_t (*out)[32]);
-void arcturus_cpp_put_texels(uint32_t format, uint8_t* base, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[32]);
+void arcturus_cpp_put_texels(uint32_t format, uint8_t* base, const uint64_t* at, uint32_t mask, uint32_t channels, const uint32_t (*texels)[32]);
+// target.hpp's
+void arcturus_rs_lay(const arcturus::engine::cpu::target::Target* t, const arcturus::engine::cpu::blend::How* h, const arcturus::engine::cpu::pixels::Quads* q, uint32_t samples, uint32_t s, uint32_t mask,
+                     const uint32_t (*color)[32], const uint32_t (*second)[32]);
+void arcturus_rs_held(const arcturus::engine::cpu::target::Target* t, const arcturus::engine::cpu::pixels::Quads* q, uint32_t samples, uint32_t s, uint32_t mask, uint32_t (*out)[32]);
+uint32_t arcturus_rs_test(const arcturus::engine::cpu::target::Target* depth, const arcturus::engine::cpu::target::Target* stencil, const arcturus::engine::cpu::depth::Tests* t, bool writes,
+                          const arcturus::engine::cpu::pixels::Quads* q, uint32_t samples, uint32_t s, uint32_t mask, const float* z);
+void arcturus_rs_mix(const arcturus::engine::cpu::target::Target* t, const arcturus::engine::cpu::blend::How* h, const uint32_t (*color)[32], arcturus::engine::cpu::target::Wash* w);
+void arcturus_rs_wash(const arcturus::engine::cpu::target::Target* t, const arcturus::engine::cpu::target::Wash* w, const arcturus::engine::cpu::cover::Rect* r);
 // attributes.hpp's
 void arcturus_rs_attribute(const arcturus::engine::cpu::attributes::Attribute* f, const uint32_t* element, uint32_t count, uint32_t (*out)[32]);
 // pixels.hpp's, one for one

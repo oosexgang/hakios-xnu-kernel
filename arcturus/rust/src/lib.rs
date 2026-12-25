@@ -35,6 +35,7 @@ pub mod pvrtc;
 pub mod registers;
 pub mod rows;
 pub mod sample;
+pub mod target;
 pub mod setup;
 pub mod shader_packets;
 pub mod spirv;

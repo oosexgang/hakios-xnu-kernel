@@ -30,14 +30,12 @@
 #include "cpu/depth.hpp"
 #include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
+#include "cpu/target.hpp"
 #include "core/half.hpp"
 #include "core/job_checks.hpp"
 #include "core/refusal.hpp"
 #include "core/render_shared.hpp"
 #include "core/texel.hpp"
-#if defined(__ARM_NEON)
-#include <arm_neon.h>
-#endif
 
 namespace arcturus::engine::cpu {
 
@@ -45,10 +43,11 @@ namespace {
 
 typedef float __attribute__((may_alias)) f32;
 typedef uint32_t Lanes[kLanes];
+using target::Target, target::Wash;
 
 #define LANES for (uint32_t i = 0; i < kLanes; i++)
 
-using cover::kAt, cover::kBlockH, cover::kTile;
+using cover::kAt, cover::kTile;
 constexpr uint32_t kAttributeLanes = 4 * kMaxVertexAttributes;
 constexpr uint32_t kVaryingWords = 4 * kMaxVaryings;
 
@@ -174,14 +173,6 @@ bool bindTextures(const Kernel& k, const Bindings& b, bool nulls, Environment* e
 
 // --- a pass's targets -----------------------------------------------------------------------------------------------------------
 
-struct Target {
-    uint8_t* data = nullptr;       // the level and slice drawn into; nullptr: none
-    uint64_t pitch = 0;
-    PixelFormat format = PixelFormat::kRGBA8Unorm;
-    uint32_t bpp = 0, width = 0, height = 0;
-    ColorRange range = ColorRange::kFloat;
-    uint32_t bytes = 0;            // bytesOf(format)
-};
 Target targetOf(const Texture& t, uint32_t level, uint32_t slice) {
     const TextureLevel l = t.level(level);
     Target r;
@@ -644,146 +635,6 @@ bool DrawJob::geometry() {
     return true;
 }
 
-// --- the blend ---------------------------------------------------------------------------------------------------------------------------------
-
-// COLOR into the texels at T.data + AT of the lanes of MASK
-void blendInto(const Target& t, const How& h, const uint32_t (*color)[kLanes], const uint32_t (*second)[kLanes], const uint64_t* at, uint32_t mask) {
-    if (!h.on()) {
-        encodeTexels(t.format, t.data, at, mask, color, h.channels);
-        return;
-    }
-    alignas(64) uint32_t there[4][kLanes] = {}, out[4][kLanes];
-    decodeTexels(t.format, t.data, at, mask, there);
-    blend::colours(h, color, second, there, out);
-    encodeTexels(t.format, t.data, at, mask, out, h.channels);
-}
-
-// a block of eight by four pixels of four bytes, or of one, in the order of the lanes (a quad's two pixels of a row lie side
-// by side)
-template <typename T> inline void loadBlock(const uint8_t* at, uint64_t pitch, T raw[kLanes]) {
-    static_assert(sizeof(T) == 4 || sizeof(T) == 1);
-#if defined(__ARM_NEON)
-    // (whole vectors written: two halves are not to be had back as one until both have left the processor's queue)
-    uint8_t* to = reinterpret_cast<uint8_t*>(raw);
-    for (uint32_t y = 0; y < kBlockH; y += 2, at += 2 * pitch) {
-        if constexpr (sizeof(T) == 1) {
-            const uint16x4_t a = vreinterpret_u16_u8(vld1_u8(at)), b = vreinterpret_u16_u8(vld1_u8(at + pitch));
-            vst1q_u8(to + 8 * y, vreinterpretq_u8_u16(vcombine_u16(vzip1_u16(a, b), vzip2_u16(a, b))));
-            continue;
-        }
-        for (uint32_t x = 0; x < 2; x++) {
-            const uint64x2_t a = vreinterpretq_u64_u8(vld1q_u8(at + 16 * x)), b = vreinterpretq_u64_u8(vld1q_u8(at + pitch + 16 * x));
-            vst1q_u8(to + 32 * y + 32 * x, vreinterpretq_u8_u64(vzip1q_u64(a, b)));
-            vst1q_u8(to + 32 * y + 32 * x + 16, vreinterpretq_u8_u64(vzip2q_u64(a, b)));
-        }
-    }
-#else
-    for (uint32_t y = 0; y < kBlockH; y++) {
-        for (uint32_t q = 0; q < 4; q++) memcpy(&raw[(y >> 1) * 16 + 4 * q + (y & 1) * 2], at + y * pitch + 2 * sizeof(T) * q, 2 * sizeof(T));
-    }
-#endif
-}
-template <typename T> inline void storeBlock(uint8_t* at, uint64_t pitch, const T raw[kLanes]) {
-    static_assert(sizeof(T) == 4 || sizeof(T) == 1);
-#if defined(__ARM_NEON)
-    const uint8_t* from = reinterpret_cast<const uint8_t*>(raw);
-    for (uint32_t y = 0; y < kBlockH; y += 2, at += 2 * pitch) {
-        if constexpr (sizeof(T) == 1) {
-            const uint16x8_t v = vreinterpretq_u16_u8(vld1q_u8(from + 8 * y));
-            vst1_u8(at, vreinterpret_u8_u16(vuzp1_u16(vget_low_u16(v), vget_high_u16(v))));
-            vst1_u8(at + pitch, vreinterpret_u8_u16(vuzp2_u16(vget_low_u16(v), vget_high_u16(v))));
-            continue;
-        }
-        for (uint32_t x = 0; x < 2; x++) {
-            const uint64x2_t a = vreinterpretq_u64_u8(vld1q_u8(from + 32 * y + 32 * x)), b = vreinterpretq_u64_u8(vld1q_u8(from + 32 * y + 32 * x + 16));
-            vst1q_u8(at + 16 * x, vreinterpretq_u8_u64(vzip1q_u64(a, b)));
-            vst1q_u8(at + pitch + 16 * x, vreinterpretq_u8_u64(vzip2q_u64(a, b)));
-        }
-    }
-#else
-    for (uint32_t y = 0; y < kBlockH; y++) {
-        for (uint32_t q = 0; q < 4; q++) memcpy(at + y * pitch + 2 * sizeof(T) * q, &raw[(y >> 1) * 16 + 4 * q + (y & 1) * 2], 2 * sizeof(T));
-    }
-#endif
-}
-// What one colour does to a pixel of a target, whatever pixel it is: one value (no blend, or one that covers), or for the
-// 8-bit formats what each byte becomes. Both are asked of blendInto() itself, so there is no second arithmetic to agree with it.
-struct Wash {
-    bool made = false, fills = false;
-    uint32_t key[4] = {};          // the colour it was made of
-    uint8_t value[16] = {};
-    uint8_t to[4][256];
-};
-bool washes(const Target& t, const How& b) {
-    if (!b.on() && b.channels == 0xf) return t.bpp <= 16;
-    if (t.bytes == 0) return false;
-    // (a byte must not depend on another byte of its pixel)
-    auto own = [](uint32_t f) { return f != 8 && f != 9 && f != 10; };
-    return !b.on() || (own(b.srcRgb) && own(b.dstRgb));
-}
-void makeWash(const Target& t, const How& b, const uint32_t (*color)[kLanes], Wash* w) {
-    uint64_t at[kLanes] = {};
-    for (uint32_t c = 0; c < 4; c++) w->key[c] = color[c][0];
-    w->made = true;
-    Target one = t;
-    if (!b.on() && b.channels == 0xf) {
-        one.data = w->value;
-        blendInto(one, b, color, nullptr, at, 1);
-        w->fills = true;
-        return;
-    }
-    uint32_t ramp[256];
-    for (uint32_t v = 0; v < 256; v++) ramp[v] = v * 0x01010101u;
-    one.data = reinterpret_cast<uint8_t*>(ramp);
-    for (uint32_t from = 0; from < 256; from += kLanes) {
-        LANES at[i] = 4 * uint64_t(from + i);
-        blendInto(one, b, color, nullptr, at, ~0u);
-    }
-    w->fills = true;
-    for (uint32_t v = 0; v < 256; v++) {
-        for (uint32_t c = 0; c < 4; c++) w->to[c][v] = uint8_t(ramp[v] >> (8 * c));
-        w->fills = w->fills && ramp[v] == ramp[0];
-    }
-    memcpy(w->value, &ramp[0], 4);
-}
-// COUNT pixels from AT on
-void wash(const Wash& w, uint32_t bpp, uint8_t* at, uint32_t count) {
-    if (w.fills) {
-        if (bpp == 4) {
-            uint32_t v;
-            memcpy(&v, w.value, 4);
-            uint32_t* __restrict p = reinterpret_cast<uint32_t*>(at);
-            for (uint32_t i = 0; i < count; i++) p[i] = v;
-        } else {
-            for (uint32_t i = 0; i < count; i++) memcpy(at + i * bpp, w.value, bpp);
-        }
-        return;
-    }
-    uint32_t i = 0;
-#if defined(__ARM_NEON)
-    if (count >= 16) {
-        uint8x16x4_t table[4][4];
-        for (uint32_t c = 0; c < 4; c++) {
-            for (uint32_t q = 0; q < 4; q++) table[c][q] = vld1q_u8_x4(&w.to[c][64 * q]);
-        }
-        const uint8x16_t next = vdupq_n_u8(64);
-        for (; i + 16 <= count; i += 16) {
-            uint8x16x4_t p = vld4q_u8(at + 4 * i);
-            for (uint32_t c = 0; c < 4; c++) {
-                uint8x16_t x = p.val[c], r = vqtbl4q_u8(table[c][0], x);
-                for (uint32_t q = 1; q < 4; q++) x = vsubq_u8(x, next), r = vqtbx4q_u8(r, table[c][q], x);
-                p.val[c] = r;
-            }
-            vst4q_u8(at + 4 * i, p);
-        }
-    }
-#endif
-    for (; i < count; i++) {
-        uint8_t* p = at + 4 * i;
-        for (uint32_t c = 0; c < 4; c++) p[c] = w.to[c][p[c]];
-    }
-}
-
 // --- a pass's tiles -------------------------------------------------------------------------------------------------------------------------
 
 struct PassJob {
@@ -909,7 +760,7 @@ private:
         washes_ = short_ && d->fs->steady && p_.samples == 1 && d->counter == nullptr && !d->dual && !d->writesDepth && !d->writesMask && !d->toCoverage && d->toOne == 0 && asked_.is == 0;
         for (uint32_t k = 0; k < kMaxColorOutputs && washes_; k++) {
             wash_[k].made = false;
-            if (writes(k)) washes_ = washes(p_.color[k], d->blend[k]);
+            if (writes(k)) washes_ = target::washes(p_.color[k], d->blend[k]);
         }
         ran_ = false;
     }
@@ -941,14 +792,13 @@ private:
             const uint32_t (*color)[kLanes] = &outputs_[kOutColors + 4 * k];
             Wash& w = wash_[k];
             if (!w.made || w.key[0] != color[0][0] || w.key[1] != color[1][0] || w.key[2] != color[2][0] || w.key[3] != color[3][0]) {
-                makeWash(p_.color[k], d_->blend[k], color, &w);
+                target::mix(p_.color[k], d_->blend[k], color, &w);
             }
         }
         auto lay = [&](int32_t x, int32_t y, int32_t width, int32_t height) {
             for (uint32_t k = 0; k < kMaxColorOutputs; k++) {
                 if (!writes(k)) continue;
-                const Target& c = p_.color[k];
-                for (int32_t row = y; row < y + height; row++) wash(wash_[k], c.bpp, c.data + uint64_t(row) * c.pitch + uint64_t(x) * c.bpp, uint32_t(width));
+                target::wash(p_.color[k], wash_[k], cover::Rect{x, y, x + width, y + height});
             }
         };
         cover::Run runs[kTile];
@@ -1026,62 +876,9 @@ private:
         pixels::depths(q_, v_, float(std::min(v.znear, v.zfar)), float(std::max(v.znear, v.zfar)), z);
     }
 
-    uint64_t offsetOf(const Target& t, uint32_t lane, uint32_t s) const {
-        const uint32_t q = lane >> 2;
-        return uint64_t(q_.y[q] + int32_t(lane >> 1 & 1)) * t.pitch + (uint64_t(q_.x[q] + int32_t(lane & 1)) * p_.samples + s) * t.bpp;
-    }
-
     // the depth and the stencil test of sample S at the lanes of MASK: those that pass, and what is written meanwhile
     uint32_t test(uint32_t s, uint32_t mask, const float* z) const {
-        if (asked_.is == 0) return mask;
-        const bool depth = asked_.is & depth::Tests::kDepth, stencil = asked_.is & depth::Tests::kStencil;
-        // (a block whole is rows of pixels, else each lane has a place of its own)
-        const bool rows = q_.whole && p_.samples == 1;
-        alignas(64) uint32_t was[kLanes] = {};
-        alignas(64) float there[kLanes];
-        alignas(64) uint8_t held[kLanes] = {}, now[kLanes];
-        uint8_t* at = p_.depth.data;
-        if (depth && rows) {
-            at += offsetOf(p_.depth, 0, 0);
-            loadBlock(at, p_.depth.pitch, was);
-        } else if (depth) {
-            for (uint32_t m = mask; m != 0; m &= m - 1) {
-                const uint32_t i = uint32_t(__builtin_ctz(m));
-                memcpy(&was[i], at + offsetOf(p_.depth, i, s), 4);
-            }
-        }
-        memcpy(there, was, sizeof there);
-        uint32_t front = 0;
-        if (stencil) {
-            for (uint32_t q = 0; q < q_.count; q++) front |= q_.tri[q]->front ? 15u << (4 * q) : 0;
-            for (uint32_t m = rows ? 0 : mask; m != 0; m &= m - 1) {
-                const uint32_t i = uint32_t(__builtin_ctz(m));
-                held[i] = p_.stencil.data[offsetOf(p_.stencil, i, s)];
-            }
-            if (rows) loadBlock(p_.stencil.data + offsetOf(p_.stencil, 0, 0), p_.stencil.pitch, held);
-            memcpy(now, held, sizeof now);
-        }
-        const uint32_t pass = depth::run(asked_, mask, front, z, there, now);
-        if (stencil && memcmp(now, held, sizeof now) != 0) {
-            for (uint32_t m = rows ? 0 : mask; m != 0; m &= m - 1) {
-                const uint32_t i = uint32_t(__builtin_ctz(m));
-                p_.stencil.data[offsetOf(p_.stencil, i, s)] = now[i];
-            }
-            if (rows) storeBlock(p_.stencil.data + offsetOf(p_.stencil, 0, 0), p_.stencil.pitch, now);
-        }
-        if (!depth || !d_->d.depth.write || pass == 0) return pass;
-        if (rows) {
-            uint32_t bits[kLanes];
-            memcpy(bits, z, sizeof bits);
-            LANES was[i] = pass >> i & 1 ? bits[i] : was[i];
-            storeBlock(at, p_.depth.pitch, was);
-            return pass;
-        }
-        for (uint32_t m = pass; m != 0; m &= m - 1) {
-            const uint32_t i = uint32_t(__builtin_ctz(m));
-            memcpy(at + offsetOf(p_.depth, i, s), &z[i], 4);
-        }
-        return pass;
+        return asked_.is == 0 ? mask : target::test(p_.depth, p_.stencil, asked_, d_->d.depth.write, q_, p_.samples, s, mask, z);
     }
     static depth::Tests asked(const PassJob& p, const Draw& d) {
         depth::Tests t{};
@@ -1159,13 +956,7 @@ private:
         if (d.fetchesTarget) {
             for (uint32_t k = 0; k < kMaxColorOutputs; k++) {
                 if (p_.color[k].data == nullptr) continue;
-                if (q_.whole && p_.color[k].format == PixelFormat::kRGBA16Float) {
-                    loadHalves(p_.color[k].data + uint64_t(q_.y[0]) * p_.color[k].pitch + uint64_t(q_.x[0]) * 8, p_.color[k].pitch, &targets_[4 * k]);
-                    continue;
-                }
-                uint64_t at[kLanes] = {};
-                for (uint32_t i = 0; i < 4 * q_.count; i++) at[i] = offsetOf(p_.color[k], i, from);
-                decodeTexels(p_.color[k].format, p_.color[k].data, at, inside(active), &targets_[4 * k]);
+                target::held(p_.color[k], q_, p_.samples, from, inside(active), &targets_[4 * k]);
             }
         }
         batch_.active = active;
@@ -1213,7 +1004,8 @@ private:
         for (uint32_t k = 0; k < kMaxColorOutputs; k++) {
             if ((d.written >> k & 1) == 0 || p_.color[k].data == nullptr || d.blend[k].channels == 0) continue;
             for (uint32_t s = from; s < to; s++) {
-                if (cover[s] != 0) write(p_.color[k], d.blend[k], &outputs_[kOutColors + 4 * k], cover[s], s);
+                if (cover[s] == 0) continue;
+                target::lay(p_.color[k], d.blend[k], q_, p_.samples, s, cover[s], &outputs_[kOutColors + 4 * k], d.dual ? &outputs_[kOutDualSource] : nullptr);
             }
         }
     }
@@ -1255,37 +1047,6 @@ private:
         if (c.reads(kSysBaryX)) for (uint32_t i = 0; i < count; i++) floats(kSysBaryX)[i] = 1 - v_.correct[0][i] - v_.correct[1][i];
         if (c.reads(kSysBaryY)) memcpy(systems_[kSysBaryY], v_.correct[0], sizeof v_.correct[0]);
         if (c.reads(kSysBaryZ)) memcpy(systems_[kSysBaryZ], v_.correct[1], sizeof v_.correct[1]);
-    }
-
-    void write(const Target& t, const How& h, const uint32_t (*color)[kLanes], uint32_t mask, uint32_t s) {
-        const bool all = h.channels == 0xf, rows = q_.whole && mask == ~0u;
-        uint8_t* first = t.data + offsetOf(t, 0, 0);
-        if (rows && t.format == PixelFormat::kR32Float && !h.on()) {
-            if (h.channels & 1) storeBlock(first, t.pitch, color[0]);
-            return;
-        }
-        if (rows && t.format == PixelFormat::kRGBA16Float && !h.on() && all) return storeHalves(first, t.pitch, color);
-        const uint32_t (*second)[kLanes] = d_->dual ? &outputs_[kOutDualSource] : nullptr;
-        if (rows && t.format == PixelFormat::kRGBA16Float) {
-            alignas(64) uint32_t there[4][kLanes], out[4][kLanes];
-            loadHalves(first, t.pitch, there);
-            if (h.on()) blend::colours(h, color, second, there, out);
-            else memcpy(out, color, sizeof out);
-            for (uint32_t c = 0; c < 4; c++) {
-                if ((h.channels >> c & 1) == 0) memcpy(out[c], there[c], sizeof out[c]);
-            }
-            return storeHalves(first, t.pitch, out);
-        }
-        if (rows && (t.bytes == 1 || t.bytes == 2)) {
-            alignas(64) uint32_t raw[kLanes];
-            if (h.on() || !all) loadBlock(first, t.pitch, raw);
-            blend::words(h, t.bytes == 2, color, second, raw);
-            storeBlock(first, t.pitch, raw);
-            return;
-        }
-        uint64_t at[kLanes] = {};
-        for (uint32_t i = 0; i < 4 * q_.count; i++) at[i] = offsetOf(t, i, s);
-        blendInto(t, h, color, second, at, mask);
     }
 
     const PassJob& p_;

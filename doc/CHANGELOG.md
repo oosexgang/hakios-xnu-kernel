@@ -41,7 +41,8 @@ tags yet, so the current work is one section.
   array landed in that layer, and a texture's size asked for at a level could be that of another when the answer went
   where the level was.
   A draw's vertices are read out of their buffers in Rust too, 2.5 to 14 times as fast by their format, and so are pictures
-  turned (4 times as fast), scaled and resolved from their samples (twice, for 8-bit ones).
+  turned (4 times as fast), scaled and resolved from their samples (twice).
+  So are the pixels a pass leaves in what it draws into: a block of half floats blended takes 69 ns, not 91.
 
 - **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
   compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it

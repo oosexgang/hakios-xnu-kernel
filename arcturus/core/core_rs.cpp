@@ -33,6 +33,7 @@
 #include "cpu/attributes.hpp"
 #include "cpu/blit.hpp"
 #include "cpu/pixels.hpp"
+#include "cpu/target.hpp"
 #include "cpu/setup.hpp"
 
 namespace arcturus::engine {
@@ -371,7 +372,9 @@ extern "C" {
 void arcturus_cpp_decode(const cpu::TextureView* t, const uint64_t* at, uint32_t mask, uint32_t (*out)[cpu::kLanes]) { cpu::decodeTexels(t->format, t->data, at, mask, out); }
 void arcturus_cpp_encode(const cpu::TextureView* t, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[cpu::kLanes]) { cpu::encodeTexels(t->format, t->data, at, mask, texels); }
 void arcturus_cpp_texels(uint32_t format, const uint8_t* base, const uint64_t* at, uint32_t mask, uint32_t (*out)[cpu::kLanes]) { cpu::decodeTexels(PixelFormat(format), base, at, mask, out); }
-void arcturus_cpp_put_texels(uint32_t format, uint8_t* base, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[cpu::kLanes]) { cpu::encodeTexels(PixelFormat(format), base, at, mask, texels); }
+void arcturus_cpp_put_texels(uint32_t format, uint8_t* base, const uint64_t* at, uint32_t mask, uint32_t channels, const uint32_t (*texels)[cpu::kLanes]) {
+    cpu::encodeTexels(PixelFormat(format), base, at, mask, texels, channels);
+}
 void arcturus_cpp_planes(const cpu::TextureView* t, cpu::TextureView* two) { cpu::planesOf(*t, two); }
 }
 
@@ -402,6 +405,31 @@ void colours(const How& h, const uint32_t color[4][32], const uint32_t (*second)
 void words(const How& h, bool bgra, const uint32_t color[4][32], const uint32_t (*second)[32], uint32_t raw[32]) { wordsRust(h, bgra, color, second, raw); }
 
 }  // namespace cpu::blend
+
+namespace cpu::target {
+
+static_assert(sizeof(Target) == 40 && offsetof(Target, bytes) == 32 && sizeof(Wash) == 1060 && offsetof(Wash, value) == 20, "rust/src/ffi.rs: Surface; rust/src/target.rs: Wash");
+
+void layRust(const Target& t, const How& h, const Quads& q, uint32_t samples, uint32_t s, uint32_t mask, const uint32_t color[4][kLanes], const uint32_t (*second)[kLanes]) {
+    arcturus_rs_lay(&t, &h, &q, samples, s, mask, color, second);
+}
+void heldRust(const Target& t, const Quads& q, uint32_t samples, uint32_t s, uint32_t mask, uint32_t out[4][kLanes]) { arcturus_rs_held(&t, &q, samples, s, mask, out); }
+uint32_t testRust(const Target& depth, const Target& stencil, const depth::Tests& t, bool writes, const Quads& q, uint32_t samples, uint32_t s, uint32_t mask, const float z[kLanes]) {
+    return arcturus_rs_test(&depth, &stencil, &t, writes, &q, samples, s, mask, z);
+}
+void mixRust(const Target& t, const How& h, const uint32_t color[4][kLanes], Wash* w) { arcturus_rs_mix(&t, &h, color, w); }
+void washRust(const Target& t, const Wash& w, const cover::Rect& r) { arcturus_rs_wash(&t, &w, &r); }
+void lay(const Target& t, const How& h, const Quads& q, uint32_t samples, uint32_t s, uint32_t mask, const uint32_t color[4][kLanes], const uint32_t (*second)[kLanes]) {
+    layRust(t, h, q, samples, s, mask, color, second);
+}
+void held(const Target& t, const Quads& q, uint32_t samples, uint32_t s, uint32_t mask, uint32_t out[4][kLanes]) { heldRust(t, q, samples, s, mask, out); }
+uint32_t test(const Target& depth, const Target& stencil, const depth::Tests& t, bool writes, const Quads& q, uint32_t samples, uint32_t s, uint32_t mask, const float z[kLanes]) {
+    return testRust(depth, stencil, t, writes, q, samples, s, mask, z);
+}
+void mix(const Target& t, const How& h, const uint32_t color[4][kLanes], Wash* w) { mixRust(t, h, color, w); }
+void wash(const Target& t, const Wash& w, const cover::Rect& r) { washRust(t, w, r); }
+
+}  // namespace cpu::target
 
 namespace cpu::blit {
 
