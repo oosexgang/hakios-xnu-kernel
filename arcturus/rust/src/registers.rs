@@ -56,6 +56,11 @@ const fn of_program(reg: u32) -> bool {
 /// All of them are among these.
 const PROGRAM_REGISTERS: core::ops::RangeInclusive<u32> = a6xx::SP_VS_CTRL_REG0..=a6xx::HLSQ_FS_CNTL;
 
+/// Whether there can be one among those a packet writes.
+fn may_be_of_program(reg: u32, values: &[u32]) -> bool {
+    reg <= *PROGRAM_REGISTERS.end() && reg + values.len() as u32 > *PROGRAM_REGISTERS.start()
+}
+
 /// Whether a packet loads a stage's code.
 fn loads_code(opcode: u32, words: &[u32]) -> bool {
     const SHADER: u32 = 0;
@@ -91,11 +96,11 @@ const fn keeps(opcode: u32) -> bool {
 }
 
 /// The program part of `from`, a piece at a time.
-fn program(from: &[u32], mut each: impl FnMut(&[u32])) {
-    for p in Packets::new(from) {
+fn program(from: Packets, mut each: impl FnMut(&[u32])) {
+    for p in from {
         match p {
             Packet::Registers { reg, values } => {
-                if reg <= *PROGRAM_REGISTERS.end() && reg + values.len() as u32 > *PROGRAM_REGISTERS.start() {
+                if may_be_of_program(reg, values) {
                     for (reg, &value) in (reg..).zip(values) {
                         if of_program(reg) {
                             each(&[reg, value]);
@@ -141,25 +146,33 @@ impl Held {
         false
     }
 
-    /// Whether the program part of `from` is the last one's, which is not nothing.
-    fn same_program(&self, from: &[u32]) -> bool {
-        let last = self.program.get(..self.program_words as usize).unwrap_or(&[]);
-        let mut left = Some(last);
-        program(from, |piece| left = left.and_then(|l| l.strip_prefix(piece)));
-        !last.is_empty() && left.is_some_and(<[u32]>::is_empty)
+    /// Whether the registers from `reg` on hold `values` already. No for a packet across two pages, which is rare: that is
+    /// for [`Held::hold`] to say.
+    #[inline]
+    fn holds(&self, reg: u32, values: &[u32]) -> bool {
+        let (page, at) = (reg as usize / PAGE, reg as usize % PAGE);
+        let place = usize::from(self.page.get(page).copied().unwrap_or(0)).wrapping_sub(1);
+        let (Some(written), Some(value)) = (self.written.get(place), self.value.get(place)) else { return false };
+        let Some(value) = value.get(at..at + values.len()) else { return false };
+        let all = value.iter().zip(values).all(|(held, new)| held == new);
+        all && (!written >> at).trailing_zeros() as usize >= values.len()
     }
 
-    fn remember_program(&mut self, from: &[u32]) {
-        let mut len = 0;
+    /// Whether the program part of `from` is the last one's, which is not nothing. If not, it is from now on.
+    fn same_program(&mut self, from: Packets) -> bool {
+        let (mut same, mut len) = (true, 0);
         program(from, |piece| {
-            if let Some(to) = self.program.get_mut(len..len + piece.len()) {
-                to.copy_from_slice(piece);
+            if let Some(last) = self.program.get_mut(len..len + piece.len()) {
+                if last != piece {
+                    last.copy_from_slice(piece);
+                    same = false;
+                }
             }
             len += piece.len();
         });
-        if len != 0 {
-            self.program_words = if len <= PROGRAM { len as u32 } else { 0 };
-        }
+        same &= len != 0 && len == self.program_words as usize;
+        self.program_words = if len <= PROGRAM { len as u32 } else { 0 };
+        same
     }
 }
 
@@ -172,21 +185,34 @@ pub const fn most(words: usize) -> usize {
 /// draw of the last one's program writes none of it again. True: a packet that may change registers behind the stream's
 /// back was among them, and `held` starts from there.
 pub fn changed(w: &mut Words, from: &[u32], held: &mut Held) -> bool {
-    let same_program = held.same_program(from);
+    // whether the program is the last draw's: looked at where its part begins, as most draws have none
+    let mut same_program = None;
     let mut forgot = false;
     w.command(a6xx::CP_NOP, []);
-    for p in Packets::new(from) {
+    let mut rest = Packets::new(from);
+    loop {
+        let here = rest;
+        let Some(p) = rest.next() else { break };
         match p {
             Packet::Registers { reg, values } => {
+                let of_program = may_be_of_program(reg, values);
+                if !of_program && held.holds(reg, values) {
+                    continue;
+                }
                 let mut start = 0;
                 for (k, &value) in values.iter().enumerate() {
                     let reg = reg + k as u32;
                     let mut leave = held.hold(reg, value);
-                    if reg == a6xx::HLSQ_INVALIDATE_CMD {
-                        leave = same_program; // (a command: written, it does something whatever it held)
+                    if of_program && self::of_program(reg) {
+                        let same = *same_program.get_or_insert_with(|| held.same_program(here));
+                        if reg == a6xx::HLSQ_INVALIDATE_CMD {
+                            leave = same; // (a command: written, it does something whatever it held)
+                        }
                     }
                     if leave {
-                        w.registers_all(reg - (k - start) as u32, &values[start..k]);
+                        if k > start {
+                            w.registers_all(reg - (k - start) as u32, &values[start..k]);
+                        }
                         start = k + 1;
                     }
                 }
@@ -196,15 +222,13 @@ pub fn changed(w: &mut Words, from: &[u32], held: &mut Held) -> bool {
                 if !keeps(opcode) {
                     held.forget();
                     forgot = true;
+                    same_program = Some(false);
                 }
-                if !(same_program && loads_code(opcode, words)) {
+                if !(loads_code(opcode, words) && *same_program.get_or_insert_with(|| held.same_program(here))) {
                     w.packets(whole);
                 }
             }
         }
-    }
-    if !forgot && !same_program {
-        held.remember_program(from); // (a draw without one runs the last one's, which stays)
     }
     forgot
 }

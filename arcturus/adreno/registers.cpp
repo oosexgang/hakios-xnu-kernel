@@ -29,10 +29,10 @@ bool Held::hold(uint32_t reg, uint32_t v) {
     return false;
 }
 
-// the program part of a draw's words, in order, a piece at a time: EACH(words, count)
+// the program part of a draw's words from FROM on, in order, a piece at a time: EACH(words, count)
 template <typename Each>
-static void programPart(const std::vector<uint32_t>& w, Each each) {
-    for (size_t i = 0; i < w.size();) {
+static void programPart(const std::vector<uint32_t>& w, size_t from, Each each) {
+    for (size_t i = from; i < w.size();) {
         const pm4::Header h = packets::ownHeader(w[i]);
         if (h.kind == pm4::Header::kRegisters) {
             for (uint32_t k = 0; k < h.count; k++) {
@@ -46,18 +46,29 @@ static void programPart(const std::vector<uint32_t>& w, Each each) {
     }
 }
 
+// whether the program part of W from FROM on is the last draw's; it is what is remembered from now on
+static bool sameProgram(Held& held, const std::vector<uint32_t>& w, size_t from) {
+    size_t n = 0;
+    bool same = true;
+    programPart(w, from, [&](const uint32_t* piece, size_t count) {
+        if (n + count <= Held::kProgramWords && std::memcmp(held.program + n, piece, 4 * count) != 0) {
+            std::copy_n(piece, count, held.program + n);
+            same = false;
+        }
+        n += count;
+    });
+    same = same && n != 0 && n == held.programWords;
+    held.programWords = uint32_t(n <= Held::kProgramWords ? n : 0);
+    return same;
+}
+
 bool appendChangedCpp(pm4::Stream& to, const pm4::Stream& from, Held& held) {
     using namespace a6xx;
     const std::vector<uint32_t>& w = from.words();
-    // (the program the draw before had, in this stream: its invalidate and preloads left out)
-    size_t compared = 0;
-    bool sameProgram = held.programWords != 0;
-    programPart(w, [&](const uint32_t* piece, size_t n) {
-        sameProgram = sameProgram && compared + n <= held.programWords && std::memcmp(held.program + compared, piece, 4 * n) == 0;
-        compared += n;
-    });
-    sameProgram = sameProgram && compared == held.programWords;
     bool forgot = false;
+    // whether the program is the last draw's (then its invalidate and loads are left out): looked at where its part
+    // begins, as most draws have none
+    enum { kUnseen, kSame, kOther } program = kUnseen;
     to.packet(pm4::kNop, nullptr, 0);
     for (size_t i = 0; i < w.size();) {
         const pm4::Header h = packets::ownHeader(w[i]);
@@ -65,8 +76,10 @@ bool appendChangedCpp(pm4::Stream& to, const pm4::Stream& from, Held& held) {
             uint32_t runStart = 0, runLen = 0;
             for (uint32_t k = 0; k < h.count; k++) {
                 const uint32_t reg = h.reg + k;
-                const bool held1 = held.hold(reg, w[i + 1 + k]);
-                if (reg == REG_A6XX_HLSQ_INVALIDATE_CMD ? !sameProgram : !held1) {
+                bool leave = held.hold(reg, w[i + 1 + k]);
+                if (program == kUnseen && programRegister(reg)) program = sameProgram(held, w, i) ? kSame : kOther;
+                if (reg == REG_A6XX_HLSQ_INVALIDATE_CMD) leave = program == kSame;   // (a command: written, it does something whatever it held)
+                if (!leave) {
                     if (runLen == 0) runStart = k;
                     runLen++;
                 } else if (runLen != 0) {
@@ -83,18 +96,16 @@ bool appendChangedCpp(pm4::Stream& to, const pm4::Stream& from, Held& held) {
             case pm4::kMemcpy: case pm4::kWaitMemWrites: case pm4::kWaitForMe:
                 break;
             default:
-                held.clear();   // (CP_SET_DRAW_STATE and the like: what the registers hold is no longer known here)
+                held.clear();   // (CP_SET_DRAW_STATE and the like: what the registers hold is no longer known here, nor the program)
                 forgot = true;
+                program = kOther;
                 break;
             }
-            if (!(sameProgram && h.count != 0 && programLoad(h.opcode, w[i + 1]))) to.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
+            const bool load = h.count != 0 && programLoad(h.opcode, w[i + 1]);
+            if (load && program == kUnseen) program = sameProgram(held, w, i) ? kSame : kOther;
+            if (!(load && program == kSame)) to.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
         }
         i += 1 + h.count;
-    }
-    if (!forgot && !sameProgram && compared != 0) {   // (a draw without one runs the last one's, which stays)
-        held.programWords = uint32_t(compared <= Held::kProgramWords ? compared : 0);
-        size_t at = 0;
-        if (held.programWords != 0) programPart(w, [&](const uint32_t* piece, size_t n) { std::copy_n(piece, n, held.program + at), at += n; });
     }
     return forgot;
 }
