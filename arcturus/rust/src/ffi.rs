@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
+use crate::{cover, descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::slice;
@@ -477,6 +477,34 @@ pub unsafe extern "C" fn arcturus_rs_dispatch(to: *mut u32, room: usize, dispatc
     unsafe { packets(to, room, |w| dispatch_packets::write(w, &*dispatch)) }
 }
 
+/// [`cover::blocks`]: how many.
+///
+/// # Safety
+/// `t` and `r` are there, and `out` has the blocks of a tile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_cover_blocks(
+    t: *const setup::Tri,
+    r: *const cover::Rect,
+    samples: u32,
+    out: *mut [cover::Block; cover::MOST_BLOCKS],
+) -> u32 {
+    // SAFETY: the caller's word.
+    unsafe { cover::blocks(&*t, &*r, samples, &mut *out) as u32 }
+}
+
+/// [`cover::runs`]: whether it is all covered.
+///
+/// # Safety
+/// `t` and `r` are there, and `out` has a run for each of `r`'s rows.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_cover_runs(t: *const setup::Tri, r: *const cover::Rect, out: *mut cover::Run) -> bool {
+    // SAFETY: the caller's word.
+    unsafe {
+        let r = &*r;
+        cover::runs(&*t, r, given_mut(out, r.y1.saturating_sub(r.y0).max(0) as usize))
+    }
+}
+
 /// Where a draw's triangles go (setup.hpp: `Room`).
 #[repr(C)]
 pub struct RsRoom {
@@ -741,6 +769,7 @@ mod tests {
         assert_eq!(size_of::<crate::registers::Held>(), 27400);
         assert_eq!((size_of::<crate::setup::Tri>(), size_of::<crate::setup::Draw>(), size_of::<super::RsRoom>()), (160, 144, 32));
         assert_eq!(core::mem::offset_of!(crate::setup::Tri, at), 112);
+        assert_eq!((size_of::<crate::cover::Rect>(), size_of::<crate::cover::Block>(), size_of::<crate::cover::Run>()), (16, 24, 8));
         assert_eq!(core::mem::offset_of!(crate::setup::Draw, seen), 108);
         assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));
         assert_eq!((size_of::<crate::to_spirv::Slot>(), size_of::<crate::spirv::Constant>()), (76, 12));

@@ -51,7 +51,13 @@ struct Tiles;         // (tile_packets.hpp)
 namespace cpu::setup {
 struct Draw;          // (cpu/setup.hpp)
 struct Room;
+struct Tri;
 }  // namespace cpu::setup
+namespace cpu::cover {
+struct Rect;          // (cpu/cover.hpp)
+struct Block;
+struct Run;
+}  // namespace cpu::cover
 namespace vulkan {
 struct ShaderOptions;   // (vulkan/shader.hpp)
 struct ShaderUses;
@@ -143,6 +149,10 @@ bool arcturus_rs_layout_reach(uint64_t rows, uint64_t row, uint64_t bytes_per_ro
 // the link in OUT and 0 in refused[0], or link.hpp's LinkRefusal in REFUSED and OUT as it was
 void arcturus_rs_link(const arcturus_rs_stages* stages, arcturus::engine::Linkage* out, uint32_t refused[3]);
 
+// cover.hpp's, one for one
+uint32_t arcturus_rs_cover_blocks(const arcturus::engine::cpu::setup::Tri* t, const arcturus::engine::cpu::cover::Rect* r, uint32_t samples,
+                                  arcturus::engine::cpu::cover::Block* out);
+bool arcturus_rs_cover_runs(const arcturus::engine::cpu::setup::Tri* t, const arcturus::engine::cpu::cover::Rect* r, arcturus::engine::cpu::cover::Run* out);
 // setup.hpp's
 uint32_t arcturus_rs_setup(const arcturus::engine::cpu::setup::Draw* draw, uint32_t from, uint32_t to, arcturus::engine::cpu::setup::Room* room);
 // rows.hpp's, one for one

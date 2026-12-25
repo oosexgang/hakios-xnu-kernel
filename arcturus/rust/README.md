@@ -12,6 +12,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/layout.rs` | `core/layout.cpp` | Where a texture's bytes lie: pitches, levels, depth and stencil planes; and how much of a program's memory a copy reaches |
 | `src/link.rs` | `compiler/link.cpp` | What a vertex stage writes joined to what a fragment stage reads: registers, locations, interpolation |
 | `src/rows.rs` | `core/rows.cpp` | Rows of bytes cut into the rectangles the 2D engine copies |
+| `src/cover.rs` | `cpu/cover.cpp` | The pixels of a tile that a triangle covers, eight by four at a time or as runs of a row |
 | `src/setup.rs` | `cpu/setup.cpp` | Triangles, lines and points clipped and made ready for the processor executor's tiles |
 | `src/pass_packets.rs` | `adreno/pass_packets.cpp` | The packets around a pass's draws: how it starts, how what it drew gets into memory, and the 2D engine's fills and copies |
 | `src/shader_packets.rs` | `adreno/shader_packets.hpp` | What the packets of a draw and of a dispatch have in common: a stage's program and constants, and their loads |
@@ -70,7 +71,7 @@ It says that a module means what the shader meant. It does not say that some pho
 ## What is next
 
 What decides whether a draw may be, and makes it into numbers (the rest of `render.cpp`), and a dispatch (`compute.cpp`).
-Of the processor executor, what a triangle covers of a tile, its depth and stencil tests, and blending.
+Of the processor executor, the depth and stencil tests, and blending.
 `gpu.cpp` stays: its calculations have moved, and what is left of it is calls of the driver. The compiled stages'
 files (`shader_cache.cpp`) wait for a change of the compiler: the cache's key is made of that source and of the headers it
 reads (the Makefile's `IOS_CACHE_HEADERS`), so any edit of one has every phone compile its shaders again. Mesa's compiler stays in C, and the plug-in in Objective-C.

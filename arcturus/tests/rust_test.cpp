@@ -27,6 +27,7 @@
 #include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
+#include "cpu/cover.hpp"
 #include "cpu/setup.hpp"
 #include "adreno/a6xx.hpp"
 #include "core/metallib.hpp"
@@ -907,6 +908,96 @@ TEST(rust_sets_triangles_up_as_cpp_does) {
     CHECK_EQ(wrong, 0u);
     CHECK(tris > 300000 && cut > 10000 && short_ > 1000);
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %llu triangles: %.1f ms by C++, %.1f ms by Rust\n", (unsigned long long)tris, cpp, rust);
+}
+
+TEST(rust_covers_a_tile_as_cpp_does) {
+    using namespace cpu;
+    std::mt19937 random(13);
+    auto real = [&](float low, float high) { return low + (high - low) * float(random() % 65536) / 65536.0f; };
+    uint64_t wrong = 0, wrongRuns = 0, off = 0, found = 0, wholes = 0;
+    double cpp = 0, rust = 0;
+    for (int round = 0; round < 60000; round++) {
+        // a triangle, a line or a point set up for a window of 192 pixels, and the tile in the middle of it or a corner's
+        const float far = round % 4 == 0 ? 100.0f : round % 4 == 1 ? 8.0f : round % 4 == 2 ? 1.2f : 0.15f;
+        const float cx = real(-1, 1), cy = real(-1, 1);
+        float position[12] = {}, size = real(1, 90);
+        for (int v = 0; v < 3; v++) {
+            position[4 * v] = cx + real(-far, far), position[4 * v + 1] = cy + real(-far, far), position[4 * v + 3] = 1;
+            // (corners on whole pixels and halves, where an edge goes through centres)
+            if (round % 3 == 0) for (int c = 0; c < 2; c++) position[4 * v + c] = std::round(position[4 * v + c] * 192) / 192;
+        }
+        const uint32_t corners[3] = {0, 1, 2};
+        setup::Draw d{};
+        d.position = position, d.varyings = position, d.sizes = &size, d.vertices = 3, d.primitives = corners;
+        d.sides = random() % 8 == 0 ? 1 + random() % 2 : 3, d.each = 1, d.perInstance = 3;
+        if (d.sides == 1) position[0] = cx, position[1] = cy;
+        d.vertices = 3;
+        std::vector<float> sizes(3, size);
+        d.sizes = sizes.data();
+        d.centre[0] = d.centre[1] = d.half[0] = d.half[1] = 96, d.range = 1;
+        d.guard[0] = d.guard[1] = setup::kGuard / 96;
+        const int32_t inset = random() % 3 == 0 ? int32_t(random() % 70) : 0;
+        d.seen[0] = inset, d.seen[1] = inset / 2, d.seen[2] = 192 - inset / 3, d.seen[3] = 192 - inset;
+        setup::Tri tris[setup::kMostTris];
+        setup::Room room{tris, nullptr, setup::kMostTris, 0, 0, 0};
+        setup::run(d, 0, 1, &room);
+        for (uint32_t n = 0; n < room.trisCount; n++) {
+            const setup::Tri& t = tris[n];
+            const int32_t tx = int32_t(random() % 3) * 64, ty = int32_t(random() % 3) * 64;
+            const cover::Rect r{std::max(t.x0, tx), std::max(t.y0, ty), std::min(t.x1, tx + 64), std::min(t.y1, ty + 64)};
+            if (r.empty()) continue;
+            const uint32_t samples = 1u << random() % 3;
+            cover::Block a[cover::kMostBlocks], b[cover::kMostBlocks];
+            const auto t0 = std::chrono::steady_clock::now();
+            const uint32_t many = cover::blocksCpp(t, r, samples, a);
+            const auto t1 = std::chrono::steady_clock::now();
+            const uint32_t manyRust = cover::blocksRust(t, r, samples, b);
+            const auto t2 = std::chrono::steady_clock::now();
+            cpp += std::chrono::duration<double, std::milli>(t1 - t0).count(), rust += std::chrono::duration<double, std::milli>(t2 - t1).count();
+            wrong += many != manyRust || memcmp(a, b, many * sizeof a[0]) != 0;
+            found += many;
+            // and both against what the edges say of each pixel
+            uint8_t seen[64][64] = {}, should[64][64] = {};
+            for (uint32_t i = 0; i < many; i++) {
+                for (uint32_t l = 0; l < 32; l++) {
+                    for (uint32_t s = 0; s < samples; s++) {
+                        if (a[i].hit[s] >> l & 1) seen[a[i].y + cover::laneY(l) - ty][a[i].x + cover::laneX(l) - tx] |= 1u << s;
+                    }
+                }
+            }
+            for (int32_t y = r.y0; y < r.y1; y++) {
+                for (int32_t x = r.x0; x < r.x1; x++) {
+                    for (uint32_t s = 0; s < samples; s++) {
+                        const int32_t *at = cover::kAt[samples][s];
+                        bool in = true;
+                        if (t.square != 0) {
+                            const float fx = float(x) + float(at[0]) / 16 - t.ox, fy = float(y) + float(at[1]) / 16 - t.oy;
+                            in = fx >= 0 && fx < t.square && fy >= 0 && fy < t.square;
+                        }
+                        for (int e = 0; e < 3 && in; e++) in = t.a[e] * (int64_t(x) * 256 + at[0] * 16) + t.b[e] * (int64_t(y) * 256 + at[1] * 16) + t.c[e] >= 0;
+                        should[y - ty][x - tx] |= uint32_t(in) << s;
+                    }
+                }
+            }
+            off += memcmp(seen, should, sizeof seen) != 0;
+            if (t.square != 0 || samples != 1) continue;
+            cover::Run ra[64] = {}, rb[64] = {};
+            const bool whole = cover::runsCpp(t, r, ra);
+            wrongRuns += whole != cover::runsRust(t, r, rb) || memcmp(ra, rb, sizeof ra) != 0;
+            wholes += whole;
+            for (int32_t y = r.y0; y < r.y1; y++) {
+                for (int32_t x = r.x0; x < r.x1; x++) {
+                    const cover::Run& run = ra[y - r.y0];
+                    off += (whole || (x >= run.from && x < run.to)) != (should[y - ty][x - tx] != 0);
+                }
+            }
+        }
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK_EQ(wrongRuns, 0u);
+    CHECK_EQ(off, 0u);
+    CHECK(found > 300000 && wholes > 100);
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %llu blocks, %llu tiles whole: %.1f ms by C++, %.1f ms by Rust\n", (unsigned long long)found, (unsigned long long)wholes, cpp, rust);
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

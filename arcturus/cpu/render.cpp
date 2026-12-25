@@ -23,6 +23,7 @@
 
 #include "core/compute.hpp"
 #include "cpu/cpu.hpp"
+#include "cpu/cover.hpp"
 #include "cpu/setup.hpp"
 #include "core/half.hpp"
 #include "core/job_checks.hpp"
@@ -42,8 +43,7 @@ typedef uint32_t Lanes[kLanes];
 
 #define LANES for (uint32_t i = 0; i < kLanes; i++)
 
-constexpr uint32_t kTile = 64, kBlockW = 8, kBlockH = 4;
-using setup::kSub;
+using cover::kAt, cover::kBlockH, cover::kTile;
 constexpr uint32_t kAttributeLanes = 4 * kMaxVertexAttributes;
 constexpr uint32_t kVaryingWords = 4 * kMaxVaryings;
 
@@ -1020,9 +1020,6 @@ struct PassJob {
     void run();
 };
 
-// where in a pixel each sample lies, in sixteenths: the pattern every GPU has for 2 and 4
-constexpr int32_t kAt[5][4][2] = {{}, {{8, 8}}, {{12, 12}, {4, 4}}, {}, {{6, 2}, {14, 6}, {2, 10}, {10, 14}}};
-
 struct FragmentRoom {
     Room<uint32_t> slots;
     Room<uint8_t> scratch;
@@ -1091,8 +1088,7 @@ public:
                 take(list[i].first);
             }
             const Tri& t = *list[i].second;
-            if (t.square != 0) square(t);
-            else if (!(washes_ && washed(t))) cover(t);
+            if (t.square != 0 || !washes_ || !washed(t)) cover(t);
         }
         flush();
         if (watched) spent();
@@ -1104,17 +1100,10 @@ private:
     // 0: none do.
     size_t covering(const std::pair<const DrawJob*, const Tri*>* list, size_t count, uint32_t* under) const {
         if (p_.samples != 1) return 0;
-        const int32_t x1 = std::min<int32_t>(x0_ + int32_t(kTile), int32_t(p_.width)) - 1, y1 = std::min<int32_t>(y0_ + int32_t(kTile), int32_t(p_.height)) - 1;
+        const cover::Rect all{x0_, y0_, std::min<int32_t>(x0_ + int32_t(kTile), int32_t(p_.width)), std::min<int32_t>(y0_ + int32_t(kTile), int32_t(p_.height))};
         // the edges of T that do not have the whole tile on their inner side; 8: it does not reach all of it
         auto open = [&](const Tri& t) {
-            if (t.square != 0 || t.x0 > x0_ || t.y0 > y0_ || t.x1 <= x1 || t.y1 <= y1) return 8u;
-            uint32_t r = 0;
-            for (uint32_t k = 0; k < 3; k++) {
-                const int64_t e = t.a[k] * (int64_t(x0_) * kSub + kSub / 2) + t.b[k] * (int64_t(y0_) * kSub + kSub / 2) + t.c[k];
-                const int64_t across = t.a[k] * int64_t(kSub) * (x1 - x0_), down = t.b[k] * int64_t(kSub) * (y1 - y0_);
-                if (e + std::min<int64_t>(0, across) + std::min<int64_t>(0, down) < 0) r |= 1u << k;
-            }
-            return r;
+            return t.square != 0 || t.x0 > all.x0 || t.y0 > all.y0 || t.x1 < all.x1 || t.y1 < all.y1 ? 8u : cover::open(t, all);
         };
         for (size_t i = count; i-- > 1;) {
             const DrawJob& d = *list[i].first;
@@ -1134,13 +1123,13 @@ private:
             }
             if (first == 0) continue;
             // (a stage under them that reads what is there, and has to run, would read what was left out)
-            bool all = true, reads = false;
+            bool none = true, reads = false;
             for (size_t n = 0; n < first; n++) {
                 const DrawJob& x = *list[n].first;
                 if (x.onlyColours && (x.written & ~d.hides) == 0) continue;
-                all = false, reads = reads || x.fetchesTarget;
+                none = false, reads = reads || x.fetchesTarget;
             }
-            if (!all && reads) continue;
+            if (!none && reads) continue;
             *under = d.hides;
             return first;
         }
@@ -1188,9 +1177,9 @@ private:
 
     // T of one colour, laid over what it covers of this tile; false, and nothing done, when its colour is not one or it is too small
     bool washed(const Tri& t) {
-        const int32_t x0 = std::max(t.x0, x0_), y0 = std::max(t.y0, y0_), x1 = std::min(t.x1, x0_ + int32_t(kTile)), y1 = std::min(t.y1, y0_ + int32_t(kTile));
-        if (x0 >= x1 || y0 >= y1) return true;
-        if ((x1 - x0) * (y1 - y0) < 256) return false;
+        const cover::Rect r = within(t);
+        if (r.empty()) return true;
+        if ((r.x1 - r.x0) * (r.y1 - r.y0) < 256) return false;
         for (uint32_t v : d_->fs->varyings) {
             const uint32_t a = bitsOf(t.at[0][v]);
             // (no number, an infinity and -0 do not come out of the plane's equation as they went in)
@@ -1222,103 +1211,42 @@ private:
                 for (int32_t row = y; row < y + height; row++) wash(wash_[k], c.bpp, c.data + uint64_t(row) * c.pitch + uint64_t(x) * c.bpp, uint32_t(width));
             }
         };
-        // a row at a time: what a row of a triangle covers is one run of pixels
-        int64_t e[3];
-        for (uint32_t k = 0; k < 3; k++) e[k] = t.a[k] * (int64_t(x0) * kSub + kSub / 2) + t.b[k] * (int64_t(y0) * kSub + kSub / 2) + t.c[k];
-        const int64_t right = x1 - 1 - x0, down = y1 - 1 - y0;
-        bool all = true;
-        for (uint32_t k = 0; k < 3; k++) {
-            const int64_t ax = t.a[k] * int64_t(kSub) * right, by = t.b[k] * int64_t(kSub) * down;
-            all = all && e[k] + std::min<int64_t>(0, ax) + std::min<int64_t>(0, by) >= 0;
-        }
-        if (all) {
-            lay(x0, y0, x1 - x0, y1 - y0);
+        cover::Run runs[kTile];
+        if (cover::runs(t, r, runs)) {
+            lay(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
             return true;
         }
-        for (int32_t y = y0; y < y1; y++) {
-            int64_t from = 0, to = x1 - x0;   // the pixels with a * x + e >= 0 for all three
-            for (uint32_t k = 0; k < 3; k++) {
-                const int64_t a = t.a[k] * int64_t(kSub), v = e[k] + t.b[k] * int64_t(kSub) * (y - y0);
-                if (a > 0) {
-                    if (v < 0) from = std::max(from, (-v + a - 1) / a);
-                } else if (a < 0) {
-                    to = std::min(to, v < 0 ? 0 : v / -a + 1);
-                } else if (v < 0) {
-                    to = 0;
-                }
-            }
-            if (from < to) lay(x0 + int32_t(from), y, int32_t(to - from), 1);
+        for (int32_t y = r.y0; y < r.y1; y++) {
+            const cover::Run& run = runs[y - r.y0];
+            if (run.from < run.to) lay(run.from, y, run.to - run.from, 1);
         }
         return true;
+    }
+    // the pixels of this tile T may reach
+    cover::Rect within(const Tri& t) const {
+        return cover::Rect{std::max(t.x0, x0_), std::max(t.y0, y0_), std::min(t.x1, x0_ + int32_t(kTile)), std::min(t.y1, y0_ + int32_t(kTile))};
     }
 
     // T's pixels in this tile, eight by four at a time
     void cover(const Tri& t) {
-        const int32_t x0 = std::max(t.x0, x0_), y0 = std::max(t.y0, y0_), x1 = std::min(t.x1, x0_ + int32_t(kTile)), y1 = std::min(t.y1, y0_ + int32_t(kTile));
-        if (x0 >= x1 || y0 >= y1) return;
-        int32_t step[3][kLanes];       // what each lane of a block adds to an edge
-        int64_t least[3], most[3];
-        for (uint32_t e = 0; e < 3; e++) {
-            for (uint32_t i = 0; i < kLanes; i++) step[e][i] = t.a[e] * laneX(i) + t.b[e] * laneY(i);
-            least[e] = std::min(0, 7 * t.a[e]) + std::min(0, 3 * t.b[e]);
-            most[e] = std::max(0, 7 * t.a[e]) + std::max(0, 3 * t.b[e]);
-        }
-        const uint32_t samples = p_.samples;
-        const bool rows = short_ && samples == 1;
-        struct Part {
-            int32_t x, y;
-            uint32_t hit;
-        } parts[(kTile / kBlockW) * (kTile / kBlockH)];
-        uint32_t held = 0;
-        bool began = false;
-        // the corners of what is walked all inside the three edges, so is every pixel between them
-        bool all = rows;
-        for (uint32_t e = 0; e < 3 && all; e++) {
-            const int64_t at = t.a[e] * (int64_t(x0 & ~7) * kSub + kSub / 2) + t.b[e] * (int64_t(y0 & ~3) * kSub + kSub / 2) + t.c[e];
-            const int64_t across = t.a[e] * int64_t(kSub) * (((x1 + 7) & ~7) - 1 - (x0 & ~7)), down = t.b[e] * int64_t(kSub) * (((y1 + 3) & ~3) - 1 - (y0 & ~3));
-            all = at + std::min<int64_t>(0, across) + std::min<int64_t>(0, down) >= 0;
-        }
-        for (int32_t by = y0 & ~3; by < y1; by += kBlockH) {
-            for (int32_t bx = x0 & ~7; bx < x1; bx += kBlockW) {
-                uint32_t hit[4], any = 0;
-                for (uint32_t s = 0; s < samples; s++) {
-                    hit[s] = ~0u;
-                    for (uint32_t e = 0; e < 3 && hit[s] != 0 && !all; e++) {
-                        const int64_t at = (t.a[e] * (int64_t(bx) * kSub + kAt[samples][s][0] * 16) + t.b[e] * (int64_t(by) * kSub + kAt[samples][s][1] * 16) + t.c[e]) >> 8;
-                        if (at + most[e] < 0) {
-                            hit[s] = 0;
-                        } else if (at + least[e] < 0) {
-                            // (the block straddles the edge, so the value here is within the block's own reach: 32 bits hold it)
-                            const int32_t from = int32_t(at);
-                            uint32_t out = 0;
-                            LANES out |= uint32_t(from + step[e][i] < 0) << i;
-                            hit[s] &= ~out;
-                        }
-                    }
-                    any |= hit[s];
+        const cover::Rect r = within(t);
+        if (r.empty()) return;
+        const uint32_t count = cover::blocks(t, r, p_.samples, blocks_);
+        uint32_t left = count;
+        if (short_ && p_.samples == 1) {
+            // a block whole: its lanes are rows of pixels. (Two blocks of one triangle share no pixel, so those cut by an
+            // edge may wait for the end; what other triangles left waiting may not)
+            left = 0;
+            for (uint32_t i = 0; i < count; i++) {
+                if (blocks_[i].hit[0] != ~0u) {
+                    blocks_[left++] = blocks_[i];
+                    continue;
                 }
-                if (any == 0) continue;
-                if (bx < x0 || by < y0 || bx + int32_t(kBlockW) > x1 || by + int32_t(kBlockH) > y1) {
-                    uint32_t in = 0;
-                    LANES in |= uint32_t(bx + laneX(i) >= x0 && bx + laneX(i) < x1 && by + laneY(i) >= y0 && by + laneY(i) < y1) << i;
-                    any &= in;
-                    for (uint32_t s = 0; s < samples; s++) hit[s] &= in;
-                    if (any == 0) continue;
-                }
-                if (!rows) {
-                    push(t, bx, by, hit, any);
-                } else if (any != ~0u) {
-                    parts[held++] = Part{bx, by, any};
-                } else {
-                    // a block whole: its lanes are rows of pixels. (Two blocks of one triangle share no pixel, so those cut
-                    // by an edge may wait for the end; what other triangles left waiting may not)
-                    if (!began) flush();
-                    began = true;
-                    block(t, bx, by);
-                }
+                if (quads_ != 0) flush();
+                block(t, blocks_[i].x, blocks_[i].y);
             }
         }
-        for (uint32_t i = 0; i < held; i++) push(t, parts[i].x, parts[i].y, &parts[i].hit, parts[i].hit);
+        for (uint32_t i = 0; i < left; i++) push(t, blocks_[i]);
     }
     void block(const Tri& t, int32_t bx, int32_t by) {
         for (uint32_t q = 0; q < kQuads; q++) qx_[q] = bx + int32_t(q & 3) * 2, qy_[q] = by + int32_t(q >> 2) * 2, tri_[q] = &t;
@@ -1328,30 +1256,11 @@ private:
         flush();
         whole_ = false;
     }
-    void square(const Tri& t) {
-        const int32_t x0 = std::max(t.x0, x0_), y0 = std::max(t.y0, y0_), x1 = std::min(t.x1, x0_ + int32_t(kTile)), y1 = std::min(t.y1, y0_ + int32_t(kTile));
-        for (int32_t by = y0 & ~3; by < y1; by += kBlockH) {
-            for (int32_t bx = x0 & ~7; bx < x1; bx += kBlockW) {
-                uint32_t hit[4] = {}, any = 0;
-                for (uint32_t s = 0; s < p_.samples; s++) {
-                    LANES {
-                        const int32_t px = bx + laneX(i), py = by + laneY(i);
-                        const float fx = float(px) + float(kAt[p_.samples][s][0]) / 16.0f - t.ox, fy = float(py) + float(kAt[p_.samples][s][1]) / 16.0f - t.oy;
-                        hit[s] |= uint32_t(px >= x0 && px < x1 && py >= y0 && py < y1 && fx >= 0 && fx < t.square && fy >= 0 && fy < t.square) << i;
-                    }
-                    any |= hit[s];
-                }
-                if (any != 0) push(t, bx, by, hit, any);
-            }
-        }
-    }
-    static int32_t laneX(uint32_t i) { return int32_t((i >> 2 & 3) * 2 + (i & 1)); }
-    static int32_t laneY(uint32_t i) { return int32_t((i >> 4) * 2 + (i >> 1 & 1)); }
-
-    void push(const Tri& t, int32_t bx, int32_t by, const uint32_t* hit, uint32_t any) {
+    void push(const Tri& t, const cover::Block& b) {
+        const uint32_t any = b.hit[0] | b.hit[1] | b.hit[2] | b.hit[3];
         for (uint32_t q = 0; q < kQuads; q++) {
             if ((any >> (4 * q) & 15) == 0) continue;
-            const int32_t x = bx + int32_t(q & 3) * 2, y = by + int32_t(q >> 2) * 2;
+            const int32_t x = b.x + int32_t(q & 3) * 2, y = b.y + int32_t(q >> 2) * 2;
             // (the same pixels again: what is waiting goes first, or the blend would take both against the old value)
             for (uint32_t k = 0; k < quads_; k++) {
                 if (qx_[k] == x && qy_[k] == y) {
@@ -1360,7 +1269,7 @@ private:
                 }
             }
             qx_[quads_] = x, qy_[quads_] = y, tri_[quads_] = &t;
-            for (uint32_t s = 0; s < p_.samples; s++) cover_[s] |= (hit[s] >> (4 * q) & 15) << (4 * quads_);
+            for (uint32_t s = 0; s < p_.samples; s++) cover_[s] |= (b.hit[s] >> (4 * q) & 15) << (4 * quads_);
             if (++quads_ == kQuads) flush();
         }
     }
@@ -1676,6 +1585,7 @@ private:
     int32_t qx_[kQuads] = {}, qy_[kQuads] = {};
     const Tri* tri_[kQuads] = {};
     uint32_t cover_[4] = {};
+    cover::Block blocks_[cover::kMostBlocks] = {};
     Batch batch_;
     alignas(64) uint32_t systems_[kSystemCount][kLanes];
     alignas(64) uint32_t outputs_[kMaxFragmentOutputs][kLanes];

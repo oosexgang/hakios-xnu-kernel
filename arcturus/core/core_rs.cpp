@@ -26,6 +26,7 @@
 #include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
+#include "cpu/cover.hpp"
 #include "cpu/setup.hpp"
 
 namespace arcturus::engine {
@@ -351,6 +352,17 @@ uint32_t runRust(const Draw& draw, uint32_t from, uint32_t to, Room* room) { ret
 uint32_t run(const Draw& draw, uint32_t from, uint32_t to, Room* room) { return runRust(draw, from, to, room); }
 
 }  // namespace cpu::setup
+
+namespace cpu::cover {
+
+static_assert(sizeof(Rect) == 16 && sizeof(Block) == 24 && sizeof(Run) == 8 && kMostBlocks == 128 && kTile == 64, "rust/src/cover.rs");
+
+uint32_t blocksRust(const Tri& t, const Rect& r, uint32_t samples, Block* out) { return arcturus_rs_cover_blocks(&t, &r, samples, out); }
+bool runsRust(const Tri& t, const Rect& r, Run* out) { return arcturus_rs_cover_runs(&t, &r, out); }
+uint32_t blocks(const Tri& t, const Rect& r, uint32_t samples, Block* out) { return blocksRust(t, r, samples, out); }
+bool runs(const Tri& t, const Rect& r, Run* out) { return runsRust(t, r, out); }
+
+}  // namespace cpu::cover
 
 namespace dispatch_packets {
 
