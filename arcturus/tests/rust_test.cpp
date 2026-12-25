@@ -29,6 +29,7 @@
 #include "core/rows.hpp"
 #include "cpu/blend.hpp"
 #include "cpu/cover.hpp"
+#include "cpu/cpu.hpp"
 #include "cpu/depth.hpp"
 #include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
@@ -1171,6 +1172,249 @@ TEST(rust_gives_pixels_what_cpp_does) {
         printf("  %s: lines %.0f ns by C++ and %.0f by Rust, depths %.0f and %.0f, the perspective %.0f and %.0f\n", k ? "quads" : "a block", took[k][0][0] / n, took[k][1][0] / n,
                took[k][0][1] / n, took[k][1][1] / n, took[k][0][2] / n, took[k][1][2] / n);
     }
+}
+
+// Everything a batch of the processor's reads and writes, as SEED has it: two of one seed are the same
+struct Lab {
+    static constexpr uint32_t kSlots = 16, kScratch = 64, kBuffer = 260;
+    std::mt19937 random;
+    alignas(64) uint32_t slots[kSlots][cpu::kLanes], outputs[cpu::kMaxOutputs][cpu::kLanes], system[cpu::kSystemCount][cpu::kLanes], attributes[31 * 4][cpu::kLanes],
+        targets[8 * 4][cpu::kLanes];
+    alignas(64) uint8_t scratch[kScratch * cpu::kLanes], shared[kBuffer], buffers[4][kBuffer + 4];
+    float corners[4][4][4 * cpu::kMaxVaryings], shares[12][cpu::kLanes];
+    std::unique_ptr<cpu::Environment> env = std::make_unique<cpu::Environment>();
+    cpu::Batch b;
+    explicit Lab(uint32_t seed) : random(seed) {
+        for (auto& row : slots) fill(row);
+        for (auto& row : outputs) fill(row);
+        for (auto& row : system) fill(row);
+        for (auto& row : attributes) fill(row);
+        for (auto& row : targets) fill(row);
+        for (uint8_t& x : scratch) x = uint8_t(random());
+        for (uint8_t& x : shared) x = uint8_t(random());
+        for (auto& buffer : buffers) for (uint8_t& x : buffer) x = uint8_t(random());
+        for (auto& t : corners) for (auto& c : t) for (float& x : c) x = near(4);
+        for (auto& row : shares) for (float& x : row) x = near(1);
+        // two buffers to read and two to write, one of each where no word begins, and none at the rest
+        for (uint32_t k = 0; k < 4; k++) (k < 2 ? env->ubos : env->ssbos)[k & 1] = cpu::BufferView{buffers[k] + (k & 1 ? random() % 4 : 0), kBuffer - 3 * (random() % 2)};
+        b.slots = slots[0], b.env = env.get(), b.shared = shared, b.sharedBytes = kBuffer, b.scratch = scratch;
+        b.system = system, b.attributes = attributes, b.outputs = outputs, b.targets = targets;
+        b.active = random() % 3 ? ~0u : uint32_t(random()), b.covered = random() % 3 ? ~0u : uint32_t(random());
+        b.one = b.active == ~0u && random() % 2;
+        for (uint32_t q = 0; q < 8; q++) {
+            const auto& t = corners[b.one ? 0 : random() % 4];
+            b.quads[q] = cpu::VaryingSource{t[0], t[1], t[2], t[3]};
+        }
+        b.bary1 = shares[0], b.bary2 = shares[1], b.line1 = shares[2], b.line2 = shares[3];
+        for (uint32_t k = 0; k < 4; k++) b.baryDx[k] = shares[4 + k], b.baryDy[k] = shares[8 + k];
+    }
+    float near(float most) { return most * (float(random() % 65536) / 32768.0f - 1); }
+    static uint32_t bits(float f) {
+        uint32_t u;
+        memcpy(&u, &f, 4);
+        return u;
+    }
+    // a slot's lanes: numbers of one kind, or of any
+    void fill(uint32_t (&row)[cpu::kLanes]) {
+        static const uint32_t edges[] = {0, 1, 2, 31, 32, 33, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff, 0x3f800000, 0xbf800000, 0x3f7fffff,
+                                         0x4b000000, 0x4f000000, 0x4effffff, 0xcf000000, 0x4f800000, 0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00000, 0x00800000, 0x007fffff, 0x46000000, 0x45ffffff,
+                                         0x477fe000, 0x477ff000, 0x387fffff, 0x33000000, 0x3f000000, 0x40200000, 0xc0200000};
+        const uint32_t kind = random() % 6;
+        for (uint32_t& x : row) {
+            const uint32_t r = uint32_t(random());
+            x = kind == 0 ? r % 300 : kind == 1 ? bits(near(8)) : kind == 2 ? bits(near(9000)) : kind == 3 ? edges[r % (sizeof edges / 4)] : kind == 4 ? bits(near(100000)) : r;
+        }
+    }
+    bool same(const Lab& o, bool floats) const {
+        for (uint32_t s = 0; s < kSlots; s++) {
+            for (uint32_t i = 0; i < cpu::kLanes; i++) {
+                float f, g;
+                memcpy(&f, &slots[s][i], 4), memcpy(&g, &o.slots[s][i], 4);
+                if (slots[s][i] != o.slots[s][i] && !(floats && std::isnan(f) && std::isnan(g))) return false;
+            }
+        }
+        return memcmp(outputs, o.outputs, sizeof outputs) == 0 && memcmp(scratch, o.scratch, sizeof scratch) == 0 && memcmp(shared, o.shared, sizeof shared) == 0 &&
+               memcmp(buffers, o.buffers, sizeof buffers) == 0 && b.killed == o.b.killed && b.covered == o.b.covered && b.turns == o.b.turns;
+    }
+};
+// a program written at random, of what a batch may run
+struct Writer {
+    std::mt19937& random;
+    std::vector<uint32_t> w = std::vector<uint32_t>(cpu::kHeaderWords);
+    uint32_t loops = 0;
+    bool plain = false;    // words alone, where words begin: what is timed
+    explicit Writer(std::mt19937& r) : random(r) {}
+    uint32_t op(uint32_t o, const std::vector<uint32_t>& v) {
+        const uint32_t at = uint32_t(w.size());
+        w.push_back(o | uint32_t(v.size() + 1) << 16);
+        w.insert(w.end(), v.begin(), v.end());
+        return at;
+    }
+    // any but those of the way through
+    uint32_t any(uint32_t o) {
+        using namespace cpu;
+        std::vector<uint32_t> v;
+        const char* s = opSignature(o);
+        for (uint32_t i = 0; s[i] != 0; i++) v.push_back(s[i] == 'i' ? uint32_t(random()) : (s[i] == 'o' || s[i] == 'e') && random() % 3 == 0 ? kNoSlot : uint32_t(random() % 12));
+        auto width = [&] { return plain ? 4 : 1u << random() % 3; };
+        // (most of them where a word begins, as a compiler has them)
+        auto past = [&] { return (random() % 8 ? uint32_t(random() % 40) : uint32_t(0) - uint32_t(random() % 40)) & (plain || random() % 8 ? ~3u : ~0u); };
+        switch (o) {
+        case kLoadUboConst: v[1] = random() % 3, v[2] = random() % 280, v[3] = width(); break;
+        case kLoadUbo: case kLoadSsbo: v[1] = random() % 3, v[3] = past(), v[4] = width(); break;
+        case kStoreSsbo: v[0] = random() % 3, v[2] = past(), v[3] = width(); break;
+        case kLoadShared: case kLoadScratch: case kLoadConstData: v[2] = past(), v[3] = width(); break;
+        case kStoreShared: case kStoreScratch: v[1] = past(), v[2] = width(); break;
+        case kSsboSize: v[1] = random() % 3; break;
+        case kSsboAtomic: v[1] = random() % (kAtomicFmax + 1), v[2] = random() % 3, v[4] = past(); break;
+        case kSharedAtomic: v[1] = random() % (kAtomicFmax + 1), v[3] = past(); break;
+        case kSystem: v[1] = random() % kSystemCount; break;
+        case kAttribute: v[1] = random() % (31 * 4); break;
+        case kVarying: case kVaryingAt: v[1] = random() % (4 * kMaxVaryings), v[2] = random() % 3; break;
+        case kOutput: v[0] = random() % kMaxOutputs; break;
+        case kTarget: v[1] = random() % 8, v[2] = random() % 4; break;
+        case kQuadSwap: v[2] = 1 + random() % 3; break;
+        case kReduce: v[2] = random() % 3, v[3] = random() % (kRedXor + 1), v[4] = random() % 40; break;
+        case kTexSize: v[3] = random() % kMaxTextureSlots; break;
+        case kTexLevels: case kTexSamples: v[1] = random() % kMaxTextureSlots; break;
+        case kImageSize: v[3] = random() % kMaxTextureSlots; break;
+        default: break;
+        }
+        return op(o, v);
+    }
+    static bool way(uint32_t o) { return o >= cpu::kIf && o <= cpu::kEnd; }
+    static bool samples(uint32_t o) { return o == cpu::kTex || o == cpu::kTexLod || o == cpu::kImageLoad || o == cpu::kImageStore; }
+    // whether its answer is a float worked out, whose NaN may be another
+    static bool makesFloats(uint32_t o) {
+        using namespace cpu;
+        return (o >= kFadd && o <= kFcos) || o == kF2h || o == kH2f || o == kVarying || o == kVaryingAt || o == kDdx || o == kDdy;
+    }
+    // a run of them with branches and loops in it; the jumps out of it to its end, which comes next, go into OUT
+    void block(uint32_t deep, bool looped, std::vector<uint32_t>* out) {
+        using namespace cpu;
+        for (uint32_t n = 1 + random() % 6; n != 0; n--) {
+            const uint32_t what = random() % 12;
+            const uint32_t slot = random() % 12;
+            if (what < 2 && deep != 0) {
+                std::vector<uint32_t> ends = {op(kIf, {slot, 0}) + 2};
+                block(deep - 1, looped, &ends);
+                if (random() % 2) {
+                    const uint32_t at = op(kElse, {0});
+                    for (uint32_t e : ends) w[e] = at;
+                    ends = {at + 1};
+                    block(deep - 1, looped, &ends);
+                }
+                const uint32_t at = op(kEndIf, {0});
+                for (uint32_t e : ends) w[e] = at;
+                w[at + 1] = at;
+                if (out != nullptr && random() % 2) out->push_back(at + 1);
+            } else if (what == 2 && deep != 0 && loops < 3) {
+                // at most so many turns, counted in a slot of its own
+                const uint32_t count = 12 + loops++;
+                op(kConst, {count, 0});
+                const uint32_t body = op(kLoop, {}) + 1;
+                op(kIaddI, {count, count, 1}), op(kConst, {15, 1 + uint32_t(random() % 5)}), op(kUge, {15, count, 15});
+                const uint32_t stop = op(kIf, {15, 0});
+                op(kBreak, {});
+                const uint32_t met = op(kEndIf, {0});
+                w[stop + 2] = met, w[met + 1] = met;
+                std::vector<uint32_t> ends;
+                block(deep - 1, true, &ends);
+                const uint32_t at = op(kEndLoop, {body});
+                for (uint32_t e : ends) w[e] = at;
+                loops--;
+            } else if (what == 3 && looped) {
+                op(random() % 2 ? kBreak : kContinue, {});
+            } else if (what == 4 && random() % 4 == 0) {
+                if (random() % 4) op(kKillIf, {slot});
+                else op(random() % 3 ? kBarrier : kKill, {});
+            } else {
+                uint32_t o;
+                do o = random() % kOpCount;
+                while (way(o) || samples(o) || makesFloats(o) || o == kReduce || o == kSsboAtomic || o == kSharedAtomic);
+                any(o);
+            }
+        }
+    }
+    void done(uint32_t mainAt) {
+        using namespace cpu;
+        op(kEnd, {});
+        ProgramHeader h{};
+        h.magic = kMagic, h.version = kVersion, h.slots = Lab::kSlots, h.scratchBytes = Lab::kScratch, h.mainAt = mainAt;
+        h.constantAt = uint32_t(w.size()), h.constantBytes = 50;
+        for (uint32_t i = 0; i < 13; i++) w.push_back(uint32_t(random()));
+        h.words = uint32_t(w.size());
+        memcpy(w.data(), &h, sizeof h);
+    }
+};
+
+TEST(rust_does_each_instruction_as_cpp_does) {
+    using Clock = std::chrono::steady_clock;
+    const bool bench = getenv("ARCTURUS_ENGINE_BENCH") != nullptr;
+    std::mt19937 random(24);
+    for (uint32_t o = 0; o < cpu::kOpCount; o++) {
+        if (Writer::way(o) || Writer::samples(o)) continue;
+        uint32_t wrong = 0;
+        double took[2] = {};
+        for (uint32_t round = 0; round < 300; round++) {
+            Writer p(random);
+            const uint32_t mainAt = p.op(cpu::kEnd, {}) + 1;
+            p.plain = bench;
+            p.any(o);
+            p.done(mainAt);
+            std::string why;
+            CHECK(cpu::verify(p.w.data(), p.w.size(), &why));
+            const uint32_t seed = uint32_t(random());
+            const auto a = std::make_unique<Lab>(seed), b = std::make_unique<Lab>(seed);
+            for (Lab* l : {a.get(), b.get()}) l->b.words = p.w.data(), cpu::start(l->b);
+            CHECK(!cpu::runCpp(a->b));
+            CHECK(!cpu::runRust(b->b));
+            wrong += !a->same(*b, true);
+            // (timed at places that are there, as a program's are)
+            if (o >= cpu::kLoadUboConst && o <= cpu::kSharedAtomic) {
+                for (auto& row : a->slots) for (uint32_t& x : row) x = 4 * (x % (o == cpu::kLoadScratch || o == cpu::kStoreScratch ? 16 : 60));
+                for (uint32_t k = 0; k < 4; k++) (k < 2 ? a->env->ubos : a->env->ssbos)[k & 1].data = a->buffers[k];
+                a->b.active = ~0u, a->b.covered = ~0u;
+            }
+            for (uint32_t k = 0; bench && k < 2; k++) {
+                const auto t = Clock::now();
+                for (uint32_t n = 0; n < 100; n++) cpu::start(a->b), k ? cpu::runRust(a->b) : cpu::runCpp(a->b);
+                took[k] += std::chrono::duration<double, std::nano>(Clock::now() - t).count() / 100 / 300;
+            }
+        }
+        if (wrong != 0) printf("  %s: %u of 300 differ\n", cpu::opName(o), wrong);
+        CHECK_EQ(wrong, 0u);
+        if (bench) printf("  %-16s %5.1f ns by C++, %5.1f by Rust%s\n", cpu::opName(o), took[0], took[1], took[1] > 1.2 * took[0] + 1 ? "  *" : "");
+    }
+}
+
+TEST(rust_runs_programs_as_cpp_does) {
+    std::mt19937 random(25);
+    uint32_t wrong = 0, waited = 0, turned = 0, killed = 0;
+    for (uint32_t round = 0; round < 20000; round++) {
+        Writer p(random);
+        const uint32_t mainAt = p.op(cpu::kEnd, {}) + 1;
+        p.block(4, false, nullptr);
+        p.done(mainAt);
+        std::string why;
+        if (!cpu::verify(p.w.data(), p.w.size(), &why)) printf("  %s\n", why.c_str());
+        CHECK(why.empty());
+        const uint32_t seed = uint32_t(random());
+        const auto a = std::make_unique<Lab>(seed), b = std::make_unique<Lab>(seed);
+        for (Lab* l : {a.get(), b.get()}) l->b.words = p.w.data(), cpu::start(l->b);
+        for (;;) {
+            const bool m = cpu::runCpp(a->b), n = cpu::runRust(b->b);
+            if (m != n || !a->same(*b, false) || (m && (a->b.pc != b->b.pc || a->b.mask != b->b.mask || a->b.depth != b->b.depth))) {
+                wrong++;
+                break;
+            }
+            if (!m) break;
+            waited++;
+        }
+        turned += a->b.turns != 0, killed += a->b.killed != 0;
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(waited > 1000 && turned > 1000 && killed > 1000);
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

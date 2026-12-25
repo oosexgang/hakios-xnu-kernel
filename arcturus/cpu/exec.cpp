@@ -37,7 +37,7 @@ typedef int32_t __attribute__((may_alias)) i32;
 constexpr uint32_t kAll = ~0u;
 constexpr uint32_t kMaxTurns = 1u << 24;   // a loop past this is one that never ends: a GPU would be reset
 
-// (what is multiplied and added in one step is written out as such)
+// (what is multiplied and added in one step is written out as such: rust/src/exec.rs is to answer the same bits)
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
 #endif
@@ -420,7 +420,7 @@ void runPreamble(Batch& b) {
 #define OPT(n) (pc[n] == kNoSlot ? nullptr : slots + size_t(pc[n]) * kLanes)
 
 // the instruction at PC, one of a texture or an image: false for any other
-static bool texture(Batch& b, const uint32_t* pc, uint32_t mask) {
+bool texture(Batch& b, const uint32_t* pc, uint32_t mask) {
     uint32_t* const slots = b.slots;
     const Environment& env = *b.env;
     switch (*pc & 0xffff) {
@@ -496,7 +496,7 @@ static bool texture(Batch& b, const uint32_t* pc, uint32_t mask) {
     return true;
 }
 
-bool run(Batch& b) {
+bool runCpp(Batch& b) {
     const uint32_t* const words = b.words;
     uint32_t* const slots = b.slots;
     const Environment& env = *b.env;
@@ -849,5 +849,9 @@ bool run(Batch& b) {
         pc += length;
     }
 }
+
+#ifndef ARCTURUS_ENGINE_RUST
+bool run(Batch& b) { return runCpp(b); }
+#endif
 
 }  // namespace arcturus::engine::cpu

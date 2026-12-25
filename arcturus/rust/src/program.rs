@@ -79,7 +79,16 @@ instructions! {
 impl Op {
     /// The one numbered `n`.
     pub fn numbered(n: u32) -> Option<Op> {
-        OPS.get(n as usize).map(|&(op, _)| op)
+        const ALL: [Op; KINDS] = {
+            let mut all = [Op::Const; KINDS];
+            let mut n = 0;
+            while n < KINDS {
+                all[n] = OPS[n].0;
+                n += 1;
+            }
+            all
+        };
+        ALL.get(n as usize).copied()
     }
     /// A letter an operand: `d` a slot written, `s` a slot read, `o` a slot read or none, `e` a slot written or none,
     /// `i` a number, `j` a place to go on from.

@@ -28,6 +28,7 @@
 #include "core/rows.hpp"
 #include "cpu/blend.hpp"
 #include "cpu/cover.hpp"
+#include "cpu/cpu.hpp"
 #include "cpu/depth.hpp"
 #include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
@@ -344,6 +345,21 @@ a6xx::TexSamp samplerRust(const Sampling& s) {
 }
 
 }  // namespace descriptors
+
+namespace cpu {
+
+static_assert(offsetof(Environment, ubos) == 0 && offsetof(Environment, ssbos) == 512 && sizeof(BufferView) == 16, "rust/src/ffi.rs: Batch");
+static_assert(sizeof(Batch) == 1280 && offsetof(Batch, active) == 48 && offsetof(Batch, quads) == 88 && offsetof(Batch, bary1) == 344 && offsetof(Batch, baryDx) == 376 &&
+                  offsetof(Batch, targets) == 440 && offsetof(Batch, one) == 448 && offsetof(Batch, frames) == 468,
+              "rust/src/ffi.rs: Batch");
+
+bool runRust(Batch& b) { return arcturus_rs_run(&b) == 1; }
+bool run(Batch& b) { return runRust(b); }
+
+}  // namespace cpu
+
+// (what Rust calls, by its name)
+extern "C" void arcturus_cpp_texture(cpu::Batch* b, uint32_t pc, uint32_t mask) { cpu::texture(*b, b->words + pc, mask); }
 
 namespace cpu::setup {
 

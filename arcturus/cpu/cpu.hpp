@@ -234,8 +234,15 @@ struct alignas(64) Batch {
 // the part that is the same for a whole draw, into the slots of one thread's register file
 void runPreamble(Batch& b);
 void start(Batch& b);
-// on from where it is: true at a barrier (call it again), false at the end
+// on from where it is: true at a barrier (call it again), false at the end. There is one of it in C++ (exec.cpp) and one in
+// Rust (rust/src/exec.rs), and they answer the same bits; what a texture is asked for is C++'s in both
+bool runCpp(Batch& b);
+#ifdef ARCTURUS_ENGINE_RUST
+bool runRust(Batch& b);
+#endif
 bool run(Batch& b);
+// the instruction at PC, one of a texture or an image, for the lanes of MASK: false for any other
+bool texture(Batch& b, const uint32_t* pc, uint32_t mask);
 
 // --- textures (cpu/texture.cpp) ------------------------------------------------------------------------------------------
 

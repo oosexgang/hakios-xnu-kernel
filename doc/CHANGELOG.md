@@ -34,8 +34,9 @@ tags yet, so the current work is one section.
 
 - The processor's executor, which draws where the engine has no GPU to give the work to, tests depth and stencil 32 pixels at
   once: a 1080 x 2400 layer with a depth test takes 2.5 ms on an M1 Pro where it took 3.4, with a stencil test too 2.9 where
-  it took 4.7. The setup of its triangles, what they cover, the two tests and the blend are in Rust (`RUST=1`). **Not on a
-  phone yet.**
+  it took 4.7. The setup of its triangles, what they cover, the two tests, the blend, what a pixel is given by its triangle and
+  the shader core itself are in Rust (`RUST=1`); what reads a texture is C++ still. A gradient takes 1.5 ms where it took 1.7,
+  a picture 2.5 where it took 2.7, and nine pictures over one another are 1% slower. **Not on a phone yet.**
 
 - **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
   compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it

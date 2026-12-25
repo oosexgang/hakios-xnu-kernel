@@ -7,10 +7,11 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{blend, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
+use crate::{blend, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::slice;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU8};
 
 /// The process ended, through C's `abort`.
 #[cfg(not(test))]
@@ -33,10 +34,115 @@ pub(crate) fn fused(a: f32, b: f32, c: f32) -> f32 {
 /// The same for a host that has it in its C library alone.
 #[cfg(not(target_arch = "aarch64"))]
 pub(crate) fn fused(a: f32, b: f32, c: f32) -> f32 {
-    extern "C" {
+    unsafe extern "C" {
         safe fn fmaf(a: f32, b: f32, c: f32) -> f32;
     }
     fmaf(a, b, c)
+}
+
+/// A float worked out by one instruction, or by the C library of a host that has no such.
+macro_rules! rounded {
+    ($($(#[$doc:meta])* $name:ident = $neon:ident, $c:ident;)*) => {$(
+        $(#[$doc])*
+        #[inline(always)]
+        pub(crate) fn $name(a: f32) -> f32 {
+            #[cfg(target_arch = "aarch64")]
+            {
+                use core::arch::aarch64::{$neon, vdup_n_f32, vget_lane_f32};
+                // SAFETY: as in [`fused`].
+                unsafe { vget_lane_f32::<0>($neon(vdup_n_f32(a))) }
+            }
+            #[cfg(not(target_arch = "aarch64"))]
+            {
+                unsafe extern "C" {
+                    safe fn $c(a: f32) -> f32;
+                }
+                $c(a)
+            }
+        }
+    )*};
+}
+rounded! {
+    /// The square root.
+    root = vsqrt_f32, sqrtf;
+    /// The whole number below.
+    floor = vrndm_f32, floorf;
+    /// The one above.
+    ceil = vrndp_f32, ceilf;
+    /// The one towards 0.
+    whole = vrnd_f32, truncf;
+    /// The nearest, an even one of two as near.
+    nearest = vrndn_f32, rintf;
+}
+/// The smaller of two, four times: the other one where one is no number (a signalling one makes no number, as `fminf` has it).
+#[inline(always)]
+pub(crate) fn smaller(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{vld1q_f32, vminnmq_f32, vst1q_f32};
+        let mut to = [0.0; 4];
+        // SAFETY: as in [`fused`]; four are read of each and four written.
+        unsafe { vst1q_f32(to.as_mut_ptr(), vminnmq_f32(vld1q_f32(a.as_ptr()), vld1q_f32(b.as_ptr()))) };
+        to
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+/// And the larger.
+#[inline(always)]
+pub(crate) fn larger(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{vld1q_f32, vmaxnmq_f32, vst1q_f32};
+        let mut to = [0.0; 4];
+        // SAFETY: as above.
+        unsafe { vst1q_f32(to.as_mut_ptr(), vmaxnmq_f32(vld1q_f32(a.as_ptr()), vld1q_f32(b.as_ptr()))) };
+        to
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+unsafe extern "C" {
+    safe fn sinf(a: f32) -> f32;
+    safe fn cosf(a: f32) -> f32;
+}
+/// The sine of any float.
+pub(crate) fn sine(a: f32) -> f32 {
+    sinf(a)
+}
+/// And its cosine.
+pub(crate) fn cosine(a: f32) -> f32 {
+    cosf(a)
+}
+
+/// Four floats as IEEE halves: the nearest, an even one of two as near, past the largest infinity.
+#[inline(always)]
+pub(crate) fn half_of(f: [f32; 4]) -> [u32; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{vcvt_f16_f32, vld1q_f32, vmovl_u16, vreinterpret_u16_f16, vst1q_u32};
+        let mut to = [0; 4];
+        // SAFETY: as in [`fused`]; four are read and four written.
+        unsafe { vst1q_u32(to.as_mut_ptr(), vmovl_u16(vreinterpret_u16_f16(vcvt_f16_f32(vld1q_f32(f.as_ptr()))))) };
+        to
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    f.map(crate::float::half_of)
+}
+/// The low 16 bits of each as a half.
+#[inline(always)]
+pub(crate) fn of_half(h: [u32; 4]) -> [f32; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{vcvt_f32_f16, vld1q_u32, vmovn_u32, vreinterpret_f16_u16, vst1q_f32};
+        let mut to = [0.0; 4];
+        // SAFETY: as above.
+        unsafe { vst1q_f32(to.as_mut_ptr(), vcvt_f32_f16(vreinterpret_f16_u16(vmovn_u32(vld1q_u32(h.as_ptr()))))) };
+        to
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    h.map(crate::float::of_half)
 }
 
 /// `n` things at `p`; none where `p` is null.
@@ -576,6 +682,190 @@ impl RsQuads {
     }
 }
 
+/// Memory a program reads and writes (cpu.hpp: `BufferView`). Other threads are at it at the same time, and so is whoever made
+/// the program: every touch of it is one that may race. Outside it nothing is read or written, and what is read is 0.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct Memory<'a> {
+    data: *mut u8,
+    bytes: u64,
+    of: PhantomData<&'a [AtomicU8]>,
+}
+impl<'a> Memory<'a> {
+    /// How long it is.
+    pub fn bytes(self) -> u64 {
+        self.bytes
+    }
+    /// It as things of `T`'s size, as many as are whole; none where none of them begins.
+    #[inline(always)]
+    fn things<T>(self) -> &'a [T] {
+        let p = self.data.cast::<T>();
+        if p.is_null() || !p.is_aligned() {
+            return &[];
+        }
+        // SAFETY: inside what is there. (Of the three below alone: numbers of any bits, which other threads may change.)
+        unsafe { slice::from_raw_parts(p, self.bytes as usize / size_of::<T>()) }
+    }
+    /// Its words, which other threads may change.
+    #[inline(always)]
+    pub fn words(self) -> &'a [AtomicU32] {
+        self.things()
+    }
+    /// Its 16-bit numbers.
+    #[inline(always)]
+    pub fn pairs(self) -> &'a [AtomicU16] {
+        self.things()
+    }
+    /// And its bytes.
+    #[inline(always)]
+    pub fn singles(self) -> &'a [AtomicU8] {
+        self.things()
+    }
+}
+
+/// A branch or a loop a batch is in (cpu.hpp: `Batch::Frame`).
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct Frame {
+    /// the lanes that take the other side, or go on with the loop's next turn
+    pub other: u32,
+    /// those that meet after it
+    pub joined: u32,
+    /// not 0: it is a loop
+    pub turns: u32,
+}
+/// One array of a triangle's varyings.
+type Varyings = [f32; 4 * program::VARYINGS as usize];
+/// (cpu.hpp: `VaryingSource`)
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Corners {
+    at: [*const Varyings; 3],
+    flat: *const Varyings,
+}
+type Row = [u32; exec::LANES];
+type Shares = [f32; exec::LANES];
+/// 32 lanes of a program on their way (cpu.hpp: `Batch`). Only C++ makes one, and it promises: the program was verified and is one
+/// that may run as what this is a batch of; its slots, its scratch and whatever such a program may ask for are there; and
+/// nobody else is at them meanwhile, but at the memory.
+#[repr(C, align(64))]
+pub struct Batch<'a> {
+    words: *const u32,
+    slots: *const exec::Lanes,
+    env: *const [[Memory<'a>; program::BUFFERS as usize]; 2],
+    shared: *mut u8,
+    shared_bytes: u32,
+    scratch: *mut u8,
+    pub(crate) active: u32,
+    pub(crate) covered: u32,
+    pub(crate) killed: u32,
+    system: *const Row,
+    attributes: *const Row,
+    outputs: *const exec::Lanes,
+    quads: [Corners; 8],
+    shares: [*const Shares; 4],
+    right: [*const Shares; 4],
+    down: [*const Shares; 4],
+    targets: *const Row,
+    pub(crate) one: bool,
+    pub(crate) pc: u32,
+    pub(crate) mask: u32,
+    pub(crate) depth: u32,
+    pub(crate) turns: u32,
+    pub(crate) frames: [Frame; program::DEPTH],
+}
+// SAFETY, for all of them: what C++ promised of a batch; and a number is held to how many there are, here or by the program's check.
+impl<'a> Batch<'a> {
+    fn header(&self) -> &'a [u32; program::HEADER] {
+        unsafe { &*self.words.cast() }
+    }
+    /// The program, header and all.
+    pub(crate) fn code(&self) -> &'a [u32] {
+        unsafe { given(self.words, self.header()[2] as usize) }
+    }
+    pub(crate) fn slots(&self) -> &'a [exec::Lanes] {
+        unsafe { given(self.slots, self.header()[3] as usize) }
+    }
+    /// Its constant data, and how many bytes of it there are.
+    pub(crate) fn constants(&self) -> (&'a [u32], u32) {
+        let h = self.header();
+        (&self.code()[h[5] as usize..], h[6])
+    }
+    #[inline(always)]
+    pub(crate) fn uniform(&self, n: u32) -> Memory<'a> {
+        unsafe { (&*self.env)[0][n as usize] }
+    }
+    #[inline(always)]
+    pub(crate) fn storage(&self, n: u32) -> Memory<'a> {
+        unsafe { (&*self.env)[1][n as usize] }
+    }
+    pub(crate) fn shared(&self) -> Memory<'a> {
+        Memory { data: self.shared, bytes: u64::from(self.shared_bytes), of: PhantomData }
+    }
+    /// The lanes' own memory, one after another, and how much each has.
+    pub(crate) fn scratch(&self) -> (Memory<'a>, u32) {
+        let each = self.header()[7];
+        (Memory { data: self.scratch, bytes: exec::LANES as u64 * u64::from(each), of: PhantomData }, each)
+    }
+    pub(crate) fn system(&self, n: u32) -> &'a Row {
+        unsafe { &*self.system.add(n as usize) }
+    }
+    pub(crate) fn attribute(&self, n: u32) -> &'a Row {
+        unsafe { &*self.attributes.add(n as usize) }
+    }
+    pub(crate) fn target(&self, n: u32) -> &'a Row {
+        unsafe { &*self.targets.add(n as usize) }
+    }
+    pub(crate) fn output(&self, n: u32) -> &'a exec::Lanes {
+        unsafe { &*self.outputs.add(n as usize) }
+    }
+    /// The instruction at `pc`, one of a texture or an image, for the lanes of `mask`: C++'s (cpu/exec.cpp: `texture`).
+    #[inline(always)]
+    pub(crate) fn texture(&mut self, pc: u32, mask: u32) {
+        #[cfg(not(test))]
+        {
+            unsafe extern "C" {
+                fn arcturus_cpp_texture(b: *mut Batch, pc: u32, mask: u32);
+            }
+            unsafe { arcturus_cpp_texture(self, pc, mask) }
+        }
+        #[cfg(test)]
+        let _ = (pc, mask);
+    }
+    /// Varying `which` at the three corners of the triangle quad `q` is of.
+    #[inline(always)]
+    pub(crate) fn corners(&self, q: usize, which: u32) -> [f32; 3] {
+        self.quads[q].at.map(|v| unsafe { (&*v)[which as usize] })
+    }
+    /// And at the one that speaks for all of it.
+    pub(crate) fn flat(&self, q: usize, which: u32) -> f32 {
+        unsafe { (&*self.quads[q].flat)[which as usize] }
+    }
+    /// The second corner's share at each lane and the third's, with the perspective (0, 1) and linear in the window (2, 3).
+    #[inline(always)]
+    pub(crate) fn share(&self, n: usize) -> &'a Shares {
+        unsafe { &*self.shares[n] }
+    }
+    /// What each gains a pixel to the right.
+    pub(crate) fn right(&self, n: usize) -> &'a Shares {
+        unsafe { &*self.right[n] }
+    }
+    /// And a pixel down.
+    pub(crate) fn down(&self, n: usize) -> &'a Shares {
+        unsafe { &*self.down[n] }
+    }
+}
+
+/// [`exec::run`].
+///
+/// # Safety
+/// `b` is a batch of which all is so that [`Batch`] says, and nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_run(b: *mut Batch) -> u32 {
+    // SAFETY: the caller's word.
+    unsafe { exec::run(&mut *b) as u32 }
+}
+
 /// [`pixels::lines`].
 ///
 /// # Safety
@@ -888,6 +1178,7 @@ mod tests {
         assert_eq!((size_of::<crate::setup::Tri>(), size_of::<crate::setup::Draw>(), size_of::<super::RsRoom>()), (160, 144, 32));
         assert_eq!(core::mem::offset_of!(crate::setup::Tri, at), 112);
         assert_eq!(size_of::<crate::blend::How>(), 52);
+        assert_eq!((size_of::<super::Batch>(), core::mem::offset_of!(super::Batch, frames)), (1280, 468));
         assert_eq!((size_of::<super::RsQuads>(), size_of::<crate::pixels::Values>()), (136, 1664));
         assert_eq!((size_of::<crate::depth::Face>(), size_of::<crate::depth::Tests>()), (28, 64));
         assert_eq!((size_of::<crate::cover::Rect>(), size_of::<crate::cover::Block>(), size_of::<crate::cover::Run>()), (16, 24, 8));
