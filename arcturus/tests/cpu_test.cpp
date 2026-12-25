@@ -1148,7 +1148,7 @@ TEST(processor_keeps_numbers_in_their_range) {
     const struct { Op op; float a, r; } cases[] = {
         {kFfract, -1e-10f, 0x1.fffffep-1f}, {kFfract, -0.25f, 0.75f}, {kFfract, 8388607.5f, 0.5f}, {kFfract, 3.0f, 0.0f},
         {kFexp2, 128.0f, inf}, {kFexp2, -200.0f, 0.0f}, {kFexp2, 10.0f, 1024.0f}, {kFlog2, 0.0f, -inf}, {kFlog2, inf, inf}, {kFlog2, 1024.0f, 10.0f},
-        {kFsign, -3.0f, -1.0f}, {kFround, 2.5f, 2.0f}, {kFsat, -1.0f, 0.0f}, {kFsat, 2.0f, 1.0f},
+        {kFsign, -3.0f, -1.0f}, {kFround, 2.5f, 2.0f}, {kFsat, -1.0f, 0.0f}, {kFsat, 2.0f, 1.0f}, {kFsat, NAN, 0.0f}, {kFsat, -0.0f, 0.0f},
     };
     for (const auto& x : cases) {
         Asm a;
@@ -1161,6 +1161,21 @@ TEST(processor_keeps_numbers_in_their_range) {
         start(b);
         CHECK(!run(b));
         for (uint32_t i = 0; i < kLanes; i++) CHECK_EQ(slots[kLanes + i], bits(x.r));
+    }
+    // words that are no number, a signalling one and a quiet one: 0 as whole numbers and held to 0 to 1
+    for (uint32_t word : {0x7f800001u, 0xffa00000u, 0x7fc00000u}) {
+        for (Op o : {kF2u, kF2i, kFsat}) {
+            Asm a;
+            a.op(kConst, {0, word}), a.op(o, {1, 0});
+            const std::vector<uint32_t>& w = a.done();
+            std::vector<uint32_t> slots(2 * kLanes);
+            const Environment none;
+            Batch b;
+            b.words = w.data(), b.slots = slots.data(), b.env = &none, b.active = ~0u;
+            start(b);
+            CHECK(!run(b));
+            for (uint32_t i = 0; i < kLanes; i++) CHECK_EQ(slots[kLanes + i], 0u);
+        }
     }
 }
 

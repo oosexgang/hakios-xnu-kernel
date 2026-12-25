@@ -37,6 +37,12 @@ typedef int32_t __attribute__((may_alias)) i32;
 constexpr uint32_t kAll = ~0u;
 constexpr uint32_t kMaxTurns = 1u << 24;   // a loop past this is one that never ends: a GPU would be reset
 
+// (what is multiplied and added in one step is written out as such)
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+inline float fused(float a, float b, float c) { return __builtin_fmaf(a, b, c); }
+
 #define LANES for (uint32_t i = 0; i < kLanes; i++)
 
 inline uint32_t bitsOf(float f) {
@@ -59,7 +65,7 @@ inline float log2Of(float x) {
     const float e = float(int32_t(shifted) >> 23) - (tiny ? 23.0f : 0.0f);
     const float m = floatOf((shifted & 0x7fffffu) + 0x3f3504f3u);
     const float s = (m - 1.0f) / (m + 1.0f), z = s * s;
-    const float p = s * (2.885390081777927f + z * (0.961796693925976f + z * (0.577078016355585f + z * (0.412198583111132f + z * 0.320598897975324f))));
+    const float p = s * fused(z, fused(z, fused(z, fused(z, 0.320598897975324f, 0.412198583111132f), 0.577078016355585f), 0.961796693925976f), 2.885390081777927f);
     float r = e + p;
     r = x == 0.0f ? -INFINITY : r;
     r = x == INFINITY ? INFINITY : r;
@@ -68,8 +74,8 @@ inline float log2Of(float x) {
 inline float exp2Of(float x) {
     const float c = __builtin_fminf(__builtin_fmaxf(x, -151.0f), 129.0f);
     const float n = __builtin_rintf(c), f = c - n;
-    const float p = 1.0f + f * (0.693147180559945f + f * (0.240226506959101f + f * (0.0555041086648216f + f * (0.00961812910762848f +
-                        f * (0.00133335581464284f + f * 0.000154035303933816f)))));
+    const float p = fused(f, fused(f, fused(f, fused(f, fused(f, fused(f, 0.000154035303933816f, 0.00133335581464284f), 0.00961812910762848f), 0.0555041086648216f),
+                                                   0.240226506959101f), 0.693147180559945f), 1.0f);
     // 2^n in two halves, so that neither leaves a float's range
     const int32_t k = int32_t(n), h = k >> 1;
     const float r = p * floatOf(uint32_t(h + 127) << 23) * floatOf(uint32_t(k - h + 127) << 23);
@@ -78,10 +84,10 @@ inline float exp2Of(float x) {
 // sin of x (quarter 0) or cos of it (quarter 1), for |x| a few thousand at most
 inline float sinOf(float x, int32_t quarter) {
     const float q = __builtin_rintf(x * 0.636619772367581f);
-    const float r = ((x - q * 1.5703125f) - q * 4.837512969970703125e-4f) - q * 7.549789948768648e-8f;
+    const float r = fused(-q, 7.549789948768648e-8f, fused(-q, 4.837512969970703125e-4f, fused(-q, 1.5703125f, x)));
     const float z = r * r;
-    const float s = r + r * z * (-1.6666654611e-1f + z * (8.3321608736e-3f + z * -1.9515295891e-4f));
-    const float c = 1.0f - 0.5f * z + z * z * (4.166664568298827e-2f + z * (-1.388731625493765e-3f + z * 2.443315711809948e-5f));
+    const float s = fused(r * z, fused(z, fused(z, -1.9515295891e-4f, 8.3321608736e-3f), -1.6666654611e-1f), r);
+    const float c = fused(z * z, fused(z, fused(z, 2.443315711809948e-5f, -1.388731625493765e-3f), 4.166664568298827e-2f), fused(-0.5f, z, 1.0f));
     const int32_t k = int32_t(q) + quarter;
     const float v = k & 1 ? c : s;
     return k & 2 ? -v : v;
@@ -94,7 +100,8 @@ inline int32_t toInt(float x) {
     return x != x ? 0 : r;
 }
 inline uint32_t toUint(float x) {
-    const float c = __builtin_fminf(__builtin_fmaxf(x, 0.0f), 4294967040.0f);
+    // (compared, for a NaN: the larger of 0 and a signalling one is a NaN still)
+    const float c = x > 0.0f ? __builtin_fminf(x, 4294967040.0f) : 0.0f;
     return x >= 4294967296.0f ? UINT32_MAX : uint32_t(c);
 }
 
@@ -169,7 +176,8 @@ void atomics(uint32_t* d, uint32_t op, uint8_t* data, uint64_t bytes, const uint
     for (uint32_t m = mask; m != 0; m &= m - 1) {
         const uint32_t i = uint32_t(__builtin_ctz(m));
         const uint64_t o = uint32_t(at[i] + constant) & ~3u;
-        const uint32_t was = data != nullptr && o + 4 <= bytes ? atomicOn(reinterpret_cast<uint32_t*>(data + o), op, v[i], expected ? expected[i] : 0) : 0;
+        // (a buffer bound where no word begins has none to be atomic on)
+        const uint32_t was = data != nullptr && o + 4 <= bytes && (uintptr_t(data + o) & 3) == 0 ? atomicOn(reinterpret_cast<uint32_t*>(data + o), op, v[i], expected ? expected[i] : 0) : 0;
         if (d != nullptr) d[i] = was;
     }
 }
@@ -408,6 +416,86 @@ void runPreamble(Batch& b) {
     run(b);
 }
 
+#define D(n) (slots + size_t(pc[n]) * kLanes)
+#define OPT(n) (pc[n] == kNoSlot ? nullptr : slots + size_t(pc[n]) * kLanes)
+
+// the instruction at PC, one of a texture or an image: false for any other
+static bool texture(Batch& b, const uint32_t* pc, uint32_t mask) {
+    uint32_t* const slots = b.slots;
+    const Environment& env = *b.env;
+    switch (*pc & 0xffff) {
+    case kTex: {
+        uint32_t out[4][kLanes];
+        TexCall c;
+        c.flags = pc[7];
+        c.x = OPT(8), c.y = OPT(9), c.z = OPT(10), c.layer = OPT(11), c.lod = OPT(12), c.reference = OPT(13);
+        for (uint32_t k = 0; k < 3; k++) c.dx[k] = OPT(14 + k), c.dy[k] = OPT(17 + k), c.offset[k] = OPT(20 + k);
+        c.sample = OPT(23);
+        sample(env.textures[pc[5]], env.samplers[pc[6]], c, mask, out);
+        for (uint32_t k = 0; k < 4; k++) {
+            if (pc[1 + k] != kNoSlot) memcpy(D(1 + k), out[k], sizeof out[k]);
+        }
+        break;
+    }
+    case kTexSize: {
+        const TextureView& t = env.textures[pc[4]];
+        const uint32_t* lod = OPT(5);
+        for (uint32_t k = 0; k < 3; k++) {
+            if (pc[1 + k] == kNoSlot) continue;
+            uint32_t* d = D(1 + k);
+            LANES {
+                const uint32_t l = lod ? (lod[i] < t.levels ? lod[i] : t.levels - 1) : 0;
+                const uint32_t size[3] = {t.level[l].width, t.level[l].height,
+                                          t.type == TextureType::k3D ? (t.depth >> l ? t.depth >> l : 1) : t.type == TextureType::kCubeArray ? t.depth / 6 : t.depth};
+                // a 1D array is (width, layers)
+                d[i] = t.data == nullptr ? 0 : size[t.type == TextureType::k1DArray && k == 1 ? 2 : k];
+            }
+        }
+        break;
+    }
+    case kTexLevels: { uint32_t* d = D(1); const TextureView& t = env.textures[pc[2]]; const uint32_t v = t.data ? t.levels : 0; LANES d[i] = v; break; }
+    case kTexSamples: { uint32_t* d = D(1); const uint32_t v = env.textures[pc[2]].samples; LANES d[i] = v; break; }
+    case kTexLod: {
+        uint32_t out[2][kLanes];
+        const uint32_t* at[3] = {OPT(6), OPT(7), OPT(8)};
+        sampleLod(env.textures[pc[3]], env.samplers[pc[4]], at, pc[5], mask, out);
+        for (uint32_t k = 0; k < 2; k++) {
+            if (pc[1 + k] != kNoSlot) memcpy(D(1 + k), out[k], sizeof out[k]);
+        }
+        break;
+    }
+    case kImageLoad: {
+        uint32_t out[4][kLanes];
+        imageLoad(env.textures[pc[5]], OPT(6), OPT(7), OPT(8), OPT(9), mask, out);
+        for (uint32_t k = 0; k < 4; k++) {
+            if (pc[1 + k] != kNoSlot) memcpy(D(1 + k), out[k], sizeof out[k]);
+        }
+        break;
+    }
+    case kImageStore: {
+        uint32_t in[4][kLanes] = {};
+        for (uint32_t k = 0; k < 4; k++) {
+            if (pc[5 + k] != kNoSlot) memcpy(in[k], D(5 + k), sizeof in[k]);
+        }
+        imageStore(env.textures[pc[1]], OPT(2), OPT(3), OPT(4), mask & b.covered, in);
+        break;
+    }
+    case kImageSize: {
+        const TextureView& t = env.textures[pc[4]];
+        for (uint32_t k = 0; k < 3; k++) {
+            if (pc[1 + k] == kNoSlot) continue;
+            uint32_t* d = D(1 + k);
+            const uint32_t size[3] = {t.width, t.height, t.type == TextureType::kCubeArray ? t.depth / 6 : t.depth};
+            const uint32_t v = t.data ? size[t.type == TextureType::k1DArray && k == 1 ? 2 : k] : 0;
+            LANES d[i] = v;
+        }
+        break;
+    }
+    default: return false;
+    }
+    return true;
+}
+
 bool run(Batch& b) {
     const uint32_t* const words = b.words;
     uint32_t* const slots = b.slots;
@@ -415,8 +503,6 @@ bool run(Batch& b) {
     const uint32_t* pc = words + b.pc;
     uint32_t mask = b.mask, depth = b.depth;
 
-#define D(n) (slots + size_t(pc[n]) * kLanes)
-#define OPT(n) (pc[n] == kNoSlot ? nullptr : slots + size_t(pc[n]) * kLanes)
 #define UU(op, e) case op: { uint32_t* __restrict d = D(1); const uint32_t* a = D(2); LANES d[i] = (e); break; }
 #define UUU(op, e) case op: { uint32_t* __restrict d = D(1); const uint32_t *a = D(2), *c = D(3); LANES d[i] = (e); break; }
 #define II(op, e) case op: { i32* __restrict d = (i32*)D(1); const i32 *a = (const i32*)D(2), *c = (const i32*)D(3); LANES d[i] = (e); break; }
@@ -462,7 +548,7 @@ bool run(Batch& b) {
         }
         UU(kFneg, a[i] ^ 0x80000000u)
         UU(kFabs, a[i] & 0x7fffffffu)
-        FF(kFsat, __builtin_fminf(__builtin_fmaxf(a[i], 0.0f), 1.0f))
+        FF(kFsat, a[i] > 0.0f ? __builtin_fminf(a[i], 1.0f) : 0.0f)
         FFF(kFmin, __builtin_fminf(a[i], c[i]))
         FFF(kFmax, __builtin_fmaxf(a[i], c[i]))
         FF(kFsqrt, __builtin_sqrtf(a[i]))
@@ -689,8 +775,8 @@ bool run(Batch& b) {
             LANES {
                 const VaryingSource& v = b.quads[i / 4];
                 if (!(mask >> i & 1)) continue;
-                const float p = b1[i] + b.baryDx[l][i] * x[i] + b.baryDy[l][i] * y[i], q = b2[i] + b.baryDx[l + 1][i] * x[i] + b.baryDy[l + 1][i] * y[i];
-                d[i] = v.at0[which] + (v.at1[which] - v.at0[which]) * p + (v.at2[which] - v.at0[which]) * q;
+                const float p = fused(b.baryDy[l][i], y[i], fused(b.baryDx[l][i], x[i], b1[i])), q = fused(b.baryDy[l + 1][i], y[i], fused(b.baryDx[l + 1][i], x[i], b2[i]));
+                d[i] = fused(v.at2[which] - v.at0[which], q, fused(v.at1[which] - v.at0[which], p, v.at0[which]));
             }
             break;
         }
@@ -732,9 +818,10 @@ bool run(Batch& b) {
         }
         case kElect: { uint32_t* d = D(1); const uint32_t first = mask ? uint32_t(__builtin_ctz(mask)) : 0; LANES d[i] = i == first ? ~0u : 0u; break; }
         case kReadFirst: { uint32_t* d = D(1); const uint32_t v = D(2)[mask ? __builtin_ctz(mask) : 0]; LANES d[i] = v; break; }
-        case kShuffle: { uint32_t* __restrict d = D(1); const uint32_t *a = D(2), *c = D(3); LANES d[i] = a[c[i] & (kLanes - 1)]; break; }
-        case kQuadSwap: { uint32_t* __restrict d = D(1); const uint32_t *a = D(2), by = pc[3]; LANES d[i] = a[i ^ by]; break; }
-        case kQuadRead: { uint32_t* __restrict d = D(1); const uint32_t *a = D(2), *c = D(3); LANES d[i] = a[(i & ~3u) | (c[i] & 3)]; break; }
+        // (from a copy: the slot written may be the one read)
+        case kShuffle: { uint32_t a[kLanes], *d = D(1); const uint32_t* c = D(3); memcpy(a, D(2), sizeof a); LANES d[i] = a[c[i] & (kLanes - 1)]; break; }
+        case kQuadSwap: { uint32_t a[kLanes], *d = D(1); const uint32_t by = pc[3]; memcpy(a, D(2), sizeof a); LANES d[i] = a[i ^ by]; break; }
+        case kQuadRead: { uint32_t a[kLanes], *d = D(1); const uint32_t* c = D(3); memcpy(a, D(2), sizeof a); LANES d[i] = a[(i & ~3u) | (c[i] & 3)]; break; }
         case kReduce: {
             uint32_t* __restrict d = D(1);
             const uint32_t* a = D(2);
@@ -755,74 +842,9 @@ bool run(Batch& b) {
             break;
         }
 
-        case kTex: {
-            uint32_t out[4][kLanes];
-            TexCall c;
-            c.flags = pc[7];
-            c.x = OPT(8), c.y = OPT(9), c.z = OPT(10), c.layer = OPT(11), c.lod = OPT(12), c.reference = OPT(13);
-            for (uint32_t k = 0; k < 3; k++) c.dx[k] = OPT(14 + k), c.dy[k] = OPT(17 + k), c.offset[k] = OPT(20 + k);
-            c.sample = OPT(23);
-            sample(env.textures[pc[5]], env.samplers[pc[6]], c, mask, out);
-            for (uint32_t k = 0; k < 4; k++) {
-                if (pc[1 + k] != kNoSlot) memcpy(D(1 + k), out[k], sizeof out[k]);
-            }
+        default:
+            if (!texture(b, pc, mask)) return false;
             break;
-        }
-        case kTexSize: {
-            const TextureView& t = env.textures[pc[4]];
-            const uint32_t* lod = OPT(5);
-            for (uint32_t k = 0; k < 3; k++) {
-                if (pc[1 + k] == kNoSlot) continue;
-                uint32_t* d = D(1 + k);
-                LANES {
-                    const uint32_t l = lod ? (lod[i] < t.levels ? lod[i] : t.levels - 1) : 0;
-                    const uint32_t size[3] = {t.level[l].width, t.level[l].height,
-                                              t.type == TextureType::k3D ? (t.depth >> l ? t.depth >> l : 1) : t.type == TextureType::kCubeArray ? t.depth / 6 : t.depth};
-                    // a 1D array is (width, layers)
-                    d[i] = t.data == nullptr ? 0 : size[t.type == TextureType::k1DArray && k == 1 ? 2 : k];
-                }
-            }
-            break;
-        }
-        case kTexLevels: { uint32_t* d = D(1); const TextureView& t = env.textures[pc[2]]; const uint32_t v = t.data ? t.levels : 0; LANES d[i] = v; break; }
-        case kTexSamples: { uint32_t* d = D(1); const uint32_t v = env.textures[pc[2]].samples; LANES d[i] = v; break; }
-        case kTexLod: {
-            uint32_t out[2][kLanes];
-            const uint32_t* at[3] = {OPT(6), OPT(7), OPT(8)};
-            sampleLod(env.textures[pc[3]], env.samplers[pc[4]], at, pc[5], mask, out);
-            for (uint32_t k = 0; k < 2; k++) {
-                if (pc[1 + k] != kNoSlot) memcpy(D(1 + k), out[k], sizeof out[k]);
-            }
-            break;
-        }
-        case kImageLoad: {
-            uint32_t out[4][kLanes];
-            imageLoad(env.textures[pc[5]], OPT(6), OPT(7), OPT(8), OPT(9), mask, out);
-            for (uint32_t k = 0; k < 4; k++) {
-                if (pc[1 + k] != kNoSlot) memcpy(D(1 + k), out[k], sizeof out[k]);
-            }
-            break;
-        }
-        case kImageStore: {
-            uint32_t in[4][kLanes] = {};
-            for (uint32_t k = 0; k < 4; k++) {
-                if (pc[5 + k] != kNoSlot) memcpy(in[k], D(5 + k), sizeof in[k]);
-            }
-            imageStore(env.textures[pc[1]], OPT(2), OPT(3), OPT(4), mask & b.covered, in);
-            break;
-        }
-        case kImageSize: {
-            const TextureView& t = env.textures[pc[4]];
-            for (uint32_t k = 0; k < 3; k++) {
-                if (pc[1 + k] == kNoSlot) continue;
-                uint32_t* d = D(1 + k);
-                const uint32_t size[3] = {t.width, t.height, t.type == TextureType::kCubeArray ? t.depth / 6 : t.depth};
-                const uint32_t v = t.data ? size[t.type == TextureType::k1DArray && k == 1 ? 2 : k] : 0;
-                LANES d[i] = v;
-            }
-            break;
-        }
-        default: return false;
         }
         pc += length;
     }
