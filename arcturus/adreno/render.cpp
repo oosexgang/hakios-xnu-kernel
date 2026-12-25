@@ -1288,11 +1288,14 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         reg(sProgramConfig, REG_A6XX_HLSQ_GS_CNTL, 0);
         reg(sProgramConfig, REG_A6XX_SP_FS_CONFIG, spXsConfig(fs.k.numSamp, fs.k.numSamp, fs.k.numSsbos));
         reg(sProgramConfig, REG_A6XX_HLSQ_FS_CNTL, hlsqFsCntl(fs.k.constlen));
-        // the 3D IBO table's count (fd6's nibo(fs); here the larger of the two stages', the table being one), and the table
-        // itself: CP_LOAD_STATE6 (the plain opcode) of ST6_SHADER into SB6_IBO, as both witnesses load it (tu_pipeline.cc:
-        // 183, fd6_image.cc:308-335 -- bindless there, from the table here, the SP_CS_IBO way), then SP_IBO at it
+    }
+    // the 3D IBO table's count (fd6's nibo(fs); here the larger of the two stages', the table being one), and the table
+    // itself: CP_LOAD_STATE6 (the plain opcode) of ST6_SHADER into SB6_IBO, as both witnesses load it (tu_pipeline.cc:
+    // 183, fd6_image.cc:308-335 -- bindless there, from the table here, the SP_CS_IBO way), then SP_IBO at it
+    // (how many and where: the draw's bindings and its own table -- STREAM, never STATICS, and for a draw whose static
+    // state is a group already as well)
+    if (oIn.programConfig) {
         reg(stream, REG_A6XX_SP_IBO_COUNT, ibos.count);
-        // (how many and where: the draw's bindings and its own table -- STREAM, never STATICS)
         if (ibos.count != 0) {
             uint32_t w[3] = {loadState6_0(0, ST6_SHADER, SS6_INDIRECT, SB6_IBO, ibos.count), CP_LOAD_STATE6_1_EXT_SRC_ADDR(uint32_t(table + kGfxIboAt)),
                              CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(uint32_t((table + kGfxIboAt) >> 32))};

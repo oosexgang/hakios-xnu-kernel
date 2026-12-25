@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <vector>
 
 #include "adreno/a6xx.hpp"
@@ -3396,6 +3397,50 @@ TEST(static_groups_leave_each_draw_the_registers_it_has_without_them) {
     for (const auto& [reg, n] : differ) std::printf(" %#x:%u", reg, n);
     std::printf("\n");
     CHECK_EQ(failing, size_t(0));
+}
+
+// The device buffers of a draw's stages are its own, not its static state's: draws of one program with a buffer each, the
+// static group made by the first and set again for the rest, each read their own table, and one between them that has
+// none reads no table at all
+TEST(a_draw_of_a_static_group_reads_the_buffers_it_was_given) {
+    using namespace a6xx;
+    Rig r;
+    auto t = target(r, 828, 1792, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+    RenderPass pass;
+    pass.color0 = t.get();
+    Program loads{kernels::tri_dpos_vs_air, kernels::tri_flat_fs_air, Linkage{}, "tri_dpos"};
+    loads.ssboWrites = 0;   // (only read, or the pass would not be drawn in tiles)
+    const Program flat = flatProgram();
+    const float xy[6][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, -1}, {1, 1}, {-1, 1}};
+    render::Options o;
+    o.gmemBinning = true;
+    r.fake->setVscVisible(~0u);
+    auto cb = r.queue->commandBuffer();
+    std::vector<std::shared_ptr<Buffer>> buffers;
+    for (int i = 0; i < 6; i++) {
+        std::string why;
+        buffers.push_back(newBuffer(*r.gpu, sizeof xy, &why));
+        std::memcpy(buffers.back()->contents(), xy, sizeof xy);
+        Bindings vsb;
+        vsb.buffers = {Binding{buffers.back().get(), 0}};
+        CHECK(cb->draw(i == 3 ? flat : loads, pass, wholeDraw(6, 828, 1792), i == 3 ? Bindings{} : vsb, Bindings{}, o));
+    }
+    cb->commit();
+    cb->waitUntilCompleted();
+    CHECK(cb->status() == CommandBuffer::kCompleted);
+    CHECK_EQ(r.fake->stats().faults, 0u);
+    std::map<uint32_t, std::set<uint32_t>> tables;   // draw -> where it read its table, over the tiles
+    for (const FakeGpu::DrawSeen& seen : r.fake->drawsSeen()) {
+        CHECK_EQ(seen.regs.at(REG_A6XX_SP_IBO_COUNT), seen.draw == 3 ? 0u : 1u);
+        if (seen.draw != 3) tables[seen.draw].insert(seen.regs.at(REG_A6XX_SP_IBO));
+    }
+    std::set<uint32_t> all;
+    for (const auto& [draw, at] : tables) {
+        CHECK_EQ(at.size(), size_t(1));
+        all.insert(at.begin(), at.end());
+    }
+    CHECK_EQ(tables.size(), size_t(5));
+    CHECK_EQ(all.size(), size_t(5));
 }
 
 // (a profiler preloaded into the test samples only between these: the encoding, not the fake GPU's run of it)
