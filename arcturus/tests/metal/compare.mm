@@ -752,6 +752,76 @@ void draws(const Scene& x) {
     }
 }
 
+// Each format an attribute may lie in memory as, a vertex a point and a point a pixel: the bits a vertex stage is given of random
+// bytes, in a channel the format has and in one it has not
+void vertices() {
+    const uint32_t n = 64, count = n * n, stride = 24;
+    std::mt19937 rng(77);
+    std::vector<uint8_t> bytes(size_t(count) * stride);
+    for (uint8_t& b : bytes) b = uint8_t(rng());
+    Both vb(bytes.data(), bytes.size());
+    for (unsigned format = 1; format <= 54; format++) {
+        if (format == 40 || format == 41 || format == 43 || format == 44 || format == 54) continue;   // (not served, and no such ones)
+        const std::string name = "vertex-format-" + std::to_string(format);
+        if (!wanted(name.c_str())) continue;
+        // (MTLVertexFormat's whole numbers: 1 to 6, 13 to 18, 32 to 39 and the single ones of 8 and 16 bits)
+        const bool with = (format >= 1 && format <= 3) || (format >= 13 && format <= 15) || (format >= 36 && format <= 39) || format == 45 || format == 49;
+        const bool sign = (format >= 4 && format <= 6) || (format >= 16 && format <= 18) || (format >= 32 && format <= 35) || format == 46 || format == 50;
+        const std::string type = with ? "uint4" : sign ? "int4" : "float4";
+        const std::string source = "struct A { " + type + " a [[attribute(3)]]; };\nstruct In { float4 position [[position]]; uint4 a [[flat]]; float size [[point_size]]; };\n"
+            "vertex In v(A a [[stage_in]], uint i [[vertex_id]]) { In o; o.position = float4((float2(i % 64, i / 64) + 0.5f) / 32 * float2(1, -1) + float2(-1, 1), 0, 1);\n"
+            "  o.a = as_type<uint4>(a.a); o.size = 1; return o; }\n"
+            "struct Stage { float4 position [[position]]; uint4 a [[flat]]; };\nfragment uint4 f(Stage in [[stage_in]]) { return in.a; }\n";
+        id<MTLLibrary> l = library(source, name.c_str());
+        if (l == nil) { gRan++; continue; }
+        id<MTLFunction> vf = [l newFunctionWithName:@"v"], ff = [l newFunctionWithName:@"f"];
+        MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
+        pd.vertexFunction = vf, pd.fragmentFunction = ff, pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Uint;
+        MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+        vd.attributes[3].format = MTLVertexFormat(format), vd.attributes[3].offset = 4, vd.attributes[3].bufferIndex = 5;
+        vd.layouts[5].stride = stride;
+        pd.vertexDescriptor = vd;
+        NSError* e = nil;
+        id<MTLRenderPipelineState> mp = [gMetal newRenderPipelineStateWithDescriptor:pd error:&e];
+        if (mp == nil) { std::printf("FAIL %s: %s\n", name.c_str(), e.description.UTF8String); gRan++, gFailed++; continue; }
+        NSData *va = airOf(vf), *fa = airOf(ff);
+        arcturus_engine_program* op = arcturus_engine_program_new_bitcode_samples(va.bytes, va.length, nullptr, 0, fa.bytes, fa.length, nullptr, 0, nullptr, 0, unsigned(MTLPixelFormatRGBA32Uint), 1);
+        if (op == nullptr) { refused(name.c_str(), "program"); continue; }
+        arcturus_engine_program_set_vertex_attribute(op, 3, format, 4, 5);
+        arcturus_engine_program_set_vertex_layout(op, 5, stride, 1, 1);
+        Image out = image(formatNamed("RGBA32Uint"), MTLTextureType2D, n, n, 1, 1, rng, false, 1, true);
+        MTLRenderPassDescriptor* rd = [MTLRenderPassDescriptor new];
+        rd.colorAttachments[0].texture = out.metal, rd.colorAttachments[0].loadAction = MTLLoadActionClear, rd.colorAttachments[0].storeAction = MTLStoreActionStore;
+        arcturus_engine_render_pass pass{};
+        pass.color0 = out.ours, pass.load_action = 2, pass.store_action = 1;
+        id<MTLCommandBuffer> cb = [gMetalQueue commandBuffer];
+        id<MTLRenderCommandEncoder> en = [cb renderCommandEncoderWithDescriptor:rd];
+        [en setRenderPipelineState:mp], [en setVertexBuffer:vb.metal offset:0 atIndex:5];
+        [en drawPrimitives:MTLPrimitiveTypePoint vertexStart:0 vertexCount:count];
+        [en endEncoding], [cb commit], [cb waitUntilCompleted];
+        arcturus_engine_cb* mine = arcturus_engine_cb_new(gQueue);
+        arcturus_engine_buffer* vbs[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, vb.ours};
+        const uint64_t zero[6] = {};
+        const arcturus_engine_viewport vp{0, 0, double(n), double(n), 0, 1};
+        if (arcturus_engine_cb_draw2(mine, op, &pass, &vp, nullptr, 0, 0, count, 1, vbs, zero, 6, nullptr, nullptr, 0, nullptr, 0, nullptr, 0) != 0) { refused(name.c_str(), "draw"); continue; }
+        arcturus_engine_cb_commit(mine, nullptr, nullptr), arcturus_engine_cb_wait(mine);
+        if (arcturus_engine_cb_status(mine) != ARCTURUS_ENGINE_COMPLETED) { refused(name.c_str(), "run"); continue; }
+        std::vector<uint32_t> a(4 * count), b(4 * count);
+        [out.metal getBytes:a.data() bytesPerRow:16 * n fromRegion:MTLRegionMake2D(0, 0, n, n) mipmapLevel:0];
+        arcturus_engine_texture_read(out.ours, 0, 0, n, n, b.data(), 16 * n);
+        size_t wrong = 0;
+        std::string first;
+        for (size_t i = 0; i < a.size(); i++) {
+            if (errorOf(a[i], b[i], !with && !sign) <= 1.2e-7) continue;
+            char text[160];
+            snprintf(text, sizeof text, "\n         channel %zu of vertex %zu: Metal %08x (%g), here %08x (%g)", i % 4, i / 4, a[i], asFloat(a[i]), b[i], asFloat(b[i]));
+            if (wrong++ < 3) first += text;
+        }
+        result(name.c_str(), wrong, a.size(), first);
+        arcturus_engine_cb_free(mine), arcturus_engine_program_free(op);
+    }
+}
+
 void pictures() {
     Scene s{"flat", "return in.flat_;"};
     draws(s);
@@ -909,6 +979,7 @@ int main(int argc, char** argv) {
         arithmetic();
         programs();
         textures();
+        vertices();
         pictures();
         std::printf("%d compared, %d differ\n", gRan, gFailed);
 #ifdef ARCTURUS_ENGINE_RUST
