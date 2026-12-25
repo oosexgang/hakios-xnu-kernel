@@ -19,11 +19,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <unordered_map>
 
 #include "core/compute.hpp"
 #include "cpu/cpu.hpp"
+#include "cpu/setup.hpp"
 #include "core/half.hpp"
 #include "core/job_checks.hpp"
 #include "core/refusal.hpp"
@@ -43,8 +43,7 @@ typedef uint32_t Lanes[kLanes];
 #define LANES for (uint32_t i = 0; i < kLanes; i++)
 
 constexpr uint32_t kTile = 64, kBlockW = 8, kBlockH = 4;
-constexpr uint32_t kSub = 256;                       // the steps of a pixel a position is snapped to
-constexpr float kGuard = 16384.0f;                   // a triangle reaching further than this from the window is clipped to it
+using setup::kSub;
 constexpr uint32_t kAttributeLanes = 4 * kMaxVertexAttributes;
 constexpr uint32_t kVaryingWords = 4 * kMaxVaryings;
 
@@ -533,24 +532,17 @@ struct Blend {
     ColorBlend how;
 };
 
-// a triangle (or a point's square) ready for the tiles
-struct Tri {
-    int64_t c[3];                  // the edges: a * x + b * y + c in the steps of a pixel, 0 or more inside
-    int32_t a[3], b[3];
-    int32_t x0, y0, x1, y1;        // the pixels it may reach, x1 and y1 past the last
-    float ox, oy;                  // the first vertex in the window, and what the other two's shares gain a pixel right and down
-    float l1x, l1y, l2x, l2y;
-    float z[3], w[3];              // depth; 1 / w
-    const float* at[3];
-    const float* flat;
-    float square;                  // a point's side; 0 for a triangle
-    uint32_t primitive;
-    bool front, level;             // level: every 1 / w the same, so nothing to correct for
-};
+using setup::Tri;
 
-struct Piece {                     // what one worker made of a run of a draw's primitives
-    std::vector<Tri> tris;
-    std::deque<std::vector<float>> made;   // the varyings of the vertices clipping made
+// what one worker made of a run of a draw's primitives: the triangles, and the varyings of the vertices clipping made, in as
+// many parts as it took
+struct Piece {
+    struct Part {
+        std::unique_ptr<Tri[]> tris;
+        std::unique_ptr<float[]> made;
+        uint32_t count = 0;
+    };
+    std::vector<Part> parts;
 };
 
 struct DrawJob {
@@ -579,20 +571,9 @@ struct DrawJob {
     std::vector<float> position, distances, sizes, varyings;
     std::vector<uint32_t> primitives;              // the vertices of each, SIDES a primitive
     std::vector<Piece> pieces;
-    uint32_t perInstance = 0;                      // the vertices shaded an instance
 
     bool geometry();               // false: nothing of it can be seen
     void shade(uint32_t instances, const std::vector<uint32_t>& vertices, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex, uint32_t baseInstance);
-    void setUp(uint32_t from, uint32_t to, uint32_t sides, uint32_t count, Piece* out) const;
-    void clipped(Piece* out, const float* const p[3], const float* const dist[3], const float* const at[3], const float* flat, uint32_t primitive, bool line) const;
-    // (LINE: half of a line's thin rectangle, which faces as FRONT says; a triangle's facing is its own)
-    void triangle(Piece* out, const float w[3][4], const float* const at[3], const float* flat, uint32_t primitive, bool line, bool front = true) const;
-    float biasOf(const Tri& t) const;
-    void line(Piece* out, const float* p, const float* q, const float* const at[2], uint32_t primitive) const;
-    void lineBetween(Piece* out, const float a[4], const float b[4], const float* const at[2], const float* flat, uint32_t primitive, bool front) const;
-    void outline(Piece* out, const float (*w)[4], const float* const* at, uint32_t count, const float* flat, uint32_t primitive) const;
-    void point(Piece* out, const float* p, float size, const float* at, uint32_t primitive) const;
-    void window(const float* p, float w[4]) const;
 };
 
 struct VertexRoom {
@@ -783,308 +764,43 @@ bool DrawJob::geometry() {
 
     shade(instances, vertices, first, vertexCount, indexed ? baseVertex : first, baseInstance);
 
-    perInstance = vertexCount;
+    setup::Draw in{};
+    in.position = position.data(), in.varyings = varyings.data();
+    in.distances = clips != 0 ? distances.data() : nullptr, in.sizes = pointSize ? sizes.data() : nullptr;
+    in.vertices = uint64_t(vertexCount) * instances;
+    in.primitives = primitives.data(), in.sides = sides, in.each = each, in.perInstance = vertexCount, in.stride = stride, in.clips = clips;
+    in.is = (d.depthClamp ? setup::Draw::kDepthClamp : 0u) | (d.outlined ? setup::Draw::kOutlined : 0u) | (d.winding != 0 ? setup::Draw::kCounterClockwise : 0u);
+    in.cull = d.cullMode;
+    const Viewport& v = d.viewport;
+    in.centre[0] = float(v.x + v.width * 0.5), in.centre[1] = float(v.y + v.height * 0.5);
+    in.half[0] = float(v.width * 0.5), in.half[1] = float(v.height * 0.5);
+    in.near = float(v.znear), in.range = float(v.zfar - v.znear);
+    in.guard[0] = float(setup::kGuard / (v.width * 0.5)), in.guard[1] = float(setup::kGuard / (v.height * 0.5));
+    in.seen[0] = int32_t(sx0), in.seen[1] = int32_t(sy0), in.seen[2] = int32_t(sx1), in.seen[3] = int32_t(sy1);
+    in.bias[0] = d.bias.constant, in.bias[1] = d.bias.slope, in.bias[2] = d.bias.clamp;
     const uint64_t total = uint64_t(each) * instances;
     constexpr uint32_t kShare = 1024;
     pieces.resize(size_t((total + kShare - 1) / kShare));
     parallel(uint32_t(pieces.size()), [&](uint32_t i, uint32_t) {
-        setUp(uint32_t(i * uint64_t(kShare)), uint32_t(std::min<uint64_t>(total, (i + 1ull) * kShare)), sides, each, &pieces[i]);
+        uint32_t at = uint32_t(i * uint64_t(kShare));
+        const uint32_t end = uint32_t(std::min<uint64_t>(total, (i + 1ull) * kShare));
+        while (at < end) {
+            // (few draws clip anything: the first part has no room for it, and one that ended early may have ended for that)
+            Piece::Part part;
+            setup::Room room{};
+            room.trisRoom = end - at + setup::kMostTris;
+            part.tris.reset(new Tri[room.trisRoom]);
+            if (!pieces[i].parts.empty()) {
+                room.madeRoom = std::min(end - at, 16u) * setup::kMostCorners * stride;
+                part.made.reset(new float[room.madeRoom]);
+            }
+            room.tris = part.tris.get(), room.made = part.made.get();
+            at = setup::run(in, at, end, &room);
+            part.count = room.trisCount;
+            pieces[i].parts.push_back(std::move(part));
+        }
     });
     return true;
-}
-
-// clip space to the window: x and y in pixels from the top left, depth, 1 / w
-void DrawJob::window(const float* p, float w[4]) const {
-    const float r = 1.0f / p[3];
-    const Viewport& v = d.viewport;
-    w[0] = float(v.x + v.width * 0.5) + p[0] * r * float(v.width * 0.5);
-    w[1] = float(v.y + v.height * 0.5) - p[1] * r * float(v.height * 0.5);
-    w[2] = float(v.znear) + p[2] * r * float(v.zfar - v.znear);
-    w[3] = r;
-}
-
-void DrawJob::setUp(uint32_t from, uint32_t to, uint32_t sides, uint32_t count, Piece* out) const {
-    out->tris.reserve(to - from);
-    const float gx = float(kGuard / (d.viewport.width * 0.5)), gy = float(kGuard / (d.viewport.height * 0.5));
-    for (uint32_t i = from; i < to; i++) {
-        const uint32_t instance = i / count, primitive = i % count;
-        const float *p[3] = {}, *at[3] = {}, *dist[3] = {};
-        uint32_t all = ~0u, any = 0;   // the planes every vertex lies outside of, and those one does
-        uint64_t v = 0;
-        for (uint32_t k = 0; k < sides; k++) {
-            v = uint64_t(instance) * perInstance + primitives[size_t(primitive) * sides + k];
-            p[k] = &position[4 * v];
-            at[k] = varyings.data() + v * stride;
-            dist[k] = clips != 0 ? &distances[8 * v] : nullptr;
-            const float x = p[k][0], y = p[k][1], z = p[k][2], w = p[k][3];
-            uint32_t o = 0;
-            // (each asked as "is it inside", so that a NaN is outside)
-            if (!(x >= -w)) o |= 1;
-            if (!(x <= w)) o |= 2;
-            if (!(y >= -w)) o |= 4;
-            if (!(y <= w)) o |= 8;
-            if (!(z >= 0) && !d.depthClamp) o |= 16;
-            if (!(z <= w) && !d.depthClamp) o |= 32;
-            if (!(w > 0)) o |= 64;
-            if (!(std::fabs(x) <= w * gx && std::fabs(y) <= w * gy)) o |= 128;
-            for (uint32_t c = 0; c < 8 && clips != 0; c++) {
-                if ((clips >> c & 1) && !(dist[k][c] >= 0)) o |= 256u << c;
-            }
-            all &= o, any |= o;
-        }
-        if (sides == 1) {
-            // a point is there while its centre is in front of the eye and between the depths, however far it reaches
-            if ((any & ~(1u | 2 | 4 | 8 | 128)) == 0) point(out, p[0], pointSize ? sizes[v] : 1.0f, at[0], primitive);
-            continue;
-        }
-        if ((all & ~128u) != 0) continue;
-        if (sides == 2) {
-            // a line, cut where it leaves what can be seen: its two ends' shares, then a thin rectangle
-            float ends[2] = {0, 1};
-            bool seen = true;
-            auto cut = [&](float a, float b) {          // the values at the ends of what must be 0 or more
-                if (a >= 0 && b >= 0) return;
-                if (!(a >= 0) && !(b >= 0)) { seen = false; return; }
-                const float s = a / (a - b);
-                if (a < 0) ends[0] = std::max(ends[0], s);
-                else ends[1] = std::min(ends[1], s);
-            };
-            if ((any & ~(1u | 2 | 4 | 8)) != 0) {
-                if (!d.depthClamp) cut(p[0][2], p[1][2]), cut(p[0][3] - p[0][2], p[1][3] - p[1][2]);
-                cut(p[0][3] - 1e-6f, p[1][3] - 1e-6f);
-                cut(p[0][3] * gx - p[0][0], p[1][3] * gx - p[1][0]);
-                cut(p[0][3] * gx + p[0][0], p[1][3] * gx + p[1][0]);
-                cut(p[0][3] * gy - p[0][1], p[1][3] * gy - p[1][1]);
-                cut(p[0][3] * gy + p[0][1], p[1][3] * gy + p[1][1]);
-                for (uint32_t c = 0; c < 8; c++) {
-                    if (clips >> c & 1) cut(dist[0][c], dist[1][c]);
-                }
-                if (!seen || !(ends[0] < ends[1])) continue;
-            }
-            if (ends[0] == 0 && ends[1] == 1) {
-                line(out, p[0], p[1], at, primitive);
-                continue;
-            }
-            float q[2][4];
-            const float* made[2];
-            for (uint32_t e = 0; e < 2; e++) {
-                for (uint32_t c = 0; c < 4; c++) q[e][c] = p[0][c] + (p[1][c] - p[0][c]) * ends[e];
-                std::vector<float>& m = out->made.emplace_back(stride);
-                for (uint32_t c = 0; c < stride; c++) m[c] = at[0][c] + (at[1][c] - at[0][c]) * ends[e];
-                made[e] = m.data();
-            }
-            line(out, q[0], q[1], made, primitive);
-            for (size_t k = out->tris.size(); k > 0 && out->tris[k - 1].primitive == primitive && out->tris[k - 1].flat == made[0]; k--) out->tris[k - 1].flat = at[0];
-            continue;
-        }
-        if ((any & ~(1u | 2 | 4 | 8)) != 0) {
-            clipped(out, p, dist, at, at[0], primitive, false);
-            continue;
-        }
-        float w[3][4];
-        for (uint32_t k = 0; k < 3; k++) window(p[k], w[k]);
-        if (d.outlined) outline(out, w, at, 3, at[0], primitive);
-        else triangle(out, w, at, at[0], primitive, false);
-    }
-}
-
-// a triangle that leaves the depth range, the guard band or a clip distance: cut plane by plane, and the polygon that is
-// left as a fan. A vertex made on the way is a mix of the three, kept as how much of each.
-void DrawJob::clipped(Piece* out, const float* const p[3], const float* const dist[3], const float* const at[3], const float* flat, uint32_t primitive,
-                      bool line) const {
-    struct Corner {
-        float share[3];
-    };
-    Corner poly[2][3 + 16] = {{{{1, 0, 0}}, {{0, 1, 0}}, {{0, 0, 1}}}};
-    uint32_t count = 3, now = 0;
-    auto against = [&](const float value[3]) {
-        if (count == 0) return;
-        const Corner* in = poly[now];
-        Corner* to = poly[now ^= 1];
-        uint32_t made = 0;
-        auto of = [&](const Corner& c) { return c.share[0] * value[0] + c.share[1] * value[1] + c.share[2] * value[2]; };
-        for (uint32_t i = 0; i < count; i++) {
-            const Corner &a = in[i], &b = in[(i + 1) % count];
-            const float va = of(a), vb = of(b);
-            const bool ina = va >= 0, inb = vb >= 0;
-            if (ina) to[made++] = a;
-            if (ina != inb) {
-                // (from the inside end always, so that the neighbour across the edge makes the same vertex)
-                const Corner &s = ina ? a : b, &e = ina ? b : a;
-                const float vs = ina ? va : vb, ve = ina ? vb : va, u = vs / (vs - ve);
-                for (uint32_t k = 0; k < 3; k++) to[made].share[k] = s.share[k] + (e.share[k] - s.share[k]) * u;
-                made++;
-            }
-        }
-        count = made;
-    };
-    const float gx = float(kGuard / (d.viewport.width * 0.5)), gy = float(kGuard / (d.viewport.height * 0.5));
-    float v[3];
-    auto plane = [&](auto f) {
-        for (uint32_t k = 0; k < 3; k++) v[k] = f(p[k]);
-        if (!(v[0] >= 0 && v[1] >= 0 && v[2] >= 0)) against(v);
-    };
-    plane([](const float* q) { return q[3] - 1e-6f; });
-    if (!d.depthClamp) {
-        plane([](const float* q) { return q[2]; });
-        plane([](const float* q) { return q[3] - q[2]; });
-    }
-    plane([&](const float* q) { return q[3] * gx - q[0]; });
-    plane([&](const float* q) { return q[3] * gx + q[0]; });
-    plane([&](const float* q) { return q[3] * gy - q[1]; });
-    plane([&](const float* q) { return q[3] * gy + q[1]; });
-    for (uint32_t c = 0; c < 8 && clips != 0; c++) {
-        if ((clips >> c & 1) == 0) continue;
-        for (uint32_t k = 0; k < 3; k++) v[k] = dist[k][c];
-        if (!(v[0] >= 0 && v[1] >= 0 && v[2] >= 0)) against(v);
-    }
-    if (count < 3) return;
-    const Corner* in = poly[now];
-    float w[3 + 16][4];
-    const float* from[3 + 16];
-    for (uint32_t i = 0; i < count; i++) {
-        const float* s = in[i].share;
-        const float* same = nullptr;
-        for (uint32_t k = 0; k < 3; k++) {
-            if (s[k] == 1.0f) same = at[k];
-        }
-        float q[4];
-        for (uint32_t c = 0; c < 4; c++) q[c] = p[0][c] * s[0] + p[1][c] * s[1] + p[2][c] * s[2];
-        window(q, w[i]);
-        if (same == nullptr) {
-            std::vector<float>& m = out->made.emplace_back(stride);
-            for (uint32_t c = 0; c < stride; c++) m[c] = at[0][c] * s[0] + at[1][c] * s[1] + at[2][c] * s[2];
-            same = m.data();
-        }
-        from[i] = same;
-    }
-    if (d.outlined) return outline(out, w, from, count, flat, primitive);
-    for (uint32_t i = 1; i + 1 < count; i++) {
-        float t[3][4];
-        memcpy(t[0], w[0], sizeof t[0]), memcpy(t[1], w[i], sizeof t[1]), memcpy(t[2], w[i + 1], sizeof t[2]);
-        const float* const a[3] = {from[0], from[i], from[i + 1]};
-        triangle(out, t, a, flat, primitive, line);
-    }
-}
-
-// what the draw's depth bias comes to over T (DepthBias): the constant's step is that of a 32-bit float as large as the
-// triangle's largest depth, the last of its 23 bits
-float DrawJob::biasOf(const Tri& t) const {
-    const float d1 = t.z[1] - t.z[0], d2 = t.z[2] - t.z[0];
-    const float slope = std::max(std::fabs(d1 * t.l1x + d2 * t.l2x), std::fabs(d1 * t.l1y + d2 * t.l2y));
-    const float most = std::max({std::fabs(t.z[0]), std::fabs(t.z[1]), std::fabs(t.z[2])});
-    const float step = std::ldexp(1.0f, (most > 0 ? std::max(std::ilogb(most), -126) : -126) - 23);
-    const float by = d.bias.constant * step + d.bias.slope * slope;
-    return d.bias.clamp > 0 ? std::min(by, d.bias.clamp) : d.bias.clamp < 0 ? std::max(by, d.bias.clamp) : by;
-}
-
-// the edges of a polygon of COUNT corners, a triangle or what clipping left of one, each a line; the polygon's facing
-// and its depth bias are theirs
-void DrawJob::outline(Piece* out, const float (*w)[4], const float* const* at, uint32_t count, const float* flat, uint32_t primitive) const {
-    double area = 0, best = 0;
-    Tri t{};
-    for (uint32_t i = 1; i + 1 < count; i++) {
-        const double x1 = w[i][0] - w[0][0], y1 = w[i][1] - w[0][1], x2 = w[i + 1][0] - w[0][0], y2 = w[i + 1][1] - w[0][1], twice = x1 * y2 - y1 * x2;
-        area += twice;
-        if (std::fabs(twice) > std::fabs(best)) {
-            // (the plane of the depths, from the widest of its triangles)
-            best = twice;
-            t.l1x = float(y2 / twice), t.l1y = float(-x2 / twice), t.l2x = float(-y1 / twice), t.l2y = float(x1 / twice);
-            t.z[0] = w[0][2], t.z[1] = w[i][2], t.z[2] = w[i + 1][2];
-        }
-    }
-    if (!(area != 0) || best == 0) return;
-    const bool front = (area > 0) == (d.winding == 0);
-    if ((d.cullMode == 1 && front) || (d.cullMode == 2 && !front)) return;
-    const float by = d.bias.any() ? biasOf(t) : 0;
-    for (uint32_t i = 0; i < count; i++) {
-        const uint32_t j = (i + 1) % count;
-        float a[4], b[4];
-        memcpy(a, w[i], sizeof a), memcpy(b, w[j], sizeof b);
-        a[2] += by, b[2] += by;
-        const float* const ends[2] = {at[i], at[j]};
-        lineBetween(out, a, b, ends, flat, primitive, front);
-    }
-}
-
-void DrawJob::triangle(Piece* out, const float w[3][4], const float* const at[3], const float* flat, uint32_t primitive, bool line, bool facing) const {
-    int64_t x[3], y[3];
-    for (uint32_t k = 0; k < 3; k++) {
-        if (!(std::fabs(w[k][0]) <= 2 * kGuard + 65536 && std::fabs(w[k][1]) <= 2 * kGuard + 65536)) return;
-        x[k] = llrintf(w[k][0] * float(kSub)), y[k] = llrintf(w[k][1] * float(kSub));
-    }
-    // (y runs down: a positive area is clockwise as the eye sees it)
-    const int64_t area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
-    if (area == 0) return;
-    const bool front = line ? facing : (area > 0) == (d.winding == 0);
-    if (!line && ((d.cullMode == 1 && front) || (d.cullMode == 2 && !front))) return;
-    Tri t;
-    // the pixels whose centres the bounds can hold (a sample may lie half a pixel off its centre)
-    const int64_t lx = std::min({x[0], x[1], x[2]}), hx = std::max({x[0], x[1], x[2]}), ly = std::min({y[0], y[1], y[2]}), hy = std::max({y[0], y[1], y[2]});
-    t.x0 = std::max(int32_t(sx0), int32_t(lx >> 8)), t.y0 = std::max(int32_t(sy0), int32_t(ly >> 8));
-    t.x1 = std::min(int32_t(sx1), int32_t(hx >> 8) + 1), t.y1 = std::min(int32_t(sy1), int32_t(hy >> 8) + 1);
-    if (t.x0 >= t.x1 || t.y0 >= t.y1) return;
-    const uint32_t order[4] = {0, area > 0 ? 1u : 2u, area > 0 ? 2u : 1u, 0};
-    for (uint32_t e = 0; e < 3; e++) {
-        const uint32_t i = order[e], j = order[e + 1];
-        const int64_t dx = x[j] - x[i], dy = y[j] - y[i];
-        t.a[e] = int32_t(-dy), t.b[e] = int32_t(dx);
-        const bool mine = dy < 0 || (dy == 0 && dx > 0);   // a left or a top edge: what lies on it is this triangle's
-        t.c[e] = -(t.a[e] * x[i] + t.b[e] * y[i]) - (mine ? 0 : 1);
-    }
-    const double r = double(kSub) / double(area);
-    t.l1x = float(double(y[2] - y[0]) * r), t.l1y = float(-double(x[2] - x[0]) * r);
-    t.l2x = float(-double(y[1] - y[0]) * r), t.l2y = float(double(x[1] - x[0]) * r);
-    t.ox = float(x[0]) / float(kSub), t.oy = float(y[0]) / float(kSub);
-    for (uint32_t k = 0; k < 3; k++) t.z[k] = w[k][2], t.w[k] = w[k][3], t.at[k] = at[k];
-    if (!line && d.bias.any()) {
-        const float by = biasOf(t);
-        for (float& z : t.z) z += by;
-    }
-    t.level = t.w[0] == t.w[1] && t.w[0] == t.w[2];
-    t.flat = flat;
-    t.square = 0;
-    t.primitive = primitive;
-    t.front = front;
-    out->tris.push_back(t);
-}
-
-// one pixel wide, measured across the axis it runs along the least: a pixel a column (or a row)
-void DrawJob::line(Piece* out, const float* p, const float* q, const float* const at[2], uint32_t primitive) const {
-    float a[4], b[4];
-    window(p, a), window(q, b);
-    lineBetween(out, a, b, at, at[0], primitive, true);
-}
-
-void DrawJob::lineBetween(Piece* out, const float a[4], const float b[4], const float* const at[2], const float* flat, uint32_t primitive, bool front) const {
-    const bool flatter = std::fabs(b[0] - a[0]) >= std::fabs(b[1] - a[1]);
-    const float ox = flatter ? 0.0f : 0.5f, oy = flatter ? 0.5f : 0.0f;
-    const float c[4][4] = {{a[0] - ox, a[1] - oy, a[2], a[3]}, {b[0] - ox, b[1] - oy, b[2], b[3]}, {b[0] + ox, b[1] + oy, b[2], b[3]}, {a[0] + ox, a[1] + oy, a[2], a[3]}};
-    float t[3][4];
-    memcpy(t[0], c[0], 16), memcpy(t[1], c[1], 16), memcpy(t[2], c[2], 16);
-    const float* const one[3] = {at[0], at[1], at[1]};
-    triangle(out, t, one, flat, primitive, true, front);
-    memcpy(t[1], c[2], 16), memcpy(t[2], c[3], 16);
-    const float* const other[3] = {at[0], at[1], at[0]};
-    triangle(out, t, other, flat, primitive, true, front);
-}
-
-void DrawJob::point(Piece* out, const float* p, float size, const float* at, uint32_t primitive) const {
-    float w[4];
-    window(p, w);
-    size = std::min(std::max(size, 1.0f), 511.0f);   // (Metal's largest point)
-    if (!(std::fabs(w[0]) <= kGuard && std::fabs(w[1]) <= kGuard)) return;
-    Tri t{};
-    t.ox = w[0] - size / 2, t.oy = w[1] - size / 2;
-    t.x0 = std::max(int32_t(sx0), int32_t(std::floor(t.ox))), t.y0 = std::max(int32_t(sy0), int32_t(std::floor(t.oy)));
-    t.x1 = std::min(int32_t(sx1), int32_t(std::ceil(t.ox + size))), t.y1 = std::min(int32_t(sy1), int32_t(std::ceil(t.oy + size)));
-    if (t.x0 >= t.x1 || t.y0 >= t.y1) return;
-    for (uint32_t k = 0; k < 3; k++) t.z[k] = w[2], t.w[k] = w[3], t.at[k] = at;
-    t.flat = at;
-    t.square = size;
-    t.primitive = primitive;
-    t.front = t.level = true;
-    out->tris.push_back(t);
 }
 
 // --- the blend ---------------------------------------------------------------------------------------------------------------------------------
@@ -1996,7 +1712,7 @@ void PassJob::run() {
         for (auto& b : bins) b.clear();
         for (size_t i = first; i < end; i++) {
             DrawJob& d = *draws[i];
-            d.pieces = {}, d.position = {}, d.distances = {}, d.sizes = {}, d.varyings = {}, d.primitives = {};
+            d.pieces = std::vector<Piece>(), d.position = {}, d.distances = {}, d.sizes = {}, d.varyings = {}, d.primitives = {};
         }
         first = end;
         waiting = 0;
@@ -2007,12 +1723,14 @@ void PassJob::run() {
         if (d.counter != nullptr && d.d.visibilityReset) memset(d.counter, 0, 8);
         if (!d.geometry()) continue;
         for (const Piece& piece : d.pieces) {
-            for (const Tri& t : piece.tris) {
-                for (uint32_t ty = uint32_t(t.y0) / kTile; ty <= uint32_t(t.y1 - 1) / kTile; ty++) {
-                    for (uint32_t tx = uint32_t(t.x0) / kTile; tx <= uint32_t(t.x1 - 1) / kTile; tx++) bins[size_t(ty) * across + tx].emplace_back(&d, &t);
+            for (const Piece::Part& part : piece.parts) {
+                for (const Tri* t = part.tris.get(); t != part.tris.get() + part.count; t++) {
+                    for (uint32_t ty = uint32_t(t->y0) / kTile; ty <= uint32_t(t->y1 - 1) / kTile; ty++) {
+                        for (uint32_t tx = uint32_t(t->x0) / kTile; tx <= uint32_t(t->x1 - 1) / kTile; tx++) bins[size_t(ty) * across + tx].emplace_back(&d, t);
+                    }
                 }
+                waiting += part.count;
             }
-            waiting += piece.tris.size();
         }
         if (waiting > (1u << 18)) tiles(i + 1);   // (a pass of many triangles in parts: their memory goes back in between)
     }
