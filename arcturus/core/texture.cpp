@@ -19,6 +19,7 @@
 #include "core/layout.hpp"
 #include "core/pvrtc.hpp"
 #include "core/refusal.hpp"
+#include "core/region.hpp"
 
 namespace arcturus::engine {
 
@@ -476,27 +477,19 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
 }
 
 namespace {
-// the region check both directions share: W x H pixels at (X, Y) inside the texture, and the caller's rows at least a
-// row of W pixels apart (Metal's -replaceRegion: asks the same of bytesPerRow)
-bool regionFits(const Texture& t, uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint64_t bytesPerRow, std::string* why) {
-    if (level >= t.levels()) {
-        return refuse(why, "mip level " + n(level) + " of a texture of " + n(t.levels()));
-    }
+region::State stateOf(const Texture& t, uint32_t is, uint32_t level, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, uint32_t d, uint32_t slices,
+                      uint64_t bytesPerRow, uint64_t bytesPerImage) {
     const TextureLevel L = t.level(level);
-    if (uint64_t(x) + w > L.width || uint64_t(y) + h > L.height) {
-        return refuse(why, "region " + n(w) + " x " + n(h) + " at (" + n(x) + ", " + n(y) + ") lies outside the " + n(L.width) + " x " +
-                               n(L.height) + (level != 0 ? " level " + n(level) + " of the" : std::string()) + " texture");
-    }
     const FormatInfo& f = t.info();
-    if (f.blockW > 1 && (x % f.blockW != 0 || y % f.blockH != 0 || (w % f.blockW != 0 && x + w != L.width) || (h % f.blockH != 0 && y + h != L.height))) {
-        return refuse(why, "region " + n(w) + " x " + n(h) + " at (" + n(x) + ", " + n(y) + ") of a " + f.name + " texture: whole " + n(f.blockW) + " x " +
-                               n(f.blockH) + " blocks (or up to the edge)");
-    }
-    uint64_t row = uint64_t(blocksAcross(f, w)) * f.bytesPerPixel;
-    if (blocksDown(f, h) > 1 && bytesPerRow < row) {
-        return refuse(why, "bytesPerRow " + n(bytesPerRow) + " is shorter than a row of " + n(w) + " pixels (" + n(row) + " bytes)");
-    }
-    return true;
+    return {bytesPerRow, bytesPerImage, is, level, t.levels(), slices, L.width, L.height, x, y, z, w, h, d, f.blockW, f.blockH, f.bytesPerPixel, 0};
+}
+
+// the check both directions share: W x H pixels at (X, Y) inside the texture, and the caller's rows at least a row of W pixels
+// apart (Metal's -replaceRegion: asks the same of bytesPerRow)
+bool regionFits(const Texture& t, uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint64_t bytesPerRow, std::string* why) {
+    const region::State s = stateOf(t, region::State::kPlace, level, x, y, 0, w, h, 1, 1, bytesPerRow, 0);
+    const region::Refusal r = region::check(s);
+    return r.what == region::Refusal::kNone || refuse(why, region::words(r, s, t.info().name));
 }
 }  // namespace
 
@@ -626,15 +619,10 @@ bool Texture::read(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t 
 
 bool Texture::holdsRegion(uint32_t level, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, uint32_t d, uint64_t bytesPerRow, uint64_t bytesPerImage,
                           std::string* why) const {
-    if (w == 0 || h == 0 || d == 0) return refuse(why, "an empty region: " + n(w) + " x " + n(h) + " x " + n(d));
-    if (uint64_t(z) + d > slices()) return refuse(why, n(d) + " slices from " + n(z) + " of a texture of " + n(slices()));
-    if (!regionFits(*this, level, x, y, w, h, bytesPerRow, why)) return false;
-    const uint64_t rows = blocksDown(*info_, h), row = uint64_t(blocksAcross(*info_, w)) * info_->bytesPerPixel;
-    uint64_t image = 0;
-    if (!layout::reach(rows, row, bytesPerRow, 1, 0, &image) || (d > 1 && bytesPerImage < image)) {
-        return refuse(why, "bytesPerImage " + n(bytesPerImage) + " is shorter than an image of " + n(rows) + " rows, " + n(bytesPerRow) + " bytes apart");
-    }
-    return true;
+    using S = region::State;
+    const S s = stateOf(*this, S::kNotEmpty | S::kSlices | S::kPlace | S::kImages, level, x, y, z, w, h, d, slices(), bytesPerRow, bytesPerImage);
+    const region::Refusal r = region::check(s);
+    return r.what == region::Refusal::kNone || refuse(why, region::words(r, s, info_->name));
 }
 
 uint64_t Texture::sliceBytes() const {
@@ -659,16 +647,14 @@ bool slicesFit(const Texture& t, uint32_t x, uint32_t y, uint32_t z, uint32_t w,
         return refuse(why, std::string("slices of a ") + t.info().name + " texture, which is tiled (TILE6_3): its bytes are not rows the CPU can address");
     }
     if (t.contents() == nullptr) return refuse(why, "the texture's memory is mapped nowhere in this process");
-    if (uint64_t(z) + d > t.depth() || d == 0) {
+    using S = region::State;
+    const S s = stateOf(t, S::kSlices | S::kImages | S::kWholeRows, 0, x, y, z, w, h, d, t.depth(), bytesPerRow, bytesPerImage);
+    const region::Refusal r = region::check(s);
+    if (r.what == region::Refusal::kSlices) {
         return refuse(why, n(d) + " slices from " + n(z) + " of a " + (t.type() == TextureType::k3D ? "3D texture " : "2D array ") + n(t.depth()) +
                                (t.type() == TextureType::k3D ? " deep" : " layers"));
     }
-    uint64_t image = 0;
-    if (d > 1 && (!layout::reach(h, bytesPerRow, bytesPerRow, 1, 0, &image) || bytesPerImage < image)) {
-        return refuse(why, "bytesPerImage " + n(bytesPerImage) + " is shorter than an image of " + n(h) + " rows of " + n(bytesPerRow) + " bytes");
-    }
-    (void)x, (void)y, (void)w;
-    return true;
+    return r.what == region::Refusal::kNone || refuse(why, region::words(r, s, t.info().name));
 }
 }  // namespace
 

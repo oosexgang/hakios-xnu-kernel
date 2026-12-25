@@ -26,6 +26,7 @@
 #include "core/copy_state.hpp"
 #include "core/draw_state.hpp"
 #include "core/pass_state.hpp"
+#include "core/region.hpp"
 #include "core/texture_state.hpp"
 #include "core/tile_choice.hpp"
 #include "adreno/draw_packets.hpp"
@@ -598,6 +599,16 @@ static_assert(sizeof(Side) == 60 && offsetof(Side, at) == 40 && offsetof(render:
 Refusal checkRust(const State& s) { return {arcturus_rs_copy_check(&s)}; }
 
 }  // namespace copy_state
+
+namespace region {
+
+static_assert(sizeof(State) == 80 && offsetof(State, is) == 16 && offsetof(State, x) == 40 && offsetof(State, blockW) == 64 && State::kWholeRows == 16 &&
+                  Refusal::kImage == 7,
+              "rust/src/region.rs");
+
+Refusal checkRust(const State& s) { return {arcturus_rs_region_check(&s)}; }
+
+}  // namespace region
 
 namespace pass_state {
 

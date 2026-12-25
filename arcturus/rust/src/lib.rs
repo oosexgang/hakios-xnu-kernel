@@ -40,6 +40,7 @@ pub mod pixels;
 pub mod pm4;
 pub mod program;
 pub mod pvrtc;
+pub mod region;
 pub mod registers;
 pub mod rows;
 pub mod sample;

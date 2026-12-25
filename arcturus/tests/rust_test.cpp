@@ -26,6 +26,7 @@
 #include "core/dispatch_state.hpp"
 #include "core/clears.hpp"
 #include "core/copy_state.hpp"
+#include "core/region.hpp"
 #include "core/draw_state.hpp"
 #include "core/pass_state.hpp"
 #include "core/texture_state.hpp"
@@ -762,6 +763,34 @@ TEST(rust_checks_a_copy_as_cpp_does) {
     }
     CHECK_EQ(wrong, 0u);
     for (uint32_t times : refused) CHECK(times > 100);
+}
+
+// regions of small levels, in texels and in blocks, with rows and images a little too close now and then
+TEST(rust_checks_a_region_as_cpp_does) {
+    using namespace region;
+    std::mt19937 random(3482);
+    auto upTo = [&](uint32_t n) { return uint32_t(random() % n); };
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    uint32_t wrong = 0, refused[Refusal::kImage + 1] = {};
+    for (int round = 0; round < 1000000; round++) {
+        State s{};
+        s.is = one(3) ? upTo(32) : 15, s.levels = 1 + upTo(3), s.level = one(40) ? s.levels : upTo(s.levels), s.slices = 1 + upTo(4), s.width = 1 + upTo(24), s.height = 1 + upTo(24);
+        s.blockW = one(2) ? 1 : 4 + upTo(5), s.blockH = s.blockW == 1 ? 1 : 4 + upTo(5), s.bytes = 1u << upTo(5);
+        s.x = one(2) ? 0 : upTo(s.width / s.blockW + 1) * s.blockW, s.y = one(2) ? 0 : upTo(s.height / s.blockH + 1) * s.blockH;
+        s.w = s.width > s.x ? s.width - s.x : 0, s.h = s.height > s.y ? s.height - s.y : 0;
+        if (one(4)) s.w = std::min(s.w, s.blockW * (1 + upTo(3))), s.h = std::min(s.h, s.blockH * (1 + upTo(3)));
+        if (one(12)) (one(2) ? s.w : s.h) += upTo(3) - 1;
+        s.z = upTo(s.slices), s.d = one(40) ? 0 : 1 + upTo(s.slices - s.z + one(30));
+        if (one(60)) (one(2) ? one(2) ? s.x : s.w : one(2) ? s.y : s.z) = ~0u - upTo(3);
+        const uint64_t row = uint64_t((s.w + s.blockW - 1) / s.blockW) * s.bytes, rows = (s.h + s.blockH - 1) / s.blockH;
+        s.bytesPerRow = row + upTo(3) * s.bytes - one(30), s.bytesPerImage = s.bytesPerRow * rows - (one(6) ? upTo(40) : 0);
+        if (one(100)) s.bytesPerRow = ~0ull >> upTo(6);
+        const Refusal x = checkCpp(s), y = checkRust(s);
+        refused[x.what]++;
+        if (x.what != y.what && wrong++ == 0) printf("  round %d: %s; %s\n", round, words(x, s, "a").c_str(), words(y, s, "a").c_str());
+    }
+    CHECK_EQ(wrong, 0u);
+    for (uint32_t times : refused) CHECK(times > 1000);
 }
 
 // passes of a few attachments, each number at an edge or past it now and then

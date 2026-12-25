@@ -51,6 +51,9 @@ struct Channels;      // (clears.hpp)
 namespace copy_state {
 struct State;         // (copy_state.hpp)
 }
+namespace region {
+struct State;         // (region.hpp)
+}
 namespace pass_state {
 struct State;         // (pass_state.hpp)
 struct Window;
@@ -303,6 +306,8 @@ void arcturus_rs_private_check(const arcturus::engine::stage_state::Private* p, 
 void arcturus_rs_clear_colour(arcturus::engine::clears::Channels of, const double* from, double* to);
 // copy_state.hpp's: a Refusal::What
 uint32_t arcturus_rs_copy_check(const arcturus::engine::copy_state::State* s);
+// region.hpp's: a Refusal::What
+uint32_t arcturus_rs_region_check(const arcturus::engine::region::State* s);
 // pass_state.hpp's, the answer in REFUSED
 void arcturus_rs_pass_check(const arcturus::engine::pass_state::State* s, arcturus::engine::pass_state::Window* window, arcturus::engine::pass_state::Refusal* refused);
 // texture_state.hpp's, the answers in REFUSED
