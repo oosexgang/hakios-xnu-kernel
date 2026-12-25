@@ -10,6 +10,7 @@
 #include "core/command.hpp"
 #include "core/dispatch_state.hpp"
 #include "core/recorder.hpp"
+#include "core/texture_state.hpp"
 #include "core/texture.hpp"
 #include "core/command_render.hpp"
 #include "core/refusal.hpp"
@@ -24,13 +25,6 @@ using namespace a6xx;
 using dispatch_packets::Dispatch, dispatch_packets::Shader;
 using refusal::n;
 using refusal::refuse;
-
-const char* elementName(uint8_t e) { return e == kElemFloat ? "float" : e == kElemUint ? "uint" : e == kElemInt ? "int" : "?"; }
-
-std::string dimName(const KernelTexture& t) {
-    const char* d = t.dim == kTexDim1D ? "1D" : t.dim == kTexDim2D ? "2D" : t.dim == kTexDim3D ? "3D" : t.dim == kTexDimCube ? "a cube" : t.dim == kTexDimMS ? "2D multisample" : "an unknown dimension";
-    return std::string(d) + (t.isArray ? " array" : "");
-}
 
 }  // namespace
 
@@ -91,43 +85,13 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
         if (mapped != nullptr) *mapped = b.buffer->bo().size() - b.offset;
         return true;
     };
-    // the texture at Metal index I as the kernel's instructions address it: the kernel's shape (textures[I]) against the
-    // texture's; a sampled texture is read through the texture table, an image stored (and loaded) through an IBO slot
+    // the texture the kernel's instructions address at index I: a sampled one is read through the texture table, an image stored
+    // (and loaded) through an IBO slot
     auto boundTexture = [&](uint32_t i, const Texture** out) -> bool {
-        const KernelTexture& t = k.textures[i];
-        if (i >= bindings.textures.size() || bindings.textures[i] == nullptr) {
-            return refuse(why, std::string(k.name) + ": no texture bound at index " + n(i));
-        }
-        const Texture* tex = bindings.textures[i];
-        // an image is stored through storageDescriptor, which knows the 1D, 2D, array and 3D layouts (and a cube's
-        // faces, but Metal has no writable cube in a kernel's signature that reaches here as one); a sampled texture is
-        // read through the same descriptor a draw uses, so every type a draw takes
-        const bool storable = tex->type() == TextureType::k1D || tex->type() == TextureType::k1DArray || tex->type() == TextureType::k2D ||
-                              tex->type() == TextureType::k2DArray || tex->type() == TextureType::k3D;
-        if (!tex->isShaped(t) || (t.kind == kTexImage && !storable)) {
-            return refuse(why, std::string(k.name) + " addresses texture " + n(i) + " as " + dimName(t) + (t.kind == kTexImage ? " image" : "") +
-                                   "; texture " + n(i) + " is of type " + n(uint32_t(tex->type())) +
-                                   ": a kernel stores into 1D, 2D, 1D-array, 2D-array and 3D textures and samples every type, each as itself");
-        }
-        if (t.element != tex->info().element) {
-            return refuse(why, "texture " + n(i) + " is " + tex->info().name + " (" + elementName(tex->info().element) + "); " + k.name +
-                                   (t.kind == kTexImage ? " stores through it as texture2d<" : " reads it as texture2d<") + elementName(t.element) + ">");
-        }
-        if (t.kind == kTexImage) {
-            // (a compressed texture has no rows an IBO view could name: before A7XX nothing stores or loads UBWC through
-            // the IBO path, turnip's ubwc_possible, tu_image.cc:376-387)
-            if (tex->compressed()) {
-                return refuse(why, std::string(k.name) + " addresses texture " + n(i) + " as an image, and it is compressed: " +
-                                       "an image is loaded and stored through linear rows alone on this GPU");
-            }
-            if (t.write && (tex->usage() & kTextureUsageWrite) == 0) {
-                return refuse(why, "texture " + n(i) + " was made without shader-write usage; " + k.name + " writes it");
-            }
-            // (a read through a texture made without shader-read usage is served, as by Apple's driver: render.cpp,
-            // where a draw samples one)
-        }
-        *out = tex;
-        return true;
+        const uint32_t at = texture_state::placeOf(k.textures[i], i);
+        *out = at < bindings.textures.size() ? bindings.textures[at] : nullptr;
+        const texture_state::Refusal r = texture_state::check(k.textures[i], at, texture_state::boundOf(*out, texture_state::Bound::kFlatImages));
+        return r.what == texture_state::Refusal::kNone || refuse(why, texture_state::words(r, k.name, *out));
     };
     for (uint32_t slot = 0; slot < nibo; slot++) {
         TexConst d{};
@@ -162,28 +126,15 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
             // the image, and ir3 counts images up to the highest index) gets the hole descriptor: one FMT6_32_UINT element
             // over the table's own kTableHoleAt bytes, real memory nothing names (compute.hpp says why not zeros).
             uint32_t i = slot - k.numSsbos;
-            if (i < kMaxTextureSlots && k.textures[i].kind == kTexImage && k.textures[i].levelOf != 0) {
-                // one mip level of the texture bound at levelOf - 1, which the kernel reaches at a level it computes
-                // (compute_bloom_down_sample_lod): that level's own rows, or the hole past the last level -- a store
-                // there is dropped and a load reads zero, as at a level the texture does not have
+            if (i < kMaxTextureSlots && k.textures[i].kind == kTexImage) {
                 const KernelTexture& t = k.textures[i];
-                const uint32_t of = t.levelOf - 1u;
-                const Texture* tex = of < bindings.textures.size() ? bindings.textures[of] : nullptr;
-                if (tex == nullptr) {
-                    return refuse(why, std::string(k.name) + ": no texture bound at index " + n(of) + " (stored through at a run-time mip level)");
-                }
-                if (tex->type() != TextureType::k2D || !tex->isShaped(t) || t.element != tex->info().element || tex->compressed() ||
-                    (t.write && (tex->usage() & kTextureUsageWrite) == 0) || (t.read && (tex->usage() & kTextureUsageRead) == 0)) {
-                    return refuse(why, std::string(k.name) + " stores into or loads from texture " + n(of) +
-                                           " at a run-time mip level: a linear 2D texture of the kernel's element class, with that usage, is what that takes");
-                }
-                d = t.level != 0xff && t.level < tex->levels() ? tex->storageDescriptor(t.level) : bufferIbo(table + kTableHoleAt, 1);
-            } else if (i < kMaxTextureSlots && k.textures[i].kind == kTexImage) {
                 const Texture* tex = nullptr;
-                if (!boundTexture(i, &tex)) {
-                    return false;
-                }
-                d = tex->storageDescriptor();
+                if (!boundTexture(i, &tex)) return false;
+                // (one mip level of the texture bound at levelOf - 1, which the kernel reaches at a level it computes,
+                // compute_bloom_down_sample_lod: that level's own rows, or the hole past the last level -- a store there is
+                // dropped and a load reads zero, as at a level the texture does not have)
+                if (t.levelOf == 0) d = tex->storageDescriptor();
+                else d = t.level != 0xff && t.level < tex->levels() ? tex->storageDescriptor(t.level) : bufferIbo(table + kTableHoleAt, 1);
             } else {
                 d = bufferIbo(table + kTableHoleAt, 1);
             }
@@ -216,10 +167,8 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
             if ((k.samplerMask >> m) & 1) numSampDesc = m + 1;
         }
         for (uint32_t m = 0; m < numSampDesc; m++) {
-            if (((k.samplerMask >> m) & 1) == 0) continue;
-            if (m >= bindings.samplers.size() || bindings.samplers[m] == nullptr) {
-                return refuse(why, std::string(k.name) + ": no sampler bound at index " + n(m));
-            }
+            // (none bound: zeros, nearest and repeat, as in a draw -- what Metal leaves undefined is no reason to drop the dispatch)
+            if (((k.samplerMask >> m) & 1) == 0 || m >= bindings.samplers.size() || bindings.samplers[m] == nullptr) continue;
             memcpy(tableCpu + kTableTexSampAt + 16 * m, bindings.samplers[m]->words, 16);
         }
     }

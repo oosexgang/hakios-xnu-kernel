@@ -25,6 +25,7 @@
 #include "adreno/stage_state.hpp"
 #include "core/dispatch_state.hpp"
 #include "core/draw_state.hpp"
+#include "core/texture_state.hpp"
 #include "core/gpu_lists.hpp"
 #include "core/layout.hpp"
 #include "compiler/link.hpp"
@@ -705,6 +706,25 @@ TEST(rust_checks_a_stage_as_cpp_does) {
         CHECK(refused[what] >= 100);
     }
     CHECK(refused[Refusal::kNone] > 200000);
+}
+
+// every shape a stage can ask for against every type of texture, stored into and read, of each usage and element
+TEST(rust_checks_a_texture_as_cpp_does) {
+    using namespace texture_state;
+    uint32_t wrong = 0, refused[Refusal::kUnmapped + 1] = {};
+    for (uint32_t bits = 0; bits < 1u << 20; bits++) {
+        uint32_t left = bits;
+        auto take = [&](uint32_t count) { const uint32_t v = left % (1u << count); return left >>= count, v; };
+        KernelTexture t{};
+        t.kind = uint8_t(1 + take(1)), t.dim = uint8_t(take(3)), t.isArray = uint8_t(take(1)), t.element = uint8_t(take(1)), t.write = uint8_t(take(1)), t.levelOf = uint8_t(take(1));
+        const uint32_t is = take(4) ^ Bound::kThere;   // (there in the first half of each)
+        const Bound b{take(4), take(1), take(3), is};
+        const Refusal x = checkCpp(t, bits % 32, b), y = checkRust(t, bits % 32, b);
+        refused[x.what]++;
+        if (memcmp(&x, &y, sizeof x) != 0 && wrong++ == 0) printf("  %x: %s; %s\n", bits, words(x, "s", nullptr).c_str(), words(y, "s", nullptr).c_str());
+    }
+    CHECK_EQ(wrong, 0u);
+    for (uint32_t times : refused) CHECK(times > 100);   // (the rarest: a store into what is not written, some hundreds)
 }
 
 // dispatches at the edges of what may be, and past them: the same refusal, or none, from the two

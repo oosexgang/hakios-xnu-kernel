@@ -30,6 +30,11 @@ tags yet, so the current work is one section.
   draw against Metal's limits in their own code. It is one set of rules now, so a pipeline made for another sample count than
   its pass, which SiriUICore has, is drawn on all three and not on Adreno alone; a Mac's GPU draws it the same way.
 
+- **A texture is held to the same rules everywhere.** Whether what is bound at an index does for the shader that reads or
+  stores it was decided in four places, each a little differently. It is one place now. A compute kernel that names a sampler nobody bound
+  is run, with one that takes the nearest texel and repeats, as a draw always was: on Adreno the dispatch was dropped.
+  **Not seen on a phone yet.**
+
 - **A dispatch too.** Its grid and threadgroup are held against one set of rules by Adreno, the processor and Vulkan. A grid of
   more threads along an axis than 32 bits count is refused by all three, where only Adreno did.
 

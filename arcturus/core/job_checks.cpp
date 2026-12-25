@@ -10,6 +10,7 @@
 #include "core/draw_state.hpp"
 #include "core/refusal.hpp"
 #include "core/render_shared.hpp"
+#include "core/texture_state.hpp"
 
 namespace arcturus::engine::check {
 
@@ -19,11 +20,6 @@ using refusal::refuse;
 namespace {
 
 const char* nameOf(const Kernel& k) { return k.name != nullptr ? k.name : "a stage"; }
-
-const char* dimOf(const KernelTexture& t) {
-    static const char* const kNames[] = {"no", "a 1D", "a 2D", "a 3D", "a cube", "a 2D multisample"};
-    return t.dim < 6 ? kNames[t.dim] : "an unknown";
-}
 
 uint32_t samplesOf(const RenderPass& pass) {
     if (pass.depth != nullptr) return pass.depth->samples();
@@ -111,19 +107,11 @@ bool texture(const Kernel& k, uint32_t slot, const Bindings& b, bool nulls, cons
     *bound = nullptr;
     const KernelTexture& t = k.textures[slot];
     if (t.kind == kTexNone || t.fbTarget != 0) return true;
-    const std::string name = nameOf(k);
-    const uint32_t of = t.kind == kTexImage && t.levelOf != 0 ? t.levelOf - 1u : slot;
+    const uint32_t of = texture_state::placeOf(t, slot);
     const Texture* x = of < b.textures.size() ? b.textures[of] : nullptr;
-    if (t.isNull || (b.nullMask >> slot & 1) != 0) return true;   // (an empty view: zeros)
-    if (x == nullptr) return nulls || refuse(why, name + ": no texture bound at index " + n(of));
-    if (!x->isShaped(t)) {
-        return refuse(why, name + " reads texture " + n(of) + " as " + dimOf(t) + (t.isArray ? " array" : "") + " texture, and it is of type " + n(uint32_t(x->type())));
-    }
-    if (t.element != x->info().element) return refuse(why, name + " reads texture " + n(of) + ", a " + x->info().name + ", as a texture of another kind of number");
-    if (t.kind == kTexImage && t.write && (x->usage() & kTextureUsageWrite) == 0) {
-        return refuse(why, "texture " + n(of) + " was made without shader-write usage; " + name + " writes it");
-    }
-    if (x->contents() == nullptr) return refuse(why, "texture " + n(of) + "'s memory is mapped nowhere in this process");
+    if (t.isNull || (b.nullMask >> slot & 1) != 0 || (x == nullptr && nulls)) return true;   // (an empty view: zeros)
+    const texture_state::Refusal r = texture_state::check(t, of, texture_state::boundOf(x, texture_state::Bound::kFarAway));
+    if (r.what != texture_state::Refusal::kNone) return refuse(why, texture_state::words(r, nameOf(k), x));
     *bound = x;
     return true;
 }

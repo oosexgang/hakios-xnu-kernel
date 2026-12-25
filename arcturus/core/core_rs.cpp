@@ -23,6 +23,7 @@
 #include "adreno/stage_state.hpp"
 #include "core/dispatch_state.hpp"
 #include "core/draw_state.hpp"
+#include "core/texture_state.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
 #include "adreno/draw_groups.hpp"
@@ -564,6 +565,20 @@ Refusal checkPrivateRust(const Private& p) {
 }
 
 }  // namespace stage_state
+
+namespace texture_state {
+
+static_assert(sizeof(KernelTexture) == 11 && offsetof(KernelTexture, write) == 6 && offsetof(KernelTexture, levelOf) == 9 && kTexImage == 2 && kTexDimMS == 5 &&
+                  sizeof(Bound) == 16 && sizeof(Refusal) == 56 && Refusal::kUnmapped == 6 && kTextureUsageWrite == 2 && uint32_t(TextureType::k3D) == 7,
+              "rust/src/texture_state.rs");
+
+Refusal checkRust(const KernelTexture& asked, uint32_t at, const Bound& bound) {
+    Refusal refused;
+    arcturus_rs_texture_check(&asked, at, &bound, &refused);
+    return refused;
+}
+
+}  // namespace texture_state
 
 namespace dispatch_state {
 

@@ -15,6 +15,7 @@
 #include "adreno/draw_packets.hpp"
 #include "core/draw_state.hpp"
 #include "core/texture.hpp"
+#include "core/texture_state.hpp"
 #include "adreno/packets.hpp"
 #include "core/refusal.hpp"
 #include "adreno/render_pass.hpp"
@@ -49,7 +50,6 @@ struct StageNameOf {
     const Stage& s;
 };
 std::string operator+(StageNameOf a, const char* b) { return std::string(stageName(a.s)) + b; }
-std::string operator+(const std::string& a, StageNameOf b) { return a + stageName(b.s); }
 
 // The colour target as RB_MRT[0], SP_FS_MRT_REG[0] and the sRGB registers name it, off the Texture's own fields: the
 // format's .rb column is its .tex one for every served format (fd6_format_table.c's VTC rows: RGBA8 :163, BGRA8 :174,
@@ -136,8 +136,6 @@ struct StageTextures {
     uint32_t sampWords[kMaxDrawTextureSlots][4] = {};
 };
 
-const char* elementOf(uint8_t e) { return e == kElemFloat ? "float" : e == kElemUint ? "uint" : e == kElemInt ? "int" : "?"; }
-
 bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, StageTextures* out, std::string* why, const GmemPlan* gmem = nullptr) {
     const Kernel& k = fs.k;
     const StageNameOf name{fs};
@@ -195,32 +193,16 @@ bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, S
             memcpy(out->texWords[t], d.dword, sizeof d.dword);
             continue;
         }
-        if (t >= b.textures.size() || b.textures[t] == nullptr) {
-            return refuse(why, name + ": no texture bound at index " + n(t));
+        const Texture* tex = t < b.textures.size() ? b.textures[t] : nullptr;
+        // The null texture's slot, bound by the draw (CommandQueue::nullTexture), is sampled in whatever dimension and class the
+        // shader asked for it in -- fixed_frag_lph_cph asks as 2D and as 3D through the one slot, and the table has no 17th for a
+        // second descriptor. One 2D 1x1 descriptor serves both: on the phone a 3D sample through it reads its one texel as the 2D
+        // sample does (probe 9s), so whatever is in that texel is what both read.
+        const bool null = tex != nullptr && (kt.isNull || ((b.nullMask >> t) & 1) != 0);
+        if (!null) {
+            const texture_state::Refusal r = texture_state::check(kt, t, texture_state::boundOf(tex, texture_state::Bound::kFlatImages));
+            if (r.what != texture_state::Refusal::kNone) return refuse(why, texture_state::words(r, stageName(fs), tex));
         }
-        const Texture* tex = b.textures[t];
-        if (kt.isNull || ((b.nullMask >> t) & 1) != 0) {
-            // The null texture's slot, bound by the draw (CommandQueue::nullTexture), and sampled in whatever dimension
-            // and class the shader asked for it in -- fixed_frag_lph_cph asks as 2D and as 3D through the one slot, and
-            // the table has no 17th for a second descriptor. One 2D 1x1 descriptor serves both: on the phone a 3D sample
-            // through it reads its one texel as the 2D sample does (probe 9s), so whatever is in that texel is what both read.
-            TexConst d = tex->sampledDescriptor();
-            memcpy(out->texWords[t], d.dword, sizeof d.dword);
-            continue;
-        }
-        if (!tex->isShaped(kt)) {
-            return refuse(why, name + " samples texture " + n(t) + " as " +
-                                   (kt.dim == kTexDim1D ? "1D" : kt.dim == kTexDim2D ? "2D" : kt.dim == kTexDim3D ? "3D" : kt.dim == kTexDimCube ? "a cube" : kt.dim == kTexDimMS ? "2D multisample" : "another kind") +
-                                   (kt.isArray ? " array" : "") + " and texture " + n(t) + " is of type " + n(uint32_t(tex->type())) +
-                                   ": 1D, 2D, 2D array, 2D multisample, cube and 3D, each as itself, are served in a draw");
-        }
-        if (kt.element != tex->info().element) {
-            return refuse(why, "texture " + n(t) + " is " + tex->info().name + " (" + elementOf(tex->info().element) + "); " + name + " reads it as texture2d<" +
-                                   elementOf(kt.element) + ">");
-        }
-        // (a texture made without shader-read usage is sampled all the same, as Apple's driver samples it -- Metal's
-        // tests layer alone holds a draw to the usage: PosterBoard's downsample_4_frag_lph samples a target it made
-        // as a render target only, and the draw was refused; a colour texture's layout here is the same whatever its usage)
         TexConst d = tex->sampledDescriptor();
         memcpy(out->texWords[t], d.dword, sizeof d.dword);
     }

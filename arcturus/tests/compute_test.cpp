@@ -685,10 +685,7 @@ TEST(a_texture_dispatch_that_does_not_fit_is_refused_before_anything_reaches_the
         CHECK(cb->dispatch(texCopyLike(), groups, local, bind({}, {u32.get(), writeOnly.get()})));
         if (!cb->error().empty()) std::printf("       %s\n", cb->error().c_str());
     }
-    // a sampler the kernel names with nothing at its index
-    CHECK(has(refused(r, texSampleLike(), bind({Binding{out.get(), 0}}, {rgba.get()})), "tex_sample_gid: no sampler bound at index 0"));
-    CHECK(has(refused(r, texSampleLike(), bind({Binding{out.get(), 0}}, {rgba.get()}, {nullptr})), "tex_sample_gid: no sampler bound at index 0"));
-    // ... and its buffer, as before
+    // its buffer, as before
     CHECK(has(refused(r, texSampleLike(), bind({}, {rgba.get()}, {&s})), "tex_sample_gid: no buffer bound at index 0"));
     // the kernel's own counts: NSAMP's 5 bits, UBO descriptors nobody binds, indices past the tables
     {
@@ -989,6 +986,18 @@ TEST(a_dispatch_of_tex_sample_gid_loads_the_sampler_it_was_given) {
     if (!s.lastDispatch.samp.empty()) CHECK_EQ(s.lastDispatch.samp[0].dword[0], 0x1b60u);
 }
 
+// a sampler the kernel names with nothing at its index is no reason to drop the dispatch: zeros, nearest and repeat, as in a draw
+TEST(a_dispatch_without_the_sampler_it_names_gets_one_of_zeros) {
+    Rig r;
+    auto rgba = texture(r, PixelFormat::kRGBA8Unorm, 8, 8, kTextureUsageRead);
+    auto out = buffer(r, 4096, 0);
+    for (const std::vector<const Sampler*>& none : {std::vector<const Sampler*>{}, std::vector<const Sampler*>{nullptr}}) {
+        const FakeGpu::Stats s = dispatched(r, texSampleLike(), bind({Binding{out.get(), 0}}, {rgba.get()}, none));
+        CHECK_EQ(s.lastDispatch.samplerCount, 1u);
+        CHECK(!s.lastDispatch.samp.empty() && s.lastDispatch.samp[0].dword[0] == 0);
+    }
+}
+
 TEST(a_buffer_slot_the_kernel_declares_nothing_under_gets_a_hole_and_a_declared_one_unbound_is_refused) {
     // compute_average_luma's shape: its constants at [[buffer(0)]] (a constant buffer: no SSBO), nothing at 1, its result
     // at [[buffer(2)]]; ir3 counts SSBOs 0..2. CoreAnimation binds 0 and 2, and the dispatch was refused for 1 -- which
@@ -1118,7 +1127,6 @@ TEST(the_three_texture_kernels_compiled_in_process_dispatch_on_the_fake) {
     CHECK_EQ(s.dispatches, 3u);
     // the refusals hold for the real kernels too
     CHECK(has(refused(r, copy->kernel, bind({}, {out.get()})), "tex_copy: no texture bound at index 1"));
-    CHECK(has(refused(r, sample->kernel, bind({Binding{result.get(), 0}}, {rgba.get()})), "tex_sample_gid: no sampler bound at index 0"));
     CHECK(has(refused(r, fill->kernel, bind({Binding{c.get(), 0}}, {in.get()})), "texture 0 was made without shader-write usage; tex_fill writes it"));
 }
 #endif

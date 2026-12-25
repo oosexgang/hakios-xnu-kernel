@@ -45,6 +45,7 @@ pub mod setup;
 pub mod shader_packets;
 pub mod spirv;
 pub mod stage_state;
+pub mod texture_state;
 mod tile;
 pub mod tile_packets;
 mod vertices;
