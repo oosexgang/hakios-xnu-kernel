@@ -111,6 +111,7 @@ A Mali, a PowerVR or a newer Adreno gets its speed from an executor of its own: 
 | `compiler/` | Apple's shaders taken in: `air/` reads their bitcode into Mesa's NIR, `compiler.cpp` takes that to the executor's own compiler, `link.cpp` joins two stages, `shader_cache.cpp` keeps what was compiled. `mesa/`: our patches to Mesa |
 | `adreno/` | One executor: NIR to ir3 (`compile.cpp`), a draw's packets (`render.cpp`), what lies around the draws (`render_pass.cpp`, `pass_packets.cpp`), the tiles (`render_gmem.cpp`), dispatches (`compute.cpp`), the way to the kernel (`iokit_transport.cpp`), and `fake_gpu.cpp`, which runs the packets in a test |
 | `cpu/` | The other: NIR to programs of its own, run on the phone's cores |
+| `vulkan/` | Those programs as SPIR-V, for a GPU whose Vulkan driver is there. Only the shaders so far: nothing draws with it yet |
 | `metal/` | The plug-in Metal loads: `plugin/`, a file a part, `plugin.h` first |
 | `rust/` | The parts that have moved to Rust, used with `RUST=1` ([its README](rust/README.md)); no phone has run them |
 | `helper/` | `arcturus-helper`, a program that looks into the shader caches and the logs |

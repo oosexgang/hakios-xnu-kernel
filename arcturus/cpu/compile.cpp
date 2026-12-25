@@ -1548,6 +1548,21 @@ class Processor final : public Backend {
         k.numwgConstRegid = kNoConstRegid;
         k.name = out.name.c_str();
         k.source = "";
+        return secondWay() == nullptr || compileAgain(t, out, why);
+    }
+    bool compileAgain(Translation& t, const KernelHome& out, std::string* why) {
+        std::string refused;
+        nir_shader* nir = secondWay()(t.nir->info.stage, out.k, options(why), &refused);
+        if (nir == nullptr) return refuse(why, refused);
+        ralloc_steal(t.mem, nir);
+        std::vector<uint32_t> words;
+        Facts facts;
+        if (!compileNir(nir, t.fbSamples, &words, &facts, why)) return false;
+        out.words = std::move(words);
+        if (listingsWanted()) out.listing = listing(out.words.data(), out.words.size());
+        out.k.words = out.words.data();
+        out.k.numWords = uint32_t(out.words.size());
+        out.k.instrlen = out.k.numWords / 32;
         return true;
     }
     // the tables the link and the draw's checks read. There are no registers: a number stands where one is written
@@ -1620,6 +1635,11 @@ class Processor final : public Backend {
 };
 
 }  // namespace
+
+SecondWay& secondWay() {
+    static SecondWay way = nullptr;
+    return way;
+}
 
 }  // namespace arcturus::engine::cpu
 

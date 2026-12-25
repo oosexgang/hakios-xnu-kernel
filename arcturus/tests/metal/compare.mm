@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "arcturus-engine/arcturus_engine.h"
+#include "tests/spirv/read_back.hpp"
 
 namespace {
 id<MTLDevice> gMetal;
@@ -728,6 +729,10 @@ void speed() {
 int main(int argc, char** argv) {
     @autoreleasepool {
         if (argc > 1) gOnly = argv[1];
+#ifdef ARCTURUS_ENGINE_RUST
+        const char* through = getenv("ARCTURUS_ENGINE_THROUGH_SPIRV");
+        arcturus::engine::vulkan::readBack(through != nullptr && *through == '1');
+#endif
         gMetal = MTLCreateSystemDefaultDevice();
         gMetalQueue = [gMetal newCommandQueue];
         gDevice = arcturus_engine_open_processor();
@@ -746,6 +751,10 @@ int main(int argc, char** argv) {
         textures();
         pictures();
         std::printf("%d compared, %d differ\n", gRan, gFailed);
+#ifdef ARCTURUS_ENGINE_RUST
+        const auto spirv = arcturus::engine::vulkan::readSoFar();
+        if (spirv.read != 0) std::printf("%u stages went through SPIR-V, %u refused\n", spirv.read, spirv.refused);
+#endif
     }
     return gFailed == 0 ? 0 : 1;
 }

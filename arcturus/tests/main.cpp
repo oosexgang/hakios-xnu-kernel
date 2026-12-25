@@ -1,9 +1,17 @@
+// ARCTURUS_ENGINE_THROUGH_SPIRV=1 (MESA=1 RUST=1): every stage compiled for the processor is written down as SPIR-V, read
+// back and run as that.
+#include <cstdlib>
 #include <cstring>
 
 #include "test.hpp"
+#include "tests/spirv/read_back.hpp"
 
 int main(int argc, char** argv) {
     int ran = 0;
+#if defined(ARCTURUS_ENGINE_MESA) && defined(ARCTURUS_ENGINE_RUST)
+    const char* through = std::getenv("ARCTURUS_ENGINE_THROUGH_SPIRV");
+    arcturus::engine::vulkan::readBack(through != nullptr && *through == '1');
+#endif
     for (const test::Case& c : test::cases()) {
         if (argc > 1 && strstr(c.name, argv[1]) == nullptr) {
             continue;

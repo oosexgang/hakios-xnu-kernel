@@ -15,6 +15,9 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/pass_packets.rs` | `adreno/pass_packets.cpp` | The packets around a pass's draws: how it starts, how what it drew gets into memory, and the 2D engine's fills and copies |
 | `src/a6xx.rs` | part of `arcturus/adreno/a6xx.hpp` | The registers and packets those write, by Mesa's names |
 | `src/tiles.rs` | part of `adreno/render_gmem.cpp` | How a pass's bins lie in the memory inside the GPU, and that memory given again among what was drawn into |
+| `src/program.rs` | `verify` in `cpu/exec.cpp`, for a second reader | The processor's program: its instructions, and what a program has to be before anybody reads it |
+| `src/spirv.rs` | | A SPIR-V module written section by section, its types and constants each once |
+| `src/to_spirv.rs`, `src/to_spirv/` | | That program written down as SPIR-V, for a Vulkan driver to compile. New here: there is no C++ of it |
 | `src/ffi.rs` | | What C++ calls, declared in `../core/core_rs.hpp`; the C++ interfaces over it are in `../core/core_rs.cpp` |
 
 ## Building and testing
@@ -29,6 +32,19 @@ RUST=1 bash userland/darwin/userland/arcturus.sh     # from the repository's top
 For the build machine any Rust from 1.88 on should do; it was tried with one, the nightly of 2026-12-24. For iOS it has
 to be a nightly with the `rust-src` component: there is no library built beforehand for arm64e, so `core` is compiled with
 the crate, out of the sources that component brings. Nothing is downloaded by any of these.
+
+### SPIR-V, held to a GPU
+
+There is no Vulkan driver on the build machine, so a module is checked by going back. Mesa's own reader (`spirv_to_nir`, the
+one its Vulkan drivers use) takes it, its validator looks at the result, and the engine compiles that for the processor
+and runs it in place of the original (`arcturus/tests/spirv/read_back.cpp`):
+
+```sh
+make compare MESA=1 RUST=1                                  # on a Mac: straight, and then through SPIR-V
+ARCTURUS_ENGINE_THROUGH_SPIRV=1 make test MESA=1 RUST=1     # the engine's own tests that way
+```
+
+It says that a module means what the shader meant. It does not say that some phone's driver takes it.
 
 ## Rules
 

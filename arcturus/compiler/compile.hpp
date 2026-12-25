@@ -80,6 +80,12 @@ public:
 Backend* adrenoBackend();      // adreno/compile.cpp
 Backend* processorBackend();   // cpu/compile.cpp
 Backend* backend();            // target()'s
+namespace cpu {
+// A test's: what a stage compiled for the processor, its tables filled, is made of once more: another NIR in the same
+// numbers (tests/spirv/read_back.cpp). Null: there is none; a null answer refuses the stage
+using SecondWay = nir_shader* (*)(gl_shader_stage stage, const Kernel& k, const nir_shader_compiler_options* options, std::string* why);
+SecondWay& secondWay();
+}  // namespace cpu
 
 using refusal::refuse;
 

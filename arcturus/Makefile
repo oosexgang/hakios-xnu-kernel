@@ -86,7 +86,9 @@ endif
 CORE      = $(wildcard core/*.cpp compiler/*.cpp cpu/*.cpp vulkan/*.cpp) $(filter-out adreno/fake_gpu.cpp adreno/iokit_transport.cpp,$(wildcard adreno/*.cpp))
 INTERNAL  = $(wildcard core/*.hpp compiler/*.hpp cpu/*.hpp adreno/*.hpp vulkan/*.hpp include/arcturus-engine/*.h)
 HOST      = $(CORE) adreno/fake_gpu.cpp
-TESTS     = $(wildcard tests/*_test.cpp) tests/main.cpp
+# (what reads SPIR-V back, for the comparisons with a Mac's GPU too)
+READ_BACK = tests/spirv/read_back.cpp
+TESTS     = $(wildcard tests/*_test.cpp) tests/main.cpp $(READ_BACK)
 
 # (what a build of the core for this machine takes, for a script that makes its own: tests/plugin/arcturus-plugin-test.sh)
 sources:
@@ -146,7 +148,7 @@ test: $(HOSTOUT)/tests $(if $(strip $(MESA)),$(KERNEL_BC))
 	$(HOSTOUT)/tests
 
 # (what the processor draws held to what a real GPU draws: tests/metal/compare.mm)
-$(HOSTOUT)/compare: $(call objects,tests/metal/compare.mm $(HOST)) $(LIBRARIES)
+$(HOSTOUT)/compare: $(call objects,tests/metal/compare.mm $(READ_BACK) $(HOST)) $(LIBRARIES)
 	$(LINK) -framework Metal -framework Foundation
 
 # (the PVRTC decoder held to this Mac's GPU, which reads the format: tests/metal/pvrtc.mm; no compiler is needed)
@@ -163,8 +165,10 @@ $(HOSTOUT)/texels: $(call objects,tests/metal/texels.mm $(HOST)) $(LIBRARIES)
 compare-texels: $(HOSTOUT)/texels
 	$(HOSTOUT)/texels
 
+# (with the parts in Rust a second time, every shader by way of SPIR-V)
 compare: $(HOSTOUT)/compare
 	$(HOSTOUT)/compare
+	$(if $(strip $(RUST)),ARCTURUS_ENGINE_THROUGH_SPIRV=1 $(HOSTOUT)/compare)
 
 tsan:
 	$(MAKE) test SAN=thread
