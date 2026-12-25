@@ -42,6 +42,7 @@ LAYOUT = {
     'darwin_host': 24,
     'darwin_surface': 40,
     'darwin_show': 24,
+    'darwin_promise': 8,
     'darwin_boot_progress': 8,
     'darwin_worked': 40,
     'darwin_motion_wait': 40,
