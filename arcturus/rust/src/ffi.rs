@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{assemble, attributes, blend, blit, clears, cover, depth, descriptors, dispatch_packets, dispatch_state, draw_buffers, draw_groups, draw_packets, draw_state, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pass_state, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, stage_state, texture_state, tile_packets, tiles, to_spirv, target, tile, vertices};
+use crate::{assemble, attributes, blend, blit, clears, copy_state, cover, depth, descriptors, dispatch_packets, dispatch_state, draw_buffers, draw_groups, draw_packets, draw_state, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pass_state, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, stage_state, texture_state, tile_packets, tiles, to_spirv, target, tile, vertices};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -889,6 +889,16 @@ pub unsafe extern "C" fn arcturus_rs_pass_check(s: *const pass_state::State, win
             Err(why) => refused.write(why),
         }
     }
+}
+
+/// [`copy_state::check`]: the number of what refused it.
+///
+/// # Safety
+/// `s` is there.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_copy_check(s: *const copy_state::State) -> u32 {
+    // SAFETY: the caller's word.
+    unsafe { copy_state::check(&*s) as u32 }
 }
 
 /// [`texture_state::check`]: what refused it, [`texture_state::Refusal::NONE`] where nothing did.
@@ -2674,6 +2684,7 @@ mod tests {
         assert_eq!(crate::stage_state::What::Private as u32, 17);
         assert_eq!((size_of::<crate::pass_state::Attachment>(), size_of::<crate::pass_state::State>(), size_of::<crate::pass_state::Window>()), (52, 32, 12));
         assert_eq!((size_of::<crate::pass_state::Refusal>(), crate::pass_state::What::StencilStore as u32), (8, 14));
+        assert_eq!((size_of::<crate::copy_state::Side>(), size_of::<crate::copy_state::State>(), crate::copy_state::Refusal::Unmapped as u32), (60, 128, 15));
         assert_eq!((size_of::<crate::texture_state::Asked>(), size_of::<crate::texture_state::Bound>(), size_of::<crate::texture_state::Refusal>()), (11, 16, 56));
         assert_eq!(crate::texture_state::What::Unmapped as u32, 6);
         assert_eq!((size_of::<crate::dispatch_state::State>(), size_of::<crate::dispatch_state::Refusal>(), crate::dispatch_state::What::Shared as u32), (44, 56, 6));

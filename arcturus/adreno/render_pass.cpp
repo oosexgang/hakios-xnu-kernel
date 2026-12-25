@@ -14,6 +14,7 @@
 #include "core/colour.hpp"
 #include "core/command_render.hpp"
 #include "adreno/pass_packets.hpp"
+#include "core/copy_state.hpp"
 #include "core/pass_state.hpp"
 #include "core/refusal.hpp"
 #include "core/rows.hpp"
@@ -323,60 +324,11 @@ uint32_t halfBitsOf(float f) { return halfOf(f); }
 bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, BlitRect s, const Texture& dst, uint32_t dstLevel, BlitRect d, bool linear,
                 uint64_t table, uint8_t* tableCpu, std::string* why, const Options& o) {
     const FormatInfo &sf = src.info(), &df = dst.info();
-    if (sf.depth || df.depth) {
-        return refuse(why, std::string("a copy of a ") + (sf.depth ? sf.name : df.name) + " texture: a depth texture is tiled, the 2D copy is written for linear ones");
-    }
-    // A compressed texture on either side (UBWC, read and written by the 2D engine through its flag buffer as turnip's
-    // r2d_src and r2d_dst do over a UBWC view): a copy of its own format, pixel for pixel, of its one level -- or a
-    // multisample attachment's resolve into one, which turnip's resolve_sysmem sends through the same r2d_dst. A scale, a
-    // filter or a turn into or out of one is nothing anything here asks for, and is refused rather than sent unmeasured
-    if ((src.compressed() || dst.compressed()) &&
-        (sf.fmt6 != df.fmt6 || sf.swap != df.swap || srcLevel != 0 || dstLevel != 0 || linear || o.rotate2d != 0 || s.w != d.w || s.h != d.h)) {
-        return refuse(why, std::string("a copy ") + (src.compressed() ? "from" : "into") + " a compressed texture: of its own format, pixel for pixel, unturned, " +
-                               "from and into level 0 is what is served");
-    }
-    if (sf.fmt6 != df.fmt6 || sf.swap != df.swap) {
-        return refuse(why, std::string("a copy from ") + sf.name + " to " + df.name + ": the two must be one pixel format (an sRGB pair is one)");
-    }
-    if (srcLevel >= src.levels() || dstLevel >= dst.levels()) {
-        return refuse(why, "a copy from mip level " + n(srcLevel) + " of " + n(src.levels()) + " into level " + n(dstLevel) + " of " + n(dst.levels()));
-    }
-    if (s.slice >= src.slices() || d.slice >= dst.slices()) {
-        return refuse(why, "a copy from slice " + n(s.slice) + " of " + n(src.slices()) + " into slice " + n(d.slice) + " of " + n(dst.slices()));
-    }
+    if (!copy_state::check(src, srcLevel, s, dst, dstLevel, d, linear, o.rotate2d, copy_state::State::kTiledDepth, why)) return false;
     const TextureLevel SL = src.level(srcLevel), DL = dst.level(dstLevel);
-    auto inside = [](const BlitRect& r, const TextureLevel& l) { return r.w != 0 && r.h != 0 && uint64_t(r.x) + r.w <= l.width && uint64_t(r.y) + r.h <= l.height; };
-    if (!inside(s, SL) || !inside(d, DL)) {
-        return refuse(why, "a copy of " + n(s.w) + " x " + n(s.h) + " at (" + n(s.x) + ", " + n(s.y) + ") of a " + n(SL.width) + " x " + n(SL.height) + " level into " +
-                               n(d.w) + " x " + n(d.h) + " at (" + n(d.x) + ", " + n(d.y) + ") of a " + n(DL.width) + " x " + n(DL.height) + " one: a rectangle outside its level or empty");
-    }
-    // a quarter turn (ROTATE_90, ROTATE_270) lays a W x H rectangle down as H x W: that is the copy's own size, not a
-    // scale, and the engine is asked for nothing it has not been measured doing (the probe's rotations), so it is copied
-    // pixel for pixel or refused
-    if (o.rotate2d > 5) {
-        return refuse(why, "a copy turned by rotation " + n(o.rotate2d) + ": a6xx_rotation has 0 to 5");
-    }
-    const bool quarter = o.rotate2d == 1 || o.rotate2d == 3;
-    const bool scaled = quarter ? (s.w != d.h || s.h != d.w) : (s.w != d.w || s.h != d.h);
-    if (o.rotate2d != 0 && (scaled || linear || src.samples() != 1)) {
-        return refuse(why, "a turned copy that scales, filters or resolves: " + n(s.w) + " x " + n(s.h) + " into " + n(d.w) + " x " + n(d.h) +
-                               " by rotation " + n(o.rotate2d) + " is copied pixel for pixel or not at all");
-    }
-    // A multisample source is a resolve (turnip's resolve_sysmem through r2d): the engine reads its SAMPLES samples a
-    // pixel and, for a float or unorm format, averages them (fdl6_view_init's samples_average); an integer one takes
-    // sample 0, as Metal's resolve of an integer attachment does. Nothing is written into a multisample texture here.
-    if (dst.samples() != 1) {
-        return refuse(why, "a copy into a multisample texture: its samples are drawn, cleared or resolved from, not copied into");
-    }
-    if (src.samples() != 1 && (scaled || linear)) {
-        return refuse(why, "a resolve that scales or filters: a multisample source is resolved pixel for pixel");
-    }
-    if (linear && scaled && sf.element != kElemFloat) {
-        return refuse(why, std::string("a linear scale of ") + sf.name + ": an integer format is not filtered");
-    }
-    if (&src == &dst && srcLevel == dstLevel && s.slice == d.slice && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
-        return refuse(why, "a copy within one level whose two rectangles overlap: the engine reads and writes the same memory in no order");
-    }
+    const bool scaled = o.rotate2d == 0 && (s.w != d.w || s.h != d.h);
+    // (a multisample source is a resolve, turnip's resolve_sysmem through r2d: the engine reads its SAMPLES samples a pixel and, for
+    // a float or unorm format, averages them, fdl6_view_init's samples_average; an integer one takes sample 0, as Metal's does)
     // The formats the engine is given: the texture's own, or -- for a copy of a format whose intermediate is not worked
     // out below, pixel for pixel and unscaled -- a format of the same size that moves the bits as they are: 8-bit unorm
     // for 1, 2 and 4 bytes (a unorm8 copy is exact), 32-bit uint pairs and quads for 8 and 16. RGBA8Snorm and

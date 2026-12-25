@@ -30,6 +30,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/shader_packets.rs` | `adreno/shader_packets.hpp` | What the packets of a draw and of a dispatch have in common: a stage's program and constants, and their loads |
 | `src/dispatch_packets.rs` | `adreno/dispatch_packets.cpp` | A dispatch's packets, from the numbers `compute.cpp` has made of it |
 | `src/stage_state.rs` | `adreno/stage_state.cpp` | whether a compiled stage may be drawn or dispatched with: its size, constants, tables, private memory |
+| `src/copy_state.rs` | `core/copy_state.cpp` | whether a copy between two textures, scaled, turned or a resolve, may be |
 | `src/pass_state.rs` | `core/pass_state.cpp` | whether a pass's attachments may be drawn into, and how much of them |
 | `src/clears.rs` | `core/clears.cpp` | what a clear colour comes to in the format it is cleared into |
 | `src/texture_state.rs` | `core/texture_state.cpp` | whether the texture bound at a slot is what the stage asks for there |

@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "core/clears.hpp"
+#include "core/copy_state.hpp"
 #include "core/job_checks.hpp"
 #include "core/pass_state.hpp"
 #include "core/refusal.hpp"
@@ -540,7 +541,7 @@ bool Recorder::dispatch(const Kernel& k, const uint32_t* groups, const Buffer* a
 
 bool Recorder::blit(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear, uint32_t rotation,
                     std::string* why) {
-    if (!check::blit(src, srcLevel, s, dst, dstLevel, d, linear, rotation, why)) return false;
+    if (!copy_state::check(src, srcLevel, s, dst, dstLevel, d, linear, rotation, copy_state::State::kHere, why)) return false;
     if (src.samples() != 1 && src.info().depth) return refuse(why, "a resolve of depths, which Vulkan 1.1 has not");
     endPass();
     const std::shared_ptr<Image> from = device_.image(src, 0, why), to = from != nullptr ? device_.image(dst, 0, why) : nullptr;

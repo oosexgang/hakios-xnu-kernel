@@ -48,6 +48,9 @@ struct Refusal;
 namespace clears {
 struct Channels;      // (clears.hpp)
 }
+namespace copy_state {
+struct State;         // (copy_state.hpp)
+}
 namespace pass_state {
 struct State;         // (pass_state.hpp)
 struct Window;
@@ -285,6 +288,8 @@ void arcturus_rs_stage_check(const arcturus::engine::stage_state::State* s, arct
 void arcturus_rs_private_check(const arcturus::engine::stage_state::Private* p, arcturus::engine::stage_state::Refusal* refused);
 // clears.hpp's
 void arcturus_rs_clear_colour(arcturus::engine::clears::Channels of, const double* from, double* to);
+// copy_state.hpp's: a Refusal::What
+uint32_t arcturus_rs_copy_check(const arcturus::engine::copy_state::State* s);
 // pass_state.hpp's, the answer in REFUSED
 void arcturus_rs_pass_check(const arcturus::engine::pass_state::State* s, arcturus::engine::pass_state::Window* window, arcturus::engine::pass_state::Refusal* refused);
 // texture_state.hpp's, the answer in REFUSED

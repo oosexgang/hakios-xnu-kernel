@@ -44,6 +44,9 @@ tags yet, so the current work is one section.
   has it. A pass's attachments, and whether a stage gives the floats or the whole numbers its targets hold, are checked by one
   set of rules on Adreno, the processor and Vulkan. **Not seen on a phone yet.**
 
+- **Copies between textures are held to one set of rules too**, on Adreno, the processor and Vulkan. A resolve asked for with a filter
+  and no scale, which needs none, is done on Adreno as on the other two. **Not seen on a phone yet.**
+
 - **A dispatch too.** Its grid and threadgroup are held against one set of rules by Adreno, the processor and Vulkan. A grid of
   more threads along an axis than 32 bits count is refused by all three, where only Adreno did.
 

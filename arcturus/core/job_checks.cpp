@@ -64,38 +64,6 @@ bool dispatch(const Kernel& k, const uint32_t* groups, const uint32_t local[3], 
     return true;
 }
 
-bool blit(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear, uint32_t rotation,
-          std::string* why) {
-    const FormatInfo &sf = src.info(), &df = dst.info();
-    if (sf.twoPlane || df.twoPlane) return refuse(why, std::string("a copy of a ") + (sf.twoPlane ? sf.name : df.name) + " texture: it is two planes of different sizes");
-    // (one memory layout: an sRGB format and its plain one are)
-    if (sf.bytesPerPixel != df.bytesPerPixel || sf.swap != df.swap || sf.fmt6 != df.fmt6 || sf.depth != df.depth) {
-        return refuse(why, std::string("a copy from ") + sf.name + " to " + df.name + ": the two must be one pixel format (an sRGB pair is one)");
-    }
-    if (srcLevel >= src.levels() || dstLevel >= dst.levels()) {
-        return refuse(why, "a copy from mip level " + n(srcLevel) + " of " + n(src.levels()) + " into level " + n(dstLevel) + " of " + n(dst.levels()));
-    }
-    if (s.slice >= src.slices() || d.slice >= dst.slices()) {
-        return refuse(why, "a copy from slice " + n(s.slice) + " of " + n(src.slices()) + " into slice " + n(d.slice) + " of " + n(dst.slices()));
-    }
-    const TextureLevel SL = src.level(srcLevel), DL = dst.level(dstLevel);
-    auto inside = [](const render::BlitRect& r, const TextureLevel& l) { return r.w != 0 && r.h != 0 && uint64_t(r.x) + r.w <= l.width && uint64_t(r.y) + r.h <= l.height; };
-    if (!inside(s, SL) || !inside(d, DL)) {
-        return refuse(why, "a copy of " + n(s.w) + " x " + n(s.h) + " at (" + n(s.x) + ", " + n(s.y) + ") into " + n(d.w) + " x " + n(d.h) + " at (" + n(d.x) + ", " + n(d.y) +
-                               "): a rectangle outside its level or empty");
-    }
-    if (rotation > 5) return refuse(why, "a copy turned by rotation " + n(rotation) + ": there are 0 to 5");
-    const bool quarter = rotation == 1 || rotation == 3;
-    const bool scaled = quarter ? (s.w != d.h || s.h != d.w) : (s.w != d.w || s.h != d.h);
-    if (rotation != 0 && (scaled || linear || src.samples() != 1)) return refuse(why, "a turned copy that scales, filters or resolves: it is copied pixel for pixel or not at all");
-    if (dst.samples() != 1) return refuse(why, "a copy into a multisample texture: its samples are drawn, cleared or resolved from, not copied into");
-    if (src.samples() != 1 && scaled) return refuse(why, "a resolve that scales: a multisample source is resolved pixel for pixel");
-    if (linear && scaled && sf.element != kElemFloat) return refuse(why, std::string("a linear scale of ") + sf.name + ": an integer format is not filtered");
-    if ((scaled || rotation != 0) && (sf.blockW > 1 || sf.blockH > 1)) return refuse(why, std::string("a scaled or turned copy of ") + sf.name + ": its blocks are copied whole");
-    if (src.contents() == nullptr || dst.contents() == nullptr) return refuse(why, "a copy of a texture whose memory is mapped nowhere in this process");
-    return true;
-}
-
 bool texture(const Kernel& k, uint32_t slot, const Bindings& b, bool nulls, const Texture** bound, std::string* why) {
     *bound = nullptr;
     const KernelTexture& t = k.textures[slot];

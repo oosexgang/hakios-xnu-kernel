@@ -25,6 +25,7 @@
 #include "adreno/stage_state.hpp"
 #include "core/dispatch_state.hpp"
 #include "core/clears.hpp"
+#include "core/copy_state.hpp"
 #include "core/draw_state.hpp"
 #include "core/pass_state.hpp"
 #include "core/texture_state.hpp"
@@ -708,6 +709,35 @@ TEST(rust_checks_a_stage_as_cpp_does) {
         CHECK(refused[what] >= 100);
     }
     CHECK(refused[Refusal::kNone] > 200000);
+}
+
+// copies of a few pixels between small levels, so that rectangles meet, touch edges and fall outside often
+TEST(rust_checks_a_copy_as_cpp_does) {
+    using namespace copy_state;
+    std::mt19937 random(3456);
+    auto upTo = [&](uint32_t n) { return uint32_t(random() % n); };
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    uint32_t wrong = 0, refused[Refusal::kUnmapped + 1] = {};
+    for (int round = 0; round < 1000000; round++) {
+        State s{};
+        s.turn = one(2) ? 0 : upTo(one(20) ? 9 : 6), s.is = upTo(16) & (one(3) ? 15u : 14u) & (one(4) ? 15u : 7u);
+        for (Side* x : {&s.from, &s.to}) {
+            x->format = 48 + one(40), x->order = one(40), x->bytes = 4u << one(40), x->samples = one(12) ? 4 : 1;
+            x->levels = 1 + upTo(3), x->level = one(40) ? x->levels : one(3) ? upTo(x->levels) : 0;
+            x->slices = 1 + upTo(3), x->width = 4 + upTo(12), x->height = 4 + upTo(12);
+            for (uint32_t bit : {Side::kPlanes, Side::kDepth, Side::kBlocks, Side::kCompressed, Side::kWhole, Side::kFarAway}) x->is |= one(bit == Side::kWhole ? 3 : 25) ? bit : 0u;
+            render::BlitRect& r = x->at;
+            r.slice = one(40) ? x->slices : upTo(x->slices), r.x = upTo(6), r.y = upTo(6), r.w = one(40) ? 0 : 1 + upTo(8), r.h = 1 + upTo(8);
+            if (one(100)) (one(2) ? r.w : r.y) = ~0u - upTo(3);
+        }
+        if (one(4)) s.to.is = s.from.is;
+        if (!one(3)) s.to.at.w = s.turn % 2 == 1 && s.turn < 4 ? s.from.at.h : s.from.at.w, s.to.at.h = s.turn % 2 == 1 && s.turn < 4 ? s.from.at.w : s.from.at.h;
+        const Refusal x = checkCpp(s), y = checkRust(s);
+        refused[x.what]++;
+        if (x.what != y.what && wrong++ == 0) printf("  round %d: %s; %s\n", round, words(x, s, "a", "b").c_str(), words(y, s, "a", "b").c_str());
+    }
+    CHECK_EQ(wrong, 0u);
+    for (uint32_t times : refused) CHECK(times > 100);
 }
 
 // passes of a few attachments, each number at an edge or past it now and then

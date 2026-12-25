@@ -5609,7 +5609,7 @@ TEST(a_multisample_texture_is_cleared_whole_and_resolved_to_the_mean) {
     expectRefusal(cb->error(), "a copy into a multisample texture: its samples are drawn, cleared or resolved from, not copied into");
     cb = r.queue->commandBuffer();
     CHECK(!cb->blit(*ms, 0, render::BlitRect{0, 0, 64, 64}, *out, 0, render::BlitRect{0, 0, 32, 32}, true));
-    expectRefusal(cb->error(), "a resolve that scales or filters: a multisample source is resolved pixel for pixel");
+    expectRefusal(cb->error(), "a resolve that scales: a multisample source is resolved pixel for pixel");
 }
 
 // A depth texture sampled (a shadow map's lookup): tri_shadow_fs compares each pixel's texel of a Depth32Float texture

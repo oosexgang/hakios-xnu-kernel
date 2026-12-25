@@ -23,6 +23,7 @@
 #include "adreno/stage_state.hpp"
 #include "core/dispatch_state.hpp"
 #include "core/clears.hpp"
+#include "core/copy_state.hpp"
 #include "core/draw_state.hpp"
 #include "core/pass_state.hpp"
 #include "core/texture_state.hpp"
@@ -575,6 +576,16 @@ static_assert(sizeof(Channels) == 8 && Channels::kSmallFloat == 2 && Channels::k
 void colourRust(const Channels& of, const double from[4], double to[4]) { arcturus_rs_clear_colour(of, from, to); }
 
 }  // namespace clears
+
+namespace copy_state {
+
+static_assert(sizeof(Side) == 60 && offsetof(Side, at) == 40 && offsetof(render::BlitRect, slice) == 16 && sizeof(State) == 128 && Side::kFarAway == 32 &&
+                  State::kTiledDepth == 8 && Refusal::kUnmapped == 15,
+              "rust/src/copy_state.rs");
+
+Refusal checkRust(const State& s) { return {arcturus_rs_copy_check(&s)}; }
+
+}  // namespace copy_state
 
 namespace pass_state {
 

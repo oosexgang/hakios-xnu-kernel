@@ -15,6 +15,7 @@ pub mod attributes;
 pub mod blend;
 pub mod blit;
 pub mod clears;
+pub mod copy_state;
 pub mod cover;
 pub mod depth;
 pub mod descriptors;

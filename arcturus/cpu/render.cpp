@@ -34,6 +34,7 @@
 #include "cpu/target.hpp"
 #include "cpu/tile.hpp"
 #include "cpu/vertices.hpp"
+#include "core/copy_state.hpp"
 #include "core/job_checks.hpp"
 #include "core/pass_state.hpp"
 #include "core/refusal.hpp"
@@ -639,7 +640,7 @@ namespace {
 
 bool blitOf(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear, uint32_t rotation,
             Blit* out, std::string* why) {
-    if (!check::blit(src, srcLevel, s, dst, dstLevel, d, linear, rotation, why)) return false;
+    if (!copy_state::check(src, srcLevel, s, dst, dstLevel, d, linear, rotation, copy_state::State::kHere, why)) return false;
     const FormatInfo& sf = src.info();
     const bool filtered = src.samples() != 1 || (linear && (s.w != d.w || s.h != d.h));
     if (filtered && !formatServed(src.format())) return refuse(why, std::string("a filtered copy of ") + sf.name + ": the processor has no decoder for it");
