@@ -9,6 +9,7 @@
 #include <cstdlib>
 
 #include "adreno/a6xx.hpp"
+#include "core/compute.hpp"
 #include "core/gpu.hpp"
 #include "core/metallib.hpp"
 #include "adreno/pm4.hpp"
@@ -16,6 +17,7 @@
 #include "core/gpu_lists.hpp"
 #include "core/layout.hpp"
 #include "compiler/link.hpp"
+#include "adreno/dispatch_packets.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
 #include "adreno/draw_groups.hpp"
@@ -312,6 +314,28 @@ Done appendRust(pm4::Stream& to, const draw_packets::Draw& d, Groups& groups, ui
 }
 
 }  // namespace draw_groups
+
+namespace dispatch_packets {
+
+static_assert(sizeof(Dispatch) == 192 && offsetof(Dispatch, kernel) == 16 && offsetof(Dispatch, groups) == 136 && offsetof(Dispatch, shared) == 160 &&
+                  offsetof(Dispatch, params) == 188,
+              "rust/src/dispatch_packets.rs");
+static_assert(compute::kTableIbosAt == 0 && compute::kTableTexConstAt == 4096 && compute::kTableTexSampAt == 6144 && compute::kTableTimestampsAt == 6720 &&
+                  compute::kTableIndirectAt == 6736 && compute::kTableBorderColorAt == 6784 && a6xx::kThreadsizeBase == 64,
+              "rust/src/dispatch_packets.rs");
+
+void writeRust(pm4::Stream& stream, const Dispatch& d) {
+    static thread_local std::vector<uint32_t> kept(1024);   // (some 150, and the constants)
+    std::vector<uint32_t>& words = kept;
+    size_t count = arcturus_rs_dispatch(words.data(), words.size(), &d);
+    if (count > words.size()) {
+        words.resize(count);
+        count = arcturus_rs_dispatch(words.data(), words.size(), &d);
+    }
+    stream.appendWords(words.data(), count);
+}
+
+}  // namespace dispatch_packets
 
 namespace tile_packets {
 

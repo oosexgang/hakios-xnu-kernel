@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, spirv, tile_packets, tiles, to_spirv};
+use crate::{dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::slice;
@@ -446,6 +446,16 @@ pub unsafe extern "C" fn arcturus_rs_draw(
     }
 }
 
+/// [`dispatch_packets::write`]: how many words it is.
+///
+/// # Safety
+/// As [`packets`]; `dispatch` and all it names are there.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_dispatch(to: *mut u32, room: usize, dispatch: *const dispatch_packets::Dispatch) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { packets(to, room, |w| dispatch_packets::write(w, &*dispatch)) }
+}
+
 /// [`tile_packets::write`]: how many words it is.
 ///
 /// # Safety
@@ -653,7 +663,8 @@ mod tests {
         assert_eq!((size_of::<crate::rows::Rows>(), size_of::<crate::pass_packets::RowsAt>()), (48, 80));
         assert_eq!((size_of::<crate::pass_packets::Surface>(), size_of::<crate::pass_packets::Settle>()), (40, 24));
         assert_eq!((size_of::<crate::pass_packets::Fill>(), size_of::<crate::pass_packets::Copy>()), (72, 144));
-        assert_eq!((size_of::<crate::draw_packets::Range>(), size_of::<crate::draw_packets::Shader>()), (40, 120));
+        assert_eq!((size_of::<crate::shader_packets::Range>(), size_of::<crate::shader_packets::Shader>()), (40, 120));
+        assert_eq!(size_of::<crate::dispatch_packets::Dispatch>(), 192);
         assert_eq!((size_of::<crate::draw_packets::Fragment>(), size_of::<crate::draw_packets::VertexFetch>()), (132, 880));
         assert_eq!((size_of::<crate::draw_packets::Colour>(), size_of::<crate::draw_packets::Depth>()), (40, 40));
         assert_eq!(size_of::<crate::draw_packets::Draw>(), 592);

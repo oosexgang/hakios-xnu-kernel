@@ -28,9 +28,10 @@ tags yet, so the current work is one section.
 
 - **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
   compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it
-  away. A draw like the one before it: 1.4 µs became 0.32 on an M1, one of another program 2.5 became 1.0; in tiles the gain is
-  a fifth, 0.94 to 0.76. With it, two faults went: drawing in tiles, a draw could read the buffers of the one
-  before it, or run a program whose words had since changed. **Not on a phone yet.**
+  away. A draw like the one before it: 1.4 µs became 0.32 on an M1, one of another program 2.5 became 1.0; in tiles the gain
+  is a fifth, 0.94 to 0.76. A compute dispatch, written the same way: 0.82 became 0.28. With it, two faults went: drawing in
+  tiles, a draw could read the buffers of the one before it, or run a program whose words had since changed. **Not on a phone
+  yet.**
 
 - **iOS as an Android GSI, built in layers.** The kernel can be compiled as a Linux program and run on the Linux an Android
   phone already has: a system image DSU installs, the phone's own boot image and vendor partition untouched, the hardware

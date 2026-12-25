@@ -9,16 +9,12 @@
 #include <cstdint>
 
 #include "adreno/pm4.hpp"
+#include "adreno/shader_packets.hpp"
 #include "core/render.hpp"
 
 namespace arcturus::engine::draw_packets {
 
-// COUNT of them at AT
-template <typename T>
-struct Span {
-    const T* at = nullptr;
-    size_t count = 0;
-};
+using shader_packets::Range, shader_packets::Shader, shader_packets::Span;
 
 // The parts of a draw, in the order they are written. Up to kFsOutputs, but for the kConstants, a draw's program and pass
 // alone decide them: the numbers of render::kStatics* where there is one.
@@ -56,28 +52,6 @@ constexpr uint32_t kFsSamplersAt = kFsTexturesAt + kMaxDrawTextureSlots * 64;   
 constexpr uint32_t kVsTexturesAt = kFsSamplersAt + kMaxDrawTextureSlots * 16;
 constexpr uint32_t kVsSamplersAt = kVsTexturesAt + kMaxDrawTextureSlots * 64;
 constexpr uint32_t kCopiesAt = kVsSamplersAt + kMaxDrawTextureSlots * 16;
-
-// UNITS vec4 of constants for vec4 TO on: WORDS where there are any, else what is in memory at FROM -- copied to COPY_AT of
-// the draw's table first where that is not 0, FROM not being a multiple of 16
-struct Range {
-    uint64_t from = 0;
-    Span<uint32_t> words;
-    uint32_t to = 0, units = 0, copyAt = 0, pad = 0;
-};
-
-// What of a stage both kinds have. FULL and HALF are how many registers it takes, SAMPLERS ir3's num_samp, BUFFERS those it
-// stores into; TEXTURES and TEXTURE_SAMPLERS how many descriptors of each the table has.
-struct Shader {
-    enum Is : uint32_t { kMerged = 1, kEarlyPreamble = 2, kDoubled = 4, kWholeQuads = 8, kLods = 16 };
-    uint64_t code = 0, privateAt = 0;
-    Span<uint32_t> immediates;
-    Span<Range> ranges;
-    Span<uint32_t> ubos;
-    uint32_t privatePerFiber = 0, privatePerSp = 0, privatePerWave = 0;
-    uint32_t instructions = 0, constants = 0, samplers = 0, buffers = 0;
-    uint32_t full = 0, half = 0, branches = 0, is = 0;
-    uint32_t immediatesAt = 0, textures = 0, textureSamplers = 0;
-};
 
 // What a fragment stage reads and writes: registers, a6xx::kRegidNone for none. COLOURS is a slot's, HALF a bit for each
 // in a half register; VARYINGS the locations it reads.

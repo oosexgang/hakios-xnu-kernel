@@ -10,6 +10,7 @@
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn, missing_docs)]
 
 pub mod a6xx;
+pub mod dispatch_packets;
 pub mod draw_groups;
 pub mod draw_packets;
 pub mod ffi;
@@ -24,6 +25,7 @@ pub mod program;
 pub mod pvrtc;
 pub mod registers;
 pub mod rows;
+pub mod shader_packets;
 pub mod spirv;
 pub mod tile_packets;
 pub mod tiles;

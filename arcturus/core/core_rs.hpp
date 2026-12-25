@@ -27,6 +27,9 @@ struct Settle;        // (pass_packets.hpp)
 struct Fill;
 struct Copy;
 }  // namespace pass_packets
+namespace dispatch_packets {
+struct Dispatch;      // (dispatch_packets.hpp)
+}
 namespace draw_packets {
 struct Draw;          // (draw_packets.hpp)
 }
@@ -146,6 +149,8 @@ size_t arcturus_rs_tiles(uint32_t* to, size_t room, const arcturus::engine::tile
 size_t arcturus_rs_changed(uint32_t* to, size_t room, const uint32_t* from, size_t count, arcturus::engine::registers::Held* held, bool* forgot);
 // ...and of a draw's own packets (draw_packets.hpp's mostOf)
 size_t arcturus_rs_changed_draw(uint32_t* to, size_t room, const arcturus::engine::draw_packets::Draw* draw, arcturus::engine::registers::Held* held, bool* forgot);
+// dispatch_packets.hpp's write: how many words it is, whatever ROOM there was
+size_t arcturus_rs_dispatch(uint32_t* to, size_t room, const arcturus::engine::dispatch_packets::Dispatch* dispatch);
 // draw_groups.hpp's append: how many words the stream's are, never more than mostOfStream(COUNT)
 size_t arcturus_rs_draw_groups(uint32_t* to, size_t room, const uint32_t* from, size_t count, arcturus::engine::draw_groups::Groups* groups, uint32_t* slots,
                                size_t slot, uint32_t* place, size_t place_room, uint64_t gpu, const arcturus::engine::draw_groups::How* how,

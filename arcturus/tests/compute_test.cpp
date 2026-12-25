@@ -2,7 +2,10 @@
 // test here proves the stream is well formed and names only memory the GPU was given; what the kernel writes is the
 // phone's to prove (arcturus-engine-probe). The second half shows the fake can fail, one fault class at a time, by
 // mutating a dispatch it accepts into one it must refuse.
+#include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 
 #include "adreno/a6xx.hpp"
@@ -1422,4 +1425,28 @@ TEST(a_dispatch_samples_a_compressed_render_target_and_stores_into_none) {
     copy.textures[0].element = kElemFloat;
     copy.textures[1].element = kElemFloat;
     CHECK(has(refused(r, copy, bind({}, {c.get(), rows.get()})), "tex_copy addresses texture 0 as an image, and it is compressed"));
+}
+
+TEST(the_cost_of_a_dispatch_on_this_machine) {
+    Rig r;
+    auto out = buffer(r, 4096, 0), c = buffer(r, 64, 0x5678);
+    auto from = texture(r, PixelFormat::kRGBA8Uint, 64, 32), to = texture(r, PixelFormat::kRGBA8Uint, 64, 32);
+    const Kernel fill = kernels::fill_id_air, copy = texCopyLike();
+    const Bindings buffers = bind({Binding{out.get(), 0}, Binding{c.get(), 0}}, {}), textures = bind({}, {to.get(), from.get()});
+    const uint32_t local[3] = {64, 1, 1};
+    const char* env = getenv("ARCTURUS_ENGINE_BENCH");
+    const int rounds = env != nullptr ? atoi(env) : 3, dispatches = 100;
+    for (int shape = 0; shape < 2; shape++) {
+        double best = 1e30;
+        for (int round = 0; round < rounds; round++) {
+            auto cb = r.queue->commandBuffer();
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < dispatches; i++) CHECK(cb->dispatch(shape == 0 ? fill : copy, kGroups16, local, shape == 0 ? buffers : textures));
+            best = std::min(best, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / dispatches);
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+        }
+        std::printf("       %s: %.2f us a dispatch at best (%d a buffer, %d rounds)\n", shape == 0 ? "buffers" : "textures", best, dispatches, rounds);
+    }
 }

@@ -13,6 +13,7 @@
 #include <random>
 
 #include "core/core_rs.hpp"
+#include "adreno/dispatch_packets.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/draw_groups.hpp"
 #include "adreno/gmem_tiles.hpp"
@@ -587,6 +588,52 @@ TEST(rust_writes_a_draws_packets_as_cpp_does) {
         time("a draw with all its state", 0xfffff);
         time("...with its program's and pass's in groups", dp::kVsConstants | dp::kFsConstants | dp::kBuffers | dp::kFsTextures | dp::kVsTextures | dp::kFetch | dp::kRaster | dp::kViewport | dp::kBlending);
     }
+}
+
+TEST(rust_writes_a_dispatchs_packets_as_cpp_does) {
+    using namespace dispatch_packets;
+    std::mt19937_64 random(37);
+    auto word = [&] { return uint32_t(random() >> (32 + random() % 32)); };
+    auto at = [&] { return random() >> random() % 40; };
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    std::vector<uint32_t> pushed(4000);
+    for (uint32_t& w : pushed) w = word();
+    auto some = [&](size_t up) { return Span<uint32_t>{pushed.data() + random() % 64, size_t(random() % (up + 1))}; };
+    uint32_t wrong = 0;
+    size_t least = ~size_t(0), most = 0;
+    for (int round = 0; round < 60000; round++) {
+        Range ranges[4];
+        Dispatch d;
+        Shader& k = d.kernel;
+        k.code = at(), k.privateAt = one(2) ? 0 : at(), k.immediates = one(3) ? Span<uint32_t>{} : some(one(50) ? 2000 : 40);
+        k.ranges = {ranges, size_t(random() % 5)}, k.ubos = {pushed.data() + random() % 64, 2 * size_t(random() % 9)};
+        for (size_t i = 0; i < k.ranges.count; i++) {
+            Range& r = ranges[i];
+            r.from = at(), r.to = word(), r.units = uint32_t(random() % 64);
+            if (one(2) && r.units != 0) r.words = {pushed.data() + random() % 64, size_t(r.units) * 4};
+        }
+        for (uint32_t* v : {&k.privatePerFiber, &k.privatePerSp, &k.instructions, &k.samplers, &k.full, &k.half, &k.branches, &k.immediatesAt}) *v = word();
+        k.constants = one(4) ? word() : uint32_t(random() % 300), k.buffers = one(3) ? 0 : uint32_t(random() % 65);
+        k.privatePerWave = one(2), k.is = uint32_t(random() % 32), k.textures = one(2) ? 0 : uint32_t(random() % 33), k.textureSamplers = uint32_t(random() % 33);
+        d.table = at(), d.indirect = one(2) ? 0 : at();
+        for (uint32_t& g : d.groups) g = word();
+        for (uint32_t& l : d.local) l = one(20) ? word() : 1 + uint32_t(random() % 1024);
+        d.shared = one(3) ? 0 : uint32_t(random() % 40000), d.samplerStates = word(), d.preload = uint32_t(random() % 128);
+        d.groupId = uint32_t(random() % 256), d.localId = uint32_t(random() % 256), d.is = uint32_t(random() % 2048);
+        d.counts = one(2) ? -1 : int32_t(random() % 512), d.params = one(2) ? -1 : int32_t(random() % 512);
+        pm4::Stream a, b;
+        a.nop(3), b.nop(3);
+        writeCpp(a, d), writeRust(b, d);
+        if (a.words() != b.words() && wrong++ == 0) {
+            size_t i = 0;
+            while (i < a.size() && i < b.size() && a.words()[i] == b.words()[i]) i++;
+            printf("  round %d: %zu words and %zu, first apart at %zu: %08x %08x\n", round, a.size(), b.size(), i, i < a.size() ? a.words()[i] : 0,
+                   i < b.size() ? b.words()[i] : 0);
+        }
+        least = std::min(least, a.size()), most = std::max(most, a.size());
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(least < 80 && most > 2000);
 }
 
 TEST(rust_writes_a_tiled_passs_packets_as_cpp_does) {

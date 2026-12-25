@@ -7,6 +7,7 @@ use crate::ffi::Span;
 use crate::link::{Linkage, NO_REGISTER};
 use crate::packets::{hi, lo, when, Common};
 use crate::pm4::{Sink, Words};
+use crate::shader_packets::{constants, CACHED_CODE, control, load_code, private, shaders, Loads, Shader, Stage, CONSTANTS, SHADER};
 
 /// The parts of a draw (draw_packets.hpp: `Block`), in the order they are written.
 pub mod blocks {
@@ -31,16 +32,6 @@ pub mod blocks {
     pub const RASTER: u32 = 1 << 17;
     pub const VIEWPORT: u32 = 1 << 18;
     pub const BLENDING: u32 = 1 << 19;
-}
-
-/// Bits of [`Shader::is`].
-pub mod shaders {
-    #![allow(missing_docs)] // (the header has them)
-    pub const MERGED: u32 = 1;
-    pub const EARLY_PREAMBLE: u32 = 2;
-    pub const DOUBLED: u32 = 4;
-    pub const WHOLE_QUADS: u32 = 8;
-    pub const LODS: u32 = 16;
 }
 
 /// Bits of [`Fragment::is`].
@@ -91,8 +82,6 @@ const VS_SAMPLERS: u64 = VS_TEXTURES + 16 * 64;
 
 /// No location of the varyings' memory (a6xx.hpp: `kLocNone`).
 const NO_LOCATION: u32 = 0xff;
-/// The instructions preloaded at most, in units of 128 bytes (a6xx.hpp: `kInstrCacheSize`).
-const CACHED_CODE: u32 = 127;
 /// The colour targets of a stage (render.hpp: `kMaxColorOutputs`).
 const COLOURS: usize = 8;
 /// The attributes and the buffers of a vertex descriptor (render.hpp: `kMaxVertexAttributes`, `kMaxVertexBuffers`).
@@ -106,69 +95,6 @@ mod ij {
     pub(super) const LINEAR_PIXEL: usize = 4;
     pub(super) const LINEAR_CENTROID: usize = 5;
     pub(super) const LINEAR_SAMPLE: usize = 6;
-}
-
-/// Constants for a stage from vec4 `to` on: `words` where there are any, else what is in memory at `from`, copied to
-/// `copy_at` of the draw's table first where that is not 0.
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct Range<'a> {
-    /// where they are in memory
-    pub from: u64,
-    /// the constants themselves
-    pub words: Span<'a, u32>,
-    /// the first vec4 written
-    pub to: u32,
-    /// how many vec4
-    pub units: u32,
-    /// where in the table they are copied first
-    pub copy_at: u32,
-    /// (nothing)
-    pub pad: u32,
-}
-
-/// What of a stage both kinds have.
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct Shader<'a> {
-    /// where its instructions are
-    pub code: u64,
-    /// its private memory's address, 0 for none
-    pub private_at: u64,
-    /// the constants its code has in it
-    pub immediates: Span<'a, u32>,
-    /// the constants pushed out of its buffers
-    pub ranges: Span<'a, Range<'a>>,
-    /// the descriptors of its constant buffers, two words each
-    pub ubos: Span<'a, u32>,
-    /// private memory of a fiber, in bytes
-    pub private_per_fiber: u32,
-    /// ...of a processor
-    pub private_per_sp: u32,
-    /// not 0: it is laid out by the wave
-    pub private_per_wave: u32,
-    /// its size in units of 128 bytes
-    pub instructions: u32,
-    /// the vec4 of constants it has
-    pub constants: u32,
-    /// ir3's `num_samp`
-    pub samplers: u32,
-    /// the buffers it stores into
-    pub buffers: u32,
-    /// its registers
-    pub full: u32,
-    /// its half registers
-    pub half: u32,
-    /// how deep its branches go
-    pub branches: u32,
-    /// of [`shaders`]
-    pub is: u32,
-    /// the vec4 its immediates start at
-    pub immediates_at: u32,
-    /// the texture descriptors in the table
-    pub textures: u32,
-    /// the sampler descriptors
-    pub texture_samplers: u32,
 }
 
 /// A texture read before the stage starts (render.hpp: `SamplerPrefetch`).
@@ -433,15 +359,6 @@ const fn corner(x: u32, y: u32) -> u32 {
     x & 0xffff | y << 16
 }
 
-/// Where a stage's loads go and its registers are.
-struct Stage {
-    load: u32,
-    block: u32,
-    control: u32,
-    instructions: u32,
-    code: u32,
-    stack: u32,
-}
 const VERTEX: Stage = Stage {
     load: a6xx::CP_LOAD_STATE6_GEOM,
     block: 8, // (SB6_VS_SHADER)
@@ -462,34 +379,6 @@ const PIXEL: Stage = Stage {
 const VS_TEX: u32 = 0;
 const FS_TEX: u32 = 4;
 const IBO: u32 = 14;
-/// What is loaded: instructions (a sampler, a buffer), constants (a texture), descriptors of constant buffers.
-const SHADER: u32 = 0;
-const CONSTANTS: u32 = 1;
-const UBO: u32 = 2;
-
-/// `CP_LOAD_STATE6`'s first word, for what is in the packet, and for what is in memory.
-const fn load(kind: u32, block: u32, to: u32, units: u32) -> u32 {
-    to & 0x3fff | kind << 14 | block << 18 | units << 22
-}
-const IN_MEMORY: u32 = 2 << 16;
-
-trait Loads: Sink {
-    fn load_from(&mut self, opcode: u32, kind: u32, block: u32, to: u32, units: u32, from: u64) {
-        self.command(opcode, [load(kind, block, to, units) | IN_MEMORY, lo(from) & !3, hi(from)]);
-    }
-    /// `units` out of the packet: `data`, and zeros after it.
-    fn load_words(&mut self, s: &Stage, kind: u32, to: u32, units: u32, data: &[u32], zeros: usize) {
-        self.command_with(s.load, [load(kind, s.block, to, units), 0, 0], data, zeros);
-    }
-    /// The `units` descriptors at `from`, and the register that says where they are.
-    fn descriptors(&mut self, opcode: u32, kind: u32, block: u32, units: u32, from: u64, pointer: u32) {
-        self.load_from(opcode, kind, block, 0, units, from);
-        self.registers(pointer, [lo(from), hi(from)]);
-    }
-}
-
-impl<S: Sink> Loads for S {}
-
 /// The packets of `d` into `own`, those of the blocks in [`Draw::apart`] into `apart`.
 pub fn write(own: &mut Words, apart: &mut Words, d: &Draw) {
     write_own(own, d);
@@ -692,10 +581,6 @@ fn buffers(w: &mut impl Sink, d: &Draw) {
     }
 }
 
-/// What both stages' control registers have at the same places.
-fn control(s: &Shader) -> u32 {
-    (s.half << 1) & 0x7e | (s.full << 7) & 0x1f80 | (s.branches << 14) & 0xf_c000
-}
 fn vertex_control(s: &Shader) -> u32 {
     control(s) | when(s.is & shaders::MERGED != 0, 1 << 20) | when(s.is & shaders::EARLY_PREAMBLE != 0, 1 << 21)
 }
@@ -715,53 +600,16 @@ fn pixel_control(d: &Draw) -> u32 {
 fn code(w: &mut impl Sink, at: &Stage, s: &Shader, control: u32) {
     w.reg(at.control, control);
     w.reg(at.instructions, s.instructions);
-    w.registers(
-        at.code,
-        [
-            0,
-            lo(s.code),
-            hi(s.code),
-            s.private_per_fiber >> 9 & 0xff,
-            lo(s.private_at),
-            hi(s.private_at),
-            s.private_per_sp >> 12 & 0x3_ffff | when(s.private_per_wave != 0, 1 << 31),
-        ],
-    );
+    let [per_fiber, low, high, size] = private(s);
+    w.registers(at.code, [0, lo(s.code), hi(s.code), per_fiber, low, high, size]);
     w.reg(at.stack, s.private_per_sp >> 11 & 0x7_ffff);
-    w.load_from(at.load, SHADER, at.block, 0, s.instructions.min(CACHED_CODE), s.code);
-    let immediates = s.immediates.get();
-    if !immediates.is_empty() {
-        let units = immediates.len().div_ceil(4);
-        w.load_words(at, CONSTANTS, s.immediates_at, units as u32, immediates, 4 * units - immediates.len());
-    }
+    load_code(w, at, s, s.instructions.min(CACHED_CODE));
 }
 
 /// What a vertex stage reads its base vertex and first instance from.
 fn parameters(w: &mut impl Sink, d: &Draw) {
     if let Ok(to) = u32::try_from(d.params) {
         w.load_words(&VERTEX, CONSTANTS, to, 1, &[0, d.start, d.base_instance, 0], 0);
-    }
-}
-
-/// The constants its buffers hold, and the descriptors of those it reads as it runs.
-fn constants(w: &mut impl Sink, at: &Stage, s: &Shader, table: u64) {
-    for r in s.ranges.get() {
-        let mut from = r.from;
-        if r.copy_at != 0 {
-            // (the copy landed before the load reads it, and the micro engine caught up)
-            from = table.wrapping_add(r.copy_at.into());
-            w.command(a6xx::CP_MEMCPY, [r.units.wrapping_mul(4), lo(r.from), hi(r.from), lo(from), hi(from)]);
-            w.command(a6xx::CP_WAIT_MEM_WRITES, []);
-            w.command(a6xx::CP_WAIT_FOR_ME, []);
-        }
-        match r.words.get() {
-            [] => w.load_from(at.load, CONSTANTS, at.block, r.to, r.units, from),
-            words => w.load_words(at, CONSTANTS, r.to, r.units, words, 0),
-        }
-    }
-    let ubos = s.ubos.get();
-    if !ubos.is_empty() {
-        w.load_words(at, UBO, 0, (ubos.len() / 2) as u32, ubos, 0);
     }
 }
 

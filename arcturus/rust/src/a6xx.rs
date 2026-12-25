@@ -131,18 +131,40 @@ pub const SP_FS_TEX_COUNT: u32 = 0xa9a7;
 pub const SP_FS_PVT_MEM_HW_STACK_OFFSET: u32 = 0xa9a9;
 pub const SP_FS_TEX_SAMP: u32 = 0xa9e0;
 pub const SP_FS_TEX_CONST: u32 = 0xa9e4;
+pub const SP_CS_CTRL_REG0: u32 = 0xa9b0;
+pub const SP_CS_CTRL_REG1: u32 = 0xa9b1;
+pub const SP_CS_OBJ_FIRST_EXEC_OFFSET: u32 = 0xa9b3;
+pub const SP_CS_PVT_MEM_PARAM: u32 = 0xa9b6;
+pub const SP_CS_TEX_COUNT: u32 = 0xa9ba;
+pub const SP_CS_CONFIG: u32 = 0xa9bb;
+pub const SP_CS_INSTRLEN: u32 = 0xa9bc;
+pub const SP_CS_PVT_MEM_HW_STACK_OFFSET: u32 = 0xa9bd;
+pub const SP_CS_CNTL_0: u32 = 0xa9c2;
+pub const SP_CS_TEX_SAMP: u32 = 0xa9e2;
+pub const SP_CS_TEX_CONST: u32 = 0xa9e6;
+pub const SP_CS_IBO: u32 = 0xa9f2;
+pub const SP_CS_IBO_COUNT: u32 = 0xaa00;
+pub const SP_MODE_CONTROL: u32 = 0xab00;
 pub const SP_FS_CONFIG: u32 = 0xab04;
 pub const SP_FS_INSTRLEN: u32 = 0xab05;
 pub const SP_IBO: u32 = 0xab1a;
 pub const SP_IBO_COUNT: u32 = 0xab20;
+pub const SP_FLOAT_CNTL: u32 = 0xae04;
+pub const SP_PERFCTR_ENABLE: u32 = 0xae0f;
 pub const SP_TP_RAS_MSAA_CNTL: u32 = 0xb300;
 pub const SP_TP_SAMPLE_CONFIG: u32 = 0xb304;
+pub const SP_TP_MODE_CNTL: u32 = 0xb309;
 pub const HLSQ_VS_CNTL: u32 = 0xb800;
 pub const HLSQ_HS_CNTL: u32 = 0xb801;
 pub const HLSQ_DS_CNTL: u32 = 0xb802;
 pub const HLSQ_GS_CNTL: u32 = 0xb803;
 pub const HLSQ_FS_CNTL_0: u32 = 0xb980;
 pub const HLSQ_CONTROL_1_REG: u32 = 0xb982;
+pub const HLSQ_CS_CNTL: u32 = 0xb987;
+pub const HLSQ_CS_NDRANGE_0: u32 = 0xb990;
+pub const HLSQ_CS_CNTL_0: u32 = 0xb997;
+pub const HLSQ_CS_KERNEL_GROUP_X: u32 = 0xb999;
+pub const HLSQ_CS_CTRL_REG1: u32 = 0xb9d0;
 pub const HLSQ_FS_CNTL: u32 = 0xbb10;
 // (a tiled pass's)
 /// `VSC_STATE[pipe]`: a bit for each of its tiles that a primitive reaches
@@ -178,6 +200,7 @@ pub const CP_WAIT_MEM_WRITES: u32 = 0x12;
 pub const CP_WAIT_FOR_ME: u32 = 0x13;
 pub const CP_DRAW_INDIRECT_MULTI: u32 = 0x2a;
 pub const CP_LOAD_STATE6_GEOM: u32 = 0x32;
+pub const CP_EXEC_CS: u32 = 0x33;
 pub const CP_LOAD_STATE6_FRAG: u32 = 0x34;
 pub const CP_LOAD_STATE6: u32 = 0x36;
 pub const CP_DRAW_INDX_OFFSET: u32 = 0x38;
@@ -191,6 +214,7 @@ pub const CP_REG_TO_MEM: u32 = 0x3e;
 pub const CP_INDIRECT_BUFFER: u32 = 0x3f;
 pub const CP_COND_WRITE5: u32 = 0x45;
 pub const CP_COND_REG_EXEC: u32 = 0x47;
+pub const CP_EXEC_CS_INDIRECT: u32 = 0x41;
 pub const CP_SET_DRAW_STATE: u32 = 0x43;
 pub const CP_EVENT_WRITE: u32 = 0x46;
 pub const CP_SET_MODE: u32 = 0x63;
@@ -215,6 +239,8 @@ pub enum Event {
     BinningStarts = 0x2c,
     BinningEnds = 0x2d,
     CacheInvalidate = 0x31,
+    /// (nothing, but the registers go on to their other set)
+    Label = 0x3f,
 }
 
 /// `HLSQ_INVALIDATE_CMD`: every kind of pending load
@@ -234,6 +260,8 @@ pub const BINS_SYSMEM: u32 = 0xc0_0000;
 pub const BINS_LRZ_FEEDBACK: u32 = 0x300_0000;
 /// `CP_SET_MARKER`: `RM6_DIRECT_RENDER`
 pub const DIRECT_RENDER: u32 = 1;
+/// ...`RM6_COMPUTE`
+pub const COMPUTE: u32 = 8;
 /// `CP_BLIT`: `BLIT_OP_SCALE`
 pub const BLIT_SCALE: u32 = 3;
 /// `CP_WAIT_REG_MEM`: until the word in memory is equal, or is not, looked at every 16 cycles
