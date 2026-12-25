@@ -22,6 +22,7 @@
 #include "adreno/draw_packets.hpp"
 #include "adreno/draw_groups.hpp"
 #include "adreno/gmem_tiles.hpp"
+#include "core/draw_state.hpp"
 #include "core/gpu_lists.hpp"
 #include "core/layout.hpp"
 #include "compiler/link.hpp"
@@ -605,6 +606,58 @@ TEST(rust_writes_a_draws_packets_as_cpp_does) {
         };
         time("a draw with all its state", 0xfffff);
         time("...with its program's and pass's in groups", dp::kVsConstants | dp::kFsConstants | dp::kBuffers | dp::kFsTextures | dp::kVsTextures | dp::kFetch | dp::kRaster | dp::kViewport | dp::kBlending);
+    }
+}
+
+// states most of which may be, with each kind of fault now and then, and every blend there is of the first numbers past the last
+TEST(rust_checks_a_draws_state_as_cpp_does) {
+    using namespace draw_state;
+    std::mt19937 random(43);
+    auto upTo = [&](uint32_t n) { return uint32_t(random() % n); };
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    uint32_t wrong = 0, drawn = 0, nothing = 0;
+    std::map<uint32_t, uint32_t> refused;
+    auto agree = [&](const Refusal& a, const Refusal& b) {
+        refused[a.what]++;
+        if (memcmp(&a, &b, sizeof a) == 0) return true;
+        if (wrong++ == 0) printf("  refused %u and %u: %s; %s\n", a.what, b.what, words(a).c_str(), words(b).c_str());
+        return false;
+    };
+    const double odd[] = {0.0, -0.0, 0.5, 1e300, -1e300, 4294967296.0, 5e-324, HUGE_VAL, std::nan("")};
+    for (int round = 0; round < 300000; round++) {
+        State s{};
+        s.width = 1 + upTo(300), s.height = 1 + upTo(300);
+        auto side = [&](uint32_t most) { return one(60) ? odd[upTo(9)] : one(3) ? double(upTo(most)) : double(upTo(most * 16)) / 16.0; };
+        s.viewport = {side(one(3) ? 400 : 100) - 40, side(one(3) ? 400 : 100) - 40, side(400) + (one(9) ? 0 : 1), side(400) + (one(9) ? 0 : 1), one(300) ? odd[upTo(9)] : 0.25, one(300) ? odd[upTo(9)] : 1};
+        if (one(2)) s.scissor = {upTo(s.width), upTo(s.height), 1 + upTo(s.width), 1 + upTo(s.height)};
+        if (s.scissor.width != 0 && !one(8)) s.scissor.width = std::min(s.scissor.width, s.width - s.scissor.x), s.scissor.height = std::min(s.scissor.height, s.height - s.scissor.y);
+        if (one(100)) s.scissor.height = 0;
+        if (one(200)) s.scissor.x = ~0u - upTo(4);
+        for (float& f : s.bias) f = one(300) ? float(odd[7 + upTo(2)]) : float(upTo(5)) - 2;
+        s.primitive = upTo(one(60) ? 9 : 5), s.is = upTo(32) | (one(20) ? 0 : State::kCounter | State::kHasStencil), s.counting = upTo(one(60) ? 5 : 3), s.compare = upTo(one(60) ? 10 : 8);
+        s.cull = upTo(one(60) ? 5 : 3), s.winding = upTo(one(60) ? 4 : 2), s.indexType = upTo(one(60) ? 4 : 2);
+        s.count = one(60) ? 0 : 1 + upTo(300), s.instances = one(60) ? 0 : 1 + upTo(3);
+        auto place = [&](uint64_t* at, uint64_t* length, uint32_t size) {
+            *length = one(40) ? 6ull << 32 : 600 + upTo(2000), *at = one(40) ? ~0ull - upTo(9) : one(20) ? upTo(3000) : uint64_t(size) * upTo(60);
+        };
+        place(&s.indicesAt, &s.indicesLength, 4), place(&s.argumentsAt, &s.argumentsLength, 4), place(&s.countedAt, &s.countedLength, 8);
+        for (auto& f : s.faces) for (uint32_t& w : f) w = upTo(one(200) ? 12 : 8);
+        Window a{}, b{};
+        if (agree(checkCpp(s, &a), checkRust(s, &b)) && memcmp(&a, &b, sizeof a) != 0 && wrong++ == 0) {
+            printf("  round %d: %u %u %u %u and %u %u %u %u, %u and %u indices\n", round, a.drawn.x, a.drawn.y, a.drawn.width, a.drawn.height, b.drawn.x, b.drawn.y, b.drawn.width, b.drawn.height, a.maxIndices, b.maxIndices);
+        }
+        drawn += a.drawn.width != 0 && a.drawn.height != 0, nothing += a.scissor.width != 0 && a.drawn.width == 0;
+        ColorBlend c;
+        c.enabled = !one(4), c.rgbOp = upTo(one(20) ? 7 : 5), c.alphaOp = upTo(one(20) ? 7 : 5), c.writeMask = upTo(one(20) ? 20 : 16);
+        for (uint32_t* f : {&c.srcRgb, &c.dstRgb, &c.srcAlpha, &c.dstAlpha}) *f = upTo(one(20) ? 22 : one(4) ? 19 : 15);
+        const bool floats = !one(9), second = one(2);
+        agree(blendCpp(c, floats, second), blendRust(c, floats, second));
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(drawn > 30000 && nothing > 100);
+    for (uint32_t what = Refusal::kCompare; what <= Refusal::kNoSecond; what++) {
+        if (refused[what] == 0) printf("  never refused with %u\n", what);
+        CHECK(refused[what] != 0);
     }
 }
 

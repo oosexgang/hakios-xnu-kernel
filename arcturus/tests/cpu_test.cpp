@@ -401,7 +401,13 @@ TEST(processor_resolves_samples) {
         for (Vertex& x : v) color(x, 1, 1, 1, 1);
         Pipeline p;
         p.p.blend = adding();
-        s.add(p, v);
+        // (a pipeline made for one sample is drawn at the pass's: compare.mm holds it to the Mac's GPU)
+        s.draw.vertexCount = uint32_t(v.size());
+        p.p.samples = 1;
+        Bindings vs, fs;
+        auto corners = d.buffer(v.data(), v.size() * sizeof(Vertex));
+        vs.buffers = {Binding{corners.get(), 0}};
+        CHECK(s.cb->draw(p.p, s.pass, s.draw, vs, fs));
         finished(s.cb);
         const auto out = s.pixels<float>(flat);
         double covered = 0;

@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{assemble, attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_buffers, draw_groups, draw_packets, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target, tile, vertices};
+use crate::{assemble, attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_buffers, draw_groups, draw_packets, draw_state, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target, tile, vertices};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -841,6 +841,26 @@ pub unsafe extern "C" fn arcturus_rs_sampler_words(sampling: *const descriptors:
 pub unsafe extern "C" fn arcturus_rs_dispatch(to: *mut u32, room: usize, dispatch: *const dispatch_packets::Dispatch) -> usize {
     // SAFETY: the caller's word.
     unsafe { packets(to, room, |w| dispatch_packets::write(w, &*dispatch)) }
+}
+
+/// [`draw_state::check`]: what refused it, [`draw_state::Refusal::NONE`] where nothing did.
+///
+/// # Safety
+/// `s` is there, and `window` and `refused` are theirs alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_draw_check(s: *const draw_state::State, window: *mut draw_state::Window, refused: *mut draw_state::Refusal) {
+    // SAFETY: the caller's word.
+    unsafe { refused.write(draw_state::check(&*s, &mut *window).err().unwrap_or(draw_state::Refusal::NONE)) }
+}
+
+/// [`draw_state::blend`], the same way.
+///
+/// # Safety
+/// `b` is there, and `refused` is its alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_blend_check(b: *const draw_state::Blend, floats: bool, second: bool, refused: *mut draw_state::Refusal) {
+    // SAFETY: the caller's word.
+    unsafe { refused.write(draw_state::blend(&*b, floats, second).err().unwrap_or(draw_state::Refusal::NONE)) }
 }
 
 /// [`draw_buffers::fetch`]: what refused it in `refused`, [`draw_buffers::Refusal::NONE`] where nothing did.
@@ -2563,6 +2583,8 @@ mod tests {
         assert_eq!((size_of::<crate::pass_packets::Fill>(), size_of::<crate::pass_packets::Copy>()), (72, 144));
         assert_eq!((size_of::<crate::shader_packets::Range>(), size_of::<crate::shader_packets::Shader>()), (40, 120));
         assert_eq!(size_of::<crate::dispatch_packets::Dispatch>(), 192);
+        assert_eq!((size_of::<crate::draw_state::State>(), size_of::<crate::draw_state::Window>(), size_of::<crate::draw_state::Refusal>()), (200, 40, 56));
+        assert_eq!((size_of::<crate::draw_state::Blend>(), crate::draw_state::What::NoSecond as u32), (32, 25));
         assert_eq!((size_of::<crate::draw_buffers::Bound>(), size_of::<crate::draw_buffers::Stage>(), size_of::<crate::draw_buffers::Vertices>()), (40, 80, 64));
         assert_eq!((size_of::<crate::draw_buffers::Draw>(), size_of::<crate::draw_buffers::Taken>(), size_of::<crate::draw_buffers::Refusal>()), (240, 5064, 56));
         assert_eq!((size_of::<crate::draw_buffers::Descriptor>(), crate::draw_buffers::What::Long as u32), (744, 24));

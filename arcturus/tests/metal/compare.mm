@@ -483,6 +483,7 @@ struct Scene {
     int resolveDepth = -1;                       // an MTLMultisampleDepthResolveFilter: the depth resolved with it and compared too
     double depthTolerance = 1e-3;
     uint32_t stencil = 0;                        // not 0: a stencil test of each face, what it asks and does drawn from this seed
+    uint32_t madeFor = 0;                        // not 0: the samples the pipeline says, other than the pass's
     bool copyDepth = false;                      // the depth drawn copied: a part of it into another texture, and that into a buffer
 };
 
@@ -504,7 +505,7 @@ void draws(const Scene& x) {
     if (l == nil) { gRan++; return; }
     id<MTLFunction> vf = [l newFunctionWithName:@"v"], ff = [l newFunctionWithName:@"f"];
     MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
-    pd.vertexFunction = vf, pd.fragmentFunction = ff, pd.rasterSampleCount = x.samples, pd.depthAttachmentPixelFormat = x.depth;
+    pd.vertexFunction = vf, pd.fragmentFunction = ff, pd.rasterSampleCount = x.madeFor != 0 ? x.madeFor : x.samples, pd.depthAttachmentPixelFormat = x.depth;
     if (x.stencil != 0) pd.stencilAttachmentPixelFormat = x.depth;
     for (size_t k = 0; k < x.color.size(); k++) {
         pd.colorAttachments[k].pixelFormat = formatNamed(x.color[k]).format;
@@ -518,7 +519,7 @@ void draws(const Scene& x) {
     id<MTLRenderPipelineState> mp = [gMetal newRenderPipelineStateWithDescriptor:pd error:&e];
     if (mp == nil) { std::printf("FAIL %s: %s\n", x.name, e.description.UTF8String); gRan++, gFailed++; return; }
     NSData *va = airOf(vf), *fa = airOf(ff);
-    arcturus_engine_program* op = arcturus_engine_program_new_bitcode_samples(va.bytes, va.length, nullptr, 0, fa.bytes, fa.length, nullptr, 0, nullptr, 0, unsigned(formatNamed(x.color[0]).format), x.samples);
+    arcturus_engine_program* op = arcturus_engine_program_new_bitcode_samples(va.bytes, va.length, nullptr, 0, fa.bytes, fa.length, nullptr, 0, nullptr, 0, unsigned(formatNamed(x.color[0]).format), x.madeFor != 0 ? x.madeFor : x.samples);
     if (op == nullptr) return refused(x.name, "program");
     for (unsigned k = 0; k < x.color.size() && x.blend[0] >= 0; k++) {
         arcturus_engine_program_set_blend_at(op, k, 1, unsigned(x.blend[0]), unsigned(x.blend[1]), unsigned(x.blend[2]), unsigned(x.blend[3]), unsigned(x.blend[4]), unsigned(x.blend[5]), 15);
@@ -826,6 +827,8 @@ void pictures() {
     Scene s{"flat", "return in.flat_;"};
     draws(s);
     s = Scene{"smooth", "return in.color;"}, draws(s);
+    s = Scene{"one-sample-pipeline", "return in.color;"}; s.samples = 4, s.madeFor = 1, draws(s);
+    s = Scene{"four-sample-pipeline", "return in.color;"}; s.madeFor = 4, draws(s);
     s = Scene{"linear", "return float4(in.linear, 1);"}; s.perspective = true, s.clipped = false, draws(s);   // (past a clipped corner "linear in the window" is each GPU's own)
     s = Scene{"perspective", "return in.color;"}; s.perspective = true, draws(s);
     s = Scene{"depth", "return in.color;"}; s.depth = MTLPixelFormatDepth32Float, draws(s);

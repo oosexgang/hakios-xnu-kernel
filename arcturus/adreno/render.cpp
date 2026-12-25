@@ -13,6 +13,7 @@
 #include "adreno/a6xx.hpp"
 #include "adreno/draw_buffers.hpp"
 #include "adreno/draw_packets.hpp"
+#include "core/draw_state.hpp"
 #include "core/texture.hpp"
 #include "adreno/packets.hpp"
 #include "core/refusal.hpp"
@@ -335,7 +336,7 @@ static_assert((kTableFsAt - kTableVsAt) / 64 >= kMaxVertexBuffers, "the table ho
 // (tu6_blend_op, tu_util.h:288-291); MTLBlendFactor goes through the table below onto adreno_rb_blend_factor, the
 // way tu6_blend_factor maps Vulkan's (tu_util.h:246-271); MTLColorWriteMask's bits run Red 8 .. Alpha 1, the
 // component enable's Red 1 .. Alpha 8.
-bool blendWords(const ColorBlend& b, const FormatInfo& f, draw_packets::Blend* out, std::string* why) {
+draw_packets::Blend blendWords(const ColorBlend& b) {
     static const adreno_rb_blend_factor kFactor[] = {
         FACTOR_ZERO, FACTOR_ONE, FACTOR_SRC_COLOR, FACTOR_ONE_MINUS_SRC_COLOR, FACTOR_SRC_ALPHA, FACTOR_ONE_MINUS_SRC_ALPHA,
         FACTOR_DST_COLOR, FACTOR_ONE_MINUS_DST_COLOR, FACTOR_DST_ALPHA, FACTOR_ONE_MINUS_DST_ALPHA, FACTOR_SRC_ALPHA_SATURATE,
@@ -343,38 +344,21 @@ bool blendWords(const ColorBlend& b, const FormatInfo& f, draw_packets::Blend* o
         // 15 to 18, the second source colour of dual-source blending ([[color(0), index(1)]]), as tu6_blend_factor maps them
         FACTOR_SRC1_COLOR, FACTOR_ONE_MINUS_SRC1_COLOR, FACTOR_SRC1_ALPHA, FACTOR_ONE_MINUS_SRC1_ALPHA,
     };
-    if (b.writeMask > 0xf) {
-        return refuse(why, "a colour write mask of " + n(b.writeMask) + ": MTLColorWriteMask has the four bits Red 8, Green 4, Blue 2, Alpha 1");
-    }
+    draw_packets::Blend out;
     uint32_t components = 0;
     for (uint32_t c = 0; c < 4; c++) {
         if (b.writeMask & (8u >> c)) components |= 1u << c;
     }
-    out->control = rbMrtControl(components);
-    if (!b.enabled) {
-        return true;   // RB_MRT_BLEND_CONTROL 0 as turnip writes it for an attachment that does not blend
-    }
-    if (f.element != kElemFloat) {
-        return refuse(why, std::string("blending into ") + f.name + ": an integer format has no blend (Metal refuses the pipeline too)");
-    }
-    const uint32_t factors[4] = {b.srcRgb, b.dstRgb, b.srcAlpha, b.dstAlpha};
-    static const char* const kWhich[4] = {"source RGB", "destination RGB", "source alpha", "destination alpha"};
-    for (int i = 0; i < 4; i++) {
-        if (factors[i] > 18) {
-            return refuse(why, std::string("the ") + kWhich[i] + " blend factor " + n(factors[i]) + ": MTLBlendFactor runs 0 to 18");
-        }
-    }
-    if (b.rgbOp > 4 || b.alphaOp > 4) {
-        return refuse(why, "blend operation " + n(b.rgbOp > 4 ? b.rgbOp : b.alphaOp) + ": MTLBlendOperation runs Add 0 to Max 4");
-    }
-    out->control |= A6XX_RB_MRT_CONTROL_BLEND | A6XX_RB_MRT_CONTROL_BLEND2;
-    out->factors = A6XX_RB_MRT_BLEND_CONTROL_RGB_SRC_FACTOR(kFactor[b.srcRgb]) |
+    out.control = rbMrtControl(components);
+    if (!b.enabled) return out;   // RB_MRT_BLEND_CONTROL 0 as turnip writes it for an attachment that does not blend
+    out.control |= A6XX_RB_MRT_CONTROL_BLEND | A6XX_RB_MRT_CONTROL_BLEND2;
+    out.factors = A6XX_RB_MRT_BLEND_CONTROL_RGB_SRC_FACTOR(kFactor[b.srcRgb]) |
                            A6XX_RB_MRT_BLEND_CONTROL_RGB_BLEND_OPCODE(a3xx_rb_blend_opcode(b.rgbOp)) |
                            A6XX_RB_MRT_BLEND_CONTROL_RGB_DEST_FACTOR(kFactor[b.dstRgb]) |
                            A6XX_RB_MRT_BLEND_CONTROL_ALPHA_SRC_FACTOR(kFactor[b.srcAlpha]) |
                            A6XX_RB_MRT_BLEND_CONTROL_ALPHA_BLEND_OPCODE(a3xx_rb_blend_opcode(b.alphaOp)) |
                            A6XX_RB_MRT_BLEND_CONTROL_ALPHA_DEST_FACTOR(kFactor[b.dstAlpha]);
-    return true;
+    return out;
 }
 
 // A stage's numbers for the packets: WHICH of TAKEN's is it, 1 for the fragment stage
@@ -595,20 +579,12 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
     for (uint32_t i = 0; i < numRt; i++) {
         if ((activeColorMask & (1u << i)) == 0) continue;   // RB_MRT_CONTROL 0: no components written, no blend
         const ColorBlend& cb = i == 0 ? program.blend : program.moreBlend[i - 1];
-        if (cb.enabled && !dual) {
-            // a second source colour asked of a stage that writes none: nothing for the factor to read
-            const uint32_t factors[4] = {cb.srcRgb, cb.dstRgb, cb.srcAlpha, cb.dstAlpha};
-            static const char* const kWhich[4] = {"source RGB", "destination RGB", "source alpha", "destination alpha"};
-            for (int f = 0; f < 4; f++) {
-                if (factors[f] >= 15 && factors[f] <= 18) {
-                    return refuse(why, std::string("the ") + kWhich[f] + " blend factor " + n(factors[f]) + " reads a second source colour, and " +
-                                           stageName(fs) + " writes none ([[color(0), index(1)]])");
-                }
-            }
+        const FormatInfo& f = attachmentOf(pass, i).texture->info();
+        const draw_state::Refusal r = draw_state::blend(cb, f.element == kElemFloat, dual);
+        if (r.what != draw_state::Refusal::kNone) {
+            return refuse(why, (i != 0 ? "colour attachment " + n(i) + ": " : std::string()) + draw_state::words(r, f.name, stageName(fs)));
         }
-        if (!blendWords(cb, attachmentOf(pass, i).texture->info(), &blends[i], why)) {
-            return i == 0 ? false : refuse(why, "colour attachment " + n(i) + ": " + *why);
-        }
+        blends[i] = blendWords(cb);
         if (cb.enabled) blendMask |= 1u << i;
     }
     if (!stageTextures(vs, vsBindings, pass, &vsTex, why, gmem) || !stageTextures(fs, fsBindings, pass, &fsTex, why, gmem)) {
@@ -619,24 +595,14 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
             return refuse(why, "a blend colour with a non-finite channel (channel " + n(uint32_t(i)) + ")");
         }
     }
-    if (!std::isfinite(draw.bias.constant) || !std::isfinite(draw.bias.slope) || !std::isfinite(draw.bias.clamp)) {
-        return refuse(why, "a depth bias that is not a finite number");
+    const auto [W, H] = windowOf(pass);
+    draw_state::Window seen;
+    if (const draw_state::Refusal r = draw_state::check(draw_state::stateOf(draw, W, H, pass.stencil != nullptr), &seen); r.what != draw_state::Refusal::kNone) {
+        return refuse(why, draw_state::words(r));
     }
     // the depth test is on when it can change anything: a compare other than Always, or a write (turnip's test_enable)
-    if (draw.depth.compare > 7) {
-        return refuse(why, "depth compare function " + n(draw.depth.compare) + ": MTLCompareFunction runs Never 0 to Always 7");
-    }
     const bool depthTest = draw.depth.compare != 7 || draw.depth.write;
     const StencilState& st = draw.stencil;
-    if (st.enabled && pass.stencil == nullptr) {
-        return refuse(why, "a stencil test with no stencil attachment");
-    }
-    for (const StencilFace* f : {&st.front, &st.back}) {
-        if (st.enabled && (f->compare > 7 || f->stencilFail > 7 || f->depthFail > 7 || f->pass > 7)) {
-            return refuse(why, "a stencil face of compare " + n(f->compare) + " and operations " + n(f->stencilFail) + " / " + n(f->depthFail) + " / " + n(f->pass) +
-                                   ": MTLCompareFunction and MTLStencilOperation run 0 to 7");
-        }
-    }
     // A depth test on a pass with no depth attachment is not run, as in Metal (and Vulkan): there is nothing to test
     // against, every fragment passes and nothing is written -- RB_DEPTH_CNTL 0 and EARLY_Z below, as for no test.
     // VectorKit (Maps) sets its depth/stencil states on passes it gives no depth buffer on this GPU, and every draw of
@@ -653,81 +619,12 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
     // a point is as large as the VS's [[point_size]] (linked after the position, PC_VS_OUT_CNTL.PSIZE), else the
     // GRAS_SU_POINT_SIZE of 1 the rasterizer state writes; Metal leaves a point with no size undefined
     case Primitive::kPoint: prim = DI_PT_POINTLIST; break;
-    default:
-        return refuse(why, "primitive " + n(uint32_t(draw.primitive)) + ": MTLPrimitiveType is Point (0), Line (1), LineStrip (2), Triangle (3) or TriangleStrip (4)");
     }
     const bool indirect = draw.indirect != nullptr;
-    if (indirect) {
-        const uint64_t words = draw.indexBuffer != nullptr ? 5 : 4;
-        if (draw.indirectOffset % 4 != 0 || draw.indirectOffset > draw.indirect->length() ||
-            4 * words > draw.indirect->length() - draw.indirectOffset) {
-            return refuse(why, "an indirect draw's arguments at " + n(draw.indirectOffset) + " of a " + n(draw.indirect->length()) + "-byte buffer: " + n(words) +
-                                   " words inside it, at a multiple of 4");
-        }
-        // CP_DRAW_INDIRECT_MULTI writes the draw's own params (draw id, vertex offset, first instance) at DST_OFF, and a
-        // DST_OFF of 0 is its "none" (tu_cmd_buffer.cc:6119): a VS reading them from vec4 0 cannot be given them
-        if (vs.k.driverParamsOffsetVec4 == 0) {
-            return refuse(why, std::string(stageName(vs)) + " reads its base vertex and instance from c0, which an indirect draw cannot write (DST_OFF 0 is none)");
-        }
-    } else if (draw.vertexCount == 0) {
-        return refuse(why, "a draw of 0 vertices");
-    } else if (draw.instanceCount == 0) {
-        return refuse(why, "a draw of 0 instances");
-    }
-    if (draw.visibilityMode > 2) {
-        return refuse(why, "visibility result mode " + n(draw.visibilityMode) + ": MTLVisibilityResultMode is Disabled (0), Boolean (1) or Counting (2)");
-    }
-    if (draw.visibilityMode != 0) {
-        if (draw.visibility == nullptr) {
-            return refuse(why, "a visibility result mode and no visibility result buffer in the pass");
-        }
-        if (draw.visibilityOffset % 8 != 0 || draw.visibilityOffset > draw.visibility->length() ||
-            8 > draw.visibility->length() - draw.visibilityOffset) {
-            return refuse(why, "a visibility result at offset " + n(draw.visibilityOffset) + ": a multiple of 8 with its 8 bytes inside the " +
-                                   n(draw.visibility->length()) + "-byte buffer");
-        }
-    }
-    uint32_t indexSize = 0;
-    uint64_t maxIndices = 0;
-    if (draw.indexBuffer != nullptr) {
-        if (draw.indexType > 1) {
-            return refuse(why, "index type " + n(draw.indexType) + ": MTLIndexType is UInt16 (0) or UInt32 (1)");
-        }
-        indexSize = draw.indexType == 0 ? 2 : 4;
-        if (draw.indexOffset % indexSize != 0 || draw.indexOffset > draw.indexBuffer->length()) {
-            return refuse(why, "an index buffer offset of " + n(draw.indexOffset) + ": a multiple of the index size (" + n(indexSize) + ") inside the buffer");
-        }
-        maxIndices = (draw.indexBuffer->length() - draw.indexOffset) / indexSize;
-        if (!indirect && draw.vertexCount > maxIndices) {
-            return refuse(why, "a draw of " + n(draw.vertexCount) + " indices from an index buffer holding " + n(maxIndices) + " past its offset");
-        }
-        if (maxIndices > 0xffffffffull) maxIndices = 0xffffffffull;
-    }
-    if (draw.cullMode > 2 || draw.winding > 1) {
-        return refuse(why, "cull mode " + n(draw.cullMode) + ", winding " + n(draw.winding) + ": MTLCullMode is 0 to 2, MTLWinding 0 or 1");
-    }
-    const auto [W, H] = windowOf(pass);
-    const Viewport& vp = draw.viewport;
-    if (!std::isfinite(vp.x) || !std::isfinite(vp.y) || !std::isfinite(vp.width) || !std::isfinite(vp.height) || !std::isfinite(vp.znear) || !std::isfinite(vp.zfar)) {
-        return refuse(why, "a viewport with a non-finite value");
-    }
-    if (!(vp.width > 0.0) || !(vp.height > 0.0)) {
-        return refuse(why, "a viewport of " + n(uint64_t(std::max(vp.width, 0.0))) + " x " + n(uint64_t(std::max(vp.height, 0.0))) + " pixels: both sides must be positive");
-    }
-    // A viewport may reach past the target, as Metal's may (sokol's sgl sample draws through a 406 x 406 one into a 375 x
-    // 812 drawable): what falls outside is clipped by the viewport scissor, which step 16 clamps to the window. One that
-    // covers no pixel of the window at all would need an empty scissor, which inclusive corners cannot say: refused.
-    if (vp.x >= double(W) || vp.y >= double(H) || vp.x + vp.width <= 0.0 || vp.y + vp.height <= 0.0) {
-        return refuse(why, "viewport (" + std::to_string(vp.x) + ", " + std::to_string(vp.y) + ", " + std::to_string(vp.width) + ", " + std::to_string(vp.height) +
-                               ") covers no pixel of the " + n(W) + " x " + n(H) + " target");
-    }
-    Scissor sc = draw.scissor;
-    if (sc.width == 0) {
-        sc = Scissor{0, 0, W, H};   // render.hpp: width 0 is the whole target
-    } else if (sc.height == 0) {
-        return refuse(why, "a scissor of " + n(sc.width) + " x 0 pixels: an empty scissor draws nothing (width 0 means the whole target)");
-    } else if (uint64_t(sc.x) + sc.width > W || uint64_t(sc.y) + sc.height > H) {
-        return refuse(why, "scissor (" + n(sc.x) + ", " + n(sc.y) + ", " + n(sc.width) + ", " + n(sc.height) + ") lies outside the " + n(W) + " x " + n(H) + " target");
+    // CP_DRAW_INDIRECT_MULTI writes the draw's own params (draw id, vertex offset, first instance) at DST_OFF, and a DST_OFF
+    // of 0 is its "none" (tu_cmd_buffer.cc:6119): a VS reading them from vec4 0 cannot be given them
+    if (indirect && vs.k.driverParamsOffsetVec4 == 0) {
+        return refuse(why, std::string(stageName(vs)) + " reads its base vertex and instance from c0, which an indirect draw cannot write (DST_OFF 0 is none)");
     }
     // --- the link: ir3_link_shaders over the two stages' tables (compiler/link.cpp), recomputed here so that a hand-built
     // Program needs none and the one linkProgram stored cannot disagree with the registers
@@ -864,8 +761,8 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
     }
     d.colours = {colours, (blocks & kColours) != 0 ? numRt : 0u};
     d.blends = {blends, numRt};
-    d.viewport = vp;
-    d.scissor = sc;
+    d.viewport = draw.viewport;
+    d.scissor = seen.scissor;
     d.width = W;
     d.height = H;
     std::copy_n(draw.blendColor, 4, d.blendColour);
@@ -900,8 +797,8 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
     d.baseInstance = draw.baseInstance;
     if (draw.indexBuffer != nullptr) {
         d.indices = draw.indexBuffer->gpuAddress() + draw.indexOffset;
-        d.indexSize = indexSize;
-        d.maxIndices = uint32_t(maxIndices);
+        d.indexSize = seen.indexSize;
+        d.maxIndices = seen.maxIndices;
     }
     if (indirect) d.arguments = draw.indirect->gpuAddress() + draw.indirectOffset;
     if (draw.visibilityMode != 0) d.counted = draw.visibility->gpuAddress() + draw.visibilityOffset;

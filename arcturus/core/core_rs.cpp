@@ -20,6 +20,7 @@
 #include "adreno/descriptors.hpp"
 #include "adreno/dispatch_packets.hpp"
 #include "adreno/draw_buffers.hpp"
+#include "core/draw_state.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
 #include "adreno/draw_groups.hpp"
@@ -541,6 +542,26 @@ uint32_t run(const Tests& t, uint32_t mask, uint32_t front, const float z[32], c
 }
 
 }  // namespace cpu::depth
+
+namespace draw_state {
+
+static_assert(sizeof(State) == 200 && offsetof(State, bias) == 64 && offsetof(State, indicesAt) == 80 && offsetof(State, width) == 128 && offsetof(State, faces) == 168 &&
+                  sizeof(Window) == 40 && offsetof(Window, indexSize) == 32 && sizeof(Refusal) == 56 && Refusal::kNoSecond == 25 && sizeof(ColorBlend) == 32 &&
+                  offsetof(ColorBlend, rgbOp) == 4 && offsetof(ColorBlend, srcRgb) == 12 && offsetof(ColorBlend, writeMask) == 28,
+              "rust/src/draw_state.rs");
+
+Refusal checkRust(const State& s, Window* window) {
+    Refusal refused;
+    arcturus_rs_draw_check(&s, window, &refused);
+    return refused;
+}
+Refusal blendRust(const ColorBlend& b, bool floats, bool second) {
+    Refusal refused;
+    arcturus_rs_blend_check(&b, floats, second, &refused);
+    return refused;
+}
+
+}  // namespace draw_state
 
 namespace draw_buffers {
 

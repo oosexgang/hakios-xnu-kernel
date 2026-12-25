@@ -400,7 +400,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
         fo.colors |= uint32_t(t->info().element) << 2 * i;
         if (t->format() == PixelFormat::kA8Unorm) fo.alpha |= 1u << i;
     }
-    fo.samples = program.samples;
+    fo.samples = window.samples;
     const VertexDescriptor& vd = program.vertexDescriptor;
     for (uint32_t i = 0; i < kMaxVertexAttributes; i++) {
         if (vd.attributes[i].format != VertexFormat::kInvalid) vo.attributes[i / 16] |= uint32_t(elementOf(vd.attributes[i].format)) << 2 * (i % 16);
@@ -431,7 +431,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
         s.biased = d.bias.any();
         if (d.stencil.enabled) s.stencilTest = 1, s.front = stencilOf(d.stencil.front), s.back = stencilOf(d.stencil.back);
     }
-    s.samples = program.samples;
+    s.samples = window.samples;
     s.alphaToCoverage = program.alphaToCoverage && pixel != nullptr && (pixel->uses.colors & 1) && (fo.colors & 3) == 0;
     if (program.alphaToOne && (features & kAlphaToOne) == 0) return refuse(why, "alpha made one, which this GPU does not do");
     s.alphaToOne = program.alphaToOne;
@@ -490,9 +490,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
     const double view[6] = {vp.x, vp.y, vp.width, vp.height, vp.znear, vp.zfar};
     for (uint32_t i = 0; i < 6; i++) r.viewport[i] = float(view[i]);
     const Scissor& drawn = window.drawn;
-    // (a scissor beside the viewport: nothing, and not less than nothing)
-    const bool some = int32_t(drawn.width) > 0 && int32_t(drawn.height) > 0;
-    r.scissor = some ? Rect{drawn.x, drawn.y, drawn.width, drawn.height} : Rect{};
+    r.scissor = Rect{drawn.x, drawn.y, drawn.width, drawn.height};
     memcpy(r.blendColor, d.blendColor, sizeof r.blendColor);
     if (s.biased) r.bias[0] = d.bias.constant, r.bias[1] = d.bias.slope, r.bias[2] = d.bias.clamp;
     r.frontReference = d.stencil.frontReference & 0xff, r.backReference = d.stencil.backReference & 0xff;

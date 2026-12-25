@@ -15,7 +15,7 @@ namespace arcturus::engine::check {
 
 // a pass's size, and of it what a draw's viewport and scissor let it draw into
 struct Window {
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0, samples = 1;
     Scissor scissor{}, drawn{};
 };
 bool draw(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vs, Window* window, std::string* why);

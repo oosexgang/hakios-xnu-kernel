@@ -21,6 +21,7 @@ pub mod dispatch_packets;
 pub mod draw_buffers;
 pub mod draw_groups;
 pub mod draw_packets;
+pub mod draw_state;
 pub mod exec;
 pub mod ffi;
 mod float;
