@@ -391,7 +391,7 @@ private:
         // what the draws touch: the render area (X0 Y0 X1 Y1, the union of render::drawArea's) and the attachments they
         // write and read (a framebuffer fetch), as masks -- what closePass tiles, loads and stores
         uint32_t area[4] = {~0u, ~0u, 0, 0};
-        uint32_t written = 0, read = 0;
+        uint32_t written = 0, read = 0, readOn = 0;   // READON: those read for more than their own next value (render::gmemReads)
         std::string reader;         // (profiled) PassTime::reader
         // closed for a draw the tiles cannot replay, and the same pass going on in sysmem after it: what the tiles wrote
         // is stored whatever the store action, as the rest of the pass draws on over it (a DontCare or memoryless

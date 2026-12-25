@@ -13,6 +13,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
+#include <vector>
 
 #include "adreno/a6xx.hpp"
 #include "common/freedreno_dev_info.h"
@@ -431,6 +433,60 @@ bool lowerFbRead(nir_shader* nir, uint8_t fbTargets[kMaxTextureSlots], uint32_t 
     return true;
 }
 
+// Which of the slots lowerFbRead made are read for their own attachment alone: FB_OWN set where all that comes of the
+// slot's fetches is the colour written to the attachment they read. CoreAnimation draws its layers into two screens at
+// once, the second in RGBA16Float, blending each in the shader with what that screen held; a pass that does not keep the
+// second screen then has no use for the fetch either. Followed forward through the values; anything that is not a value
+// (a branch, a discard, a depth, memory, an address, a variable) counts as reaching everything.
+bool reachesOnly(nir_def* from, unsigned target) {
+    std::vector<nir_def*> next{from};
+    std::set<nir_def*> seen{from};
+    while (!next.empty()) {
+        nir_def* def = next.back();
+        next.pop_back();
+        nir_foreach_use_including_if(src, def) {
+            if (nir_src_is_if(src)) return false;
+            nir_instr* user = nir_src_parent_instr(src);
+            if (user->type == nir_instr_type_intrinsic) {
+                nir_intrinsic_instr* in = nir_instr_as_intrinsic(user);
+                // (the outputs are still variables here, each stored to whole: no index, no second source)
+                if (in->intrinsic != nir_intrinsic_store_deref || src != &in->src[1]) return false;
+                const nir_deref_instr* to = nir_src_as_deref(in->src[0]);
+                if (to == nullptr || to->deref_type != nir_deref_type_var || to->var->data.mode != nir_var_shader_out ||
+                    to->var->data.location != int(FRAG_RESULT_DATA0 + target) || to->var->data.index != 0) return false;
+                continue;
+            }
+            nir_def* made = user->type == nir_instr_type_alu   ? &nir_instr_as_alu(user)->def
+                            : user->type == nir_instr_type_phi ? &nir_instr_as_phi(user)->def
+                                                               : nullptr;
+            if (made == nullptr) return false;
+            if (seen.insert(made).second) next.push_back(made);
+        }
+    }
+    return true;
+}
+
+void findOwnFetches(nir_shader* nir, const uint8_t fbTargets[kMaxTextureSlots], bool fbOwn[kMaxTextureSlots]) {
+    if (nir->info.stage != MESA_SHADER_FRAGMENT) return;
+    for (uint32_t i = 0; i < kMaxTextureSlots; i++) fbOwn[i] = fbTargets[i] != 0;
+    nir_foreach_function_impl(impl, nir) {
+        nir_foreach_block(block, impl) {
+            nir_foreach_instr(instr, block) {
+                if (instr->type == nir_instr_type_intrinsic && nir_instr_as_intrinsic(instr)->intrinsic == nir_intrinsic_load_deref &&
+                    nir_deref_mode_may_be(nir_src_as_deref(nir_instr_as_intrinsic(instr)->src[0]), nir_var_shader_out)) {
+                    // (an output read back: what was stored in it goes on from there)
+                    for (uint32_t i = 0; i < kMaxTextureSlots; i++) fbOwn[i] = false;
+                    return;
+                }
+                if (instr->type != nir_instr_type_tex) continue;
+                nir_tex_instr* tx = nir_instr_as_tex(instr);
+                if (tx->texture_index >= kMaxTextureSlots || fbTargets[tx->texture_index] == 0) continue;
+                if (!reachesOnly(&tx->def, fbTargets[tx->texture_index] - 1u)) fbOwn[tx->texture_index] = false;
+            }
+        }
+    }
+}
+
 // Whether a fragment stage needs its 2x2 quads whole -- helper lanes for the pixels its primitive does not cover --
 // as nir_shader_gather_info would say (gather_tex_info, gather_intrinsic_info): a sample with an implicit level, or a
 // derivative. ir3 sets need_pixlod and need_full_quad from it (SP_FS_CTRL_REG0's PIXLODENABLE, LODPIXMASK); the AIR front
@@ -500,6 +556,7 @@ bool compileVariant(Translation& t, Made& m, PassOrder order, std::string* why) 
     ir3_finalize_nir(compiler, &nirOptions, nir);
     phase("ir3_finalize_nir");
     if (!lowerFbRead(nir, t.fbTargets, t.fbSamples, why)) return false;
+    findOwnFetches(nir, t.fbTargets, t.fbOwn);
 
     m.shader = static_cast<ir3_shader*>(rzalloc_size(nullptr, sizeof(ir3_shader)));
     m.shader->compiler = compiler;

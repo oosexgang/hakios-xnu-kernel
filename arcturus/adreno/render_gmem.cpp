@@ -350,6 +350,24 @@ uint32_t gmemNeeds(const Program& program, const RenderPass& pass) {
     return mask;
 }
 
+uint32_t gmemReads(const Program& program, const RenderPass& pass) {
+    uint32_t mask = 0;
+    for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < program.fs.k.numTextureSlots; i++) {
+        const KernelTexture& t = program.fs.k.textures[i];
+        if (t.fbTarget != 0 && !ownFetch(t) && attachmentOf(pass, t.fbTarget - 1u).texture != nullptr) mask |= 1u << (t.fbTarget - 1);
+    }
+    return mask;
+}
+
+bool fetches(const Stage& fs, uint32_t dead) {
+    if (fs.fbRead == 0 || dead == 0) return fs.fbRead != 0;
+    for (uint32_t i = 0; i < kMaxTextureSlots && i < fs.k.numTextureSlots; i++) {
+        const KernelTexture& t = fs.k.textures[i];
+        if (t.fbTarget != 0 && !(ownFetch(t) && ((dead >> (t.fbTarget - 1)) & 1) != 0)) return true;
+    }
+    return false;
+}
+
 uint32_t drawnAttachments(const Program& program, const RenderPass& pass) {
     uint32_t mask = 0;
     for (uint32_t i = 0; i < kMaxColorOutputs && i < program.fs.numColorOutputs; i++) {

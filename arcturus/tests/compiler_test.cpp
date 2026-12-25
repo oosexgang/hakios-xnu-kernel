@@ -13,6 +13,7 @@
 #include <cstring>
 #include <vector>
 
+#include "compiler/shader_cache.hpp"
 #include "compiler/compiler.hpp"
 #include "core/command.hpp"
 #include "adreno/fake_gpu.hpp"
@@ -666,6 +667,18 @@ TEST(compiler_matches_the_stage_fixtures) {
         bool layer = false;
         for (uint32_t i = 0; i < fbFs->stage.numInputs; i++) layer |= fbFs->stage.inputs[i].slot == 22;   // VARYING_SLOT_LAYER
         CHECK(!layer);
+    }
+    // what a fetch reads may reach the output to its own attachment alone (ownFetch), or another's as well
+    for (const auto& [name, own] : {std::pair<const char*, bool>{"tri_fb_own_fs", true}, {"tri_fb_cross_fs", false}, {"tri_fb_fs", true}}) {
+        std::vector<uint8_t> bc = bitcodeOf(name);
+        std::string why;
+        std::shared_ptr<CompiledStage> s = bc.empty() ? nullptr : compileStage(bc.data(), bc.size(), &why);
+        CHECK(s != nullptr);
+        if (s == nullptr) std::printf("       %s: %s\n", name, why.c_str());
+        if (s) CHECK_EQ(ownFetch(s->stage.k.textures[0]), own);
+        // (and kept by the cache)
+        auto back = s ? stageOfCache(cacheBytes(*s)) : nullptr;
+        if (s) CHECK(back != nullptr && ownFetch(back->stage.k.textures[0]) == own);
     }
     // the same fetch compiled for a 4x target: txf_ms (isamm) of the sample the stage runs for, from a 2D multisample slot,
     // the stage run once a sample -- not a 2D texel fetch at the pixel, which reads the samples side by side as pixels

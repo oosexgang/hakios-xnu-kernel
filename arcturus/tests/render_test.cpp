@@ -30,7 +30,9 @@
 #include "fixtures/tri_tex_fs_air.hpp"
 #include "fixtures/tri_null_fs_air.hpp"
 #include "fixtures/tri_mrt_fs_air.hpp"
+#include "fixtures/tri_fb_cross_fs_air.hpp"
 #include "fixtures/tri_fb_fs_air.hpp"
+#include "fixtures/tri_fb_own_fs_air.hpp"
 #include "fixtures/tri_mrt1_fs_air.hpp"
 #include "fixtures/tri_upos_vs_air.hpp"
 #include "fixtures/tri_dpos_vs_air.hpp"
@@ -6911,6 +6913,65 @@ TEST(an_attachment_written_for_nothing_has_no_bin) {
     (void)c1;
     (void)c2;
     (void)c5;
+}
+
+// ...and one that is read, but for its own next value alone (ownFetch), is written for nothing all the same: CoreAnimation's
+// layers blend into their second screen in the shader. A draw of tri_fb_cross reads it for the first: its pass ends the
+// tiles there, and from then on the attachment has its bin again. A stage compiled before anyone looked is taken to
+// read it for more.
+TEST(an_attachment_read_for_itself_alone_has_no_bin) {
+    Program own{kernels::tri_flat_vs_air, kernels::tri_fb_own_fs_air, Linkage{}, "tri_fb_own"};
+    const Program old = own;
+    const Program cross{kernels::tri_flat_vs_air, kernels::tri_fb_cross_fs_air, Linkage{}, "tri_fb_cross"};
+    for (KernelTexture& t : own.fs.k.textures) {
+        if (t.fbTarget != 0) t.level = 1;
+    }
+    CHECK(render::fetches(own.fs, 0) && render::fetches(own.fs, 1) && !render::fetches(own.fs, 2));
+    CHECK(render::fetches(old.fs, 2) && render::fetches(cross.fs, 2));
+    for (const Program* p : {static_cast<const Program*>(&own), &old}) {
+        Rig r;
+        auto t = target(r, 1125, 2436, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+        auto u = target(r, 1125, 2436, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kRGBA16Float);
+        fillCoords(*t);
+        RenderPass a;
+        a.color0 = t.get();
+        a.more[0].texture = u.get();
+        a.more[0].load = LoadAction::kDontCare;
+        a.more[0].store = StoreAction::kDontCare;
+        uint32_t tilesBefore = 0;
+        auto frame = [&](std::initializer_list<const Program*> draws) {
+            auto cb = r.queue->commandBuffer();
+            cb->setGmemMinDraws(1);
+            cb->setProfile(true);
+            for (const Program* d : draws) CHECK(cb->draw(*d, a, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}));
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            const auto s = r.fake->stats();
+            CHECK_EQ(s.faults, 0u);
+            if (s.faults) std::printf("       %s\n", s.lastFault.c_str());
+            const uint32_t tiles = s.tiles - tilesBefore;
+            tilesBefore = s.tiles;
+            struct { uint32_t tiles, passes, barriers; } seen{tiles, uint32_t(cb->counts().passes), cb->passTimes().empty() ? ~0u : cb->passTimes()[0].barriers};
+            return seen;
+        };
+        const auto first = frame({p, p});
+        const auto second = frame({p, p});
+        CHECK_EQ(first.barriers, 1u);
+        CHECK_EQ(coordsWrong(*t), 0u);
+        if (p == &old) {
+            CHECK_EQ(second.tiles, first.tiles);
+            CHECK_EQ(second.barriers, 1u);
+            continue;
+        }
+        CHECK(second.tiles * 2 < first.tiles);
+        CHECK_EQ(second.barriers, 0u);
+        CHECK_EQ(second.passes, 1u);
+        CHECK_EQ(frame({p, &cross}).passes, 2u);      // (the tiles without it end before the draw that needs it)
+        const auto after = frame({p, &cross});
+        CHECK_EQ(after.passes, 1u);
+        CHECK_EQ(after.tiles, first.tiles);
+    }
 }
 
 // ...but not a pass with a depth: the depth lives in the bins alone, and a draw its narrowed plan has no bin for would end

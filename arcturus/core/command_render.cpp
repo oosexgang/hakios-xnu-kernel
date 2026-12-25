@@ -311,7 +311,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     // for it -- closePass notes it as touched)
     const uint32_t needs = render::gmemNeeds(program, pass);
     // (a dead attachment's writes are dropped, not missed; a read of one is: GmemPlan::dead)
-    const uint32_t fetched = needs & ~render::drawnAttachments(program, pass);
+    const uint32_t fetched = render::gmemReads(program, pass);
     const uint32_t deadNow = joins && open_->gmem ? open_->plan.dead : 0u;
     const uint32_t wanted = (needs & ~deadNow) | fetched;
     const bool missed = tileable && joins && open_->gmem && (wanted & open_->plan.unplanned) != 0;
@@ -727,19 +727,23 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         open_->written |= render::drawnAttachments(program, pass) & ~open_->plan.dead;   // (a dead one's writes dropped)
         for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < program.fs.k.numTextureSlots; i++) {
             const uint32_t target = program.fs.k.textures[i].fbTarget;
+            const bool own = ownFetch(program.fs.k.textures[i]);
             if (target != 0 && render::attachmentOf(pass, target - 1u).texture != nullptr) {
+                if (own && ((open_->plan.dead >> (target - 1u)) & 1) != 0) continue;
+                if (!own) open_->readOn |= 1u << (target - 1u);
                 open_->read |= 1u << (target - 1u);
-                if ((profile_ || tuning_) && target > 1 && open_->reader.empty()) open_->reader = std::to_string(target - 1u) + " by draw " + std::to_string(open_->draws + 1) + " " + (program.name != nullptr ? program.name : "?");
+                if ((profile_ || tuning_) && target > 1 && !own && open_->reader.empty()) open_->reader = std::to_string(target - 1u) + " by draw " + std::to_string(open_->draws + 1) + " " + (program.name != nullptr ? program.name : "?");
             }
         }
     }
     // (a barrier as render::encodeInPass puts it: in tiles before the first fetch of a run of them, in sysmem before each)
-    open_->barriers += program.fs.fbRead != 0 && (!open_->gmem || !afterFetch) ? 1 : 0;
-    open_->lastFetched = program.fs.fbRead != 0;
+    const bool fetching = render::fetches(program.fs, open_->gmem ? open_->plan.dead : 0u);
+    open_->barriers += fetching && (!open_->gmem || !afterFetch) ? 1 : 0;
+    open_->lastFetched = fetching;
     const bool images = render::storesTextures(program);
     open_->wroteSsbo = open_->wroteSsbo || images || program.vs.k.numSsbos != 0 || program.fs.k.numSsbos != 0;
     open_->stores = open_->stores || images || render::storesBuffers(program);
-    open_->fetches += program.fs.fbRead != 0 ? 1 : 0;
+    open_->fetches += fetching ? 1 : 0;
     open_->draws++;
     pm4::Stream& into = open_->gmem ? open_->bodies : stream_;
     // (each draw listed; a draw of a sysmem pass timed as well, one in tiles not: its tiles' draws interleave)
@@ -963,7 +967,7 @@ void CommandBuffer::closePass(bool flushCache) {
     }
     // what it touched, for its like's GMEM next time (gmemPlan's LIKELY): known of a pass drawn for tiles, either way
     if (open_->kind != 0 && open_->gmem) {
-        queue_.noteTouched(open_->kind, open_->ordinal, open_->written | open_->read | open_->clears | open_->missed, open_->read);
+        queue_.noteTouched(open_->kind, open_->ordinal, open_->written | open_->read | open_->clears | open_->missed, open_->readOn);
     }
     if (open_->dual) {
         // recorded both ways: tiles for a pass of enough draws (gmemWeight), else the sysmem words, head and all

@@ -576,7 +576,8 @@ struct GmemPlan {
     // cannot be drawn in these tiles (gmemNeeds); its pass ends there, as at any draw a tile cannot replay.
     uint32_t unplanned = 0;
     // Of those, the ones written for nothing: stored by nothing (DontCare, no resolve) and read by no draw of the pass's
-    // like (a framebuffer fetch: CommandQueue::everRead). CoreAnimation's main pass writes its path renderer's colour
+    // like (a framebuffer fetch: CommandQueue::everRead) for anything but its own next value (ownFetch: CoreAnimation's
+    // layers blend into their second screen in the shader). CoreAnimation's main pass writes its path renderer's colour
     // into attachment 1, RGBA16F, which it then throws away; with a bin of its own (8 bytes a pixel of the pass's 16)
     // the screen was 38 bins, not 20, and a pass of 14 draws took 4.8 ms. A draw's output to one is not written (no
     // register for the slot, RB_MRT_CONTROL 0: Options::deadMrt), and a draw that reads one ends the tiles before it, as
@@ -614,6 +615,11 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
 bool storesBuffers(const Program& program);
 bool storesTextures(const Program& program);
 uint32_t gmemNeeds(const Program& program, const RenderPass& pass);
+// ...and those it reads for more than their own next value (ownFetch): a dead one among them would show
+uint32_t gmemReads(const Program& program, const RenderPass& pass);
+// whether FS reads a colour attachment other than, for itself alone, one of DEAD (GmemPlan::dead): what it reads of those
+// goes nowhere, so its slot is a hole that gives 0, and the draw needs neither the barrier nor the ordering of a fetch
+bool fetches(const Stage& fs, uint32_t dead);
 // PLAN's bins over the render area AREA (X0 Y0 X1 Y1 inclusive, inside the window): turnip's tiling of a render area
 // (tu_tiling_config_update_tile_layout) -- the grid's corner at the area's aligned down, the bins as wide as the plan's
 // (gmemPlan picks the width; a fetch's descriptor holds it), as tall as every attachment's room holds. A pass whose draws touch a corner of the screen is drawn in the

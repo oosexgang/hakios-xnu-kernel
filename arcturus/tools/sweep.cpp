@@ -374,6 +374,8 @@ int main(int argc, char** argv) {
                         for (unsigned i = 0; i < st->stage.numSamplerPrefetch; i++)
                             std::printf(" [tex %u samp %u]", st->stage.prefetch[i].texId, st->stage.prefetch[i].sampId);
                         for (const auto& [index, smp] : st->inlineSamplers) std::printf(" inline sampler at %u", index);
+                        for (unsigned i = 0; i < k.numTextureSlots; i++)
+                            if (k.textures[i].fbTarget != 0) std::printf(" reads attachment %u%s", k.textures[i].fbTarget - 1u, ownFetch(k.textures[i]) ? " for itself alone" : "");
                         std::printf("\n");
                         // (SWEEP_LISTING=1: ir3's disassembly of it, with its statistics -- registers, nops, syncs)
                         if (getenv("SWEEP_LISTING") != nullptr) std::fputs(st->listing.c_str(), stdout);

@@ -1435,6 +1435,7 @@ std::unique_ptr<CompiledStage> compileStageOnce(const void* bitcode, size_t size
         kt.element = kElemFloat;
         kt.read = 1;
         kt.fbTarget = t.fbTargets[i];
+        kt.level = t.fbOwn[i] ? 1 : 0;
         out->stage.k.numTextureSlots = std::max(out->stage.k.numTextureSlots, i + 1);
         out->stage.fbRead = 1;
     }

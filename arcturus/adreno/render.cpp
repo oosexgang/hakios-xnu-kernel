@@ -129,7 +129,7 @@ struct StageTextures {
     uint32_t sampWords[kMaxDrawTextureSlots][4] = {};
 };
 
-bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, StageTextures* out, std::string* why, const GmemPlan* gmem = nullptr) {
+bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, StageTextures* out, std::string* why, const GmemPlan* gmem, uint32_t dead) {
     const Kernel& k = fs.k;
     out->numTex = k.numTextureSlots;
     out->numSamp = 0;
@@ -145,7 +145,8 @@ bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, S
             const Attachment a = attachmentOf(pass, kt.fbTarget - 1u);
             const texture_state::Refusal r = texture_state::checkTarget(kt, a.texture != nullptr ? a.texture->samples() : 0);
             if (r.what != texture_state::Refusal::kNone) return refuse(why, texture_state::words(r, stageName(fs), a.texture));
-            if (a.texture == nullptr) {
+            // (read for the sake of a dead attachment alone: a hole, which gives 0 -- it has no bin to read: fetches())
+            if (a.texture == nullptr || (ownFetch(kt) && ((dead >> (kt.fbTarget - 1)) & 1) != 0)) {
                 std::memset(out->texWords[t], 0, sizeof(out->texWords[t]));
                 continue;
             }
@@ -408,7 +409,7 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
         blends[i] = blendWords(cb);
         if (cb.enabled) blendMask |= 1u << i;
     }
-    if (!stageTextures(vs, vsBindings, pass, &vsTex, why, gmem) || !stageTextures(fs, fsBindings, pass, &fsTex, why, gmem)) {
+    if (!stageTextures(vs, vsBindings, pass, &vsTex, why, gmem, 0) || !stageTextures(fs, fsBindings, pass, &fsTex, why, gmem, o.deadMrt)) {
         return false;
     }
     for (int i = 0; i < 4; i++) {
@@ -533,9 +534,10 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
     // iconservicesagent's icons came out with rows missing and their right edges cut straight (the contributions of the
     // right-hand edges lost). FLUSH_PER_OVERLAP_AND_OVERWRITE is turnip's mode for a sysmem feedback loop
     // (tu6_emit_prim_mode_sysmem, tu_pipeline.cc:3351-3380): flushed where primitives overlap, nothing where they do not.
-    const bool ordered = (fs.fbRead || o.fbReadOrderAll) && o.fbReadOrdered && gmem != nullptr;
-    const bool orderedSysmem = fs.fbRead && o.fbReadOrderedSysmem && gmem == nullptr;
-    const bool barrier = fs.fbRead && o.fbReadBarrier && (!ordered || !afterFetch);
+    const bool reads = fetches(fs, o.deadMrt);
+    const bool ordered = (reads || o.fbReadOrderAll) && o.fbReadOrdered && gmem != nullptr;
+    const bool orderedSysmem = reads && o.fbReadOrderedSysmem && gmem == nullptr;
+    const bool barrier = reads && o.fbReadBarrier && (!ordered || !afterFetch);
 
     // --- from here on numbers alone (draw_packets.hpp) ---
     d = draw_packets::Draw{};

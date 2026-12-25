@@ -85,8 +85,12 @@ struct KernelTexture {
                        // attachment n there at the level it draws; 0 for any other slot (compiler.cpp: lowerFbRead)
     uint8_t levelOf = 0;   // an image slot that is one mip level of another binding (the front end's air_resource.level_of_plus1):
                            // the texture bound at levelOf - 1, its level `level` (0xff: past the last, the hole); 0 for any other
-    uint8_t level = 0;
+    uint8_t level = 0;     // a framebuffer fetch's slot (fbTarget): 1 when what it reads reaches the output to that same attachment and
+                           // nothing else (ownFetch); 0 when it reaches more, or nobody has looked (a stage compiled before)
 };
+// a framebuffer fetch that no other attachment, no depth and no discard hangs on: with its attachment's own values unwanted,
+// it is unwanted too (render::GmemPlan::dead)
+inline bool ownFetch(const KernelTexture& t) { return t.fbTarget != 0 && t.levelOf == 0 && t.level == 1; }
 
 struct Kernel {
     // The shader binary: instructions, their padding to instrlen, and the NIR
