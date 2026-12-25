@@ -66,7 +66,9 @@ void writeCpp(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) {
         eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, flushed, render::kFbReadFlushValue, false);
         waitForWord(stream, flushed, render::kFbReadFlushValue);
     }
-    if (d.barrier != Draw::kNoBarrier && d.barrier != Draw::kInGroup) {
+    // (not in a draw-state group, so that only the tiles a reading draw reaches would wait: with the invalidate and the wait in one
+    // the Adreno 642L stopped, twice in two runs, at a widget's pass and at an icon's)
+    if (d.barrier != Draw::kNoBarrier) {
         event(stream, CACHE_INVALIDATE);
         stream.waitForIdle();
     }

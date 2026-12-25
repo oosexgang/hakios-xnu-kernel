@@ -109,8 +109,7 @@ struct Draw {
         kCountFromZero = 8192,   // (the visibility result zeroed first)
     };
     // what a draw that reads its target waits for: nothing, in a tile, in a tile with a wait before it, in memory
-    // (kInGroup: none of the draw's own packets, but a draw-state group: CommandBuffer::appendGrouped)
-    enum Barrier : uint32_t { kNoBarrier = 0, kTile = 1, kTileHeavy = 2, kMemory = 3, kInGroup = 4 };
+    enum Barrier : uint32_t { kNoBarrier = 0, kTile = 1, kTileHeavy = 2, kMemory = 3 };
     // GRAS_SC_CNTL's order of primitives over each other
     enum Order : uint32_t { kNoOrder = 0, kOrderInTile = 1, kOrderInMemory = 2 };
 

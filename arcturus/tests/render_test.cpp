@@ -1978,7 +1978,7 @@ TEST(the_fake_refuses_the_packets_a_draw_stream_may_not_carry) {
         w.words[ds + 1] = setDrawState0(4, CP_SET_DRAW_STATE__0_SYSMEM | CP_SET_DRAW_STATE__0_GMEM, 1);
         w.words[ds + 2] = uint32_t(w.e.table->gpuAddress());
         w.words[ds + 3] = uint32_t(w.e.table->gpuAddress() >> 32);
-        CHECK(has(w.fault(), "a draw-state group with more than register writes, loads and a barrier in it"));
+        CHECK(has(w.fault(), "a draw-state group with more than register writes and loads in it"));
     }
     {
         // ...and one whose words lie outside every buffer: refused as it is set
@@ -3139,54 +3139,6 @@ Sampler nearestClamp() {
     return s;
 }
 }  // namespace
-
-// A draw that reads its tile waits for the draws before it, in the tiles it reaches alone: the barrier is a draw-state group,
-// run before the next draw the command processor does not skip. Whichever draws a tile leaves out, no read there is behind
-// a draw nobody waited for -- the first of a run of reads left out, the second waits --, and a tile without one waits for
-// nothing. Among the draws' packets (kGmemInlineBarrier) every tile waited for every run. The control: with no barrier at
-// all, the fake sees the reads that were not waited for.
-TEST(a_tile_waits_only_for_the_reads_that_reach_it) {
-    const Program fb{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "tri_fb"};
-    constexpr bool kReads[] = {false, true, true, false, false, true};   // two runs
-    auto drawn = [&](uint32_t skip, uint32_t off) {
-        Rig r;
-        auto t = target(r, 828, 1792, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
-        auto tex = target(r, 64, 64, kTextureUsageRead);
-        Sampler smp = nearestClamp();
-        RenderPass a;
-        a.color0 = t.get();
-        Bindings fsb;
-        fsb.textures = {tex.get()};
-        fsb.samplers = {&smp};
-        render::Options o;
-        o.gmemBinning = true;
-        r.fake->setVscVisible(~0u);
-        r.fake->setSkipInTiles(skip);
-        auto cb = r.queue->commandBuffer();
-        cb->setGmemOff(off);
-        for (const bool reads : kReads) CHECK(cb->draw(reads ? fb : texProgram(), a, wholeDraw(6, 828, 1792), Bindings{}, reads ? Bindings{} : fsb, o));
-        cb->commit();
-        cb->waitUntilCompleted();
-        CHECK(cb->status() == CommandBuffer::kCompleted);
-        const auto s = r.fake->stats();
-        CHECK_EQ(s.faults, 0u);
-        if (s.faults) std::printf("       %s\n", s.lastFault.c_str());
-        CHECK(s.tiles > 1 && s.binningPasses == 1);
-        return s;
-    };
-    const uint32_t none = drawn(~0u, 0).tileInvalidates, tiles = drawn(0, 0).tiles;   // (NONE: a tile's own, with no draw in it)
-    CHECK_EQ(drawn(~0u, CommandBuffer::kGmemInlineBarrier).tileInvalidates, none + 2 * tiles);
-    for (uint32_t skip = 0; skip < 64; skip++) {
-        const auto s = drawn(skip, 0);
-        CHECK_EQ(s.unwaitedReads, 0u);
-        const bool first = (skip & 0b000110) != 0b000110, second = (skip & 0b100000) == 0;
-        // (a run no draw of which is here leaves its barrier to the next draw there is)
-        const bool late = !first && (skip & 0b011000) != 0b011000;
-        CHECK_EQ(s.tileInvalidates, none + (first || late) * tiles + second * tiles);
-        CHECK_EQ(drawn(skip, CommandBuffer::kGmemInlineBarrier).unwaitedReads, 0u);
-    }
-    CHECK_EQ(drawn(0, CommandBuffer::kGmemFetchNoBarrier).unwaitedReads, 3 * tiles);
-}
 
 // (a measurement, not a rule: what a draw costs this machine's processor, the encoding the window server pays for every
 // draw on the phone -- some 30 us there on a big core (metal_fps=1's "draw calls by processor"); ARCTURUS_ENGINE_BENCH=N

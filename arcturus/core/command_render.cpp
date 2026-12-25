@@ -132,37 +132,10 @@ void CommandBuffer::takeGroupWords(size_t words) {
     if (!groupOwn_) groupSlabUsed_ += 4 * uint64_t((words + draw_groups::kAlignWords - 1) / draw_groups::kAlignWords * draw_groups::kAlignWords);
 }
 
-/*
- * The barrier before a draw that reads its tile, in a draw-state group of its own, the last: the command processor runs it
- * before the next draw it does not skip. So a tile that no such draw reaches waits for nothing -- among the draws' packets
- * every tile of the pass waited for each of them --, and one that the first of a run of them misses waits before the second,
- * which reads what the draws before the run wrote there. Not in the binning pass, which reads nothing.
- */
-bool CommandBuffer::setBarrierGroup(pm4::Stream& to) {
-    using namespace a6xx;
-    if (open_->barrierGpu == 0) {
-        pm4::Stream words;
-        packets::event(words, CACHE_INVALIDATE);
-        words.waitForIdle();
-        draw_groups::Place place;
-        if (!groupRoom(words.size(), &place)) return false;
-        std::memcpy(place.words, words.words().data(), 4 * words.size());
-        takeGroupWords(words.size());
-        open_->barrierGpu = place.gpu;
-        open_->barrierWords = uint32_t(words.size());
-    }
-    // (DIRTY: the same words at the same address as the last time, to be run again)
-    const uint64_t at = open_->barrierGpu;
-    const uint32_t entry[3] = {setDrawState0(open_->barrierWords, CP_SET_DRAW_STATE__0_GMEM | CP_SET_DRAW_STATE__0_DIRTY, draw_groups::kGroups), uint32_t(at), uint32_t(at >> 32)};
-    to.packet(CP_SET_DRAW_STATE, entry, 3);
-    return true;
-}
-
 // registers::appendChanged for a pass in tiles (draw_groups.hpp), and its static group made or found
 bool CommandBuffer::appendGrouped(pm4::Stream& to, const draw_packets::Draw& d, const StaticUse* su) {
     using draw_groups::Done, draw_groups::How;
     OpenPass& p = *open_;
-    if (d.barrier == draw_packets::Draw::kInGroup && !setBarrierGroup(to)) return true;
     How how;
     how.is = ((gmemOff_ & kGmemGroupsOneProgram) ? How::kOneProgram : 0u) | ((gmemOff_ & kGmemGroupsAllDirty) ? How::kAllDirty : 0u) |
              ((gmemOff_ & kGmemStaticsEveryDraw) ? How::kStaticsEveryDraw : 0u) | ((gmemOff_ & kGmemStaticsAllAfter) ? How::kStaticsAllAfter : 0u);
@@ -578,7 +551,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     if (gmemOff_ & kGmemSysmemUnordered) encodeOptions.fbReadOrderedSysmem = false;
     if (gmem && (gmemOff_ & (kGmemFetchNoBarrier | kGmemOrderAll))) encodeOptions.fbReadBarrier = false;
     if (gmem && (gmemOff_ & kGmemOrderAll)) encodeOptions.fbReadOrderAll = true;
-    encodeOptions.fbReadBarrierInGroup = groupedNow && !(gmemOff_ & kGmemInlineBarrier);
+    if (gmem && (gmemOff_ & kGmemHeavyBarrier)) encodeOptions.fbReadBarrierLight = false;
     const bool afterFetch = joins && open_->lastFetched;
     // (a binned pass's draws are skipped by the tiles they miss: USE_VISIBILITY, which an override of 1 ignores)
     if (gmem && (options.gmemBinning || gmemBinning_) && queue_.binningOk() && options.gmemBinningStage < 3) encodeOptions.visCullUse = true;
@@ -644,6 +617,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         sysOptions.visCullUse = options.visCullUse;
         sysOptions.fbReadBarrier = options.fbReadBarrier;
         sysOptions.fbReadOrderAll = false;
+        sysOptions.fbReadBarrierLight = options.fbReadBarrierLight;
         ownSys = render::drawInPass(1, program, pass, d, *vsb, *fsb, vsProgram, fsProgram, sysTable.gpuAddress(), sysTable.contents(), &why, sysOptions, nullptr,
                                     joins && open_->lastFetched, false, likeTheLast);
         if (ownSys == nullptr) {
@@ -974,11 +948,6 @@ void CommandBuffer::closePass(bool flushCache) {
         open_->dual = false;
     }
     if (open_->gmem && open_->bodies.size() != 0) {
-        if (open_->barrierGpu != 0) {
-            // (a barrier whose draws this tile left out, put away: the next tile's first draw would wait for it)
-            const uint32_t off[3] = {a6xx::setDrawState0(0, a6xx::CP_SET_DRAW_STATE__0_DISABLE, draw_groups::kGroups), 0, 0};
-            open_->bodies.packet(a6xx::CP_SET_DRAW_STATE, off, 3);
-        }
         Piece ib;
         std::string why;
         const std::vector<uint32_t>& w = open_->bodies.words();

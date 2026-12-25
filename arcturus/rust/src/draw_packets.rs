@@ -62,7 +62,7 @@ pub mod draws {
     pub const COUNT_FROM_ZERO: u32 = 8192;
 }
 
-/// [`Draw::barrier`]: none, in a tile, in a tile with a wait before it, in memory; 4 is one that no packet here is for.
+/// [`Draw::barrier`]: none, in a tile, in a tile with a wait before it, in memory.
 const TILE: u32 = 1;
 const TILE_HEAVY: u32 = 2;
 const MEMORY: u32 = 3;
