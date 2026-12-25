@@ -25,6 +25,7 @@
 #include <string>
 
 #include "adreno/a6xx.hpp"
+#include "adreno/descriptors.hpp"
 #include "core/command.hpp"
 #include "core/kernel.hpp"
 
@@ -398,7 +399,7 @@ private:
     uint8_t swizzle_[4] = {2, 3, 4, 5};   // Metal's numbers (swizzled): the identity unless a swizzled view
     // a whole level of PVRTC, decoded into the RGBA8 rows at IMAGE (the level's of one slice), or refused
     bool replacePvrtc(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const void* bytes, uint8_t* image, std::string* why);
-    uint32_t swizzleWord(uint32_t dword0) const;   // TEX_CONST_0 with this texture's swizzle over the format's
+    descriptors::View plainView(const TextureLevel& level, uint64_t address) const;   // one level's rows, as a 2D texture
     uint64_t id_ = 0;
     static std::shared_ptr<Texture> adopt(Texture* t);   // every Texture is made through this: its id, and the registry
     SurfacePlane chroma_{0, 0};   // a two-plane format's second plane, in the buffer

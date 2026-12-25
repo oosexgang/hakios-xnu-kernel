@@ -17,6 +17,7 @@
 #include "core/gpu_lists.hpp"
 #include "core/layout.hpp"
 #include "compiler/link.hpp"
+#include "adreno/descriptors.hpp"
 #include "adreno/dispatch_packets.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
@@ -314,6 +315,30 @@ Done appendRust(pm4::Stream& to, const draw_packets::Draw& d, Groups& groups, ui
 }
 
 }  // namespace draw_groups
+
+namespace descriptors {
+
+static_assert(sizeof(View) == 96 && offsetof(View, width) == 32 && offsetof(View, type) == 68 && offsetof(View, swizzle) == 88 && offsetof(View, is) == 92 &&
+                  sizeof(Sampling) == 48 && offsetof(Sampling, anisotropy) == 24 && offsetof(Sampling, lodMin) == 40,
+              "rust/src/descriptors.rs");
+
+a6xx::TexConst sampledRust(const View& v) {
+    a6xx::TexConst d;
+    arcturus_rs_texture_words(&v, false, d.dword);
+    return d;
+}
+a6xx::TexConst storedRust(const View& v) {
+    a6xx::TexConst d;
+    arcturus_rs_texture_words(&v, true, d.dword);
+    return d;
+}
+a6xx::TexSamp samplerRust(const Sampling& s) {
+    a6xx::TexSamp d;
+    arcturus_rs_sampler_words(&s, d.dword);
+    return d;
+}
+
+}  // namespace descriptors
 
 namespace dispatch_packets {
 

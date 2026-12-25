@@ -11,8 +11,10 @@
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <set>
 
 #include "core/core_rs.hpp"
+#include "adreno/descriptors.hpp"
 #include "adreno/dispatch_packets.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/draw_groups.hpp"
@@ -634,6 +636,38 @@ TEST(rust_writes_a_dispatchs_packets_as_cpp_does) {
     }
     CHECK_EQ(wrong, 0u);
     CHECK(least < 80 && most > 2000);
+}
+
+TEST(rust_describes_a_texture_and_a_sampler_as_cpp_does) {
+    using namespace descriptors;
+    std::mt19937_64 random(38);
+    auto word = [&] { return uint32_t(random() >> (32 + random() % 32)); };
+    auto below = [&](uint32_t n) { return uint32_t(random() % n); };
+    auto same = [](const auto& a, const auto& b) { return memcmp(&a, &b, sizeof a) == 0; };
+    uint32_t wrong = 0;
+    std::set<uint32_t> kinds;
+    for (int round = 0; round < 400000; round++) {
+        View v;
+        v.address = random() >> random() % 40, v.slice = random() >> random() % 64, v.bytes = below(2) ? 0 : random() >> random() % 64, v.second = random() >> random() % 40;
+        v.width = word(), v.height = word(), v.depth = word(), v.pitch = word(), v.pitchAlign = below(20), v.format = below(256), v.swap = below(4);
+        v.levels = below(17), v.samples = below(3) == 0 ? 4 : below(3), v.type = below(8);
+        v.secondPitch = word(), v.secondLayer = word(), v.blockLogW = below(20), v.blockLogH = below(20);
+        if (below(2)) {
+            for (uint8_t& s : v.swizzle) s = uint8_t(below(6));
+        }
+        v.is = below(32);
+        const a6xx::TexConst a = sampledCpp(v), b = sampledRust(v), c = storedCpp(v), d = storedRust(v);
+        if ((!same(a, b) || !same(c, d)) && wrong++ == 0) {
+            for (int i = 0; i < 16; i++) printf("  type %u is %u [%d] %08x %08x, stored %08x %08x\n", v.type, v.is, i, a.dword[i], b.dword[i], c.dword[i], d.dword[i]);
+        }
+        kinds.insert(a.dword[2] >> 29);
+        const float lods[] = {0, -3, NAN, INFINITY, 3.4028235e38f, float(random() % 5000) / 256.0f, float(random() % 1000) / 37.0f};
+        const Sampling s = {below(3), below(3), below(3), below(6), below(6), below(6), 1 + below(16), below(8), below(3), below(2), lods[below(7)], lods[below(7)]};
+        const a6xx::TexSamp e = samplerCpp(s), f = samplerRust(s);
+        if (!same(e, f) && wrong++ == 0) printf("  sampler %08x %08x %08x and %08x %08x %08x\n", e.dword[0], e.dword[1], e.dword[2], f.dword[0], f.dword[1], f.dword[2]);
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK_EQ(kinds.size(), 4u);
 }
 
 TEST(rust_writes_a_tiled_passs_packets_as_cpp_does) {

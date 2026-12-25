@@ -188,16 +188,6 @@ uint32_t log2u(uint32_t v) {
     return r;
 }
 
-// a level of detail as the 12-bit unsigned 4.8 fixed point the TEX_SAMP fields hold: Mesa's encoder is uint32_t(val * 256.0),
-// which for Metal's default lodMaxClamp of FLT_MAX is undefined in C, so the value is clamped to the field first, as
-// turnip clamps it (tu_sampler.cc:66-67: MIN2(..., 4095/256))
-uint32_t lodFixed(float lod) {
-    double scaled = double(lod) * double(1u << kLodFractionBits);
-    if (!(scaled > 0.0)) return 0;   // negative, zero, or NaN
-    if (scaled >= double(kLodMaxFixed)) return kLodMaxFixed;
-    return uint32_t(scaled);
-}
-
 }  // namespace
 
 const FormatInfo* formatInfo(PixelFormat format) {
@@ -733,99 +723,37 @@ bool Texture::readSlices(uint32_t level, uint32_t x, uint32_t y, uint32_t z, uin
     return true;
 }
 
-a6xx::TexConst Texture::sampledDescriptor() const {
+descriptors::View Texture::plainView(const TextureLevel& l, uint64_t address) const {
+    descriptors::View v;
+    v.address = address, v.width = l.width, v.height = l.height, v.pitch = uint32_t(l.pitch);
     // PITCHALIGN = log2(pitch alignment / 64) = log2(cpp) for the pitch texturePitch chose (fd6_layout.c:194-201, fd6_view.c:244);
     // a surface's rows carry the alignment their pitch has, wrapSurface worked it out
-    a6xx::TexConst d = texture2d(gpuAddress(), desc_.width, desc_.height, uint32_t(pitch_), pitchAlign_ != ~0u ? pitchAlign_ : log2u(info_->bytesPerPixel),
-                                 info_->fmt6, info_->swap, info_->hasAlpha, info_->srgb, desc_.mipLevels, desc_.mipLevels > 1 ? buffer_->length() : 0);
-    if (desc_.type == TextureType::k1D) {
-        d.dword[2] = (d.dword[2] & ~A6XX_TEX_CONST_2_TYPE__MASK) | A6XX_TEX_CONST_2_TYPE(A6XX_TEX_1D);
-    }
-    if (desc_.type == TextureType::k3D) {
-        // fdl6_view_init's 3D view (fd6_view.c:172-177, 247-249, 308-310): DEPTH the slices, ARRAY_PITCH one slice, and
-        // MIN_LAYERSZ the last level's slice -- the one level's here
-        d.dword[2] = (d.dword[2] & ~A6XX_TEX_CONST_2_TYPE__MASK) | A6XX_TEX_CONST_2_TYPE(A6XX_TEX_3D);
-        d.dword[3] = A6XX_TEX_CONST_3_ARRAY_PITCH(uint32_t(sliceBytes())) | A6XX_TEX_CONST_3_MIN_LAYERSZ(uint32_t(sliceBytes()));
-        d.dword[5] = (d.dword[5] & ~A6XX_TEX_CONST_5_DEPTH__MASK) | A6XX_TEX_CONST_5_DEPTH(desc_.depth);
-    }
-    if (desc_.type == TextureType::kCube || desc_.type == TextureType::kCubeArray) {
-        // a cube view (fd6_view.c:178-182, 247-249): TYPE CUBE, DEPTH the layers over 6 (the cubes), ARRAY_PITCH one face
-        d.dword[2] = (d.dword[2] & ~A6XX_TEX_CONST_2_TYPE__MASK) | A6XX_TEX_CONST_2_TYPE(A6XX_TEX_CUBE);
-        d.dword[3] = A6XX_TEX_CONST_3_ARRAY_PITCH(uint32_t(sliceBytes()));
-        d.dword[5] = (d.dword[5] & ~A6XX_TEX_CONST_5_DEPTH__MASK) | A6XX_TEX_CONST_5_DEPTH(desc_.depth / 6);
-    }
-    if (desc_.type == TextureType::k2DArray || desc_.type == TextureType::k1DArray) {
-        // an array view (fd6_view.c:172-177, 247-249): TYPE 2D (1D for a 1D array), DEPTH the layers, ARRAY_PITCH one layer
-        if (desc_.type == TextureType::k1DArray) d.dword[2] = (d.dword[2] & ~A6XX_TEX_CONST_2_TYPE__MASK) | A6XX_TEX_CONST_2_TYPE(A6XX_TEX_1D);
-        d.dword[3] = A6XX_TEX_CONST_3_ARRAY_PITCH(uint32_t(sliceBytes()));
-        d.dword[5] = (d.dword[5] & ~A6XX_TEX_CONST_5_DEPTH__MASK) | A6XX_TEX_CONST_5_DEPTH(desc_.depth);
-    }
-    if (desc_.samples > 1) {
-        // a multisample texture read by sample (texture2d_ms, ir3's isam for txf_ms): the pixels' size, the layout's pitch
-        // (the samples side by side) and SAMPLES the log2 of the count (fdl6_view_init: A6XX_TEX_CONST_0_SAMPLES)
-        d.dword[0] = (d.dword[0] & ~A6XX_TEX_CONST_0_SAMPLES__MASK) |
-                     A6XX_TEX_CONST_0_SAMPLES(desc_.samples == 4 ? MSAA_FOUR : MSAA_TWO);
-    }
+    v.pitchAlign = pitchAlign_ != ~0u ? pitchAlign_ : log2u(info_->bytesPerPixel);
+    v.format = info_->fmt6, v.swap = info_->swap;
+    v.is = (info_->hasAlpha ? descriptors::View::kAlpha : 0u) | (info_->srgb ? descriptors::View::kSrgb : 0u);
+    memcpy(v.swizzle, swizzle_, sizeof v.swizzle);
+    return v;
+}
+
+a6xx::TexConst Texture::sampledDescriptor() const {
+    using descriptors::View;
+    View v = plainView({0, pitch_, desc_.width, desc_.height}, gpuAddress());
+    v.type = uint32_t(desc_.type), v.depth = desc_.depth, v.slice = sliceBytes(), v.samples = desc_.samples;
+    v.levels = desc_.mipLevels, v.bytes = desc_.mipLevels > 1 ? buffer_->length() : 0;
     if (ubwc_) {
-        // a UBWC texture (fdl6_view_init, fd6_view.c:251-306): TILE6_3, TILE_ALL (fdl6_layout sets it for UBWC on a
-        // chip without has_ubwc_linear_mipmap_fallback), and the flag buffer's address, pitch, layer and blocks
-        // (a tiled layout holds every 8-bit format in WZYX order: fd6_texture_swap gives WZYX for one that is not linear,
-        // and the 2D copy that fills it from the linear rows reorders a BGRA texture's bytes so)
-        d.dword[0] = (d.dword[0] & ~(A6XX_TEX_CONST_0_TILE_MODE__MASK | A6XX_TEX_CONST_0_SWAP__MASK)) | A6XX_TEX_CONST_0_TILE_MODE(TILE6_3) |
-                     A6XX_TEX_CONST_0_SWAP(WZYX);
-        d.dword[3] |= A6XX_TEX_CONST_3_TILE_ALL | A6XX_TEX_CONST_3_FLAG;
-        const uint64_t flags = flagAddress();
-        d.dword[7] = uint32_t(flags);
-        d.dword[8] = uint32_t(flags >> 32);
-        d.dword[9] |= A6XX_TEX_CONST_9_FLAG_BUFFER_ARRAY_PITCH(ubwcLayerSize_ >> 2);
-        d.dword[10] |= A6XX_TEX_CONST_10_FLAG_BUFFER_PITCH(ubwcPitch_) | A6XX_TEX_CONST_10_FLAG_BUFFER_LOGW(ubwcLogW_) |
-                       A6XX_TEX_CONST_10_FLAG_BUFFER_LOGH(ubwcLogH_);
+        v.is |= View::kCompressed;
+        v.second = flagAddress(), v.secondPitch = ubwcPitch_, v.secondLayer = ubwcLayerSize_, v.blockLogW = ubwcLogW_, v.blockLogH = ubwcLogH_;
     }
-    if (info_->depth) {
-        // the depth plane as the TP reads it (fdl6_view_init over a depth layout): TILE6_3, and TILE_ALL since every level
-        // of a depth layout is tiled (fd6_layout.c:157-164 "Linear D/S is not supported by HW"); FMT6_32_FLOAT, the depth
-        // in the first component, as fd6_format_texture gives Z32_FLOAT. Its pitch is the layout's (PITCHALIGN log2(cpp)
-        // for cpp 4, fdl6_tile_alignment)
-        d.dword[0] = (d.dword[0] & ~(A6XX_TEX_CONST_0_TILE_MODE__MASK | A6XX_TEX_CONST_0_MIPLVLS__MASK)) | A6XX_TEX_CONST_0_TILE_MODE(TILE6_3);   // level 0 alone (depthLevel)
-        d.dword[3] |= A6XX_TEX_CONST_3_TILE_ALL;
-    }
-    if (info_->twoPlane) {
-        // the second plane as fdl6_view_init gives it (fd6_view.c:255-289): its pitch over MIN_LOD_CLAMP's dword and its
-        // address in dwords 7 and 8; MIPLVLS 0, its bits being the chroma siting there (cosited, Metal's default)
-        const uint64_t chroma = buffer_->gpuAddress() + chroma_.offset;
-        d.dword[6] = A6XX_TEX_CONST_6_PLANE_PITCH(chroma_.rowBytes);
-        d.dword[7] = uint32_t(chroma);
-        d.dword[8] = uint32_t(chroma >> 32);
-    }
-    d.dword[0] = swizzleWord(d.dword[0]);
-    return d;
+    if (info_->depth) v.is |= View::kDepth;   // level 0 alone (depthLevel)
+    if (info_->twoPlane) v.is |= View::kTwoPlane, v.second = buffer_->gpuAddress() + chroma_.offset, v.secondPitch = uint32_t(chroma_.rowBytes);
+    return descriptors::sampled(v);
 }
 
 a6xx::TexConst Texture::levelDescriptor(uint32_t level) const {
     // (a compressed texture has its one level, read through the UBWC view: a framebuffer fetch in sysmem reads what the
     // RB wrote there compressed, which linear rows over the same memory would read as noise)
     if (ubwc_) return sampledDescriptor();
-    const TextureLevel L = this->level(level);
-    a6xx::TexConst d = texture2d(levelAddress(level), L.width, L.height, uint32_t(L.pitch), pitchAlign_ != ~0u ? pitchAlign_ : log2u(info_->bytesPerPixel),
-                                 info_->fmt6, info_->swap, info_->hasAlpha, info_->srgb);
-    d.dword[0] = swizzleWord(d.dword[0]);
-    return d;
-}
-
-uint32_t Texture::swizzleWord(uint32_t dword0) const {
-    using namespace a6xx;
-    if (swizzle_[0] == 2 && swizzle_[1] == 3 && swizzle_[2] == 4 && swizzle_[3] == 5) return dword0;
-    // what each of SWIZ_X..W reads now (the format's: X, Y, Z, and W or ONE), then each channel of the view its
-    // Metal component's: zero, one, or the field that component already reads
-    uint32_t now[4], out = 0;
-    for (int c = 0; c < 4; c++) now[c] = (dword0 >> (A6XX_TEX_CONST_0_SWIZ_X__SHIFT + 3 * c)) & 7;
-    for (int c = 0; c < 4; c++) {
-        const uint8_t s = swizzle_[c];
-        const uint32_t v = s == 0 ? uint32_t(A6XX_TEX_ZERO) : s == 1 ? uint32_t(A6XX_TEX_ONE) : now[s - 2];
-        out |= v << (A6XX_TEX_CONST_0_SWIZ_X__SHIFT + 3 * c);
-    }
-    const uint32_t fields = A6XX_TEX_CONST_0_SWIZ_X__MASK | A6XX_TEX_CONST_0_SWIZ_Y__MASK | A6XX_TEX_CONST_0_SWIZ_Z__MASK | A6XX_TEX_CONST_0_SWIZ_W__MASK;
-    return (dword0 & ~fields) | out;
+    return descriptors::sampled(plainView(this->level(level), levelAddress(level)));
 }
 
 std::shared_ptr<Texture> Texture::swizzled(const std::shared_ptr<Texture>& texture, const uint8_t swizzle[4], std::string* why) {
@@ -849,34 +777,15 @@ std::shared_ptr<Texture> Texture::swizzled(const std::shared_ptr<Texture>& textu
 }
 
 a6xx::TexConst Texture::storageDescriptor() const {
-    a6xx::TexConst d = image2d(gpuAddress(), desc_.width, desc_.height, uint32_t(pitch_), info_->fmt6, info_->swap, info_->hasAlpha, info_->srgb);
-    if (desc_.type == TextureType::k2DArray || desc_.type == TextureType::k3D || desc_.type == TextureType::kCube) {
-        // fdl6_view_init's storage view (fd6_view.c:172-182, 390-395): ir3 addresses every layered image as 3D (stib.3d,
-        // the layer as z), so what tells the TP where layer z lies is ARRAY_PITCH, and DEPTH bounds it. A cube is stored
-        // as the 2D array of its six faces (fdl6_tex_type with storage); a 3D view keeps TYPE 3D and MIN_LAYERSZ as the
-        // sampled view does
-        const bool is3d = desc_.type == TextureType::k3D;
-        d.dword[2] = (d.dword[2] & ~A6XX_TEX_CONST_2_TYPE__MASK) | A6XX_TEX_CONST_2_TYPE(is3d ? A6XX_TEX_3D : A6XX_TEX_2D);
-        d.dword[3] = A6XX_TEX_CONST_3_ARRAY_PITCH(uint32_t(sliceBytes())) | (is3d ? A6XX_TEX_CONST_3_MIN_LAYERSZ(uint32_t(sliceBytes())) : 0u);
-        d.dword[5] = (d.dword[5] & ~A6XX_TEX_CONST_5_DEPTH__MASK) | A6XX_TEX_CONST_5_DEPTH(desc_.depth);
-    }
-    if (desc_.type == TextureType::k1D) {
-        // one coordinate (stib.1d): the 1D type, as the sampled view has it (fdl6_tex_type)
-        d.dword[2] = (d.dword[2] & ~A6XX_TEX_CONST_2_TYPE__MASK) | A6XX_TEX_CONST_2_TYPE(A6XX_TEX_1D);
-    }
-    if (desc_.type == TextureType::k1DArray) {
-        // ir3 addresses an image by as many coordinates as it has (ir3_get_image_coords): a 1D array's are (x, layer),
-        // a 2D store, so the view is the 2D image whose rows are the layers -- each one row, a slice apart
-        d = image2d(gpuAddress(), desc_.width, desc_.depth, uint32_t(sliceBytes()), info_->fmt6, info_->swap, info_->hasAlpha, info_->srgb);
-    }
-    return d;
+    descriptors::View v = plainView({0, pitch_, desc_.width, desc_.height}, gpuAddress());
+    v.type = uint32_t(desc_.type), v.depth = desc_.depth, v.slice = sliceBytes();
+    return descriptors::stored(v);
 }
 
 a6xx::TexConst Texture::storageDescriptor(uint32_t l) const {
     if (l == 0 || desc_.type != TextureType::k2D) return storageDescriptor();
     const TextureLevel lv = level(l);
-    return image2d(gpuAddress() + lv.offset, lv.width, lv.height, uint32_t(lv.pitch), info_->fmt6,
-                   info_->swap, info_->hasAlpha, info_->srgb);
+    return descriptors::stored(plainView(lv, gpuAddress() + lv.offset));
 }
 
 bool Texture::isShaped(const KernelTexture& t) const {
@@ -1354,81 +1263,32 @@ void writeBorderColors(uint8_t* table) {
 }
 
 bool makeSampler(const SamplerDesc& d, Sampler* out, std::string* why) {
-    SamplerFields f;
     // MTLSamplerMinMagFilter: Nearest 0, Linear 1 (MTLSampler.h)
     if (d.minFilter > 2 || d.magFilter > 2) {
         return refuse(why, "sampler filters min " + n(d.minFilter) + " mag " + n(d.magFilter) + ": Nearest (0), Linear (1) or bicubic (2)");
     }
-    // bicubic is the TP's own cubic filter, which this chip has (freedreno_devices.py a6xx_gen4 has_tex_filter_cubic;
-    // turnip's VK_FILTER_CUBIC_EXT, tu6_tex_filter)
-    auto filter = [](uint32_t m) { return m == 2 ? A6XX_TEX_CUBIC : m == 1 ? A6XX_TEX_LINEAR : A6XX_TEX_NEAREST; };
-    f.min = filter(d.minFilter);
-    f.mag = filter(d.magFilter);
-    // MTLSamplerMipFilter: NotMipmapped 0 ("sampled as if it only had a single mipmap level", MTLSampler.h) is Gallium's
-    // PIPE_TEX_MIPFILTER_NONE, which sets MIPFILTER_LINEAR_FAR (fd6_texture.cc:279-280; turnip: "disables mipmapping");
-    // Nearest 1 sets neither bit; Linear 2 sets MIPFILTER_LINEAR_NEAR (fd6_texture.cc:265-270)
-    switch (d.mipFilter) {
-    case 0: f.mipLinearFar = true; break;
-    case 1: break;
-    case 2: f.mipLinearNear = true; break;
-    default: return refuse(why, "sampler mip filter " + n(d.mipFilter) + ": MTLSamplerMipFilter is 0, 1 or 2");
-    }
-    // MTLSamplerAddressMode -> a6xx_tex_clamp. ClampToZero (4) and ClampToBorderColor (5) with TransparentBlack are
-    // CLAMP_TO_BORDER with BCOLOR 0: entry 0 of the zero table every dispatch points the TP at, which with the alpha-less
-    // formats' SWIZ_W = ONE (applied after the border, the XML) is Metal's "transparent zero with alpha, opaque zero
-    // without" (MTLSampler.h:49-50). MirrorClampToEdge (1) is A6XX_TEX_MIRROR_CLAMP, which "only works for PoT" textures
-    // (fd6_texture.cc:47) by Gallium's account; turnip maps Vulkan's mirror-clamp to it outright and offers the
-    // extension unconditionally (tu_util.h:320, tu_device.cc:219), so it is taken, and measured on the phone over a
-    // texture of no power-of-two size (probe 9mc). ClampToBorderColor names its colour's entry of the table
-    // (writeBorderColors); ClampToZero is entry 0 whatever the colour, so the two with another colour on one sampler,
-    // which has one BCOLOR, are refused.
+    if (d.mipFilter > 2) return refuse(why, "sampler mip filter " + n(d.mipFilter) + ": MTLSamplerMipFilter is 0, 1 or 2");
     if (d.borderColor > 2) {
         return refuse(why, "sampler border colour " + n(d.borderColor) + ": MTLSamplerBorderColor is 0, 1 or 2");
     }
+    const uint32_t modes[3] = {d.sAddress, d.tAddress, d.rAddress};
     bool toZero = false, toColour = false;
-    auto clamp = [&](uint32_t mode, const char* axis, a6xx_tex_clamp* out_) -> bool {
-        switch (mode) {
-        case 0: *out_ = A6XX_TEX_CLAMP_TO_EDGE; return true;
-        case 1: *out_ = A6XX_TEX_MIRROR_CLAMP; return true;
-        case 2: *out_ = A6XX_TEX_REPEAT; return true;
-        case 3: *out_ = A6XX_TEX_MIRROR_REPEAT; return true;
-        case 4: *out_ = A6XX_TEX_CLAMP_TO_BORDER; toZero = true; return true;
-        case 5: *out_ = A6XX_TEX_CLAMP_TO_BORDER; toColour = true; return true;
-        default: return refuse(why, std::string("sampler ") + axis + " address mode " + n(mode) + ": MTLSamplerAddressMode is 0 to 5");
-        }
-    };
-    if (!clamp(d.sAddress, "s", &f.wrapS) || !clamp(d.tAddress, "t", &f.wrapT) || !clamp(d.rAddress, "r", &f.wrapR)) {
-        return false;
+    for (int i = 0; i < 3; i++) {
+        if (modes[i] > 5) return refuse(why, std::string("sampler ") + "str"[i] + " address mode " + n(modes[i]) + ": MTLSamplerAddressMode is 0 to 5");
+        toZero |= modes[i] == 4, toColour |= modes[i] == 5;
     }
+    // (ClampToZero is the border's entry 0 whatever its colour)
     if (toZero && toColour && d.borderColor != 0) {
         return refuse(why, "a sampler clamping one axis to zero (4) and another to border colour " + n(d.borderColor) + ": its one BCOLOR entry cannot be both");
     }
-    // Anisotropy as fd6_sampler_state_create takes it (fd6_texture.cc:256-273): ANISO the log2 of half the count, 8 at
-    // most, and a linear filter becomes the anisotropic one under it (tex_filter)
     if (d.maxAnisotropy == 0 || d.maxAnisotropy > 16) {
         return refuse(why, "sampler anisotropy " + n(d.maxAnisotropy) + ": MTLSamplerDescriptor.maxAnisotropy is 1 to 16");
     }
-    uint32_t aniso = 0;
-    for (uint32_t half = std::min<uint32_t>(d.maxAnisotropy >> 1, 8); half != 0; half >>= 1) aniso++;   // util_last_bit
-    f.aniso = a6xx_tex_aniso(aniso);
-    if (aniso != 0) {
-        if (f.min == A6XX_TEX_LINEAR) f.min = A6XX_TEX_ANISO;
-        if (f.mag == A6XX_TEX_LINEAR) f.mag = A6XX_TEX_ANISO;
-    }
-    // MTLCompareFunction is adreno_compare_func number for number (Never 0 ... Always 7; Gallium's "maps 1:1"); the TP
-    // compares only for an instruction that asks (sample_compare's shadow sam), so a plain sample through it is plain.
-    // Never (0) is no comparison, as Gallium leaves COMPARE_FUNC unwritten without a compare mode.
     if (d.compareFunction > 7) {
         return refuse(why, "sampler compare function " + n(d.compareFunction) + ": MTLCompareFunction is 0 to 7");
     }
-    f.compare = d.compareFunction != 0;
-    f.compareFunc = adreno_compare_func(d.compareFunction);
-    f.unnormCoords = !d.normalizedCoordinates;
-    f.minLod88 = lodFixed(d.lodMinClamp);
-    f.maxLod88 = lodFixed(d.lodMaxClamp);
-    f.chromaLinear = (f.min == A6XX_TEX_LINEAR || f.min == A6XX_TEX_ANISO) && (f.mag == A6XX_TEX_LINEAR || f.mag == A6XX_TEX_ANISO);   // Gallium: both linear
-    f.bcolor = toColour ? d.borderColor : 0;
-    TexSamp s = texSamp(f);
+    const TexSamp s = descriptors::sampler({d.minFilter, d.magFilter, d.mipFilter, d.sAddress, d.tAddress, d.rAddress, d.maxAnisotropy, d.compareFunction,
+                                            d.borderColor, d.normalizedCoordinates ? 0u : 1u, d.lodMinClamp, d.lodMaxClamp});
     for (uint32_t i = 0; i < kTexSampDwords; i++) out->words[i] = s.dword[i];
     out->desc = d;
     {

@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, spirv, tile_packets, tiles, to_spirv};
+use crate::{descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::slice;
@@ -446,6 +446,27 @@ pub unsafe extern "C" fn arcturus_rs_draw(
     }
 }
 
+/// [`descriptors::sampled`], or [`descriptors::stored`], into `to`.
+///
+/// # Safety
+/// `view` is there, and `to` has the 16 words and is nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_texture_words(view: *const descriptors::View, stored: bool, to: *mut [u32; 16]) {
+    // SAFETY: the caller's word, here and below.
+    let view = unsafe { &*view };
+    unsafe { to.write(if stored { descriptors::stored(view) } else { descriptors::sampled(view) }) }
+}
+
+/// [`descriptors::sampler`] into `to`.
+///
+/// # Safety
+/// `sampling` is there, and `to` has the 4 words and is nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_sampler_words(sampling: *const descriptors::Sampling, to: *mut [u32; 4]) {
+    // SAFETY: the caller's word.
+    unsafe { to.write(descriptors::sampler(&*sampling)) }
+}
+
 /// [`dispatch_packets::write`]: how many words it is.
 ///
 /// # Safety
@@ -665,6 +686,8 @@ mod tests {
         assert_eq!((size_of::<crate::pass_packets::Fill>(), size_of::<crate::pass_packets::Copy>()), (72, 144));
         assert_eq!((size_of::<crate::shader_packets::Range>(), size_of::<crate::shader_packets::Shader>()), (40, 120));
         assert_eq!(size_of::<crate::dispatch_packets::Dispatch>(), 192);
+        assert_eq!((size_of::<crate::descriptors::View>(), size_of::<crate::descriptors::Sampling>()), (96, 48));
+        assert_eq!(core::mem::offset_of!(crate::descriptors::View, swizzle), 88);
         assert_eq!((size_of::<crate::draw_packets::Fragment>(), size_of::<crate::draw_packets::VertexFetch>()), (132, 880));
         assert_eq!((size_of::<crate::draw_packets::Colour>(), size_of::<crate::draw_packets::Depth>()), (40, 40));
         assert_eq!(size_of::<crate::draw_packets::Draw>(), 592);
