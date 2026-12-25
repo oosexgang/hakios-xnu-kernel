@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, spirv, tile_packets, tiles, to_spirv};
+use crate::{descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::slice;
@@ -477,6 +477,45 @@ pub unsafe extern "C" fn arcturus_rs_dispatch(to: *mut u32, room: usize, dispatc
     unsafe { packets(to, room, |w| dispatch_packets::write(w, &*dispatch)) }
 }
 
+/// Where a draw's triangles go (setup.hpp: `Room`).
+#[repr(C)]
+pub struct RsRoom {
+    tris: *mut setup::Tri,
+    made: *mut f32,
+    tris_room: u32,
+    made_room: u32,
+    tris_count: u32,
+    made_count: u32,
+}
+
+/// [`setup::run`]: the first primitive not done.
+///
+/// # Safety
+/// `draw`'s arrays are as long as setup.hpp says, `room` has the memory it says it has, and nobody else writes either
+/// meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_setup(draw: *const setup::Draw, from: u32, to: u32, room: *mut RsRoom) -> u32 {
+    // SAFETY: the caller's word, for all of these.
+    let (d, room) = unsafe { (&*draw, &mut *room) };
+    let (n, list) = (d.vertices as usize, d.sides as usize * d.each as usize);
+    // SAFETY: the same.
+    let vertices = unsafe {
+        setup::Vertices {
+            position: given(d.position.cast(), n),
+            varyings: given(d.varyings, d.stride as usize * n),
+            distances: given(d.distances.cast(), n),
+            sizes: given(d.sizes, n),
+            primitives: given(d.primitives, list),
+        }
+    };
+    // SAFETY: the same.
+    let (tris, made) = unsafe { (given_mut(room.tris, room.tris_room as usize), given_mut(room.made, room.made_room as usize)) };
+    let mut out = setup::Room { tris, count: room.tris_count as usize, made, made_count: room.made_count as usize };
+    let next = setup::run(d, vertices, from, to, &mut out);
+    (room.tris_count, room.made_count) = (out.count as u32, out.made_count as u32);
+    next
+}
+
 /// [`tile_packets::write`]: how many words it is.
 ///
 /// # Safety
@@ -700,6 +739,9 @@ mod tests {
         assert_eq!(core::mem::offset_of!(crate::tile_packets::Tiles, table), 64);
         assert_eq!(core::mem::offset_of!(crate::tile_packets::Tiles, is), 80);
         assert_eq!(size_of::<crate::registers::Held>(), 27400);
+        assert_eq!((size_of::<crate::setup::Tri>(), size_of::<crate::setup::Draw>(), size_of::<super::RsRoom>()), (160, 144, 32));
+        assert_eq!(core::mem::offset_of!(crate::setup::Tri, at), 112);
+        assert_eq!(core::mem::offset_of!(crate::setup::Draw, seen), 108);
         assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));
         assert_eq!((size_of::<crate::to_spirv::Slot>(), size_of::<crate::spirv::Constant>()), (76, 12));
         assert_eq!((size_of::<crate::to_spirv::Options>(), size_of::<crate::to_spirv::Interface>()), (196, 56));

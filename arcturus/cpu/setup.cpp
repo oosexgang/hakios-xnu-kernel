@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstring>
 
-// (rounded after each step, whatever the machine could do in one: the same bits everywhere)
+// (rounded after each step, whatever the machine could do in one: setup.rs has the same bits)
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
 #endif
@@ -236,7 +236,7 @@ void Setup::outline(const float (*w)[4], const float* const* at, uint32_t count,
             t.z[0] = w[0][2], t.z[1] = w[i][2], t.z[2] = w[i + 1][2];
         }
     }
-    if (!(area != 0) || best == 0) return;
+    if (area == 0 || best == 0) return;
     const bool front = (area > 0) == ((d.is & Draw::kCounterClockwise) == 0);
     if ((d.cull == 1 && front) || (d.cull == 2 && !front)) return;
     const float by = d.bias[0] != 0 || d.bias[1] != 0 ? biasOf(t) : 0;
@@ -326,7 +326,7 @@ void Setup::point(const float* p, float size, const float* at, uint32_t number) 
 
 }  // namespace
 
-uint32_t run(const Draw& draw, uint32_t from, uint32_t to, Room* room) {
+uint32_t runCpp(const Draw& draw, uint32_t from, uint32_t to, Room* room) {
     Setup s{draw, room};
     for (; from < to; from++) {
         if (room->trisRoom - room->trisCount < kMostTris) break;
@@ -335,5 +335,9 @@ uint32_t run(const Draw& draw, uint32_t from, uint32_t to, Room* room) {
     }
     return from;
 }
+
+#ifndef ARCTURUS_ENGINE_RUST
+uint32_t run(const Draw& draw, uint32_t from, uint32_t to, Room* room) { return runCpp(draw, from, to, room); }
+#endif
 
 }  // namespace arcturus::engine::cpu::setup

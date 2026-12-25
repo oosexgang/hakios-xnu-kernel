@@ -48,6 +48,10 @@ struct Held;          // (registers.hpp)
 namespace tile_packets {
 struct Tiles;         // (tile_packets.hpp)
 }
+namespace cpu::setup {
+struct Draw;          // (cpu/setup.hpp)
+struct Room;
+}  // namespace cpu::setup
 namespace vulkan {
 struct ShaderOptions;   // (vulkan/shader.hpp)
 struct ShaderUses;
@@ -139,6 +143,8 @@ bool arcturus_rs_layout_reach(uint64_t rows, uint64_t row, uint64_t bytes_per_ro
 // the link in OUT and 0 in refused[0], or link.hpp's LinkRefusal in REFUSED and OUT as it was
 void arcturus_rs_link(const arcturus_rs_stages* stages, arcturus::engine::Linkage* out, uint32_t refused[3]);
 
+// setup.hpp's
+uint32_t arcturus_rs_setup(const arcturus::engine::cpu::setup::Draw* draw, uint32_t from, uint32_t to, arcturus::engine::cpu::setup::Room* room);
 // rows.hpp's, one for one
 void arcturus_rs_rows_cut(uint64_t from, uint64_t to, uint64_t from_pitch, uint64_t to_pitch, uint64_t width, uint32_t height, uint32_t bytes,
                           arcturus::engine::rows::Cut* out);

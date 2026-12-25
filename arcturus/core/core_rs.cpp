@@ -26,6 +26,7 @@
 #include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
+#include "cpu/setup.hpp"
 
 namespace arcturus::engine {
 
@@ -339,6 +340,17 @@ a6xx::TexSamp samplerRust(const Sampling& s) {
 }
 
 }  // namespace descriptors
+
+namespace cpu::setup {
+
+static_assert(sizeof(Tri) == 160 && offsetof(Tri, x0) == 48 && offsetof(Tri, z) == 88 && offsetof(Tri, at) == 112 && offsetof(Tri, square) == 144 &&
+                  sizeof(Draw) == 144 && offsetof(Draw, seen) == 108 && sizeof(Room) == 32 && kMostCorners == 19 && kSub == 256 && kGuard == 16384,
+              "rust/src/setup.rs");
+
+uint32_t runRust(const Draw& draw, uint32_t from, uint32_t to, Room* room) { return arcturus_rs_setup(&draw, from, to, room); }
+uint32_t run(const Draw& draw, uint32_t from, uint32_t to, Room* room) { return runRust(draw, from, to, room); }
+
+}  // namespace cpu::setup
 
 namespace dispatch_packets {
 

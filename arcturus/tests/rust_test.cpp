@@ -27,6 +27,7 @@
 #include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
+#include "cpu/setup.hpp"
 #include "adreno/a6xx.hpp"
 #include "core/metallib.hpp"
 #include "adreno/pm4.hpp"
@@ -829,6 +830,83 @@ TEST(rust_puts_a_draws_state_into_the_groups_cpp_does) {
     CHECK(forgotten > 100 && full > 3 && same > 5 && statics > 1000);
     for (uint32_t k = 0; k < kGroups; k++) CHECK(built[k] > 100);
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %u forgotten, %u full, %u the same, %u statics, built %u %u %u\n", forgotten, full, same, statics, built[0], built[1], built[6]);
+}
+
+TEST(rust_sets_triangles_up_as_cpp_does) {
+    using namespace cpu;
+    using setup::kGuard, setup::kMostCorners, setup::kMostTris, setup::Tri;
+    std::mt19937 random(11);
+    auto real = [&](float low, float high) { return low + (high - low) * float(random() % 65536) / 65536.0f; };
+    const float odd[] = {0.0f, -0.0f, 1.0f, -1.0f, 1e-7f, 1e30f, -1e30f, INFINITY, -INFINITY, NAN, 1e-40f, 16384.0f};
+    // (what is no number may be any such; every other field to the bit)
+    auto alike = [](const float* a, const float* b, size_t n) {
+        for (size_t i = 0; i < n; i++) {
+            if (memcmp(&a[i], &b[i], 4) != 0 && !(std::isnan(a[i]) && std::isnan(b[i]))) return false;
+        }
+        return true;
+    };
+    uint64_t wrong = 0, tris = 0, cut = 0, short_ = 0;
+    double cpp = 0, rust = 0;
+    for (int round = 0; round < 60000; round++) {
+        const uint32_t vertices = 3 + random() % 24, instances = 1 + random() % 2, stride = random() % 4 * 3, kind = random() % 8;
+        const uint64_t all = uint64_t(vertices) * instances;
+        std::vector<float> position(4 * all), varyings(stride * all + 1), distances(8 * all), sizes(all);
+        for (uint64_t v = 0; v < all; v++) {
+            const float w = kind < 3 ? 1.0f : real(-0.5f, 4);
+            const float far = kind == 1 ? 60.0f : 1.3f;   // (the guard band is some 50 halves of these windows out)
+            position[4 * v] = real(-far, far) * w, position[4 * v + 1] = real(-far, far) * w;
+            position[4 * v + 2] = kind == 0 ? real(0, 1) * w : real(-0.3f, 1.3f) * w, position[4 * v + 3] = w;
+            // (corners that lie in a plane, or on one another)
+            if (kind == 5) for (uint32_t c = 0; c < 3; c++) position[4 * v + c] = float(int(random() % 5) - 2) * 0.5f * w;
+            if (kind == 6 && random() % 4 == 0) position[4 * v + random() % 4] = odd[random() % 12];
+            for (uint32_t c = 0; c < 8; c++) distances[8 * v + c] = kind == 7 && random() % 8 == 0 ? odd[random() % 12] : real(-0.4f, 1);
+            sizes[v] = random() % 8 == 0 ? odd[random() % 12] : real(0, 40);
+        }
+        for (float& f : varyings) f = real(-1, 1);
+        setup::Draw d{};
+        d.sides = 1 + random() % 3, d.each = 1 + random() % 40;
+        std::vector<uint32_t> primitives(d.sides * d.each);
+        for (uint32_t& p : primitives) p = random() % vertices;
+        d.clips = random() % 3 == 0 ? random() & 0xff : 0;
+        d.position = position.data(), d.varyings = varyings.data(), d.primitives = primitives.data();
+        d.distances = d.clips != 0 ? distances.data() : nullptr, d.sizes = random() % 2 ? sizes.data() : nullptr;
+        d.vertices = all, d.perInstance = vertices, d.stride = stride;
+        d.is = random() % 8, d.cull = random() % 3;
+        const float W = real(1, 640), H = real(1, 640);
+        d.centre[0] = real(0, 1) * W, d.centre[1] = H / 2, d.half[0] = W / 2, d.half[1] = H / 2, d.near = real(0, 0.2f), d.range = real(-0.2f, 0.8f);
+        d.guard[0] = kGuard / d.half[0], d.guard[1] = kGuard / d.half[1];
+        d.seen[0] = random() % 9, d.seen[1] = random() % 9, d.seen[2] = int32_t(W), d.seen[3] = int32_t(H);
+        if (random() % 2) d.bias[0] = real(-8, 8), d.bias[1] = real(-4, 4), d.bias[2] = random() % 2 ? real(-0.01f, 0.01f) : 0;
+        // rooms that hold all of it, and ones that do not
+        const uint32_t to = d.each * instances, room = kMostTris + random() % 60, floats = random() % 3 * kMostCorners * stride;
+        std::vector<Tri> a(room), b(room);
+        std::vector<float> made(floats + 1), madeCpp;
+        for (uint32_t from = 0; from < to;) {
+            setup::Room ra{a.data(), made.data(), room, floats, 0, 0}, rb = ra;
+            rb.tris = b.data();
+            const auto t0 = std::chrono::steady_clock::now();
+            const uint32_t next = setup::runCpp(d, from, to, &ra);
+            const auto t1 = std::chrono::steady_clock::now();
+            madeCpp.assign(made.begin(), made.begin() + ra.madeCount);
+            const auto t2 = std::chrono::steady_clock::now();
+            const uint32_t nextRust = setup::runRust(d, from, to, &rb);
+            const auto t3 = std::chrono::steady_clock::now();
+            cpp += std::chrono::duration<double, std::milli>(t1 - t0).count(), rust += std::chrono::duration<double, std::milli>(t3 - t2).count();
+            bool same = nextRust == next && ra.trisCount == rb.trisCount && ra.madeCount == rb.madeCount && alike(madeCpp.data(), made.data(), ra.madeCount);
+            for (uint32_t i = 0; same && i < ra.trisCount; i++) {
+                const Tri &x = a[i], &y = b[i];
+                same = memcmp(&x, &y, offsetof(Tri, ox)) == 0 && alike(&x.ox, &y.ox, (offsetof(Tri, at) - offsetof(Tri, ox)) / 4) &&
+                       (stride == 0 || memcmp(x.at, y.at, sizeof x.at + sizeof x.flat) == 0) && memcmp(&x.square, &y.square, 16) == 0;
+            }
+            wrong += !same, tris += ra.trisCount, cut += ra.madeCount != 0;
+            if (next == from && (floats != 0 || stride == 0)) wrong++;   // (there was room to go on)
+            if (next == from) from++, short_++;
+            else from = next;
+        }
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(tris > 300000 && cut > 10000 && short_ > 1000);
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %llu triangles: %.1f ms by C++, %.1f ms by Rust\n", (unsigned long long)tris, cpp, rust);
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

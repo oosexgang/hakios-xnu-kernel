@@ -2,6 +2,9 @@
 // edges and planes worked out. From numbers alone: what the vertex stage wrote, and what the encoder had set.
 //
 // SPDX-License-Identifier: MIT
+//
+// There is one of it here in C++ (setup.cpp) and one in Rust (rust/src/setup.rs), which are to agree to the bit: neither
+// multiplies and adds in one step.
 #pragma once
 
 #include <cstddef>
@@ -59,6 +62,13 @@ struct Room {
 // The primitives FROM to TO of DRAW (an instance's after another's) added to ROOM, as far as there is room for all one may
 // become: the first not done, TO after the last. kMostTris triangles are enough to go on, and kMostCorners * STRIDE floats
 // where a primitive has to be cut.
+#define ARCTURUS_ENGINE_SETUP(WHO) uint32_t run##WHO(const Draw& draw, uint32_t from, uint32_t to, Room* room);
+ARCTURUS_ENGINE_SETUP(Cpp)
+#ifdef ARCTURUS_ENGINE_RUST
+ARCTURUS_ENGINE_SETUP(Rust)
+#endif
+#undef ARCTURUS_ENGINE_SETUP
+
 uint32_t run(const Draw& draw, uint32_t from, uint32_t to, Room* room);
 
 }  // namespace arcturus::engine::cpu::setup

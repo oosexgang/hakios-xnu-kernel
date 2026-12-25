@@ -26,6 +26,7 @@ pub mod program;
 pub mod pvrtc;
 pub mod registers;
 pub mod rows;
+pub mod setup;
 pub mod shader_packets;
 pub mod spirv;
 pub mod tile_packets;
