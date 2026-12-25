@@ -29,6 +29,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/pass_packets.rs` | `adreno/pass_packets.cpp` | The packets around a pass's draws: how it starts, how what it drew gets into memory, and the 2D engine's fills and copies |
 | `src/shader_packets.rs` | `adreno/shader_packets.hpp` | What the packets of a draw and of a dispatch have in common: a stage's program and constants, and their loads |
 | `src/dispatch_packets.rs` | `adreno/dispatch_packets.cpp` | A dispatch's packets, from the numbers `compute.cpp` has made of it |
+| `src/draw_buffers.rs` | `adreno/draw_buffers.cpp` | what a draw takes out of its buffers: constants, the fetch of its vertices, the descriptors; or why it may not be |
 | `src/draw_packets.rs` | `adreno/draw_packets.cpp` | A draw's packets, from the numbers `render.cpp` has made of it |
 | `src/tile_packets.rs` | `adreno/tile_packets.cpp` | A pass drawn tile by tile: the binning, and what each tile loads, draws and stores |
 | `src/registers.rs` | `adreno/registers.cpp` | What each register written in a pass holds, and a draw's packets without those that change nothing: from a stream, or as `draw_packets.rs` writes them, with no stream between |
@@ -82,7 +83,7 @@ It says that a module means what the shader meant. It does not say that some pho
 
 ## What is next
 
-What decides whether a draw may be, and makes it into numbers (the rest of `render.cpp`), and a dispatch (`compute.cpp`).
+The rest of what decides whether a draw may be (`render.cpp`: its stages, textures, blending and window), and a dispatch (`compute.cpp`).
 Of the processor executor, what records a pass and shares it out among the cores (`cpu/render.cpp`) and the compiler of its programs (`cpu/compile.cpp`); the
 formats of textures (`cpu/texture.cpp`) stay.
 `gpu.cpp` stays: its calculations have moved, and what is left of it is calls of the driver. The compiled stages'

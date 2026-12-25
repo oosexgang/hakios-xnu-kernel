@@ -19,6 +19,7 @@
 #include "compiler/link.hpp"
 #include "adreno/descriptors.hpp"
 #include "adreno/dispatch_packets.hpp"
+#include "adreno/draw_buffers.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
 #include "adreno/draw_groups.hpp"
@@ -540,6 +541,28 @@ uint32_t run(const Tests& t, uint32_t mask, uint32_t front, const float z[32], c
 }
 
 }  // namespace cpu::depth
+
+namespace draw_buffers {
+
+static_assert(sizeof(Bound) == 40 && offsetof(Bound, bytes) == 24 && sizeof(Stage) == 80 && offsetof(Stage, program) == 48 && offsetof(Stage, dataUbo) == 68 &&
+                  sizeof(Vertices) == 64 && offsetof(Vertices, how) == 32 && sizeof(Draw) == 240 && offsetof(Draw, fsStoredFrom) == 224 &&
+                  sizeof(Taken) == 5064 && offsetof(Taken, rangeCount) == 3056 && offsetof(Taken, descriptors) == 3080 && sizeof(Refusal) == 56 &&
+                  Refusal::kLong == 24 && sizeof(VertexDescriptor) == 744 && offsetof(VertexDescriptor, layouts) == 372 && sizeof(KernelUboRange) == 16 &&
+                  kWords == 2048 && kMaxUboRanges == 32 && kMaxVertexBuffers == 31 && kMaxVertexAttributes == 31,
+              "rust/src/draw_buffers.rs");
+
+Refusal fetchRust(const Vertices& v, VertexFetch* fetch) {
+    Refusal refused;
+    arcturus_rs_draw_fetch(&v, fetch, &refused);
+    return refused;
+}
+Refusal takeRust(const Draw& draw, Taken* out, VertexFetch* fetch, uint32_t* words) {
+    Refusal refused;
+    arcturus_rs_draw_take(&draw, out, fetch, words, &refused);
+    return refused;
+}
+
+}  // namespace draw_buffers
 
 namespace dispatch_packets {
 

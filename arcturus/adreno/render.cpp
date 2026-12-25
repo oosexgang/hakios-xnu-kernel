@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "adreno/a6xx.hpp"
+#include "adreno/draw_buffers.hpp"
 #include "adreno/draw_packets.hpp"
 #include "core/texture.hpp"
 #include "adreno/packets.hpp"
@@ -137,276 +138,49 @@ bool checkStage(const Stage& s, std::string* why) {
     return true;
 }
 
-// A pushed constant range of a stage as the GPU reads it: DST_OFF, units and the address in the bound buffer -- or, when
-// that address is not a multiple of 16, the words themselves. CP_LOAD_STATE6 reads an indirect source from the address
-// rounded down to 16 bytes (probe 9o4: bound at 4, 8 or 120 the consts held the 4, 8 or 8 bytes before the colour;
-// at 16 the colour), while Metal binds a constant buffer at any multiple of 4 and CoreAnimation binds its uniforms at
-// multiples of 8. Such a range is loaded direct from the bytes as they are when the draw is encoded: a snapshot, which
-// is what -setFragmentBytes: gives anyway, and what a caller that writes its uniforms before encoding cannot tell apart.
-struct PushedRange {
-    uint32_t offsetVec4, units;
-    uint64_t from;
-    std::vector<uint32_t> words;   // non-empty: load these direct instead of reading FROM
-    // FROM not a multiple of 16: copied by the command processor to the draw's table at COPY_AT first and loaded from
-    // there (placeCopies), or, past the table's room, read by this processor into WORDS. The buffers are write-combined
-    // for this processor, and its reads of them go to memory one by one: CoreAnimation binds its uniforms at multiples
-    // of 8, and copying them so took 50-160 us a draw on the phone, most of a draw's encoding
-    bool copy = false;
-    uint32_t copyAt = 0;
-    const Buffer* buffer = nullptr;
-    uint64_t bufferOffset = 0;
-};
-
-// The stage's pushed ranges against its own [[buffer(n)]] table, by compute's rules (compute.cpp: the range is ir3's,
-// in whole vec4 and padded -- a 16-byte float4 is pushed as 64 bytes -- so the read must stay inside the bound object's
-// pages, not inside the length bound; it must land inside the stage's constlen). False with *why naming the stage.
-bool pushedRanges(const Stage& s, const Bindings& b, std::vector<PushedRange>* out, std::string* why) {
-    const Kernel& k = s.k;
-    auto name = [&s]() { return std::string(stageName(s)); };   // (built only for a refusal: a string a draw is an allocation a draw)
-    size_t used = 0;
-    auto nextSlot = [&](uint32_t offsetVec4, uint32_t units, uint64_t from) -> PushedRange& {
-        if (used >= out->size()) out->emplace_back();
-        PushedRange& p = (*out)[used++];
-        p.offsetVec4 = offsetVec4;
-        p.units = units;
-        p.from = from;
-        p.words.clear();
-        p.copy = false;
-        p.copyAt = 0;
-        p.buffer = nullptr;
-        p.bufferOffset = 0;
-        return p;
-    };
-    for (uint32_t i = 0; i < k.numUboRanges; i++) {
-        const KernelUboRange& r = k.uboRanges[i];
-        // the constant data's range (a module's constant table, kernel.hpp: constantDataUbo): its words direct, from
-        // the program's own, past their end zeros (ir3 pushes whole vec4, the table need not fill the last)
-        if (k.constantDataUbo != 0 && r.block == k.constantDataUbo - 1) {
-            if (r.offsetVec4 + r.sizeDwords / 4 > k.constlen) {
-                return refuse(why, name() + ": its constant data's range at vec4 " + n(r.offsetVec4) + " runs past its constlen of " + n(k.constlen));
-            }
-            PushedRange& p = nextSlot(r.offsetVec4, r.sizeDwords / 4, 0);
-            p.words.assign(r.sizeDwords, 0u);
-            for (uint32_t d = 0; d < r.sizeDwords; d++) {
-                const uint64_t at = uint64_t(r.startDword + d) * 4;
-                if (at + 4 <= k.constantDataSize) p.words[d] = k.words[k.constantDataOffset / 4 + r.startDword + d];
-            }
+// A stage's buffers as they are bound, as numbers: TO has kMaxVertexBuffers
+draw_buffers::Span<draw_buffers::Bound> boundOf(const Bindings& b, draw_buffers::Bound* to) {
+    const size_t count = std::min<size_t>(b.buffers.size(), kMaxVertexBuffers);
+    for (size_t i = 0; i < count; i++) {
+        const Binding& x = b.buffers[i];
+        if (x.buffer == nullptr) {
+            to[i].at = 0;
             continue;
         }
-        if (r.block >= b.buffers.size() || b.buffers[r.block].buffer == nullptr) {
-            return refuse(why, name() + ": no buffer bound at index " + n(r.block) + " (its constant buffer)");
-        }
-        const Binding& x = b.buffers[r.block];
-        if (x.offset % 4 != 0 || x.offset > x.buffer->length()) {
-            return refuse(why, name() + ": buffer " + n(r.block) + ": offset " + n(x.offset) + " is not a multiple of 4 inside it");
-        }
-        uint64_t bytes = x.buffer->length() - x.offset, mapped = x.buffer->bo().size() - x.offset;
-        if (r.sizeDwords == 0 || r.sizeDwords % 4 != 0) {
-            return refuse(why, name() + ": a constant range of " + n(r.sizeDwords) + " dwords, not a whole number of vec4");
-        }
-        if (r.offsetVec4 + r.sizeDwords / 4 > k.constlen) {
-            return refuse(why, name() + ": constant buffer " + n(r.block) + "'s range at vec4 " + n(r.offsetVec4) + " runs past its constlen of " + n(k.constlen));
-        }
-        // ir3's range is padded to whole vec4 and past them: tri_cflat reads 16 bytes and the range is 64. Where it runs off the
-        // object's pages the command processor would read past them, so this processor loads it instead: the bound bytes the
-        // range covers -- all a stage may read, by Metal's rules -- and zeros for the padding. iOS 27's window server binds
-        // 48 bytes at the last 48 of a page for a draw whose range is 64 (A2Xghfc), every time the lock screen is swiped.
-        if (uint64_t(r.startDword) * 4 + uint64_t(r.sizeDwords) * 4 > mapped) {
-            if (x.buffer->contents() == nullptr) {
-                return refuse(why, name() + " reads " + n(r.sizeDwords * 4) + " bytes at " + n(r.startDword * 4) + " of constant buffer " + n(r.block) + "; " +
-                                       n(bytes) + " are bound and " + n(mapped) + " mapped behind the offset, and nothing maps them here to load from");
-            }
-            PushedRange& p = nextSlot(r.offsetVec4, r.sizeDwords / 4, 0);
-            p.words.assign(r.sizeDwords, 0u);
-            const uint8_t* at = static_cast<const uint8_t*>(x.buffer->contents()) + x.offset;
-            for (uint32_t d = 0; d < r.sizeDwords; d++) {
-                const uint64_t byte = uint64_t(r.startDword + d) * 4;
-                if (byte + 4 <= bytes) memcpy(&p.words[d], at + byte, 4);
-            }
-            continue;
-        }
-        PushedRange& p = nextSlot(r.offsetVec4, r.sizeDwords / 4, x.buffer->gpuAddress() + x.offset + 4ull * r.startDword);
-        if (p.from % 16 != 0) {
-            p.copy = true;
-            p.buffer = x.buffer;
-            p.bufferOffset = x.offset + 4ull * r.startDword;
-        }
+        to[i] = {x.buffer->gpuAddress(), x.offset, x.buffer->length(), static_cast<const uint8_t*>(x.buffer->contents()), x.buffer->bo().size()};
     }
-    out->resize(used);
-    return true;
+    return {to, count};
 }
 
-// gl_vert_attrib's VERT_ATTRIB_GENERIC0 (Mesa shader_enums.h): a VS input at this slot + n is [[attribute(n)]]
-constexpr uint32_t kVertAttribGeneric0 = 15;
-
-// The served MTLVertexFormats as the fetch reads them: fd6_format_table.c's vertex column (VTC/VT_ rows), the bytes one
-// element takes, and whether the decoded value is a float (VFD_DECODE_INSTR.FLOAT: set unless the format is a pure
-// integer one, tu_pipeline.cc:2356)
-struct VertexFormatInfo {
-    VertexFormat format;
-    a6xx_format fmt6;
-    a3xx_color_swap swap;
-    uint32_t bytes;
-    bool isFloat;
-    const char* name;
-};
-const VertexFormatInfo kVertexFormats[] = {
-    {VertexFormat::kUChar2, FMT6_8_8_UINT, WZYX, 2, false, "UChar2"},   // fd6_format_table.c:97
-    {VertexFormat::kUChar3, FMT6_8_8_8_UINT, WZYX, 3, false, "UChar3"},   // fd6_format_table.c:124
-    {VertexFormat::kUChar4, FMT6_8_8_8_8_UINT, WZYX, 4, false, "UChar4"},   // fd6_format_table.c:169
-    {VertexFormat::kChar2, FMT6_8_8_SINT, WZYX, 2, false, "Char2"},   // fd6_format_table.c:98
-    {VertexFormat::kChar3, FMT6_8_8_8_SINT, WZYX, 3, false, "Char3"},   // fd6_format_table.c:125
-    {VertexFormat::kChar4, FMT6_8_8_8_8_SINT, WZYX, 4, false, "Char4"},   // fd6_format_table.c:170
-    {VertexFormat::kUChar2Normalized, FMT6_8_8_UNORM, WZYX, 2, true, "UChar2Normalized"},   // fd6_format_table.c:95
-    {VertexFormat::kUChar3Normalized, FMT6_8_8_8_UNORM, WZYX, 3, true, "UChar3Normalized"},   // fd6_format_table.c:122
-    {VertexFormat::kUChar4Normalized, FMT6_8_8_8_8_UNORM, WZYX, 4, true, "UChar4Normalized"},   // fd6_format_table.c:163
-    {VertexFormat::kChar2Normalized, FMT6_8_8_SNORM, WZYX, 2, true, "Char2Normalized"},   // fd6_format_table.c:96
-    {VertexFormat::kChar3Normalized, FMT6_8_8_8_SNORM, WZYX, 3, true, "Char3Normalized"},   // fd6_format_table.c:123
-    {VertexFormat::kChar4Normalized, FMT6_8_8_8_8_SNORM, WZYX, 4, true, "Char4Normalized"},   // fd6_format_table.c:167
-    {VertexFormat::kUShort2, FMT6_16_16_UINT, WZYX, 4, false, "UShort2"},   // fd6_format_table.c:151
-    {VertexFormat::kUShort3, FMT6_16_16_16_UINT, WZYX, 6, false, "UShort3"},   // fd6_format_table.c:232
-    {VertexFormat::kUShort4, FMT6_16_16_16_16_UINT, WZYX, 8, false, "UShort4"},   // fd6_format_table.c:243
-    {VertexFormat::kShort2, FMT6_16_16_SINT, WZYX, 4, false, "Short2"},   // fd6_format_table.c:152
-    {VertexFormat::kShort3, FMT6_16_16_16_SINT, WZYX, 6, false, "Short3"},   // fd6_format_table.c:233
-    {VertexFormat::kShort4, FMT6_16_16_16_16_SINT, WZYX, 8, false, "Short4"},   // fd6_format_table.c:245
-    {VertexFormat::kUShort2Normalized, FMT6_16_16_UNORM, WZYX, 4, true, "UShort2Normalized"},   // fd6_format_table.c:149
-    {VertexFormat::kUShort3Normalized, FMT6_16_16_16_UNORM, WZYX, 6, true, "UShort3Normalized"},   // fd6_format_table.c:230
-    {VertexFormat::kUShort4Normalized, FMT6_16_16_16_16_UNORM, WZYX, 8, true, "UShort4Normalized"},   // fd6_format_table.c:239
-    {VertexFormat::kShort2Normalized, FMT6_16_16_SNORM, WZYX, 4, true, "Short2Normalized"},   // fd6_format_table.c:150
-    {VertexFormat::kShort3Normalized, FMT6_16_16_16_SNORM, WZYX, 6, true, "Short3Normalized"},   // fd6_format_table.c:231
-    {VertexFormat::kShort4Normalized, FMT6_16_16_16_16_SNORM, WZYX, 8, true, "Short4Normalized"},   // fd6_format_table.c:241
-    {VertexFormat::kHalf2, FMT6_16_16_FLOAT, WZYX, 4, true, "Half2"},   // fd6_format_table.c:155
-    {VertexFormat::kHalf3, FMT6_16_16_16_FLOAT, WZYX, 6, true, "Half3"},   // fd6_format_table.c:236
-    {VertexFormat::kHalf4, FMT6_16_16_16_16_FLOAT, WZYX, 8, true, "Half4"},   // fd6_format_table.c:249
-    {VertexFormat::kFloat, FMT6_32_FLOAT, WZYX, 4, true, "Float"},   // fd6_format_table.c:136
-    {VertexFormat::kFloat2, FMT6_32_32_FLOAT, WZYX, 8, true, "Float2"},   // fd6_format_table.c:258
-    {VertexFormat::kFloat3, FMT6_32_32_32_FLOAT, WZYX, 12, true, "Float3"},   // fd6_format_table.c:272
-    {VertexFormat::kFloat4, FMT6_32_32_32_32_FLOAT, WZYX, 16, true, "Float4"},   // fd6_format_table.c:284
-    {VertexFormat::kInt, FMT6_32_SINT, WZYX, 4, false, "Int"},   // fd6_format_table.c:133
-    {VertexFormat::kInt2, FMT6_32_32_SINT, WZYX, 8, false, "Int2"},   // fd6_format_table.c:255
-    {VertexFormat::kInt3, FMT6_32_32_32_SINT, WZYX, 12, false, "Int3"},   // fd6_format_table.c:269
-    {VertexFormat::kInt4, FMT6_32_32_32_32_SINT, WZYX, 16, false, "Int4"},   // fd6_format_table.c:280
-    {VertexFormat::kUInt, FMT6_32_UINT, WZYX, 4, false, "UInt"},   // fd6_format_table.c:132
-    {VertexFormat::kUInt2, FMT6_32_32_UINT, WZYX, 8, false, "UInt2"},   // fd6_format_table.c:254
-    {VertexFormat::kUInt3, FMT6_32_32_32_UINT, WZYX, 12, false, "UInt3"},   // fd6_format_table.c:268
-    {VertexFormat::kUInt4, FMT6_32_32_32_32_UINT, WZYX, 16, false, "UInt4"},   // fd6_format_table.c:278
-    {VertexFormat::kUChar4Normalized_BGRA, FMT6_8_8_8_8_UNORM, WXYZ, 4, true, "UChar4Normalized_BGRA"},   // fd6_format_table.c:174
-    {VertexFormat::kUChar, FMT6_8_UINT, WZYX, 1, false, "UChar"},   // fd6_format_table.c:46
-    {VertexFormat::kChar, FMT6_8_SINT, WZYX, 1, false, "Char"},   // fd6_format_table.c:47
-    {VertexFormat::kUCharNormalized, FMT6_8_UNORM, WZYX, 1, true, "UCharNormalized"},   // fd6_format_table.c:44
-    {VertexFormat::kCharNormalized, FMT6_8_SNORM, WZYX, 1, true, "CharNormalized"},   // fd6_format_table.c:45
-    {VertexFormat::kUShort, FMT6_16_UINT, WZYX, 2, false, "UShort"},   // fd6_format_table.c:72
-    {VertexFormat::kShort, FMT6_16_SINT, WZYX, 2, false, "Short"},   // fd6_format_table.c:73
-    {VertexFormat::kUShortNormalized, FMT6_16_UNORM, WZYX, 2, true, "UShortNormalized"},   // fd6_format_table.c:70
-    {VertexFormat::kShortNormalized, FMT6_16_SNORM, WZYX, 2, true, "ShortNormalized"},   // fd6_format_table.c:71
-    {VertexFormat::kHalf, FMT6_16_FLOAT, WZYX, 2, true, "Half"},   // fd6_format_table.c:76
-};
-const VertexFormatInfo* vertexFormatInfo(VertexFormat f) {
-    for (const VertexFormatInfo& i : kVertexFormats) {
-        if (i.format == f) return &i;
-    }
-    return nullptr;
+draw_buffers::Vertices verticesOf(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, draw_buffers::Span<draw_buffers::Bound> bound) {
+    draw_buffers::Vertices v;
+    v.bound = bound;
+    v.inputs = {vs.inputs, std::min(vs.numInputs, kMaxStageInputs)};
+    v.how = &vd;
+    v.first = draw.vertexStart, v.count = draw.vertexCount;
+    v.firstInstance = draw.baseInstance, v.instances = draw.instanceCount;
+    v.is = when(draw.indexBuffer != nullptr, draw_buffers::Vertices::kIndexed) | when(draw.indirect != nullptr, draw_buffers::Vertices::kIndirect);
+    return v;
 }
 
-// What the vertex fetch registers get: decode entry n per [[attribute(n)]] up to the highest one the VS reads (holes
-// zero, as turnip writes them), fetch entry b per Metal buffer index used.
-bool vertexFetch(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, const Bindings& b, VertexFetch* f, std::string* why) {
-    if (f->count != 0) {
-        std::memset(f->decode, 0, f->count * sizeof(f->decode[0]));
-        std::memset(f->stepRate, 0, f->count * sizeof(f->stepRate[0]));
-        std::memset(f->dest, 0, f->count * sizeof(f->dest[0]));
-        f->count = 0;
-    }
-    f->usedMask = 0;
-    const StageNameOf name{vs};
-    for (uint32_t i = 0; i < vs.numInputs; i++) {
-        const StageInput& in = vs.inputs[i];
-        if (in.sysval || in.regid == kRegidNone) continue;
-        if (in.slot < kVertAttribGeneric0 || in.slot - kVertAttribGeneric0 >= kMaxVertexAttributes) {
-            return refuse(why, name + ": an input at slot " + n(in.slot) + " that is not a [[stage_in]] attribute");
-        }
-        const uint32_t loc = in.slot - kVertAttribGeneric0;
-        const VertexAttribute& a = vd.attributes[loc];
-        if (a.format == VertexFormat::kInvalid) {
-            return refuse(why, name + " reads [[attribute(" + n(loc) + ")]], which the vertex descriptor does not describe");
-        }
-        const VertexFormatInfo* fi = vertexFormatInfo(a.format);
-        if (fi == nullptr) {
-            return refuse(why, name + ": [[attribute(" + n(loc) + ")]] is MTLVertexFormat " + n(uint32_t(a.format)) +
-                                   ": the 1010102, RG11B10 and RGB9E5 formats are not served");
-        }
-        if (a.bufferIndex >= kMaxVertexBuffers) {
-            return refuse(why, name + ": [[attribute(" + n(loc) + ")]] is fetched from buffer " + n(a.bufferIndex) + ": the layouts are 0 to 30");
-        }
-        if (a.offset > 0xfff) {
-            return refuse(why, name + ": [[attribute(" + n(loc) + ")]] at offset " + n(a.offset) + ": VFD_DECODE_INSTR.OFFSET holds 12 bits");
-        }
-        const VertexLayout& l = vd.layouts[a.bufferIndex];
-        const bool perInstance = l.step == VertexStep::kPerInstance;
-        // (a constant one: every vertex reads the buffer's first element, a stride of 0 to the fetch whatever the layout's is)
-        const bool constant = l.step == VertexStep::kConstant;
-        if (l.step != VertexStep::kPerVertex && !perInstance && !constant) {
-            return refuse(why, name + ": buffer " + n(a.bufferIndex) + " steps by function " + n(uint32_t(l.step)) + ": constant (0), per vertex (1) and per instance (2) are served");
-        }
-        if (perInstance && l.stepRate == 0) {
-            return refuse(why, name + ": buffer " + n(a.bufferIndex) + " steps per instance at a rate of 0: Metal's step rate is 1 or more");
-        }
-        const uint32_t stride = constant ? 0 : l.stride;
-        if (!constant && (stride == 0 || stride > 0xfff)) {
-            return refuse(why, name + ": buffer " + n(a.bufferIndex) + "'s stride of " + n(l.stride) + ": 1 to 4095 bytes (VFD_FETCH_STRIDE holds 12 bits)");
-        }
-        if (a.bufferIndex >= b.buffers.size() || b.buffers[a.bufferIndex].buffer == nullptr) {
-            return refuse(why, name + ": no buffer bound at index " + n(a.bufferIndex) + " (the vertex buffer of [[attribute(" + n(loc) + ")]])");
-        }
-        const Binding& x = b.buffers[a.bufferIndex];
-        if (x.offset > x.buffer->length()) {
-            return refuse(why, name + ": buffer " + n(a.bufferIndex) + ": offset " + n(x.offset) + " lies past its end");
-        }
-        const uint64_t bytes = x.buffer->length() - x.offset;
-        // the last element the draw fetches: for a per-instance attribute baseInstance + (instanceCount - 1) / stepRate
-        // (VFD_INSTANCE_START_OFFSET is added after the divisor, as Vulkan's firstInstance is); for a per-vertex
-        // one the last vertex, which an indexed draw names only in its index buffer -- there the check is the GPU's own
-        // (VFD_FETCH_SIZE bounds the fetch: an index past it reads zeros, robust-buffer style, not what follows)
-        // (an indirect draw's counts are the GPU's to read: every attribute is bounded by the fetch size alone, as above)
-        if (!constant && ((!perInstance && draw.indexBuffer != nullptr) || draw.indirect != nullptr)) {
-            f->decode[loc] = vfdDecodeInstr(a.bufferIndex, a.offset, perInstance, fi->fmt6, fi->swap, fi->isFloat);
-            f->stepRate[loc] = perInstance ? l.stepRate : 0;
-        } else {
-            const uint64_t last = perInstance ? uint64_t(draw.baseInstance) + uint64_t(draw.instanceCount == 0 ? 0 : draw.instanceCount - 1) / l.stepRate
-                                              : uint64_t(draw.vertexStart) + (draw.vertexCount == 0 ? 0 : draw.vertexCount - 1);
-            const uint64_t need = last * stride + a.offset + fi->bytes;
-            if (need > bytes && constant) {
-                return refuse(why, name + ": [[attribute(" + n(loc) + ")]], the same for every vertex, ends at byte " + n(need) + " of buffer " + n(a.bufferIndex) + "; " +
-                                       n(bytes) + " are bound");
-            }
-            if (need > bytes) {
-                return refuse(why, name + ": [[attribute(" + n(loc) + ")]] of " + (perInstance ? "instance step " : "vertex ") + n(uint32_t(last)) + " ends at byte " +
-                                       n(need) + " of buffer " + n(a.bufferIndex) + "; " + n(bytes) + " are bound");
-            }
-            // per instance: INSTANCED and the divisor in VFD_DECODE_STEP_RATE (tu6_emit_vertex_input, tu_pipeline.cc:2345-2354);
-            // per vertex: turnip's divisor 0, unread when not INSTANCED (fd6 writes 1, fd6_context.cc:97-98)
-            f->decode[loc] = vfdDecodeInstr(a.bufferIndex, a.offset, perInstance, fi->fmt6, fi->swap, fi->isFloat);
-            f->stepRate[loc] = perInstance ? l.stepRate : 0;
-        }
-        f->dest[loc] = vfdDestCntlInstr(in.compmask, in.regid);
-        f->count = std::max(f->count, loc + 1);
-        f->usedMask |= 1u << a.bufferIndex;
-        f->base[a.bufferIndex] = x.buffer->gpuAddress() + x.offset;
-        f->size[a.bufferIndex] = uint32_t(std::min<uint64_t>(bytes, 0xffffffffu));
-        f->stride[a.bufferIndex] = stride;
-    }
-    // the unused decode entries below the count: VFD_DEST_CNTL_INSTR writes no register (turnip :1606-1610)
-    for (uint32_t loc = 0; loc < f->count; loc++) {
-        if (f->decode[loc] == 0) f->dest[loc] = vfdDestCntlInstr(0, kRegidNone);
-    }
-    return true;
+draw_buffers::Stage constantsOf(const Stage& s, uint64_t program, draw_buffers::Span<draw_buffers::Bound> bound) {
+    draw_buffers::Stage c;
+    c.bound = bound;
+    c.ranges = {s.k.uboRanges, std::min(s.k.numUboRanges, kMaxUboRanges)};
+    c.words = {s.k.words, s.k.numWords};
+    c.program = program;
+    c.constants = s.k.constlen, c.ubos = s.k.numUbos, c.stored = s.k.numSsbos;
+    c.dataUbo = s.k.constantDataUbo, c.dataAt = s.k.constantDataOffset, c.dataBytes = s.k.constantDataSize;
+    return c;
 }
 
 }  // namespace
 
 bool checkAttributes(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, const Bindings& b, std::string* why) {
     static thread_local VertexFetch f;
-    return vertexFetch(vs, vd, draw, b, &f, why);
+    draw_buffers::Bound bound[kMaxVertexBuffers];
+    const draw_buffers::Refusal r = draw_buffers::fetch(verticesOf(vs, vd, draw, boundOf(b, bound)), &f);
+    return r.what == draw_buffers::Refusal::kNone || refuse(why, draw_buffers::words(r, stageName(vs), vs.k.constlen));
 }
 
 namespace {
@@ -420,29 +194,9 @@ namespace {
 // The VS's, the same group into SB6_VS_TEX by CP_LOAD_STATE6_GEOM with SP_VS_TEX_* (fd6_texture.cc's VS_TEX): past the
 // FS's, as the VS's own part of the table is the 3D IBO table's (kIbosAt) and full with it.
 static_assert(kVsTexturesAt % 64 == 0 && kVsSamplersAt + kMaxDrawTextureSlots * 16 <= kTableFsAt + 4096, "the two stages' tables fit the FS's part of the pass's table");
-// ...and past them the copies of the constant ranges bound where the command processor cannot load from (PushedRange::copy)
+// ...and past them the copies of the constant ranges bound where the command processor cannot load from (shader_packets::Range)
 constexpr uint32_t kCopiesEnd = kTableFsAt + 4096;
 static_assert(kCopiesAt % 16 == 0 && kCopiesAt < kCopiesEnd, "room for the constant copies, 16-aligned");
-
-// Each range to be copied a place in the table's copy room, in order; one that does not fit is read here instead (its
-// buffer's pages are this processor's to read, slowly). False with *why when that buffer is mapped nowhere.
-bool placeCopies(std::vector<PushedRange>* ranges, uint32_t* at, const Stage& stage, std::string* why) {
-    for (PushedRange& r : *ranges) {
-        if (!r.copy) continue;
-        if (*at + r.units * 16 <= kCopiesEnd) {
-            r.copyAt = *at;
-            *at += r.units * 16;
-            continue;
-        }
-        if (r.buffer->contents() == nullptr) {
-            return refuse(why, std::string(stageName(stage)) + ": a constant buffer is bound at an address the CP cannot load from (not a multiple of 16), the table has no room to copy it to, and it is mapped nowhere to copy from");
-        }
-        r.copy = false;
-        r.words.resize(r.units * 4);
-        memcpy(r.words.data(), static_cast<const uint8_t*>(r.buffer->contents()) + r.bufferOffset, 16ull * r.units);
-    }
-    return true;
-}
 
 struct StageTextures {
     uint32_t numTex = 0, numSamp = 0;
@@ -574,96 +328,7 @@ bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, S
     return true;
 }
 
-// The UBO descriptors a stage's ldc reads through: one per UBO ir3 counts (num_ubos, the highest constant buffer index
-// it addresses plus one; the AIR front end numbers UBOs by Metal's [[buffer(n)]]), the bound buffer past its offset and
-// its length in vec4, as fd6_emit_ubos writes them (fd6_const.cc:284-295). ir3 counts num_ubos as one past the highest
-// block an ldc still reads (track_ubo_use, ir3_nir_analyze_ubo_ranges.c:252-263), so that one must be bound; an index
-// below it may be one no ldc reads (QuartzCore's path_blit_vert_lph reads 1 and 2 and leaves 0 unbound), and an
-// unbound one there gets a descriptor of size 0, which the ldc's bound check turns into zeros, rather than whatever
-// the block held.
-bool uboDescriptors(const Stage& s, const Bindings& b, uint64_t program, std::vector<uint32_t>* out, std::string* why) {
-    auto name = [&s]() { return std::string(stageName(s)); };   // (built only for a refusal: a string a draw is an allocation a draw)
-    out->clear();
-    for (uint32_t u = 0; u < s.k.numUbos; u++) {
-        if (s.k.constantDataUbo != 0 && u == s.k.constantDataUbo - 1) {
-            // the constant data, where the program's words were uploaded (they carry it at constantDataOffset)
-            uint32_t d[2];
-            uboDescriptor(program + s.k.constantDataOffset, (s.k.constantDataSize + 15) / 16, d);
-            out->push_back(d[0]);
-            out->push_back(d[1]);
-            continue;
-        }
-        if (u >= b.buffers.size() || b.buffers[u].buffer == nullptr) {
-            if (u + 1 == s.k.numUbos) {
-                return refuse(why, name() + ": no buffer bound at index " + n(u) + " (a constant buffer it indexes)");
-            }
-            out->push_back(0);
-            out->push_back(0);
-            continue;
-        }
-        const Binding& x = b.buffers[u];
-        // a multiple of 4, Metal's rule for a constant buffer's offset on iOS: probe 9o2 measured the ldc reading from
-        // the descriptor's address as given at offsets 4, 8 and 120, not rounded to a vec4
-        if (x.offset % 4 != 0 || x.offset > x.buffer->length()) {
-            return refuse(why, name() + ": buffer " + n(u) + ": offset " + n(x.offset) + " is not a multiple of 4 inside it");
-        }
-        const uint64_t vec4s = (x.buffer->length() - x.offset + 15) / 16;
-        uint32_t d[2];
-        uboDescriptor(x.buffer->gpuAddress() + x.offset, uint32_t(std::min<uint64_t>(vec4s, kUboMaxVec4)), d);
-        out->push_back(d[0]);
-        out->push_back(d[1]);
-    }
-    return true;
-}
-
-// The 3D pipeline's IBO table: ONE for every graphics stage (SP_IBO, loaded into SB6_IBO; turnip loads "one packet for
-// all graphics stages", tu_pipeline.cc:180-185), so a device buffer the VS and the FS both address at a Metal index must
-// be the same binding in both. Each slot below the stages' SSBO counts is a buffer view over the bound buffer past its
-// offset (compute's bufferIbo, 32-bit elements), every one of them bound; the table sits in the pass's kTableVsAt part.
-constexpr uint32_t kMaxGfxIbos = (kTableFsAt - kTableVsAt) / 64;
-static_assert(kMaxGfxIbos >= kMaxVertexBuffers, "the table holds an IBO per Metal buffer index");
-
-struct GfxIbos {
-    uint32_t count = 0;
-    uint32_t words[kMaxVertexBuffers][16] = {};
-};
-
-bool gfxIbos(const Stage& vs, const Bindings& vsb, const Stage& fs, const Bindings& fsb, uint32_t fsBase, GfxIbos* out, std::string* why) {
-    out->count = 0;
-    const Binding* chosen[kMaxVertexBuffers] = {};
-    for (const auto& [s, b] : {std::pair<const Stage*, const Bindings*>{&vs, &vsb}, {&fs, &fsb}}) {
-        // the FS was compiled with its [[buffer(n)]] at slot FS_BASE + n (Program::fsIboBase): the slots under it are
-        // the VS's, and its own index is the slot less the base
-        const uint32_t base = s == &fs ? fsBase : 0;
-        for (uint32_t tableSlot = base; tableSlot < s->k.numSsbos; tableSlot++) {
-            const uint32_t slot = tableSlot - base;
-            if (slot >= b->buffers.size() || b->buffers[slot].buffer == nullptr) {
-                if (chosen[tableSlot] == nullptr) std::memset(out->words[tableSlot], 0, sizeof(out->words[tableSlot]));
-                out->count = std::max(out->count, tableSlot + 1);
-                continue;
-            }
-            const Binding& x = b->buffers[slot];
-            if (x.offset % 4 != 0 || x.offset >= x.buffer->length()) {
-                return refuse(why, std::string(stageName(*s)) + ": buffer " + n(slot) + ": offset " + n(x.offset) + " is not a multiple of 4 inside it");
-            }
-            if (chosen[tableSlot] != nullptr && (chosen[tableSlot]->buffer != x.buffer || chosen[tableSlot]->offset != x.offset)) {
-                return refuse(why, "the vertex and fragment stages bind different device buffers at table slot " + n(tableSlot) +
-                                       ": the 3D pipeline has one IBO table for both");
-            }
-            if (chosen[tableSlot] == nullptr) {
-                chosen[tableSlot] = &x;
-                const uint64_t elements = (x.buffer->length() - x.offset) / 4;
-                if (elements >= (1ull << 30)) {
-                    return refuse(why, "buffer " + n(slot) + " is longer than a descriptor counts");
-                }
-                TexConst d = bufferIbo(x.buffer->gpuAddress() + x.offset, uint32_t(elements));
-                memcpy(out->words[tableSlot], d.dword, sizeof d.dword);
-            }
-            out->count = std::max(out->count, tableSlot + 1);
-        }
-    }
-    return true;
-}
+static_assert((kTableFsAt - kTableVsAt) / 64 >= kMaxVertexBuffers, "the table holds an IBO per Metal buffer index");
 
 // Colour attachment 0's blend as RB_MRT_CONTROL[0] and RB_MRT_BLEND_CONTROL[0] hold it (tu6_emit_blend,
 // tu_pipeline.cc:2975-3063): MTLBlendOperation's numbers are VkBlendOp's, which turnip passes through as the opcode
@@ -712,12 +377,10 @@ bool blendWords(const ColorBlend& b, const FormatInfo& f, draw_packets::Blend* o
     return true;
 }
 
-// A stage's numbers for the packets; PUSHED holds what its ranges are named by
-void shaderOf(const Stage& s, const Bindings& b, const std::vector<PushedRange>& ranges, const std::vector<uint32_t>& ubos, uint64_t code,
-              const StageTextures& textures, std::vector<draw_packets::Range>* pushed, draw_packets::Shader* out) {
+// A stage's numbers for the packets: WHICH of TAKEN's is it, 1 for the fragment stage
+void shaderOf(const Stage& s, const Bindings& b, const draw_buffers::Taken& taken, uint32_t which, uint64_t code, const StageTextures& textures,
+              draw_packets::Shader* out) {
     using draw_packets::Shader;
-    pushed->clear();
-    for (const PushedRange& r : ranges) pushed->push_back({r.from, {r.words.data(), r.words.size()}, r.offsetVec4, r.units, r.copy ? r.copyAt : 0u});
     out->code = code;
     if (s.k.pvtmemSize != 0) {
         const PrivateMemory& pm = b.privateMemory;
@@ -728,8 +391,8 @@ void shaderOf(const Stage& s, const Bindings& b, const std::vector<PushedRange>&
     }
     out->immediates = {s.k.immediates, s.k.numImmediates};
     out->immediatesAt = s.k.immediatesOffsetVec4;
-    out->ranges = {pushed->data(), pushed->size()};
-    out->ubos = {ubos.data(), ubos.size()};
+    out->ranges = {taken.ranges[which], taken.rangeCount[which]};
+    out->ubos = {taken.ubos[which], taken.uboWords[which]};
     out->instructions = s.k.instrlen;
     out->constants = s.k.constlen;
     out->samplers = s.k.numSamp;
@@ -746,12 +409,11 @@ void shaderOf(const Stage& s, const Bindings& b, const std::vector<PushedRange>&
 // A draw as numbers and all they name, kept for the thread's next with its memory: one variable of the thread, as each is a
 // call to find
 struct Scratch {
-    std::vector<PushedRange> vsRanges, fsRanges;
+    draw_buffers::Bound vsBound[kMaxVertexBuffers], fsBound[kMaxVertexBuffers];
+    draw_buffers::Taken taken;
+    uint32_t words[draw_buffers::kWords];   // (of TAKEN's ranges)
     VertexFetch fetch;
     StageTextures vsTex, fsTex;
-    std::vector<uint32_t> vsUbos, fsUbos;
-    GfxIbos ibos;
-    std::vector<draw_packets::Range> vsPushed, fsPushed;
     Linkage link;
     draw_packets::Colour colours[kMaxColorOutputs];
     draw_packets::Blend blends[kMaxColorOutputs];
@@ -810,24 +472,24 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
     if (!staticsCached && (!checkStage(vs, why) || !checkStage(fs, why))) {
         return false;
     }
-    // each stage's pushed constant ranges out of its own [[buffer(n)]] table (Metal's setVertexBuffer / setFragmentBuffer)
-    auto& [vsRanges, fsRanges, fetch, vsTex, fsTex, vsUbos, fsUbos, ibos, vsPushed, fsPushed, link, colours, blends, fragment, depth, d] = scratch;
-    if (!pushedRanges(vs, vsBindings, &vsRanges, why) || !pushedRanges(fs, fsBindings, &fsRanges, why)) {
-        return false;
-    }
-    {
-        uint32_t copyAt = kCopiesAt;
-        if (!placeCopies(&vsRanges, &copyAt, vs, why) || !placeCopies(&fsRanges, &copyAt, fs, why)) return false;
-    }
+    auto& [vsBound, fsBound, taken, words, fetch, vsTex, fsTex, link, colours, blends, fragment, depth, d] = scratch;
     if (vs.k.constlen + fs.k.constlen > kMaxConstPipeline) {
         // ir3_compiler.c:185-188 max_const_pipeline = 512 vec4 for gen 6; ir3_trim_constlen (tu_pipeline.cc:2207) trims
         // a pipeline over it, here the sum is refused instead
         return refuse(why, "the two stages need " + n(vs.k.constlen + fs.k.constlen) + " vec4 of constants together (" + n(vs.k.constlen) + " + " +
                                n(fs.k.constlen) + "): the pipeline has " + n(kMaxConstPipeline) + " (ir3_compiler.c max_const_pipeline)");
     }
-    // the VS's [[stage_in]] attributes through the pipeline's vertex descriptor and the VS's own [[buffer(n)]] table
-    if (!vertexFetch(vs, program.vertexDescriptor, draw, vsBindings, &fetch, why)) {
-        return false;
+    // each stage's constants and device buffers out of its own [[buffer(n)]] table (Metal's setVertexBuffer /
+    // setFragmentBuffer), and the VS's [[stage_in]] attributes through the pipeline's vertex descriptor
+    {
+        const auto vsb = boundOf(vsBindings, vsBound), fsb = boundOf(fsBindings, fsBound);
+        const draw_buffers::Draw of{constantsOf(vs, vsProgram, vsb), constantsOf(fs, fsProgram, fsb), verticesOf(vs, program.vertexDescriptor, draw, vsb),
+                                    program.fsIboBase, kCopiesAt, kCopiesEnd};
+        const draw_buffers::Refusal r = draw_buffers::take(of, &taken, &fetch, words);
+        if (r.what != draw_buffers::Refusal::kNone) {
+            const Stage& s = r.stage != 0 ? fs : vs;
+            return refuse(why, draw_buffers::words(r, stageName(s), s.k.constlen));
+        }
     }
 
     if (vs.clipMask != 0 || vs.cullMask != 0) {
@@ -950,12 +612,6 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
         if (cb.enabled) blendMask |= 1u << i;
     }
     if (!stageTextures(vs, vsBindings, pass, &vsTex, why, gmem) || !stageTextures(fs, fsBindings, pass, &fsTex, why, gmem)) {
-        return false;
-    }
-    if (!uboDescriptors(vs, vsBindings, vsProgram, &vsUbos, why) || !uboDescriptors(fs, fsBindings, fsProgram, &fsUbos, why)) {
-        return false;
-    }
-    if (!gfxIbos(vs, vsBindings, fs, fsBindings, program.fsIboBase, &ibos, why)) {
         return false;
     }
     for (int i = 0; i < 4; i++) {
@@ -1091,7 +747,7 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
         tableStart(tableCpu);
     }
     memset(tableCpu + kTableFbReadFlushAt, 0, 4);   // (the draw's own table: zero before the flush below writes it)
-    memcpy(tableCpu + kIbosAt, ibos.words, size_t(ibos.count) * 64);
+    memcpy(tableCpu + kIbosAt, taken.descriptors, size_t(taken.stored) * 64);
     /*
      * The slots the stages use, and no more: the table is a piece of a slab, zeroed as the slab was taken
      * (CommandQueue::takeBuffer) and written by this draw alone, and a stage reads only as many descriptors as its
@@ -1168,8 +824,8 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
     d.blocks = blocks;
     d.apart = apart;
     d.table = table;
-    shaderOf(vs, vsBindings, vsRanges, vsUbos, vsProgram, vsTex, &vsPushed, &d.vs);
-    shaderOf(fs, fsBindings, fsRanges, fsUbos, fsProgram, fsTex, &fsPushed, &d.fs);
+    shaderOf(vs, vsBindings, taken, 0, vsProgram, vsTex, &d.vs);
+    shaderOf(fs, fsBindings, taken, 1, fsProgram, fsTex, &d.fs);
     fragment = Fragment{};
     std::copy_n(fs.ijRegid, kIjCount, fragment.ij);
     fragment.face = fs.faceRegid;
@@ -1231,7 +887,7 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
     d.srgb = srgbMask;
     d.written = handedMask;
     d.blended = blendMask;
-    d.ibos = ibos.count;
+    d.ibos = taken.stored;
     d.cull = draw.cullMode;
     d.winding = draw.winding;
     d.vertexId = vs.vertexIdRegid;

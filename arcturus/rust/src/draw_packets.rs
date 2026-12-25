@@ -167,6 +167,13 @@ pub struct VertexFetch {
     /// from one element to the next
     pub stride: [u32; ATTRIBUTES],
 }
+impl VertexFetch {
+    /// Of no attribute.
+    pub const NONE: Self = {
+        const EACH: [u32; ATTRIBUTES] = [0; ATTRIBUTES];
+        VertexFetch { count: 0, decode: EACH, step: EACH, dest: EACH, used: 0, pad: 0, base: [0; ATTRIBUTES], size: EACH, stride: EACH }
+    };
+}
 
 /// A colour attachment's registers.
 #[derive(Clone, Copy, Debug, Default)]

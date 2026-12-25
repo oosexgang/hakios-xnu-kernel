@@ -18,6 +18,7 @@ pub mod cover;
 pub mod depth;
 pub mod descriptors;
 pub mod dispatch_packets;
+pub mod draw_buffers;
 pub mod draw_groups;
 pub mod draw_packets;
 pub mod exec;

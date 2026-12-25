@@ -10,12 +10,15 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <random>
 #include <set>
 
 #include "core/core_rs.hpp"
 #include "adreno/descriptors.hpp"
 #include "adreno/dispatch_packets.hpp"
+#include "adreno/draw_buffers.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/draw_groups.hpp"
 #include "adreno/gmem_tiles.hpp"
@@ -603,6 +606,103 @@ TEST(rust_writes_a_draws_packets_as_cpp_does) {
         time("a draw with all its state", 0xfffff);
         time("...with its program's and pass's in groups", dp::kVsConstants | dp::kFsConstants | dp::kBuffers | dp::kFsTextures | dp::kVsTextures | dp::kFetch | dp::kRaster | dp::kViewport | dp::kBlending);
     }
+}
+
+// draws of a few buffers, attributes and ranges, most of them sound and each kind of fault now and then: the two give the same
+// numbers, or refuse with the same ones
+TEST(rust_takes_a_draws_buffers_as_cpp_does) {
+    using namespace draw_buffers;
+    std::mt19937 random(41);
+    auto upTo = [&](uint32_t n) { return uint32_t(random() % n); };
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    std::vector<uint32_t> memory(4096), code(256);
+    for (uint32_t& w : memory) w = random();
+    for (uint32_t& w : code) w = random();
+    std::vector<uint32_t> cppWords(kWords), rustWords(kWords);
+    auto cpp = std::make_unique<Taken>(), rust = std::make_unique<Taken>();
+    VertexFetch cppFetch, rustFetch;
+    uint32_t wrong = 0, taken = 0, copied = 0, carried = 0;
+    std::map<uint32_t, uint32_t> refused;
+    for (int round = 0; round < 200000; round++) {
+        Bound bound[2][kMaxVertexBuffers];
+        for (auto& stage : bound) {
+            for (uint32_t i = 0; i < 8; i++) {
+                if (one(60)) continue;
+                Bound& b = stage[i];
+                const uint32_t start = upTo(3000);
+                b.bytes = one(12) ? nullptr : reinterpret_cast<const uint8_t*>(memory.data() + start);
+                b.at = 0x100000000ull * (1 + upTo(3)) + 4096ull * upTo(64);
+                b.length = one(300) ? 1ull << 33 : 512 + upTo(3000);
+                b.offset = one(400) ? upTo(6000) : 4ull * upTo(one(2) ? 4 : 128);
+                b.mapped = std::min<uint64_t>(4 * (memory.size() - start), b.length + upTo(3) * 48);
+                if (b.length > 1u << 20) b.bytes = nullptr, b.mapped = b.length;
+            }
+        }
+        if (one(3)) std::copy_n(bound[0], 8, bound[1]);
+        KernelUboRange ranges[2][kMaxUboRanges];
+        VertexDescriptor how;
+        StageInput inputs[8] = {};
+        draw_buffers::Draw d;
+        for (uint32_t which = 0; which < 2; which++) {
+            draw_buffers::Stage& s = which ? d.fs : d.vs;
+            s.bound = {bound[which], size_t(one(100) ? 3 : 8)};
+            s.constants = one(40) ? 8 : 256;
+            s.words = {code.data(), code.size()};
+            s.program = 0x7000000000ull + 128 * upTo(1000);
+            s.ubos = one(400) ? 32 : upTo(8), s.stored = one(2) ? 0 : one(400) ? 32 : upTo(9);
+            if (one(4)) s.dataUbo = 1 + upTo(8), s.dataAt = 4 * upTo(300), s.dataBytes = upTo(400);
+            s.ranges = {ranges[which], size_t(one(20) ? 32 : upTo(5))};
+            for (size_t i = 0; i < s.ranges.count; i++) {
+                ranges[which][i] = {upTo(one(200) ? 40 : 8), upTo(200), 4 * upTo(one(10) ? 200 : 20), one(300) ? upTo(40) : 4 * (1 + upTo(one(20) ? 56 : 12))};
+            }
+        }
+        // (attributes of the first four buffers, each layout walked its own way)
+        for (VertexLayout& l : how.layouts) {
+            l.step = VertexStep(one(200) ? 3 + upTo(3) : one(3) ? 2 : one(10) ? 0 : 1);
+            l.stride = one(200) ? upTo(5000) : 4 * (1 + upTo(16)), l.stepRate = one(100) ? 0 : 1 + upTo(3);
+        }
+        for (VertexAttribute& a : how.attributes) {
+            a = {VertexFormat(one(200) ? upTo(60) : 1 + upTo(39)), one(200) ? upTo(5000) : 4 * upTo(16), one(200) ? upTo(40) : upTo(4)};
+        }
+        for (StageInput& in : inputs) {
+            in.slot = uint8_t(one(300) ? upTo(256) : 15 + upTo(12)), in.regid = uint8_t(one(10) ? 0xfc : upTo(200)), in.compmask = uint8_t(upTo(one(9) ? 256 : 16));
+            in.sysval = one(10);
+        }
+        Vertices& v = d.vertices;
+        v = {d.vs.bound, {inputs, size_t(upTo(9))}, &how, upTo(4), upTo(12), upTo(3), upTo(8), upTo(one(2) ? 4 : 1), 0};
+        d.fsStoredFrom = one(2) ? 0 : upTo(5);
+        d.copiesAt = 4096, d.copiesEnd = 4096 + 16 * upTo(100);
+        const Refusal a = takeCpp(d, cpp.get(), &cppFetch, cppWords.data()), b = takeRust(d, rust.get(), &rustFetch, rustWords.data());
+        bool same = memcmp(&a, &b, sizeof a) == 0;
+        refused[a.what]++;
+        if (same && a.what == Refusal::kNone) {
+            taken++;
+            const Taken &x = *cpp, &y = *rust;
+            same = memcmp(&cppFetch, &rustFetch, offsetof(VertexFetch, base)) == 0 && x.stored == y.stored && memcmp(x.descriptors, y.descriptors, 64 * x.stored) == 0;
+            for (uint32_t i = 0; i < kMaxVertexBuffers; i++) {
+                if ((cppFetch.usedMask >> i & 1) == 0) continue;
+                same = same && cppFetch.base[i] == rustFetch.base[i] && cppFetch.size[i] == rustFetch.size[i] && cppFetch.stride[i] == rustFetch.stride[i];
+            }
+            for (int w = 0; w < 2; w++) {
+                same = same && x.rangeCount[w] == y.rangeCount[w] && x.uboWords[w] == y.uboWords[w] && memcmp(x.ubos[w], y.ubos[w], 4 * x.uboWords[w]) == 0;
+                for (uint32_t i = 0; same && i < x.rangeCount[w]; i++) {
+                    const Range &p = x.ranges[w][i], &q = y.ranges[w][i];
+                    same = p.from == q.from && p.to == q.to && p.units == q.units && p.copyAt == q.copyAt && p.words.count == q.words.count &&
+                           memcmp(p.words.at, q.words.at, 4 * p.words.count) == 0;
+                    copied += p.copyAt != 0, carried += p.words.count != 0;
+                }
+            }
+        }
+        if (!same && wrong++ == 0) printf("  round %d: refused %u and %u, %llu %llu and %llu %llu\n", round, a.what, b.what, (unsigned long long)a.n[0], (unsigned long long)a.n[1], (unsigned long long)b.n[0], (unsigned long long)b.n[1]);
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(taken > 40000 && copied > 10000 && carried > 10000);
+    // (each refusal there is, but for one that takes more words than ranges have here)
+    for (uint32_t what = Refusal::kDataPastConstants; what <= Refusal::kLong; what++) {
+        if (refused[what] == 0 && what != Refusal::kTooManyWords) printf("  never refused with %u\n", what);
+        CHECK(refused[what] != 0 || what == Refusal::kTooManyWords);
+    }
+    CHECK(words({Refusal::kShort, 0, {3, 164, 2, 160, 9, 0}}, "sky_vs", 256) == "sky_vs: [[attribute(3)]] of vertex 9 ends at byte 164 of buffer 2; 160 are bound");
 }
 
 TEST(rust_writes_a_dispatchs_packets_as_cpp_does) {

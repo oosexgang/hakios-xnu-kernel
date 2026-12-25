@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{assemble, attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target, tile, vertices};
+use crate::{assemble, attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_buffers, draw_groups, draw_packets, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target, tile, vertices};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -843,6 +843,35 @@ pub unsafe extern "C" fn arcturus_rs_dispatch(to: *mut u32, room: usize, dispatc
     unsafe { packets(to, room, |w| dispatch_packets::write(w, &*dispatch)) }
 }
 
+/// [`draw_buffers::fetch`]: what refused it in `refused`, [`draw_buffers::Refusal::NONE`] where nothing did.
+///
+/// # Safety
+/// `v` and all it names are there; `fetch` and `refused` are theirs, and nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_draw_fetch(v: *const draw_buffers::Vertices, fetch: *mut draw_packets::VertexFetch, refused: *mut draw_buffers::Refusal) {
+    // SAFETY: the caller's word.
+    unsafe { refused.write(draw_buffers::fetch(&*v, &mut *fetch).err().unwrap_or(draw_buffers::Refusal::NONE)) }
+}
+
+/// [`draw_buffers::take`], the same way.
+///
+/// # Safety
+/// As [`arcturus_rs_draw_fetch`]; `out` too, and `words` has [`draw_buffers::WORDS`] and outlives what is made of `out`.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_draw_take<'a>(
+    draw: *const draw_buffers::Draw<'a>,
+    out: *mut draw_buffers::Taken<'a>,
+    fetch: *mut draw_packets::VertexFetch,
+    words: *mut u32,
+    refused: *mut draw_buffers::Refusal,
+) {
+    // SAFETY: the caller's word.
+    unsafe {
+        let words = slice::from_raw_parts_mut(words, draw_buffers::WORDS);
+        refused.write(draw_buffers::take(&*draw, &mut *out, &mut *fetch, words).err().unwrap_or(draw_buffers::Refusal::NONE));
+    }
+}
+
 /// [`cover::blocks`]: how many.
 ///
 /// # Safety
@@ -938,6 +967,8 @@ pub struct Memory<'a> {
     of: PhantomData<&'a [AtomicU8]>,
 }
 impl<'a> Memory<'a> {
+    /// Of no bytes.
+    pub const NONE: Self = Memory { data: core::ptr::null_mut(), bytes: 0, of: PhantomData };
     /// How long it is.
     pub fn bytes(self) -> u64 {
         self.bytes
@@ -2532,6 +2563,9 @@ mod tests {
         assert_eq!((size_of::<crate::pass_packets::Fill>(), size_of::<crate::pass_packets::Copy>()), (72, 144));
         assert_eq!((size_of::<crate::shader_packets::Range>(), size_of::<crate::shader_packets::Shader>()), (40, 120));
         assert_eq!(size_of::<crate::dispatch_packets::Dispatch>(), 192);
+        assert_eq!((size_of::<crate::draw_buffers::Bound>(), size_of::<crate::draw_buffers::Stage>(), size_of::<crate::draw_buffers::Vertices>()), (40, 80, 64));
+        assert_eq!((size_of::<crate::draw_buffers::Draw>(), size_of::<crate::draw_buffers::Taken>(), size_of::<crate::draw_buffers::Refusal>()), (240, 5064, 56));
+        assert_eq!((size_of::<crate::draw_buffers::Descriptor>(), crate::draw_buffers::What::Long as u32), (744, 24));
         assert_eq!((size_of::<crate::descriptors::View>(), size_of::<crate::descriptors::Sampling>()), (96, 48));
         assert_eq!(core::mem::offset_of!(crate::descriptors::View, swizzle), 88);
         assert_eq!((size_of::<crate::draw_packets::Fragment>(), size_of::<crate::draw_packets::VertexFetch>()), (132, 880));
