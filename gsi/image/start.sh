@@ -257,7 +257,7 @@ gpu_mode() {
 			echo "start.sh: $LOG/vulkan: this image's engine was built without Vulkan (RUST=1)" >> $LOG/start.log
 		elif [ -e $LOG/vulkan ]; then
 			vulkan=1
-			export DARWIN_GPU=vulkan
+			export DARWIN_GPU=vulkan DARWIN_VULKAN_PIPELINES=$LOG/vulkan-pipelines
 			unset DARWIN_ARCTURUS_MARK
 		fi
 		# (the Shader Cache sheet that has the window server read the compiled stages in at the start is not in this

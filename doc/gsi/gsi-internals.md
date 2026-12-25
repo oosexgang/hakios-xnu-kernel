@@ -839,6 +839,9 @@ An IOSurface is not in the region. Its rows are copied into it before a drawing 
 wrote them, on the processor. The display and anybody who locks the surface wait for that: the engine names the surfaces as
 it commits the work and says when they are drawn (`GsiGpu.cpp`, as for reims-vgpu's bundle).
 
+What the driver has compiled for one process the next one need not compile again, nor the next start:
+`/data/local/tmp/darwin/vulkan-pipelines` holds it, with a sum, and may be deleted at any time.
+
 What to look for in `console.log`: `darwin-gpud: vulkan:` with the GPU's name and the kind of memory, then a line for each
 process that draws. A call that was refused says why, the first eight of each process.
 

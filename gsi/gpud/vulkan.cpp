@@ -7,10 +7,12 @@
  * Android's the GPU, gpud and every process of the machine see; and the channels, each call of a process handed to its
  * side here (arcturus::engine::vulkan::Served, a VkDevice of its own) with the kernel's help to put its memory into it.
  *
- * DARWIN_VULKAN_REGION_MB: the region's size.
+ * DARWIN_VULKAN_REGION_MB: the region's size. DARWIN_VULKAN_PIPELINES: the file the driver's compiled pipelines are kept
+ * in from one start to the next (none: they are not).
  */
 #include <android/hardware_buffer.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -64,6 +66,7 @@ struct Memory {
 	AHardwareBuffer *buffer = nullptr;
 };
 std::unique_ptr<vk::Region> region;
+vk::Compiled compiled;                  /* the pipelines of every process's device */
 
 /* the memory of a buffer of Android's: the first descriptor of its handle, which only a socket gives away */
 int
@@ -165,6 +168,53 @@ make(uint64_t bytes, uint64_t usage, Memory *m)
 		return false;
 	}
 	return true;
+}
+
+/* --- the pipelines' file ------------------------------------------------------------------------------------------ */
+
+void
+read_pipelines(const char *path)
+{
+	std::vector<uint8_t> file;
+	FILE *f = fopen(path, "re");
+	if (f == nullptr) {
+		return;
+	}
+	uint8_t part[65536];
+	for (size_t n; file.size() <= vk::Compiled::kMost && (n = fread(part, 1, sizeof(part), f)) != 0;) {
+		file.insert(file.end(), part, part + n);
+	}
+	fclose(f);
+	say("%s: %zu KB of compiled pipelines%s", path, file.size() >> 10, compiled.take(file) ? "" : ", not whole: compiled anew");
+}
+
+/* (its own thread) written five seconds after a change, with whatever else has come by then; whole, or not at all */
+void *
+write_pipelines(void *arg)
+{
+	const std::string path = (const char *)arg, next = path + ".next";
+	uint64_t written = 0;
+	(void)compiled.have(&written);
+	for (;;) {
+		compiled.waitPast(written);
+		sleep(5);
+		(void)compiled.have(&written);
+		const std::vector<uint8_t> file = compiled.file();
+		const int fd = open(next.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+		size_t done = 0;
+		for (ssize_t n; fd >= 0 && done < file.size() && (n = write(fd, file.data() + done, file.size() - done)) > 0;) {
+			done += (size_t)n;
+		}
+		const bool whole = fd >= 0 && done == file.size() && fsync(fd) == 0;
+		if (fd >= 0) {
+			close(fd);
+		}
+		if (!whole || rename(next.c_str(), path.c_str()) != 0) {
+			say("%s: %s", path.c_str(), strerror(errno));
+			unlink(next.c_str());
+			return nullptr;
+		}
+	}
 }
 
 /* --- the processes ---------------------------------------------------------------------------------------------- */
@@ -369,13 +419,19 @@ vulkan_start(int channels, uint64_t *region_size)
 			let_go(&m, bytes);
 			continue;
 		}
-		const vk::Given given = { m.at, bytes, m.buffer };
+		vk::Given given = { m.at, bytes, m.buffer, nullptr };
 		if (!vk::regionWorks(nullptr, given, &device, &why)) {
 			say("%s: %s", kind.what, why.c_str());
 			let_go(&m, bytes);
 			continue;
 		}
+		given.compiled = &compiled;
 		region = std::make_unique<vk::Region>(given);
+		if (const char *path = getenv("DARWIN_VULKAN_PIPELINES")) {
+			pthread_t t;
+			read_pipelines(path);
+			pthread_create(&t, nullptr, write_pipelines, (void *)path);
+		}
 		for (int i = 0; i < channels; i++) {
 			pthread_t t;
 			pthread_attr_t attr;
