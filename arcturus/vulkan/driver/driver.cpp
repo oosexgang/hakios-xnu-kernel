@@ -432,6 +432,7 @@ bool Driver::addShader(const ShaderRecord& r, const uint32_t* words) {
     static_assert(sizeof s.uses == sizeof r.uses);
     memcpy(&s.uses, r.uses, sizeof s.uses);
     if ((s.uses.uniform & s.uses.constant) != 0 || (s.stage != kFragment && s.uses.inputs != 0)) return failed("a shader that uses one thing as two");
+    if ((s.uses.needs & ~caps_.has) != 0) return failed("a shader that needs what this GPU has not: " + std::to_string(s.uses.needs & ~caps_.has));
     VkShaderModuleCreateInfo c{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     c.codeSize = 4 * size_t(r.words), c.pCode = words;
     if (const VkResult e = f_.CreateShaderModule(device_, &c, nullptr, &s.module)) return failed("a shader", e);

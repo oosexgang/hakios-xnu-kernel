@@ -38,9 +38,14 @@ struct Device {
     bool anyFormat = true;          // storage images need not name their format
     bool demote = true;             // VK_EXT_shader_demote_to_helper_invocation
     bool subgroups = true;          // SIMD-groups of 32 may be asked for
+    bool extras = true;             // stencils written by a shader, layers chosen by a vertex
     bool stale = false;             // the GPU sees memory it was given as it was when it was given
     bool hangs = false;             // the GPU never says it is done
     bool strange = false;           // what Vulkan has and this driver has not is passed over, and is no complaint
 };
 void setDevice(const Device& d);
+// ARCTURUS_ENGINE_CAPTURE=FILE: what openDevice()'s device is given to do is written there (vulkan/driver/replay.hpp), for a
+// GPU that has little more than any phone's; what comes next is of the scene of this name
+void scene(const char* name);
+std::unique_ptr<Transport> openCapture(const char* file, std::string* why);
 }  // namespace arcturus::engine::vulkan::test

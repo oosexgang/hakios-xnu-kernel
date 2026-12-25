@@ -128,6 +128,7 @@ For a GPU the engine has no packets for (Mali, PowerVR, Xclipse) it can use the 
 - The driver believes nothing in a stream: each name, length, place, format and state is checked before Vulkan hears of it. A shader is the exception, since only the vendor's driver can judge one: whoever plays for several processes gives each a device.
 - What a GPU lacks is refused by name (`Caps`, `ShaderNeeds`), not drawn wrong.
 - The driver may be in another process, as it is on a phone, where only Android's programs can load it. `wire.hpp` is what the engine asks of that process, `remote.cpp` its end, `driver/serve.cpp` the other (`gsi/gpud/vulkan.cpp` there). The tests and `compare` run that way too with `ARCTURUS_ENGINE_THROUGH_VULKAN=2`.
+- `ARCTURUS_ENGINE_CAPTURE=FILE` has `compare` write down what it gave the driver and what came of it, for the least of phones. `vulkan/driver/replay.cpp` does it again on a real one and compares: `gsi/try-gpu.sh`.
 - `tests/vulkan/` is a Vulkan driver for the tests: it holds every call to the specification (layouts, waits, lifetimes, limits), reads the SPIR-V back with Mesa and draws on the processor. `ARCTURUS_ENGINE_THROUGH_VULKAN=1` sends the engine's tests and the comparison with a Mac's GPU through it. `ARCTURUS_ENGINE_ROUNDS=N` sets how many damaged streams `vulkan_believes_no_stream` plays.
 
 ---

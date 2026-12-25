@@ -230,8 +230,8 @@ VkPhysicalDeviceFeatures features() {
     return f;
 }
 std::vector<const char*> extensions() {
-    std::vector<const char*> e = {"VK_EXT_vertex_attribute_divisor", "VK_KHR_image_format_list", "VK_KHR_sampler_mirror_clamp_to_edge", "VK_EXT_shader_stencil_export",
-                                  "VK_EXT_shader_viewport_index_layer"};
+    std::vector<const char*> e = {"VK_EXT_vertex_attribute_divisor", "VK_KHR_image_format_list", "VK_KHR_sampler_mirror_clamp_to_edge"};
+    if (gDevice.extras) e.insert(e.end(), {"VK_EXT_shader_stencil_export", "VK_EXT_shader_viewport_index_layer"});
     if (gDevice.demote) e.push_back("VK_EXT_shader_demote_to_helper_invocation");
     if (gDevice.subgroups) e.push_back("VK_EXT_subgroup_size_control");
     e.push_back("VK_EXT_external_memory_host");
@@ -1066,6 +1066,7 @@ void setHardwareBytes(uint64_t bytes) { gHardwareBytes = bytes; }
 std::unique_ptr<Transport> openDevice(std::string* why) {
     const char* e = std::getenv("ARCTURUS_ENGINE_THROUGH_VULKAN");
     if (e != nullptr && *e == '2') return openFar(why);
+    if (const char* file = std::getenv("ARCTURUS_ENGINE_CAPTURE")) return openCapture(file, why);
     std::unique_ptr<Link> link = openDriver(driver(), false, why);
     return link != nullptr ? vulkan::openDevice(std::move(link)) : nullptr;
 }

@@ -36,7 +36,13 @@ id<MTLLibrary> library(const std::string& source, const char* name) {
     if (l == nil) std::printf("FAIL %s: Metal: %s\n", name, e.description.UTF8String), gFailed++;
     return l;
 }
-bool wanted(const char* name) { return gOnly == nullptr || strstr(name, gOnly) != nullptr; }
+bool wanted(const char* name) {
+    if (gOnly != nullptr && strstr(name, gOnly) == nullptr) return false;
+#ifdef ARCTURUS_ENGINE_RUST
+    arcturus::engine::vulkan::test::scene(name);
+#endif
+    return true;
+}
 void result(const char* name, size_t wrong, size_t of, const std::string& first) {
     gRan++;
     if (wrong) gFailed++;

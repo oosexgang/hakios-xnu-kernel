@@ -2,6 +2,7 @@
 // not what they should be, and what waits for what. The driver is tests/vulkan's, which holds each call to the specification.
 #if defined(ARCTURUS_ENGINE_MESA) && defined(ARCTURUS_ENGINE_RUST)
 #include <random>
+#include <unistd.h>
 #ifdef __APPLE__
 #include <IOSurface/IOSurfaceRef.h>
 #endif
@@ -9,6 +10,7 @@
 #include "tests/programs.hpp"
 #include "tests/vulkan/far.hpp"
 #include "vulkan/device.hpp"
+#include "vulkan/driver/replay.hpp"
 #include "vulkan/stream.hpp"
 
 using namespace arcturus::engine;
@@ -433,6 +435,70 @@ TEST(vulkan_compiles_once) {
     CHECK(!next.compiled.take(spoiled) && !next.compiled.take({file.begin(), file.end() - 1}) && !next.compiled.take({}) && next.compiled.have().empty());
     CHECK(next.compiled.take(file));
     CHECK_EQ(draw(next), 0u);
+    CHECK_EQ(complaints(true), 0u);
+}
+
+// Scenes written down and done again elsewhere come out the same, and a picture that does not is told of. With
+// ARCTURUS_ENGINE_TRY=FILE, that file's scenes (compare's, ARCTURUS_ENGINE_CAPTURE)
+TEST(vulkan_does_it_again) {
+    complaints(true);
+    auto read = [](const char* path) {
+        std::vector<uint8_t> all;
+        FILE* f = std::fopen(path, "rb");
+        CHECK(f != nullptr);
+        uint8_t part[4096];
+        for (size_t n; f != nullptr && (n = std::fread(part, 1, sizeof part, f)) != 0;) all.insert(all.end(), part, part + n);
+        if (f != nullptr) std::fclose(f);
+        return all;
+    };
+    auto again = [](const std::vector<uint8_t>& file, std::vector<vulkan::Verdict>* all, std::string* why) {
+        vulkan::test::Far far(512 << 20, true);
+        auto link = vulkan::openOverRegion(vulkan::test::driver(), *far.region, why);
+        return link != nullptr && vulkan::replay(file, *link, [&](const vulkan::Verdict& v) { all->push_back(v); }, why);
+    };
+    As as(vulkan::test::Device{});
+    std::string why;
+    std::vector<vulkan::Verdict> all;
+    char path[] = "/tmp/arcturus-scenes-XXXXXX";
+    const int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    for (const char* name : {"one", "two"}) {
+        // (a file has what one device was given)
+        Device d(vulkan::test::openCapture(path, &why));
+        vulkan::test::scene(name);
+        drawAll(d);
+    }
+    std::vector<uint8_t> file = read(path);
+    unlink(path);
+    CHECK(again(file, &all, &why));
+    CHECK(all.size() == 1 && all[0].scene == "two" && all[0].refused.empty() && all[0].words != 0 && all[0].near == 0 && all[0].far == 0);
+    all.clear();
+    CHECK(!again({file.begin(), file.end() - 8}, &all, &why) && !again({}, &all, &why));
+    // the last thing expected, another
+    size_t last = 0;
+    for (size_t at = 8; at < file.size();) {
+        vulkan::Item i;
+        memcpy(&i, &file[at], sizeof i);
+        at += sizeof i;
+        if (i.what == vulkan::Item::kExpect) last = at;
+        if (i.what != vulkan::Item::kAllocate && i.what != vulkan::Item::kRelease) at += size_t((i.bytes + 7) / 8 * 8);
+    }
+    CHECK(last != 0);
+    file[last] ^= 0x80;
+    all.clear();
+    CHECK(again(file, &all, &why) && all.size() == 1 && all[0].far == 1 && !all[0].first.empty());
+    if (const char* given = getenv("ARCTURUS_ENGINE_TRY")) {
+        all.clear();
+        CHECK(again(read(given), &all, &why));
+        uint32_t same = 0;
+        for (const vulkan::Verdict& v : all) {
+            same += v.far + v.near == 0 && v.refused.empty();
+            if (v.far + v.near != 0 || !v.refused.empty()) std::fprintf(stderr, "  %s: %llu of %llu far, %llu near %s %s\n", v.scene.c_str(), (unsigned long long)v.far, (unsigned long long)v.words, (unsigned long long)v.near, v.refused.c_str(), v.first.c_str());
+        }
+        std::fprintf(stderr, "  %zu scenes, %u the same %s\n", all.size(), same, why.c_str());
+        CHECK(same == all.size());
+    }
     CHECK_EQ(complaints(true), 0u);
 }
 
