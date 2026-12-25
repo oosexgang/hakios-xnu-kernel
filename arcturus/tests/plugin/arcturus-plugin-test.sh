@@ -5,6 +5,7 @@
 #
 #   tests/plugin/arcturus-plugin-test.sh [DIR]     objects and logs in DIR, kept; a directory of its own otherwise
 #   RUST=1 ...                                           with the core's parts in Rust (`make check RUST=1`; rust/README.md)
+#   MESA=1 ...                                           with the compiler, and what needs it checked (`make check MESA=1`)
 #
 # SPDX-License-Identifier: MIT
 set -euo pipefail
@@ -25,6 +26,7 @@ fi
 # (the warnings left out are of the Mac's newer Metal headers beside iOS 16.5's.)
 # The plug-in shows its device to the programs it lists, this one among them here, and keeps its stages where the phone does
 flags=(-O1 -g "${sanitize[@]}" -Iinclude -I. -Imetal)
+mesa=()
 plugin=(-Wall -Wno-unused-parameter -Werror -Wno-deprecated-declarations -Wno-objc-multiple-method-names -Wno-objc-protocol-property-synthesis
 	'-DHM_SHOWN="plugin_test"' "-DHM_CACHE_DIR=\"$out/cache\"")
 mkdir -p "$out/cache"
@@ -35,10 +37,23 @@ if [ -n "${RUST:-}" ]; then
 	make -s --no-print-directory "${rust[@]}"
 fi
 
+libraries=()
+if [ -n "${MESA:-}" ]; then
+	# (NIR's sets of modes are held in an enum of single ones: C, and no fault of what includes its header)
+	if [ ${#sanitize[@]} -gt 0 ]; then mesa+=(-fno-sanitize=enum); fi
+	read -r -a found <<< "$(make -s --no-print-directory mesa-flags MESA=1)"
+	for flag in "${found[@]}"; do
+		case $flag in
+		-l* | -L* | *.a | -Wl,* | -framework) libraries+=("$flag") ;;
+		*) mesa+=("$flag") ;;
+		esac
+	done
+fi
+
 object() { printf '%s/%s.o' "$out" "${1//\//-}"; }	# (cpu/render.cpp and adreno/render.cpp are two)
 compile() {	# SOURCE: into its object, by its language; what does not compile fails the whole
 	case $1 in
-	*.cpp) clang++ -std=c++17 -Wall -Wextra -Werror "${flags[@]}" -c "$1" -o "$(object "$1")" ;;
+	*.cpp) clang++ -std=c++17 -Wall -Wextra -Werror "${flags[@]}" ${mesa[@]+"${mesa[@]}"} -c "$1" -o "$(object "$1")" ;;
 	*) clang "${plugin[@]}" "${flags[@]}" -c "$1" -o "$(object "$1")" ;;
 	esac
 }
@@ -51,7 +66,7 @@ for source in $(make -s --no-print-directory sources) metal/plugin/*.m metal/ca_
 	while [ "$(jobs -rp | wc -l)" -ge "$(sysctl -n hw.ncpu)" ]; do sleep 0.05; done
 done
 for pid in "${pids[@]}"; do wait "$pid"; done
-clang++ "${flags[@]}" "${objects[@]}" ${rust[@]+"${rust[@]}"} -framework Foundation -framework Metal -framework IOKit -framework IOSurface -lobjc \
+clang++ "${flags[@]}" "${objects[@]}" ${rust[@]+"${rust[@]}"} ${libraries[@]+"${libraries[@]}"} -framework Foundation -framework Metal -framework IOKit -framework IOSurface -lobjc \
 	-Wl,-U,_darwin_bench_mark -o "$out/plugin_test"
 
 status=0

@@ -101,6 +101,11 @@ TESTS     = $(wildcard tests/*_test.cpp) tests/main.cpp $(READ_BACK)
 sources:
 	@echo $(HOST)
 
+# (and what one with the compiler in it adds: its flags, then its libraries)
+.PHONY: mesa-flags
+mesa-flags:
+	@echo -DARCTURUS_ENGINE_MESA $(ARCTURUS_ENGINE_MESA_CXXFLAGS) $(ARCTURUS_ENGINE_MESA_LIBS)
+
 .PHONY: FORCE sources rust-test test tsan asan check compare compare-pvrtc compare-texels ios darwin clean sweep helper helper-test
 
 out/rust/release/libarcturus_core.a: $(RUST_SOURCES)
@@ -185,7 +190,7 @@ asan:
 	$(MAKE) test SAN=address
 
 check: test
-	RUST="$(strip $(RUST))" tests/plugin/arcturus-plugin-test.sh
+	RUST="$(strip $(RUST))" MESA="$(strip $(MESA))" tests/plugin/arcturus-plugin-test.sh
 
 # (the probe compiles in the fixtures as they are in the repository; a host build of Mesa is needed only to make them again)
 ios: out/ios/libarcturus-engine.a out/ios/arcturus-engine-probe

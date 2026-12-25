@@ -140,7 +140,7 @@ For a GPU the engine has no packets for (Mali, PowerVR, Xclipse) it can use the 
 ### Host Unit Tests (macOS / Linux, C++17)
 ```sh
 make test -j4        # Build and execute unit suite against FakeGpu
-make check -j4       # Run unit tests + plugin integration tests (macOS)
+make check -j4       # Run unit tests + plugin integration tests (macOS); with MESA=1 the plug-in has its compiler too
 make test RUST=1     # The same with the core's parts that are in Rust, each compared with its C++
 make rust-test       # Those parts' own tests, and clippy
 make compare MESA=1 RUST=1   # The same scenes drawn here and by a Mac's own GPU: directly, through SPIR-V, and through Vulkan

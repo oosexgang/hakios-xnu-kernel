@@ -63,8 +63,9 @@ tags yet, so the current work is one section.
 - **A depth texture is copied.** The blit encoder refused it, and the command buffer with it, as the hardware keeps a depth
   buffer in tiles and the 2D engine's copy is written for rows. Into another depth texture, a layer of an array to a layer
   too, it is drawn now, as a buffer's rows are into one; into a buffer a kernel writes its floats.
-  `MTLBlitOptionDepthFromDepthStencil` is served with them. Still refused, by name: out of a mip level, a stencil, and a
-  Depth16Unorm texture to or from a buffer. **Not run on a phone yet.**
+  `MTLBlitOptionDepthFromDepthStencil` is served with them, and so are a stencil by itself, a Depth16Unorm texture (each of
+  the 65536 depths comes back as it went) and a combined texture into another with its stencil. A depth texture that is only
+  sampled can be made. **Not run on a phone yet.**
 - **The depth of a multisample pass is resolved.** `MTLStoreActionMultisampleResolve` on a depth attachment was left out: the
   pass was drawn and its resolveTexture stayed as it was, so whatever read the scene's depth after it (fog, water, soft
   particles) read nothing. All three filters are served, sample 0, the least and the greatest, and answer as the Mac's own

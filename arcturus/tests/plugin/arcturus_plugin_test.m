@@ -22,6 +22,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "arcturus-engine/arcturus_engine.h"
+
 static int failures;
 
 static void
@@ -41,6 +43,9 @@ run(id<MTLCommandQueue> queue, void (^work)(id<MTLCommandBuffer>))
 		work(cb);
 		[cb commit];
 		[cb waitUntilCompleted];
+		if ([cb error] != nil) {
+			printf("     (%s)\n", [[[cb error] localizedDescription] UTF8String]);
+		}
 		return [cb status];
 	}
 }
@@ -319,7 +324,9 @@ resolves(id<MTLDevice> device, id<MTLCommandQueue> queue)
 				check(parallel ? "a parallel pass with a depth resolve is drawn, and its colour resolved" :
 				    "a pass with a depth resolve is drawn, and its colour resolved", ended == MTLCommandBufferStatusCompleted && seen == want);
 			} else if (parallel == 0) {
-				check("... and is an error where refusals are to be", ended == MTLCommandBufferStatusError);
+				/* (the depth is resolved by a shader of the engine's own) */
+				check("... and, with no compiler, is an error where refusals are to be",
+				    ended == (arcturus_engine_has_compiler() ? MTLCommandBufferStatusCompleted : MTLCommandBufferStatusError));
 			}
 		}
 	}
@@ -932,6 +939,47 @@ bindings(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	[t release];
 }
 
+/* the planes of a depth texture that is only sampled, to it from a buffer and back. The fake device runs no shaders and
+ * a build without the compiler has none (MESA=1): what is read there is not looked at */
+static void
+planes(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	enum { kSide = 256, kRow = 2 * kSide };
+	const BOOL runs = getenv("ARCTURUS_ENGINE_PROCESSOR") != NULL && arcturus_engine_has_compiler();
+	id<MTLBuffer> from = [device newBufferWithLength:kRow * kSide options:0], to = [device newBufferWithLength:kRow * kSide options:0];
+	uint16_t *depths = [from contents];
+	const MTLSize whole = MTLSizeMake(kSide, kSide, 1);
+	const MTLOrigin origin = MTLOriginMake(0, 0, 0);
+
+	for (uint32_t i = 0; i < kSide * kSide; i++) {
+		depths[i] = (uint16_t)i;         /* each there is */
+	}
+	for (int stencil = 0; stencil < 2; stencil++) {
+		const MTLPixelFormat format = stencil ? MTLPixelFormatDepth32Float_Stencil8 : MTLPixelFormatDepth16Unorm;
+		const MTLBlitOption options = stencil ? MTLBlitOptionStencilFromDepthStencil : MTLBlitOptionNone;
+		const NSUInteger row = stencil ? kSide : kRow;
+		MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:kSide height:kSide mipmapped:NO];
+
+		d.usage = MTLTextureUsageShaderRead;
+		d.storageMode = MTLStorageModePrivate;
+		id<MTLTexture> t = [device newTextureWithDescriptor:d];
+		check(stencil ? "a depth and stencil texture that is only sampled" : "a Depth16Unorm texture that is only sampled",
+		    t != nil && [t usage] == MTLTextureUsageShaderRead);
+		memset([to contents], 0, kRow * kSide);
+		check(stencil ? "... its stencil from a buffer and back" : "... its depths from a buffer and back",
+		    blit(queue, ^(id<MTLBlitCommandEncoder> e) {
+			[e copyFromBuffer:from sourceOffset:0 sourceBytesPerRow:row sourceBytesPerImage:row * kSide sourceSize:whole toTexture:t
+			  destinationSlice:0 destinationLevel:0 destinationOrigin:origin options:options];
+			[e copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:origin sourceSize:whole toBuffer:to destinationOffset:0
+			  destinationBytesPerRow:row destinationBytesPerImage:row * kSide options:options];
+		}) == MTLCommandBufferStatusCompleted);
+		check("... each as it was", !runs || memcmp([from contents], [to contents], row * kSide) == 0);
+		[t release];
+	}
+	[from release];
+	[to release];
+}
+
 int
 main(void)
 {
@@ -963,6 +1011,7 @@ main(void)
 		layouts(device);
 		refusals();
 		bindings(device, queue);
+		planes(device, queue);
 		drawables();
 		heaps(device);
 		order(device, queue);

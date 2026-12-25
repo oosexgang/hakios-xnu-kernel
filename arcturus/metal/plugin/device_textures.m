@@ -226,7 +226,7 @@ hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
 			"three uses one has here\n");
 		usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
 		if ([descriptor pixelFormat] == MTLPixelFormatDepth32Float || [descriptor pixelFormat] == MTLPixelFormatDepth32Float_Stencil8) {
-			usage = MTLTextureUsageRenderTarget;   /* a depth texture is tiled and is an attachment alone (arcturus-engine's texture.hpp) */
+			usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;   /* (no kernel stores into a depth texture) */
 		}
 		{
 			unsigned bw = 1, bh = 1, bytes = 0;
@@ -255,6 +255,12 @@ hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
 	if ([descriptor compressionType] != MTLTextureCompressionTypeLossless) {
 		return hm_refuse_texture([NSString stringWithFormat:@"compression type %ld; this GPU's linear layout is not compressed "
 							    "(lossless, 0, is what every texture here is)", (long)[descriptor compressionType]]);
+	}
+	/* (a depth texture that is only sampled is filled by a blit, and what fills it draws: the core is told of it, the caller
+	 * not) */
+	const MTLTextureUsage told = usage;
+	if ([descriptor pixelFormat] == MTLPixelFormatDepth32Float || [descriptor pixelFormat] == MTLPixelFormatDepth32Float_Stencil8) {
+		usage |= MTLTextureUsageRenderTarget;
 	}
 	/* (its own channels: the format's order is the core's to know) */
 	swizzle = [descriptor swizzle];
@@ -353,7 +359,7 @@ hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
 	}
 	/* (private and memoryless memory is the GPU's alone: what a pass in tiles leaves undefined there is not loaded again) */
 	arcturus_engine_texture_set_gpu_only(texture, [descriptor storageMode] == MTLStorageModePrivate || memoryless);
-	ArcturusTexture *made = [[ArcturusTexture alloc] initWithDarwinDevice:self texture:texture descriptor:descriptor usage:usage];
+	ArcturusTexture *made = [[ArcturusTexture alloc] initWithDarwinDevice:self texture:texture descriptor:descriptor usage:told];
 	if (memoryless && made != nil) [made darwinKeepMemoryAs:shape];
 	if (swizzled) [made darwinSetSwizzle:swizzle];
 	if (made != nil && [descriptor textureType] == MTLTextureType2DMultisample && hm_target_samples([descriptor sampleCount]) != [descriptor sampleCount]) {

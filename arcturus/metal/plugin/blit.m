@@ -57,7 +57,17 @@ hm_is_pvrtc(arcturus_engine_texture *texture)
 	return format >= MTLPixelFormatPVRTC_RGB_2BPP && format <= MTLPixelFormatPVRTC_RGBA_4BPP_sRGB;
 }
 
-static const char hm_depth16_rows[] = "a Depth16Unorm texture is kept in floats here, not in the 16 bits a buffer's rows have";
+/* the plane of TEXTURE that a buffer's rows are to hold, by the copy's options: ARCTURUS_ENGINE_PLANE_*, or -1 where the
+ * texture's own rows are meant */
+static int
+hm_plane_of(id texture, MTLBlitOption options)
+{
+	if (options & MTLBlitOptionStencilFromDepthStencil) {
+		return ARCTURUS_ENGINE_PLANE_STENCIL;
+	}
+	/* (Depth16Unorm is kept in floats, hm_depth16, and its rows have 16 bits a depth) */
+	return [texture pixelFormat] == MTLPixelFormatDepth16Unorm ? ARCTURUS_ENGINE_PLANE_DEPTH16 : -1;
+}
 
 /* a refusal, said and given to the command buffer */
 static void
@@ -209,17 +219,17 @@ HM_REFUSES_OUT_LOUD
 	}
 }
 
-/* the options a copy between a buffer and a texture is served with: none, and DepthFromDepthStencil, a combined format's
- * depth being what the engine copies of one. Its stencil, and PVRTC's rows, are refused by name */
+/* the options a copy between a buffer and a texture is served with: none, and either plane of a combined format. PVRTC's rows
+ * are refused by name */
 static BOOL
 hm_blit_options(arcturus_engine_cb *cb, MTLBlitOption options)
 {
 	char why[120];
 
-	if (options == MTLBlitOptionNone || options == MTLBlitOptionDepthFromDepthStencil) {
+	if (options == MTLBlitOptionNone || options == MTLBlitOptionDepthFromDepthStencil || options == MTLBlitOptionStencilFromDepthStencil) {
 		return YES;
 	}
-	snprintf(why, sizeof(why), "a copy with blit options %#lx: none and DepthFromDepthStencil are served", (unsigned long)options);
+	snprintf(why, sizeof(why), "a copy with blit options %#lx: none, DepthFromDepthStencil and StencilFromDepthStencil are served", (unsigned long)options);
 	hm_print("refused: %s\n", why);
 	arcturus_engine_cb_refuse(cb, why);
 	return NO;
@@ -228,27 +238,29 @@ hm_blit_options(arcturus_engine_cb *cb, MTLBlitOption options)
 - (void)copyFromBuffer:(id)sourceBuffer sourceOffset:(NSUInteger)sourceOffset sourceBytesPerRow:(NSUInteger)sourceBytesPerRow
    sourceBytesPerImage:(NSUInteger)sourceBytesPerImage sourceSize:(MTLSize)sourceSize toTexture:(id)destinationTexture
       destinationSlice:(NSUInteger)destinationSlice destinationLevel:(NSUInteger)destinationLevel
-     destinationOrigin:(MTLOrigin)destinationOrigin options:(MTLBlitOption)options
+     destinationOrigin:(MTLOrigin)destinationOrigin
 {
-	if (!hm_blit_options([_commandBuffer darwinCommandBuffer], options)) {
-		return;
-	}
 	[self copyFromBuffer:sourceBuffer sourceOffset:sourceOffset sourceBytesPerRow:sourceBytesPerRow sourceBytesPerImage:sourceBytesPerImage
 		  sourceSize:sourceSize toTexture:destinationTexture destinationSlice:destinationSlice destinationLevel:destinationLevel
-	   destinationOrigin:destinationOrigin];
+	   destinationOrigin:destinationOrigin options:MTLBlitOptionNone];
 }
 
 - (void)copyFromBuffer:(id)sourceBuffer sourceOffset:(NSUInteger)sourceOffset sourceBytesPerRow:(NSUInteger)sourceBytesPerRow
    sourceBytesPerImage:(NSUInteger)sourceBytesPerImage sourceSize:(MTLSize)sourceSize toTexture:(id)destinationTexture
       destinationSlice:(NSUInteger)destinationSlice destinationLevel:(NSUInteger)destinationLevel
-     destinationOrigin:(MTLOrigin)destinationOrigin
+     destinationOrigin:(MTLOrigin)destinationOrigin options:(MTLBlitOption)options
 {
 	arcturus_engine_cb *cb = [_commandBuffer darwinCommandBuffer];
+
+	if (!hm_blit_options(cb, options)) {
+		return;
+	}
 	arcturus_engine_buffer *from = hm_buffer_of(self, sourceBuffer, "source");
 	arcturus_engine_texture *to = from != NULL ? hm_blit_texture(cb, destinationTexture, "destination") : NULL;
 	const unsigned w = (unsigned)sourceSize.width, h = (unsigned)sourceSize.height, d = (unsigned)sourceSize.depth;
 	const unsigned x = (unsigned)destinationOrigin.x, y = (unsigned)destinationOrigin.y, level = (unsigned)destinationLevel;
 	unsigned first;
+	const int plane = hm_plane_of(destinationTexture, options);
 	int failed;
 
 	if (from == NULL) {
@@ -259,16 +271,14 @@ hm_blit_options(arcturus_engine_cb *cb, MTLBlitOption options)
 		return;
 	}
 	hm_shadow_target(destinationTexture, (id<MTLCommandBuffer>)_commandBuffer);
-	if ([destinationTexture pixelFormat] == MTLPixelFormatDepth16Unorm) {
-		hm_refuse_copy(cb, "a buffer-to-texture copy", sourceSize, destinationSlice, destinationOrigin.z, hm_depth16_rows);
-		return;
-	}
 	if (!hm_place(to, destinationSlice, destinationOrigin.z, sourceSize.depth, &first)) {
 		hm_refuse_copy(cb, "a buffer-to-texture copy", sourceSize, destinationSlice, destinationOrigin.z,
 			       "a depth and a z are a 3D texture's, a slice any other's");
 		return;
 	}
-	if (!hm_is_pvrtc(to)) {
+	if (plane >= 0) {
+		failed = arcturus_engine_cb_copy_plane_in(cb, from, sourceOffset, sourceBytesPerRow, to, (unsigned)plane, level, x, y, first, w, h);
+	} else if (!hm_is_pvrtc(to)) {
 		failed = arcturus_engine_cb_copy_rows_in(cb, from, sourceOffset, sourceBytesPerRow, sourceBytesPerImage, to, level, x, y, first, w, h, d);
 	} else {
 		/* PVRTC: this GPU does not sample it, its texture holds RGBA8, and the processor decodes the blocks out of the
@@ -297,11 +307,16 @@ hm_blit_options(arcturus_engine_cb *cb, MTLBlitOption options)
 - (void)copyFromTexture:(id)sourceTexture sourceSlice:(NSUInteger)sourceSlice sourceLevel:(NSUInteger)sourceLevel
 	   sourceOrigin:(MTLOrigin)sourceOrigin sourceSize:(MTLSize)sourceSize toBuffer:(id)destinationBuffer
       destinationOffset:(NSUInteger)destinationOffset destinationBytesPerRow:(NSUInteger)destinationBytesPerRow
-    destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
+    destinationBytesPerImage:(NSUInteger)destinationBytesPerImage options:(MTLBlitOption)options
 {
 	arcturus_engine_cb *cb = [_commandBuffer darwinCommandBuffer];
+
+	if (!hm_blit_options(cb, options)) {
+		return;
+	}
 	arcturus_engine_texture *from = hm_blit_texture(cb, sourceTexture, "source");
 	arcturus_engine_buffer *to = from != NULL ? hm_buffer_of(self, destinationBuffer, "destination") : NULL;
+	const int plane = hm_plane_of(sourceTexture, options);
 	unsigned first;
 
 	if (from == NULL) {
@@ -311,19 +326,23 @@ hm_blit_options(arcturus_engine_cb *cb, MTLBlitOption options)
 		arcturus_engine_cb_refuse(cb, "a texture-to-buffer copy named a buffer that is not this device's");
 		return;
 	}
-	if ([sourceTexture pixelFormat] == MTLPixelFormatDepth16Unorm) {
-		hm_refuse_copy(cb, "a texture-to-buffer copy", sourceSize, sourceSlice, sourceOrigin.z, hm_depth16_rows);
-		return;
-	}
 	if (!hm_place(from, sourceSlice, sourceOrigin.z, sourceSize.depth, &first)) {
 		hm_refuse_copy(cb, "a texture-to-buffer copy", sourceSize, sourceSlice, sourceOrigin.z,
 			       "a depth and a z are a 3D texture's, a slice any other's");
 		return;
 	}
 	/* (what lies between the rows in the destination is the caller's and is not written) */
-	if (arcturus_engine_cb_copy_rows_out(cb, to, destinationOffset, destinationBytesPerRow, destinationBytesPerImage, from, (unsigned)sourceLevel,
-					  (unsigned)sourceOrigin.x, (unsigned)sourceOrigin.y, first, (unsigned)sourceSize.width,
-					  (unsigned)sourceSize.height, (unsigned)sourceSize.depth) != 0) {
+	const unsigned level = (unsigned)sourceLevel, x = (unsigned)sourceOrigin.x, y = (unsigned)sourceOrigin.y;
+	const unsigned w = (unsigned)sourceSize.width, h = (unsigned)sourceSize.height, d = (unsigned)sourceSize.depth;
+	int failed;
+
+	if (plane >= 0) {
+		failed = arcturus_engine_cb_copy_plane_out(cb, to, destinationOffset, destinationBytesPerRow, from, (unsigned)plane, level, x, y, first, w, h);
+	} else {
+		failed = arcturus_engine_cb_copy_rows_out(cb, to, destinationOffset, destinationBytesPerRow, destinationBytesPerImage, from, level, x, y,
+							  first, w, h, d);
+	}
+	if (failed != 0) {
 		hm_refuse_copy(cb, "a texture-to-buffer copy", sourceSize, sourceSlice, sourceOrigin.z, arcturus_engine_error());
 	}
 }
@@ -331,14 +350,11 @@ hm_blit_options(arcturus_engine_cb *cb, MTLBlitOption options)
 - (void)copyFromTexture:(id)sourceTexture sourceSlice:(NSUInteger)sourceSlice sourceLevel:(NSUInteger)sourceLevel
 	   sourceOrigin:(MTLOrigin)sourceOrigin sourceSize:(MTLSize)sourceSize toBuffer:(id)destinationBuffer
       destinationOffset:(NSUInteger)destinationOffset destinationBytesPerRow:(NSUInteger)destinationBytesPerRow
-    destinationBytesPerImage:(NSUInteger)destinationBytesPerImage options:(MTLBlitOption)options
+    destinationBytesPerImage:(NSUInteger)destinationBytesPerImage
 {
-	if (!hm_blit_options([_commandBuffer darwinCommandBuffer], options)) {
-		return;
-	}
 	[self copyFromTexture:sourceTexture sourceSlice:sourceSlice sourceLevel:sourceLevel sourceOrigin:sourceOrigin sourceSize:sourceSize
 		     toBuffer:destinationBuffer destinationOffset:destinationOffset destinationBytesPerRow:destinationBytesPerRow
-     destinationBytesPerImage:destinationBytesPerImage];
+     destinationBytesPerImage:destinationBytesPerImage options:MTLBlitOptionNone];
 }
 
 /* indirect command buffers: every one of those selectors is declared by <MTLBlitCommandEncoder>, so each is refused
