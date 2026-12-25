@@ -638,7 +638,8 @@ Refusal checkRust(const State& s) {
 namespace tile_choice {
 
 static_assert(sizeof(Pass) == 32 && offsetof(Pass, peak) == 20 && sizeof(Times) == 32 && offsetof(Times, runs) == 16 && sizeof(Peak) == 8 && kBoth == 3 &&
-                  kRetryEvery == 32 && kHeavyUs == 2000,
+                  kRetryEvery == 32 && kHeavyUs == 2000 && sizeof(Touched) == 40 && kColors == kMaxColorOutputs && kLikelyTimes == 8 && sizeof(Colors) == 20 &&
+                  sizeof(Share) == 8,
               "rust/src/tile_choice.rs");
 
 uint32_t weightRust(uint32_t draws, uint32_t reading, uint32_t bar) { return arcturus_rs_tile_weight(draws, reading, bar); }
@@ -651,6 +652,13 @@ bool verdictRust(Times& t) { return arcturus_rs_tile_verdict(&t); }
 bool prefersTilesRust(Times& t) { return arcturus_rs_tile_prefers(&t); }
 void timedRust(Times& t, bool tiles, double us) { arcturus_rs_tile_timed(&t, tiles, us); }
 void weighedRust(Peak& p, uint32_t weight) { arcturus_rs_tile_weighed(&p, weight); }
+void touchedRust(Touched& t, uint32_t colors) { arcturus_rs_tile_touched(&t, colors); }
+uint32_t likelyRust(const Touched& t) { return arcturus_rs_tile_likely(&t); }
+Share shareRust(const Touched& t, const Colors& c, bool keepDead) {
+    Share s;
+    arcturus_rs_tile_share(&t, &c, keepDead, &s);
+    return s;
+}
 
 }  // namespace tile_choice
 

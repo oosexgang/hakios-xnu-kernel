@@ -37,7 +37,7 @@ hang and nothing refused; nobody has compared its picture with the C++ engine's.
 | `src/texture_state.rs` | `core/texture_state.cpp` | whether the texture bound at a slot is what the stage asks for there |
 | `src/dispatch_state.rs` | `core/dispatch_state.cpp` | whether a dispatch's grid, threadgroup and its memory may be |
 | `src/draw_state.rs` | `core/draw_state.cpp` | whether a draw's state may be: its viewport, scissor, indices, depth, stencil, blend; what of the target it reaches |
-| `src/tile_choice.rs` | `core/tile_choice.cpp` | whether a pass is drawn in tiles or straight into memory: by its draws, its like's, and what the GPU took for those |
+| `src/tile_choice.rs` | `core/tile_choice.cpp` | whether a pass is drawn in tiles or straight into memory: by its draws, its like's, and what the GPU took for those; and which attachments share the tiles' memory |
 | `src/draw_buffers.rs` | `adreno/draw_buffers.cpp` | what a draw takes out of its buffers: constants, the fetch of its vertices, the descriptors; a dispatch's constants and device buffers; or why either may not be |
 | `src/draw_packets.rs` | `adreno/draw_packets.cpp` | A draw's packets, from the numbers `render.cpp` has made of it |
 | `src/tile_packets.rs` | `adreno/tile_packets.cpp` | A pass drawn tile by tile: the binning, and what each tile loads, draws and stores |

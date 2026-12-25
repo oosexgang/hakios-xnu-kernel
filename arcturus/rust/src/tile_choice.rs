@@ -16,6 +16,10 @@ const HEAVY_US: f64 = 2000.0;
 const PROBE_EVERY: u32 = 8;
 /// and one that has been seen both ways goes the dearer way once in as many.
 const RETRY_EVERY: u32 = 32;
+/// The colour attachments of a pass.
+pub const COLORS: usize = 8;
+/// In how many of its last times a pass's like has to have touched an attachment for it to be likely now.
+const LIKELY_TIMES: u32 = 8;
 
 /// A pass as it opens (tile_choice.hpp: `Pass`, which says what each is).
 #[derive(Clone, Copy, Debug)]
@@ -63,6 +67,37 @@ pub struct Times {
 pub struct Peak {
     pub weight: u32,
     pub below: u32,
+}
+
+/// Which of its colour attachments a pass's like touched, and when (tile_choice.hpp: `Touched`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct Touched {
+    pub times: u32,
+    pub at: [u32; COLORS],
+    pub ever_read: u32,
+}
+
+/// A pass's colour attachments as it opens, a bit each (tile_choice.hpp: `Colors`).
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct Colors {
+    pub attached: u32,
+    pub cleared: u32,
+    pub dropped: u32,
+    pub fetched: u32,
+    pub needed: u32,
+}
+
+/// Who shares the tiles' memory (tile_choice.hpp: `Share`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct Share {
+    pub likely: u32,
+    pub dead: u32,
 }
 
 /// What a pass of `draws` weighs, `reading` of them reading its attachments.
@@ -182,6 +217,31 @@ impl Peak {
     }
 }
 
+impl Touched {
+    /// One more time, `colors` touched.
+    pub fn touched(&mut self, colors: u32) {
+        self.times = self.times.wrapping_add(1);
+        for (_, at) in self.at.iter_mut().enumerate().filter(|(i, _)| colors >> i & 1 != 0) {
+            *at = self.times;
+        }
+    }
+
+    /// Those touched lately, all of them where nothing is known.
+    pub fn likely(&self) -> u32 {
+        if self.times == 0 {
+            return !0;
+        }
+        let lately = |at: u32| at != 0 && self.times.wrapping_sub(at) < LIKELY_TIMES;
+        self.at.iter().rev().fold(0, |colors, &at| colors << 1 | u32::from(lately(at)))
+    }
+
+    /// Who shares the tiles' memory as a pass opens.
+    pub fn share(&self, c: &Colors, keep_dead: bool) -> Share {
+        let dead = if keep_dead || self.times == 0 { 0 } else { c.attached & c.dropped & !(self.ever_read | c.fetched | 1) };
+        Share { likely: (self.likely() | c.cleared | c.needed) & !dead, dead }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +293,23 @@ mod tests {
         assert!(t.verdict());
         t.timed(true, f64::NAN);
         assert_eq!(t.runs, [2, 1]);
+    }
+
+    #[test]
+    fn an_attachment_not_touched_for_a_while_gets_no_place() {
+        let mut t = Touched::default();
+        assert_eq!(t.likely(), !0);
+        t.touched(0b101);
+        (1..LIKELY_TIMES).for_each(|_| t.touched(1));
+        assert_eq!(t.likely(), 0b101);
+        t.touched(1);
+        assert_eq!(t.likely(), 1);
+        // (attachment 2 dropped as the pass ends, and nobody ever read it: for nothing, though the draw writes it)
+        let c = Colors { attached: 0b111, cleared: 0b10, dropped: 0b101, fetched: 0, needed: 0b101 };
+        assert_eq!(t.share(&c, false), Share { likely: 0b11, dead: 0b100 });
+        assert_eq!(t.share(&c, true), Share { likely: 0b111, dead: 0 });
+        t.ever_read = 0b100;
+        assert_eq!(t.share(&c, false).dead, 0);
+        assert_eq!(Touched::default().share(&c, false), Share { likely: !0, dead: 0 });
     }
 }

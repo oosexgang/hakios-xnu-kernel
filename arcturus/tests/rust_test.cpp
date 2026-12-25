@@ -900,6 +900,31 @@ TEST(rust_chooses_between_tiles_and_memory_as_cpp_does) {
     for (uint32_t times : yes) CHECK(times > 1000);
 }
 
+// what kinds of pass touched of their attachments, over many frames, and who is given a place in the tiles for it
+TEST(rust_shares_the_tiles_as_cpp_does) {
+    using namespace tile_choice;
+    std::mt19937 random(59);
+    uint32_t wrong = 0, some = 0, dead = 0;
+    for (int like = 0; like < 4000; like++) {
+        Touched a, b;
+        const uint32_t usual = random() & random() & 0xff;
+        for (int frame = 0; frame < 40; frame++) {
+            const Colors c{uint32_t(random() | random()) & 0xff, uint32_t(random() & random()) & 0xff, uint32_t(random()) & 0xff,
+                           uint32_t(random() & random() & random()) & 0xff, uint32_t(random() & random()) & 0xff};
+            const bool keep = random() % 8 == 0;
+            const Share s = shareCpp(a, c, keep), r = shareRust(b, c, keep);
+            wrong += s.likely != r.likely || s.dead != r.dead || likelyCpp(a) != likelyRust(b);
+            some += (c.attached & ~s.likely) != 0, dead += s.dead != 0;
+            const uint32_t now = usual | (random() % 12 == 0 ? 1u << random() % 8 : 0), read = random() % 20 == 0 ? now & random() : 0;
+            touchedCpp(a, now), touchedRust(b, now);
+            a.everRead |= read, b.everRead |= read;
+            wrong += memcmp(&a, &b, sizeof a) != 0;
+        }
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(some > 1000 && dead > 1000);
+}
+
 // draws of a few buffers, attributes and ranges, most of them sound and each kind of fault now and then: the two give the same
 // numbers, or refuse with the same ones
 TEST(rust_takes_a_draws_buffers_as_cpp_does) {

@@ -6775,7 +6775,7 @@ TEST(gmem_goes_to_the_attachments_the_tiles_touch) {
     CHECK(q.rows * q.binH >= 1792 && q.binH * 832 * 4 <= top);
 }
 
-// GMEM shared among the attachments a pass's like touched (gmemPlan's LIKELY, CommandQueue::likelyTouched). The bases
+// GMEM shared among the attachments a pass's like touched (gmemPlan's LIKELY, tile_choice::share). The bases
 // are fixed as a pass opens, so CoreAnimation's main pass -- the screen, an RGBA16Float one and the R32Float path mask,
 // drawn into the first two -- had the quarter of GMEM the three-way share gave the first: 56 bins of 32 rows on the
 // phone (828 x 1792) where 38 of 48 do. Its like's last frames say which it draws into. A draw into one the like did
@@ -6843,7 +6843,7 @@ TEST(gmem_is_shared_among_the_attachments_a_passs_like_touched) {
     auto [c3, tiles3] = frame({&mrt, &mrt}, CommandBuffer::kGmemNoLikely);
     CHECK_EQ(tiles3, 102u);
     // a like that drew into the screen alone for a while (kLikelyTimes), then a draw into the second: the pass ends at it
-    for (uint32_t i = 0; i < CommandQueue::kLikelyTimes; i++) frame({&flat, &flat}, 0);
+    for (uint32_t i = 0; i < tile_choice::kLikelyTimes; i++) frame({&flat, &flat}, 0);
     auto [c4, tiles4] = frame({&flat, &mrt, &mrt}, 0);
     CHECK_EQ(c4.passes, 2u);
     CHECK_EQ(c4.gmemPasses, 2u);
@@ -6947,7 +6947,7 @@ TEST(a_pass_with_a_depth_has_gmem_for_every_attachment_whatever_its_like_touched
         CHECK_EQ(r.fake->stats().faults, 0u);
         return cb->counts();
     };
-    for (uint32_t i = 0; i < CommandQueue::kLikelyTimes; i++) frame({&flat, &flat});
+    for (uint32_t i = 0; i < tile_choice::kLikelyTimes; i++) frame({&flat, &flat});
     const auto c = frame({&flat, &mrt, &mrt});
     CHECK_EQ(c.passes, 1u);
     CHECK_EQ(c.gmemPasses, 1u);
@@ -7016,12 +7016,12 @@ TEST(a_fetch_in_a_corner_reads_bins_of_the_width_its_descriptor_has) {
 TEST(what_is_known_of_passes_does_not_grow_without_end) {
     Rig r;
     for (uint64_t kind = 1; kind <= 3 * CommandQueue::kMostKinds; kind++) {
-        r.queue->noteDraws(kind, 0, 7), r.queue->noteTouched(kind, 0, 1), r.queue->noteRead(kind, 0, 1), r.queue->tuned(kind, false, 10);
+        r.queue->noteDraws(kind, 0, 7), r.queue->noteTouched(kind, 0, 1, 1), r.queue->tuned(kind, false, 10);
         CHECK_EQ(r.queue->lastDraws(kind, 0), 7u);       // (the one drawn now is always known)
-        CHECK_EQ(r.queue->likelyTouched(kind, 0), 1u);
+        CHECK_EQ(tile_choice::likely(r.queue->touched(kind, 0)), 1u);
     }
     CHECK(r.queue->kindsKnown() <= CommandQueue::kMostKinds);
-    CHECK_EQ(r.queue->everRead(1, 0), ~0u);              // (one forgotten is one never seen: all of it may be read)
+    CHECK_EQ(r.queue->touched(1, 0).times, 0u);          // (one forgotten is one never seen)
 }
 
 // What a pass's like cost beyond its draws (CommandQueue::likeVerdict): nothing said until it has been timed in sysmem a

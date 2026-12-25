@@ -567,15 +567,12 @@ public:
     // only now and then (CoreAnimation's: light frames between the heavy ones of an animation) counts as heavy
     uint32_t peakDraws(uint64_t kind, uint32_t ordinal);
     void noteDraws(uint64_t kind, uint32_t ordinal, uint32_t draws);
-    // ...and the attachments it touched (a mask) in any of its last kLikelyTimes times drawn for tiles: those its GMEM is
-    // shared among as it opens (render::gmemPlan's LIKELY). ~0u when not seen yet: all of them. An attachment touched
-    // now and then keeps its bin, and one touched for the first time ends its pass there once (GmemPlan::unplanned).
-    static constexpr uint32_t kLikelyTimes = 8;
-    uint32_t likelyTouched(uint64_t kind, uint32_t ordinal);
-    void noteTouched(uint64_t kind, uint32_t ordinal, uint32_t touched);
-    // ...and the attachments a draw of it has ever read (a framebuffer fetch): ~0u when not seen yet. One never read and
-    // never stored is written for nothing (GmemPlan::dead); once read, it never is again.
-    uint32_t everRead(uint64_t kind, uint32_t ordinal);
+    // ...and the attachments it touched and read (masks): those its GMEM is shared among as it opens (tile_choice::share,
+    // render::gmemPlan's LIKELY). An attachment touched now and then keeps its bin, and one touched for the first time ends
+    // its pass there once (GmemPlan::unplanned). All zero when not seen yet.
+    tile_choice::Touched touched(uint64_t kind, uint32_t ordinal);
+    void noteTouched(uint64_t kind, uint32_t ordinal, uint32_t touched, uint32_t read);
+    // ...and READ alone, by a draw that ended the pass: the pass after it reads them
     void noteRead(uint64_t kind, uint32_t ordinal, uint32_t read);
     // All of this is by the target's size, and an animation draws into another size every frame: of more kinds than this
     // nothing is known any more, and it is learnt again from the passes that are still drawn.
@@ -615,10 +612,7 @@ private:
     std::unordered_map<uint64_t, tile_choice::Times> tune_;   // (under lock_) preferGmem's, by target
     std::unordered_map<uint64_t, uint32_t> lastDraws_;   // (under lock_) noteDraws', by kind and ordinal
     std::unordered_map<uint64_t, tile_choice::Peak> peakDraws_;        // (under lock_) noteDraws' too: peakDraws'
-    // (under lock_) noteTouched's, by kind and ordinal: how many times noted, and for each attachment the count at the
-    // last time it was touched (0: never)
-    struct Touched { uint32_t times = 0; uint32_t at[kMaxColorOutputs] = {}; uint32_t everRead = 0; };
-    std::unordered_map<uint64_t, Touched> touched_;
+    std::unordered_map<uint64_t, tile_choice::Touched> touched_;   // (under lock_) noteTouched's, by kind and ordinal
     std::condition_variable changed_;
     std::deque<std::shared_ptr<CommandBuffer>> inFlight_;
     // (under lock_) command buffers whose wait timed out with the GPU neither finishing nor reset: it may still be

@@ -1023,6 +1023,36 @@ pub unsafe extern "C" fn arcturus_rs_tile_weighed(p: *mut tile_choice::Peak, wei
     unsafe { (*p).weighed(weight) }
 }
 
+/// [`tile_choice::Touched::touched`].
+///
+/// # Safety
+/// `t` is the caller's alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_touched(t: *mut tile_choice::Touched, colors: u32) {
+    // SAFETY: the caller's word.
+    unsafe { (*t).touched(colors) }
+}
+
+/// [`tile_choice::Touched::likely`].
+///
+/// # Safety
+/// `t` is there.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_likely(t: *const tile_choice::Touched) -> u32 {
+    // SAFETY: the caller's word.
+    unsafe { (*t).likely() }
+}
+
+/// [`tile_choice::Touched::share`].
+///
+/// # Safety
+/// `t` and `c` are there, and `share` is the caller's alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_share(t: *const tile_choice::Touched, c: *const tile_choice::Colors, keep_dead: bool, share: *mut tile_choice::Share) {
+    // SAFETY: the caller's word.
+    unsafe { share.write((*t).share(&*c, keep_dead)) }
+}
+
 /// [`draw_state::check`]: what refused it, [`draw_state::Refusal::NONE`] where nothing did.
 ///
 /// # Safety
@@ -2792,6 +2822,7 @@ mod tests {
         assert_eq!((size_of::<crate::dispatch_state::State>(), size_of::<crate::dispatch_state::Refusal>(), crate::dispatch_state::What::Shared as u32), (44, 56, 6));
         assert_eq!((size_of::<crate::tile_choice::Pass>(), size_of::<crate::tile_choice::Times>(), size_of::<crate::tile_choice::Peak>()), (32, 32, 8));
         assert_eq!(crate::tile_choice::Way::Both as u32, 3);
+        assert_eq!((size_of::<crate::tile_choice::Touched>(), size_of::<crate::tile_choice::Colors>(), size_of::<crate::tile_choice::Share>()), (40, 20, 8));
         assert_eq!((size_of::<crate::draw_state::State>(), size_of::<crate::draw_state::Window>(), size_of::<crate::draw_state::Refusal>()), (200, 40, 56));
         assert_eq!((size_of::<crate::draw_state::Blend>(), crate::draw_state::What::Other as u32), (32, 26));
         assert_eq!((size_of::<crate::draw_buffers::Bound>(), size_of::<crate::draw_buffers::Stage>(), size_of::<crate::draw_buffers::Vertices>()), (40, 104, 64));

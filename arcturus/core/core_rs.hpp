@@ -68,6 +68,9 @@ namespace tile_choice {
 struct Pass;          // (tile_choice.hpp)
 struct Times;
 struct Peak;
+struct Touched;
+struct Colors;
+struct Share;
 }
 namespace draw_state {
 struct State;         // (draw_state.hpp)
@@ -314,6 +317,10 @@ bool arcturus_rs_tile_verdict(arcturus::engine::tile_choice::Times* t);
 bool arcturus_rs_tile_prefers(arcturus::engine::tile_choice::Times* t);
 void arcturus_rs_tile_timed(arcturus::engine::tile_choice::Times* t, bool tiles, double us);
 void arcturus_rs_tile_weighed(arcturus::engine::tile_choice::Peak* p, uint32_t weight);
+void arcturus_rs_tile_touched(arcturus::engine::tile_choice::Touched* t, uint32_t colors);
+uint32_t arcturus_rs_tile_likely(const arcturus::engine::tile_choice::Touched* t);
+void arcturus_rs_tile_share(const arcturus::engine::tile_choice::Touched* t, const arcturus::engine::tile_choice::Colors* c, bool keepDead,
+                            arcturus::engine::tile_choice::Share* share);
 // draw_state.hpp's, one for one, the answer in REFUSED
 void arcturus_rs_draw_check(const arcturus::engine::draw_state::State* s, arcturus::engine::draw_state::Window* window, arcturus::engine::draw_state::Refusal* refused);
 void arcturus_rs_blend_check(const arcturus::engine::ColorBlend* b, bool floats, bool given, bool second, arcturus::engine::draw_state::Refusal* refused);

@@ -421,30 +421,17 @@ void CommandQueue::noteDraws(uint64_t kind, uint32_t ordinal, uint32_t draws) {
     tile_choice::weighed(noted(peakDraws_, kindKey(kind, ordinal)), draws);
 }
 
-uint32_t CommandQueue::likelyTouched(uint64_t kind, uint32_t ordinal) {
+tile_choice::Touched CommandQueue::touched(uint64_t kind, uint32_t ordinal) {
     std::lock_guard<std::mutex> g(lock_);
     auto it = touched_.find(kindKey(kind, ordinal));
-    if (it == touched_.end() || it->second.times == 0) return ~0u;
-    uint32_t mask = 0;
-    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-        if (it->second.at[i] != 0 && it->second.times - it->second.at[i] < kLikelyTimes) mask |= 1u << i;
-    }
-    return mask;
+    return it == touched_.end() ? tile_choice::Touched{} : it->second;
 }
 
-void CommandQueue::noteTouched(uint64_t kind, uint32_t ordinal, uint32_t touched) {
+void CommandQueue::noteTouched(uint64_t kind, uint32_t ordinal, uint32_t touched, uint32_t read) {
     std::lock_guard<std::mutex> g(lock_);
-    Touched& t = noted(touched_, kindKey(kind, ordinal));
-    t.times++;
-    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-        if ((touched >> i) & 1) t.at[i] = t.times;
-    }
-}
-
-uint32_t CommandQueue::everRead(uint64_t kind, uint32_t ordinal) {
-    std::lock_guard<std::mutex> g(lock_);
-    auto it = touched_.find(kindKey(kind, ordinal));
-    return it == touched_.end() || it->second.times == 0 ? ~0u : it->second.everRead;
+    tile_choice::Touched& t = noted(touched_, kindKey(kind, ordinal));
+    tile_choice::touched(t, touched);
+    t.everRead |= read;
 }
 
 void CommandQueue::noteRead(uint64_t kind, uint32_t ordinal, uint32_t read) {

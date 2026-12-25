@@ -603,7 +603,7 @@ struct GmemPlan {
 // bins alone, as Maps' memoryless 4x Depth32Float_Stencil8 does. A bin
 // holds the pixels of every attachment in LIKELY (a mask; attachment 0's always): GMEM shared among those alone, by bytes
 // a pixel, the others unplanned. The bases are fixed as the pass opens, so what a pass will touch is guessed then: by
-// its like's last frames (CommandQueue::likelyTouched). CoreAnimation's main pass has three attachments, the screen
+// its like's last frames (tile_choice::likely). CoreAnimation's main pass has three attachments, the screen
 // (4 bytes a pixel), an RGBA16Float one and the path mask (8 and 4), and draws into the first two: shared among all
 // three, the first screen's bin was a quarter of GMEM and the bins 32 rows tall, 56 of them, where a third and 48 rows
 // do -- 38. False with *why otherwise (the pass then runs in sysmem, as before).

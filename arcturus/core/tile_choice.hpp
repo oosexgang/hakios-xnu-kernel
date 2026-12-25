@@ -48,6 +48,28 @@ struct Peak {
     uint32_t weight = 0, below = 0;
 };
 
+// Which of its colour attachments a pass's like touched, a bit each: the tiles' memory is shared among those alone, and the
+// fewer they are the larger a tile is (CoreAnimation's main pass in 38 tiles, not 56)
+constexpr uint32_t kColors = 8;
+constexpr uint32_t kLikelyTimes = 8;
+struct Touched {
+    uint32_t times = 0;             // how often noted
+    uint32_t at[kColors] = {};      // the count at the last time each was touched, 0: never
+    uint32_t everRead = 0;          // those a draw of it has ever read: one never read and never stored is drawn for nothing
+};
+
+// a pass's colour attachments as it opens, a bit each
+struct Colors {
+    uint32_t attached, cleared;
+    uint32_t dropped;               // neither stored nor resolved as the pass ends
+    uint32_t fetched, needed;       // by its first draw: read, and read or written
+};
+
+struct Share {
+    uint32_t likely;                // those that get a place in the tiles
+    uint32_t dead;                  // those that get none for being drawn for nothing (GmemPlan::dead)
+};
+
 // What a pass weighs: its draws, and 8 more for each that reads its attachments. In memory such a draw waits for the
 // colour cache's flush and reads the target back, in a tile it reads the tile. And with any such draw it weighs the bar at
 // least: the wallpaper drawn again into its 896x1856 texture as an app opened -- 9 draws, 2 of them such -- took 293 ms in
@@ -71,7 +93,16 @@ bool verdictCpp(Times& t);
 bool prefersTilesCpp(Times& t);
 void timedCpp(Times& t, bool tiles, double us);
 void weighedCpp(Peak& p, uint32_t weight);
+void touchedCpp(Touched& t, uint32_t colors);
+// Those touched in any of its last kLikelyTimes times; all of them (~0) when it has not been seen yet
+uint32_t likelyCpp(const Touched& t);
+// Who shares the tiles' memory: what its like touched, what is cleared and what the first draw needs. All but attachment 0
+// may be left out as dead, though not on a first sight, nor with KEEPDEAD (CommandBuffer::kGmemKeepDead)
+Share shareCpp(const Touched& t, const Colors& c, bool keepDead);
 #ifdef ARCTURUS_ENGINE_RUST
+void touchedRust(Touched& t, uint32_t colors);
+uint32_t likelyRust(const Touched& t);
+Share shareRust(const Touched& t, const Colors& c, bool keepDead);
 uint32_t weightRust(uint32_t draws, uint32_t reading, uint32_t bar);
 uint32_t barRust(const Pass& p);
 bool mayPromoteRust(const Pass& p);
@@ -95,6 +126,9 @@ inline bool verdict(Times& t) { return ARCTURUS_TILE_CHOICE(verdict)(t); }
 inline bool prefersTiles(Times& t) { return ARCTURUS_TILE_CHOICE(prefersTiles)(t); }
 inline void timed(Times& t, bool inTiles, double us) { ARCTURUS_TILE_CHOICE(timed)(t, inTiles, us); }
 inline void weighed(Peak& p, uint32_t weight) { ARCTURUS_TILE_CHOICE(weighed)(p, weight); }
+inline void touched(Touched& t, uint32_t colors) { ARCTURUS_TILE_CHOICE(touched)(t, colors); }
+inline uint32_t likely(const Touched& t) { return ARCTURUS_TILE_CHOICE(likely)(t); }
+inline Share share(const Touched& t, const Colors& c, bool keepDead) { return ARCTURUS_TILE_CHOICE(share)(t, c, keepDead); }
 #undef ARCTURUS_TILE_CHOICE
 
 }  // namespace arcturus::engine::tile_choice

@@ -89,4 +89,25 @@ void weighedCpp(Peak& p, uint32_t weight) {
     if (weight >= p.weight || ++p.below >= kPeakHeld) p = {weight, 0};
 }
 
+void touchedCpp(Touched& t, uint32_t colors) {
+    t.times++;
+    for (uint32_t i = 0; i < kColors; i++) {
+        if ((colors >> i) & 1) t.at[i] = t.times;
+    }
+}
+
+uint32_t likelyCpp(const Touched& t) {
+    if (t.times == 0) return ~0u;
+    uint32_t colors = 0;
+    for (uint32_t i = 0; i < kColors; i++) {
+        if (t.at[i] != 0 && t.times - t.at[i] < kLikelyTimes) colors |= 1u << i;
+    }
+    return colors;
+}
+
+Share shareCpp(const Touched& t, const Colors& c, bool keepDead) {
+    const uint32_t dead = keepDead || t.times == 0 ? 0 : c.attached & c.dropped & ~(t.everRead | c.fetched | 1u);
+    return {(likelyCpp(t) | c.cleared | c.needed) & ~dead, dead};
+}
+
 }  // namespace arcturus::engine::tile_choice

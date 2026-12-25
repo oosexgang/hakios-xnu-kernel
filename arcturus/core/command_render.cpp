@@ -404,27 +404,16 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         // without its background (28.11; with metal_gmem_off=65536 whole, and with this: whole, CoreAnimation's own
         // passes, which have no depth, still narrowed)
         if (gmem && kind != 0 && pass.depth == nullptr && pass.stencil == nullptr && !(gmemOff_ & (kGmemEveryAttachment | kGmemNoLikely))) {
-            uint32_t likely = queue_.likelyTouched(kind, ordinal), attached = 0;
+            tile_choice::Colors colors{0, 0, 0, fetched, needs};
             for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-                const Texture* t = i == 0 ? pass.color0 : pass.more[i - 1].texture;
-                if (t == nullptr) continue;
-                attached |= 1u << i;
-                if ((i == 0 ? pass.load : pass.more[i - 1].load) == LoadAction::kClear) likely |= 1u << i;
+                if ((i == 0 ? pass.color0 : pass.more[i - 1].texture) == nullptr) continue;
+                colors.attached |= 1u << i;
+                if ((i == 0 ? pass.load : pass.more[i - 1].load) == LoadAction::kClear) colors.cleared |= 1u << i;
+                if (i > 0 && pass.more[i - 1].store == StoreAction::kDontCare && pass.more[i - 1].resolve == nullptr) colors.dropped |= 1u << i;
             }
-            // (an attachment past 0 stored by nothing and never read by its like: GmemPlan::dead -- not on a first sight,
-            // everRead ~0u, nor where a store, a resolve or this draw's fetch wants it)
-            uint32_t dead = 0;
-            const uint32_t read = queue_.everRead(kind, ordinal);
-            for (uint32_t i = 1; i < kMaxColorOutputs && !(gmemOff_ & kGmemKeepDead) && read != ~0u; i++) {
-                const ColorAttachment& a = pass.more[i - 1];
-                if (a.texture != nullptr && a.store == StoreAction::kDontCare && a.resolve == nullptr && ((read >> i) & 1) == 0 &&
-                    ((fetched >> i) & 1) == 0) {
-                    dead |= 1u << i;
-                }
-            }
-            likely = (likely | needs) & ~dead;
+            const auto [likely, dead] = tile_choice::share(queue_.touched(kind, ordinal), colors, (gmemOff_ & kGmemKeepDead) != 0);
             render::GmemPlan narrow;
-            if ((attached & ~likely) != 0 && render::gmemPlan(pass, &narrow, nullptr, likely, (gmemOff_ & kGmemSquareBins) != 0)) {
+            if ((colors.attached & ~likely) != 0 && render::gmemPlan(pass, &narrow, nullptr, likely, (gmemOff_ & kGmemSquareBins) != 0)) {
                 narrow.dead = dead & narrow.unplanned;
                 plan = narrow;
             }
@@ -939,8 +928,7 @@ void CommandBuffer::closePass(bool flushCache) {
     }
     // what it touched, for its like's GMEM next time (gmemPlan's LIKELY): known of a pass drawn for tiles, either way
     if (open_->kind != 0 && open_->gmem) {
-        queue_.noteTouched(open_->kind, open_->ordinal, open_->written | open_->read | open_->clears | open_->missed);
-        if (open_->read != 0) queue_.noteRead(open_->kind, open_->ordinal, open_->read);
+        queue_.noteTouched(open_->kind, open_->ordinal, open_->written | open_->read | open_->clears | open_->missed, open_->read);
     }
     if (open_->dual) {
         // recorded both ways: tiles for a pass of enough draws (gmemWeight), else the sysmem words, head and all
