@@ -15,6 +15,7 @@
 #include "adreno/a6xx.hpp"
 #include "arcturus-engine/arcturus_engine.h"
 #include "core/command.hpp"
+#include "core/core_rs.hpp"
 #include "cpu/cpu.hpp"
 #include "core/gpu.hpp"
 #include "core/render.hpp"
@@ -29,6 +30,16 @@ uint32_t bits(float f) {
     uint32_t u;
     memcpy(&u, &f, 4);
     return u;
+}
+
+// what may run, by the interpreter's rules -- and by those of what writes a program down as SPIR-V, which are the same
+bool verified(const std::vector<uint32_t>& w, size_t count, std::string* why) {
+    const bool taken = cpu::verify(w.data(), count, why);
+#ifdef ARCTURUS_ENGINE_RUST
+    uint32_t at = 0;
+    CHECK_EQ(arcturus_rs_program_fault(w.data(), count, &at) == 0, taken);
+#endif
+    return taken;
 }
 
 // a program, an instruction a call: op(kFadd, {d, a, b})
@@ -1140,7 +1151,7 @@ TEST(processor_dispatches_and_waits_at_barriers) {
     a.flags = kHasBarrier;
     const auto& w = a.done();
     std::string why;
-    CHECK(verify(w.data(), w.size(), &why));
+    CHECK(verified(w, w.size(), &why));
     if (!why.empty()) std::fprintf(stderr, "  %s\n", why.c_str());
     Kernel k{};
     k.words = w.data(), k.numWords = uint32_t(w.size()), k.name = "neighbour";
@@ -1241,17 +1252,17 @@ TEST(processor_believes_no_program_it_has_not_checked) {
     a.op(kMov, {1, 0});
     std::vector<uint32_t> good = a.done();
     std::string why;
-    CHECK(verify(good.data(), good.size(), &why));
+    CHECK(verified(good, good.size(), &why));
     std::mt19937 rng(2);
     uint32_t taken = 0;
     // any word of it changed: refused, or still inside its bounds (which is what running it relies on)
     for (uint32_t i = 0; i < 20000; i++) {
         std::vector<uint32_t> bad = good;
         bad[rng() % bad.size()] = i % 2 ? uint32_t(rng()) : uint32_t(rng() % 64);
-        taken += verify(bad.data(), bad.size(), &why);
+        taken += verified(bad, bad.size(), &why);
     }
     CHECK(taken < 20000);
-    for (size_t cut = 0; cut < good.size(); cut++) CHECK(!verify(good.data(), cut, &why));
+    for (size_t cut = 0; cut < good.size(); cut++) CHECK(!verified(good, cut, &why));
     // and a GPU's machine code is no program of this kind
     Device d;
     Kernel k{};
@@ -1284,7 +1295,7 @@ TEST(processor_believes_no_jump_out_of_its_branch) {
     a.w[inner + 2] = innerEnd, a.w[innerEnd + 1] = other, a.w[first + 2] = other, a.w[other + 1] = end, a.w[end + 1] = again;
     jumps = {{inner + 2, innerEnd}, {innerEnd + 1, other}, {first + 2, other}, {other + 1, end}, {end + 1, again}, {again + 1, loop + 1}};
     std::vector<uint32_t> w = a.done();
-    CHECK(verify(w.data(), w.size(), &why));
+    CHECK(verified(w, w.size(), &why));
     for (const Jump& j : jumps) {
         CHECK_EQ(w[j.word], j.right);
         for (uint32_t to : starts) {
@@ -1292,7 +1303,7 @@ TEST(processor_believes_no_jump_out_of_its_branch) {
             const bool own = to + 1 == j.word && (w[to] & 0xffff) == kEndIf;
             std::vector<uint32_t> bad = w;
             bad[j.word] = to;
-            CHECK_EQ(verify(bad.data(), bad.size(), &why), to == j.right || own);
+            CHECK_EQ(verified(bad, bad.size(), &why), to == j.right || own);
         }
     }
     // a second other side
@@ -1301,7 +1312,7 @@ TEST(processor_believes_no_jump_out_of_its_branch) {
     const uint32_t from = b.op(kIf, {0, 0}), one = b.op(kElse, {0}), two = b.op(kElse, {0}), last = b.op(kEndIf, {0});
     b.w[from + 2] = one, b.w[one + 1] = two, b.w[two + 1] = b.w[last + 1] = last;
     const std::vector<uint32_t>& twice = b.done();
-    CHECK(!verify(twice.data(), twice.size(), &why));
+    CHECK(!verified(twice, twice.size(), &why));
 }
 
 // A program that is whole may still be another stage's: one that reads a varying where there is no triangle, or writes an output
@@ -1316,7 +1327,7 @@ TEST(processor_runs_no_program_as_another_stage) {
         for (const auto& [o, v] : main) a.op(o, v);
         const std::vector<uint32_t>& w = a.done();
         std::string why;
-        CHECK(verify(w.data(), w.size(), &why));
+        CHECK(verified(w, w.size(), &why));
         return runsAs(w.data());
     };
     constexpr uint32_t all = kRunsAsKernel | kRunsAsVertex | kRunsAsFragment;

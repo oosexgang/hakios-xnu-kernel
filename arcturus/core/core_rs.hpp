@@ -27,6 +27,10 @@ struct Settle;        // (pass_packets.hpp)
 struct Fill;
 struct Copy;
 }  // namespace pass_packets
+namespace vulkan {
+struct ShaderOptions;   // (vulkan/shader.hpp)
+struct ShaderUses;
+}  // namespace vulkan
 }  // namespace arcturus::engine
 
 extern "C" {
@@ -132,6 +136,20 @@ struct arcturus_rs_rows_at {
     uint64_t words[10];
 };
 size_t arcturus_rs_rows(uint32_t* to, size_t room, const arcturus::engine::render::Rows* copies, size_t count, arcturus_rs_rows_at* at, bool* more);
+
+// a program for the processor (cpu/cpu.hpp) verified: 0, or what is wrong with it (rust/src/program.rs: Fault) and where
+uint32_t arcturus_rs_program_fault(const uint32_t* words, size_t count, uint32_t* at);
+
+// ...and written down as SPIR-V (rust/src/to_spirv.rs; vulkan/shader.hpp is what the engine calls)
+constexpr size_t ARCTURUS_RS_SPIRV_SLOT = 76, ARCTURUS_RS_SPIRV_CONSTANT = 12;   // bytes each
+struct arcturus_rs_spirv_memory {
+    void *slots, *constants;
+    uint32_t* out;
+    size_t slot_count, constant_count, out_count;
+};
+bool arcturus_rs_spirv_room(const uint32_t* words, size_t count, size_t* slots, size_t* constants);
+uint32_t arcturus_rs_spirv(const uint32_t* words, size_t count, const arcturus::engine::vulkan::ShaderOptions* options, const struct arcturus_rs_spirv_memory* room,
+                           size_t* length, arcturus::engine::vulkan::ShaderUses* uses, uint32_t* at);
 
 }  // extern "C"
 

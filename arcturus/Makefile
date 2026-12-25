@@ -53,7 +53,7 @@ endif
 # beforehand, it is a nightly one with the rust-src component, whose own copy of the sources is used: no network.
 CARGO     ?= $(or $(shell command -v cargo 2>/dev/null),$(firstword $(wildcard $(HOME)/.rustup/toolchains/*/bin/cargo)))
 RUSTC     ?= $(or $(shell command -v rustc 2>/dev/null),$(patsubst %/cargo,%/rustc,$(CARGO)))
-RUST_SOURCES = $(wildcard rust/src/*.rs) rust/Cargo.toml rust/Cargo.lock
+RUST_SOURCES = $(wildcard rust/src/*.rs rust/src/*/*.rs) rust/Cargo.toml rust/Cargo.lock
 RUN_CARGO = @test -n "$(CARGO)" || { echo "arcturus: cargo not found on PATH or ~/.rustup" >&2; exit 1; }; \
 	PATH="$(dir $(CARGO)):$(PATH)" RUSTC="$(RUSTC)" $(CARGO)
 ifneq ($(strip $(RUST)),)
@@ -83,8 +83,8 @@ endif
 
 # The sources by what they are for: core/ is the same whoever does the work, compiler/ takes Apple's shaders in, and adreno/
 # and cpu/ are the two that can do it. FakeGpu, a stand-in for the Adreno, is a test's; the transport to the kernel, iOS's.
-CORE      = $(wildcard core/*.cpp compiler/*.cpp cpu/*.cpp) $(filter-out adreno/fake_gpu.cpp adreno/iokit_transport.cpp,$(wildcard adreno/*.cpp))
-INTERNAL  = $(wildcard core/*.hpp compiler/*.hpp cpu/*.hpp adreno/*.hpp include/arcturus-engine/*.h)
+CORE      = $(wildcard core/*.cpp compiler/*.cpp cpu/*.cpp vulkan/*.cpp) $(filter-out adreno/fake_gpu.cpp adreno/iokit_transport.cpp,$(wildcard adreno/*.cpp))
+INTERNAL  = $(wildcard core/*.hpp compiler/*.hpp cpu/*.hpp adreno/*.hpp vulkan/*.hpp include/arcturus-engine/*.h)
 HOST      = $(CORE) adreno/fake_gpu.cpp
 TESTS     = $(wildcard tests/*_test.cpp) tests/main.cpp
 

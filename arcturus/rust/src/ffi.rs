@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{gpu_lists, layout, link, metallib, pass_packets, pm4, pvrtc, rows, tiles};
+use crate::{gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, rows, spirv, tiles, to_spirv};
 use core::ffi::c_char;
 use core::slice;
 
@@ -414,6 +414,93 @@ pub unsafe extern "C" fn arcturus_rs_rows(to: *mut u32, room: usize, copies: *co
     }
 }
 
+/// [`program::Program::open`]: 0, or the number of a [`program::Fault`], and the word it is at.
+///
+/// # Safety
+/// `words` has `count` words; `at` is one, and nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_program_fault(words: *const u32, count: usize, at: *mut u32) -> u32 {
+    // SAFETY: the caller's word, here and below.
+    match program::Program::open(unsafe { given(words, count) }) {
+        Ok(_) => 0,
+        Err(refusal) => {
+            unsafe { at.write(refusal.at) };
+            refusal.fault as u32
+        }
+    }
+}
+
+/// [`to_spirv::room`]: the slots and the constants [`arcturus_rs_spirv`] is given places for; false for no program.
+///
+/// # Safety
+/// As [`arcturus_rs_program_fault`]; `slots` and `constants` are one number each.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_spirv_room(words: *const u32, count: usize, slots: *mut usize, constants: *mut usize) -> bool {
+    // SAFETY: the caller's word, here and below.
+    let Ok(p) = program::Program::open(unsafe { given(words, count) }) else { return false };
+    let (s, c) = to_spirv::room(&p);
+    unsafe {
+        slots.write(s);
+        constants.write(c);
+    }
+    true
+}
+
+/// The memory a program is written down in.
+#[repr(C)]
+pub struct RsSpirvRoom {
+    slots: *mut to_spirv::Slot,
+    constants: *mut spirv::Constant,
+    out: *mut u32,
+    slot_count: usize,
+    constant_count: usize,
+    out_count: usize,
+}
+
+/// [`to_spirv::translate`]: 0, the module's length in `length` and what it uses in `uses`; or the number of a
+/// [`to_spirv::Refusal`] and the word of the program it is about. A `length` past `out_count` says that nothing is written.
+///
+/// # Safety
+/// `words` has `count` words, `room` is one with its three pieces as long as it says, zeros at first; `options`, `length`,
+/// `uses` and `at` are one each. None of what is written is anybody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_spirv(
+    words: *const u32,
+    count: usize,
+    options: *const to_spirv::Options,
+    room: *const RsSpirvRoom,
+    length: *mut usize,
+    uses: *mut to_spirv::Interface,
+    at: *mut u32,
+) -> u32 {
+    // SAFETY: the caller's word, here and below.
+    let (words, options, room) = unsafe { (given(words, count), &*options, &*room) };
+    let (slots, constants, out) = unsafe {
+        (
+            given_mut(room.slots, room.slot_count),
+            given_mut(room.constants, room.constant_count),
+            given_mut(room.out, room.out_count),
+        )
+    };
+    let made = program::Program::open(words)
+        .map_err(to_spirv::Refusal::Program)
+        .and_then(|p| to_spirv::translate(&p, options, slots, constants, out));
+    match made {
+        Ok((n, used)) => {
+            unsafe {
+                length.write(n);
+                uses.write(used);
+            }
+            0
+        }
+        Err(refusal) => {
+            let (number, place) = refusal.numbers();
+            unsafe { at.write(place) };
+            number
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// (core/core_rs.hpp has the same sizes as static_asserts)
@@ -431,6 +518,8 @@ mod tests {
         assert_eq!((size_of::<crate::pass_packets::Surface>(), size_of::<crate::pass_packets::Settle>()), (40, 24));
         assert_eq!((size_of::<crate::pass_packets::Fill>(), size_of::<crate::pass_packets::Copy>()), (72, 144));
         assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));
+        assert_eq!((size_of::<crate::to_spirv::Slot>(), size_of::<crate::spirv::Constant>()), (76, 12));
+        assert_eq!((size_of::<crate::to_spirv::Options>(), size_of::<crate::to_spirv::Interface>()), (180, 56));
         assert_eq!(core::mem::offset_of!(super::RsFunction, air), 32);
         assert_eq!(core::mem::offset_of!(super::RsFunction, kind), 40);
         assert_eq!(core::mem::offset_of!(crate::metallib::Library, version), 36);

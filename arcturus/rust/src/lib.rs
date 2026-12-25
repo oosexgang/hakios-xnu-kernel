@@ -17,9 +17,12 @@ pub mod link;
 pub mod metallib;
 pub mod pass_packets;
 pub mod pm4;
+pub mod program;
 pub mod pvrtc;
 pub mod rows;
+pub mod spirv;
 pub mod tiles;
+pub mod to_spirv;
 
 /// A fault found by a check of Rust's own ends the process, as an `assert` of the C++ does.
 #[cfg(not(test))]
