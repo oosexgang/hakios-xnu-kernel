@@ -15,10 +15,10 @@
  * far it has got (a "fence": a submission's number, written by the core when it is through
  * with it). The caller holds one lock around all of these.
  *
- * Boot-arg gpu_recover=1: a submission the core never finishes does not cost the rest of the
- * run. The core's own half is reset and started again, and what was outstanding is given up
- * (darwin_gpu_recover() below, which says what is done and which source says so). Without it
- * such a submission is only reported, and the GPU stays stopped.
+ * A submission the core never finishes does not cost the rest of the run: the core's own half
+ * is reset and started again, and what was outstanding is given up (darwin_gpu_recover()
+ * below, which says what is done and which source says so). With boot-arg gpu_recover=0 such a
+ * submission is only reported, and the GPU stays stopped, as it was when it stopped.
  */
 #define GPU_CHIP_ID             (adreno_profile ? (uint64_t)adreno_profile->chip_id : 0x06030500ull)
 #define GPU_FENCE_AT            0x40            /* in the scratch page */
@@ -31,7 +31,7 @@ static uint64_t gpu_ticks;              /* how long the core has worked on the s
 static uint32_t gpu_timed_count;
 static uint32_t gpu_timed_by[7];        /* ... how many of them under 0.1, 0.25, 0.5, 1, 2, 4 ms, and longer */
 static uint32_t gpu_exact = 1;          /* boot-arg gpu_exact=0: the core does not wait to be idle before it notes the time */
-static uint32_t gpu_recover;            /* boot-arg gpu_recover=1: a core that has stopped answering is reset and given work again */
+static uint32_t gpu_recover = 1;        /* boot-arg gpu_recover=0: a core that has stopped answering is left as it is, to be looked at */
 #define GPU_RECOVERIES          64                      /* at most in one run: a program that hangs every submission fills no log with this */
 static uint32_t gpu_recoveries;         /* ... and how many times that has been done in this run */
 uint32_t gpu_log;                       /* boot-arg gpu_log=1: a line for every submission and the time the core spent on it */
@@ -472,9 +472,9 @@ darwin_gpu_report(const char *why)
 }
 
 /*
- * boot-arg gpu_recover=1: the 3D core is put back where step 20 and step 21 left it, and
+ * The 3D core is put back where step 20 and step 21 left it, and
  * everything it had been given is given up, so that the next submission is its own again.
- * Returns whether that worked; without the boot-arg, false at once and nothing is touched.
+ * Returns whether that worked; with boot-arg gpu_recover=0, false at once and nothing is touched.
  *
  * Why it is worth doing: one submission the core never finishes otherwise costs the rest of the
  * run. gpuWait() (iokit/Kernel/BoardGPU.cpp) stops waiting for good after the first such
@@ -507,7 +507,7 @@ darwin_gpu_report(const char *why)
  *     (a6xx_zap_shader_init keeps a flag) and asks the core to leave secure mode after every
  *     reset just the same.
  *
- * Not Linux's, and the reason this is behind a boot-arg: Linux never lets go of that reset line
+ * Not Linux's, and the reason this was behind a boot-arg at first: Linux never lets go of that reset line
  * on a part whose GMU runs firmware of its own. a6xx_recover() does the reset only for the a6xx
  * parts whose "GMU" is a wrapper with no firmware; on a part like this one it takes the whole
  * CX half's power away instead and starts from nothing, because its GMU is set up afresh every
@@ -516,8 +516,9 @@ darwin_gpu_report(const char *why)
  * half is about to lose power anyway. Here the GMU is set up once, by steps 15 to 17, and never
  * spoken to again, so there is nothing of its state that a submission depends on; but whether a
  * GMU that was told none of this goes on believing it owns a core that has just been reset is a
- * question the phone answers, not the sources. So: with the boot-arg left out, none of this
- * runs and a wedge costs the run, exactly as before.
+ * question the phone answered, not the sources: on the POCO X5 Pro (2026-12-25, iOS 27, a pass
+ * that stops the core each time an icon is drawn) the core came back every time, six times
+ * within a minute of the log, 80 ms after it was given up, and the interface went on.
  *
  * Steps 20 and 21 are called as they are rather than copied, so that there is one list of the
  * core's registers and not two. That costs their two cx_ready() calls, which measure the
@@ -585,7 +586,7 @@ darwin_gpu_recover(void)
 
 	if (!adreno_step_core_start() || !adreno_step_core_commands()) {
 		printf("adreno: gpu: THE 3D CORE DOES NOT TAKE COMMANDS AGAIN after the reset: it is given up for this run, as it "
-		    "would have been without gpu_recover=1\n");
+		    "would have been with gpu_recover=0\n");
 		wr(adreno_gmu.base + GMU_PWR_COL_KEEPALIVE, 0);
 		adreno_quiet = true;
 		return false;

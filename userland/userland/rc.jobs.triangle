@@ -113,10 +113,10 @@
 #                      minutes of the application repainting so that a screenshot can be taken
 #                      at leisure.
 #
-#   AND NOT gpu_recover=1, which is the one boot-arg it would be tempting to add here. It is the
+#   AND gpu_recover=0, now that a reset after a hang is the default. It was the
 #   way out of the gpuWait latch that the --layer step below is ordered around (../userland/components/metal/docs/air.md: a hang would
-#   then cost one dispatch instead of the rest of the boot), and it HAS NEVER BEEN RUN -- its own
-#   measurement, userland/rc.jobs.metalrecover, is still waiting for a boot. Putting an untried
+#   then cost one dispatch instead of the rest of the boot), and it HAD NEVER BEEN RUN then -- its own
+#   measurement, userland/rc.jobs.metalrecover, was still waiting for a boot. Putting an untried
 #   kernel path into the boot that is meant to try the drawable would mean two new things at once
 #   and no way to say which answer belonged to which.
 #

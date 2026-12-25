@@ -185,7 +185,7 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 	}
 	request->fence = darwin_gpu_submit(addresses, words, count);
 	/*
-	 * The ring is full and the core is not reading it: it has stopped. With gpu_recover=1 it is
+	 * The ring is full and the core is not reading it: it has stopped. Without gpu_recover=0 it is
 	 * reset and given this submission again -- after a reset the ring is empty, so there is
 	 * room for it. (A wait of a second or more notices a stopped core first, as a rule; this is
 	 * for a program that submits without waiting.)

@@ -24,10 +24,10 @@
  * Not here yet: interrupts (waiting is asking again five times a millisecond), more than one
  * program's worth of care (every client's buffers are in the one address space; a client that
  * goes takes its own away), fences and buffers as file descriptors. A GPU that has stopped
- * answering is reported (darwin_gpu_report()) and, with boot-arg gpu_recover=1, reset and
- * started again, so that the submission that hung is all that is lost: what that does and
- * which source says so is at darwin_gpu_recover() in bsd/dev/board/gpu/adreno_queue.c. Without the
- * boot-arg it stays stopped and nothing is waited for again.
+ * answering is reported (darwin_gpu_report()), reset and started again, so that the submission
+ * that hung is all that is lost: what that does and which source says so is at
+ * darwin_gpu_recover() in bsd/dev/board/gpu/adreno_queue.c. With boot-arg gpu_recover=0 it stays
+ * stopped and nothing is waited for again.
  */
 
 #include "BoardGPU.h"
@@ -192,7 +192,7 @@ void
 gpuStopped(const char * why)
 {
 	uint32_t stuck = 0;
-	int guilty = gpuStuckOwner(&stuck);
+	int guilty = darwin_gpu_ready() ? gpuStuckOwner(&stuck) : -1;  /* (given back at the run's end: nobody's fault) */
 
 	darwin_gpu_report(why);
 	gpuSayWhose();
@@ -229,7 +229,7 @@ gpuWait(uint32_t fence, uint64_t milliseconds)
 	}
 	/*
 	 * A wait of a second or more that came to nothing: the core has stopped answering. What it
-	 * and its SMMU context say is put down, and then, with boot-arg gpu_recover=1, the core is
+	 * and its SMMU context say is put down, and then, without boot-arg gpu_recover=0, the core is
 	 * reset and started again, which gives up the submission that hung and leaves later ones
 	 * the core's own. Without that -- or if it does not work -- nothing is waited for again in
 	 * this run: a GPU that may yet write memory of ours is given nothing more. Either way this

@@ -65,7 +65,7 @@ a file of Apple's (`bsd/kern/`, `osfmk/`, `iokit/`, `pexpert/`) by its path in t
 | `adreno_dirty` | adreno_dirty=1 makes every ending a panic's in this respect, to see that work. |
 | `gpu_exact` | gpu_exact=0: the core does not wait to be idle before it notes the time |
 | `gpu_log` | gpu_log=1: a line for every submission and the time the core spent on it |
-| `gpu_recover` | gpu_recover=1: a submission the core never finishes does not cost the rest of the run. |
+| `gpu_recover` | With boot-arg gpu_recover=0 such a submission is only reported, and the GPU stays stopped, as it was when it stopped. |
 
 ### `bsd/dev/board/input/buttons.c`
 
