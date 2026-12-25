@@ -3,12 +3,19 @@
 ARMv8.2 cores: every arm64e Mach-O goes through pacstrip and the dyld shared cache is taken
 from dyld-strip.
 
-usage: [IOS=DIR] [WALLPAPER=COLOUR] [METAL=1] mkimage26.py [--full | --prune | --min] [--stage0] [--metal] OUT.apfs
+usage: [IOS=DIR] [WALLPAPER=COLOUR] [METAL=1] mkimage26.py [--full | --whole | --ram | --prune | --min] [--stage0] [--metal] OUT.apfs
 
   --full  (default) uncut iOS from $IOS/rootfs + cryptexes, preserving Apple's stock /sbin/launchd,
           LaunchDaemons, LaunchAngels, System/Library/xpc/launchd.plist, localizations, frameworks,
           fonts, and apps; stages hardware-bridge dylibs under /usr/lib/darwin and /etc/darwin-inject.conf
           for in-kernel early boot (bsd/dev/board/core/early_boot.c)
+  --whole all of iOS, for the phone's storage, but for the setup assistant (Setup.app). Apple's /sbin/launchd is process 1,
+          and nothing of the port's is in it, as with --ram
+  --ram   Apple's system for a phone's memory: Apple's /sbin/launchd as process 1, every job of Apple's, every program and
+          library but the big applications', and of the data what is small or drawn with; the rest is written down in
+          OUT.left-out.txt. Nothing of the port's is in it but the mount point /darwin and links into it; the kernel
+          mounts that volume and makes /private/var (boot-args darwin_vol=md1 var_apfs=ramfs), and the job list there is
+          stockjobs.py's
   --prune RAM-budget pruned system via select-system.py + pruned() + .loctable/emoji trimming, with
           stage0 as /sbin/launchd unless --stock-init is passed
   --min   only what proves user space runs: launchd, dyld, cache, /bin and /usr/bin
@@ -223,6 +230,54 @@ def trim_loctable(src, dst):
 
 
 PRUNE = False
+RAM = False
+WHOLE = False
+# --whole: the setup assistant, which wants an activated phone and a network before it lets anybody past it
+WHOLE_LEFT_OUT = ('Applications/Setup.app/',)
+# --ram: a file of up to this size is taken with no question, but for these: data by the thousand for what is not here
+# (Siri's dialogues, the watch's faces, asset packs), 77000 files of it
+RAM_SMALL = 16 << 10
+RAM_LEFT_OUT = ('System/Library/Assistant/', 'System/Library/NanoTimeKit/', 'System/Library/PreinstalledAssetsV2/',
+                'System/Library/LinguisticData/', 'System/Library/ProductDocuments/', 'System/Library/Carrier Bundles/',
+                'System/Library/PrivateFrameworks/iWorkImport.framework/')
+MACHO_MAGICS = (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe')     # (an Apple GPU's machine code, .metallib, has them too)
+
+
+def is_program(rel, src):
+    if rel.endswith('.metallib'):
+        return False
+    with open(src, 'rb') as f:
+        return f.read(4) in MACHO_MAGICS
+
+
+def ram_whole(sel, rel, src, size):
+    """--ram: what is Apple's system rather than its data: the jobs, every program and library, the small files."""
+    if rel.startswith(('System/Library/LaunchDaemons/', 'System/Library/LaunchAngels/', 'System/Library/NanoLaunchDaemons',
+                       'System/Library/DeveloperModeLaunchDaemons/', 'System/Library/xpc/')):
+        return True
+    if rel.startswith('Applications/') and pruned(rel) or rel.startswith('System/Library/NanoTimeKit/'):
+        return False
+    lproj = re.search(r'/([^/]+)\.lproj/', rel)
+    if lproj and lproj.group(1) not in sel.KEEP_LANG:
+        return False
+    if size <= RAM_SMALL and not rel.startswith(RAM_LEFT_OUT):
+        return True
+    return is_program(rel, src)
+
+
+def write_left_out(path, chosen):
+    """What of the root file system is not in the image, biggest first, into PATH; and how much it is."""
+    taken, left, total = {src for _, src in chosen}, [], 0
+    for dp, _, fns in os.walk(ROOT):
+        for fn in fns:
+            fullp = os.path.join(dp, fn)
+            if fullp not in taken and os.path.isfile(fullp) and not os.path.islink(fullp) and not fn.endswith(A2S):
+                left.append((os.path.getsize(fullp), fullp[len(ROOT) + 1:]))
+                total += left[-1][0]
+    with open(path, 'w', encoding='utf-8') as f:
+        for size, rel in sorted(left, reverse=True):
+            f.write(f'{size}\t{rel}\n')
+    print(f'mkimage26: left out: {len(left)} files, {total / 1e9:.2f} GB before compression ({path})')
 
 
 def is_arm64e_macho(path):
@@ -311,7 +366,8 @@ def selection(minimal, full=False):
                 if sel.wanted_file(rel, os.path.getsize(fullp)) or rel in kept_files or \
                         rel.startswith(KEPT_BUNDLES) or (os.environ.get('METAL') and metal_small(rel, os.path.getsize(fullp))) or \
                         (METAL and rel.endswith('.metallib') and not rel.startswith(METAL_LEFT_OUT)) or \
-                        (METAL and flash_resource(sel, rel)):
+                        (METAL and flash_resource(sel, rel)) or \
+                        (RAM and ram_whole(sel, rel, fullp, os.path.getsize(fullp))):
                     chosen.append((rel, fullp))
     for sub, prefix, skip in (('os', 'System/Cryptexes/OS/', ('System/Library/Caches/com.apple.dyld/', 'System/DriverKit/')),
                               ('app', 'System/Cryptexes/App/', ())):
@@ -829,13 +885,16 @@ def stage_hardware_bridges(stock_init):
 
 
 def main():
-    global PRUNE, METAL
+    global PRUNE, METAL, RAM, WHOLE
     minimal = '--min' in sys.argv
-    PRUNE = '--prune' in sys.argv
+    RAM = '--ram' in sys.argv
+    WHOLE = '--whole' in sys.argv
+    clean = RAM or WHOLE            # nothing of the port's in the system but the way to its own volume
+    PRUNE = '--prune' in sys.argv or RAM
     full = not minimal and not PRUNE
     METAL = '--metal' in sys.argv or full
     stock_init = (full and '--stage0' not in sys.argv and os.environ.get('STAGE0_INIT') != '1') or \
-        ('--stock-init' in sys.argv)
+        '--stock-init' in sys.argv or RAM
     out = [a for a in sys.argv[1:] if not a.startswith('--')]
     if len(out) != 1:
         sys.exit(__doc__)
@@ -849,14 +908,17 @@ def main():
     for d in ('dev', 'private/var', 'private/preboot/Cryptexes/OS', 'private/preboot/Cryptexes/App',
               'private/etc', 'private/tmp', 'System/Library', 'sbin', 'usr/lib', CACHE_DIR):
         os.makedirs(os.path.join(WORK, d), exist_ok=True)
-    if not stock_init:
+    if not stock_init or clean:
         os.makedirs(os.path.join(WORK, IMAGE_ROOT), exist_ok=True)
-        if stage0_root() != IMAGE_ROOT:
+        if not clean and stage0_root() != IMAGE_ROOT:
             print(f'mkimage26: this stage0 mounts the small image on /{stage0_root()}: a link to /{IMAGE_ROOT} there')
             os.symlink(IMAGE_ROOT, os.path.join(WORK, stage0_root()))
     chosen = list(dict(selection(minimal, full=full)).items())      # (one source for each path: the last)
     if PRUNE:
-        chosen = [(rel, src) for rel, src in chosen if not pruned(rel)]
+        chosen = [(rel, src) for rel, src in chosen
+                  if not pruned(rel) or (RAM and not rel.startswith('Applications/') and is_program(rel, src))]
+    if WHOLE:
+        chosen = [(rel, src) for rel, src in chosen if not rel.startswith(WHOLE_LEFT_OUT)]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         stripped = sum(pool.map(place, chosen))
     lprojs = lproj_dirs(None) if full else english_lprojs()
@@ -879,7 +941,14 @@ def main():
             continue
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         os.symlink(target, dst)
-    stage_hardware_bridges(stock_init)
+    stage_hardware_bridges(stock_init and not clean)
+    if clean:
+        # the job list is in the port's own volume (stockjobs.py); launchd_cache_loader knows only this path
+        cache = os.path.join(WORK, 'System/Library/xpc/launchd.plist')
+        if os.path.lexists(cache):
+            os.remove(cache)
+        os.symlink(f'/{IMAGE_ROOT}/xpc/launchd.plist', cache)
+        write_left_out(out[0] + '.left-out.txt', chosen)
     if not stock_init:
         # stage0 + userland/init/ jobs mode: replace Apple's stock plists and launchd cache with mkjobs.py output
         for rel in ('System/Library/NanoLaunchDaemons', 'System/Library/LaunchAngels', 'System/Library/xpc/launchd.plist'):
@@ -914,7 +983,8 @@ def main():
     if PRUNE:
         trim_emoji()
     if not minimal:
-        package_prefix()
+        if not clean:
+            package_prefix()
         user_apps()
         modem_firmware()
     for name in sorted(os.listdir(CACHE)) if os.path.isdir(CACHE) else []:
@@ -948,10 +1018,12 @@ def main():
     apfs_cmd.append('System=' + WORK)
     subprocess.run(apfs_cmd, check=True)
     if os.path.getsize(out[0]) > 0xffffffff:
-        if not METAL and not full:
+        # (--ram: "adb push" and "oem ramdisk append" bring what is past the 4 GiB of one fastboot download)
+        if not METAL and not full and not RAM:
             raise SystemExit('System image exceeds fastboot\'s 4 GiB - 1 download limit')
         # (--full / --metal: an image for persistent flash or disk, past fastboot's 4 GiB RAM download limit)
-        print(f'mkimage26: {os.path.getsize(out[0]) / 1e9:.2f} GB: persistent root image')
+        print(f'mkimage26: {os.path.getsize(out[0]) / 1e9:.2f} GB: ' +
+              ('over the 4 GiB of one fastboot download' if RAM else 'persistent root image'))
 
 
 if __name__ == '__main__':

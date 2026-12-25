@@ -3,8 +3,9 @@
  *
  * Replaces userspace stage0/init hacks: right after devfs and platform drivers come up (before
  * PID 1 spawns), this configures desiredvnodes, initializes the wall clock floor, optionally pivots
- * root onto an APFS block device, mounts Cryptexes and a persistent RW /private/var volume, and
- * feeds /etc/darwin-inject.conf into XNU's exec_inject before /sbin/launchd starts.
+ * root onto an APFS block device, mounts Cryptexes, the port's own volume (/darwin) and a persistent RW
+ * /private/var volume, fills a new /private/var from its template (var_template.c), and feeds
+ * /etc/darwin-inject.conf into XNU's exec_inject before /sbin/launchd starts.
  */
 #include <kern/clock.h>
 #include <kern/kalloc.h>
@@ -21,6 +22,12 @@
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
 #include <sys/board/drivers.h>
+#include <sys/board/var_template.h>
+
+#define DARWIN_VOLUME           "/darwin"
+#define TEMPLATE_MAX            (64 * 1024)     /* bytes of a template: a line for each entry */
+#define COPY_CHUNK              (64 * 1024)
+#define CONSOLE_MODE            0666
 
 extern int desiredvnodes;
 void darwin_set_exec_inject(const char *conf);
@@ -34,7 +41,10 @@ static struct {
 	bool     root_rw;
 	bool     cryptex_os_ok;
 	bool     cryptex_app_ok;
+	bool     darwin_ok;
 	bool     var_ok;
+	uint32_t var_made;
+	uint32_t var_failed;
 	size_t   inject_bytes;
 	char     root_dev[64];
 	char     var_dev[64];
@@ -50,11 +60,12 @@ eb_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int ar
 	int n;
 
 	n = snprintf(buf, sizeof(buf),
-	    "ran=%d enabled=%u vnodes=%d epoch=%u root=%s(%s) cryptex_os=%d cryptex_app=%d var=%s(%d) inject=%s(%zu)",
+	    "ran=%d enabled=%u vnodes=%d epoch=%u root=%s(%s) cryptex_os=%d cryptex_app=%d darwin=%d var=%s(%d) made=%u failed=%u inject=%s(%zu)",
 	    eb_diag.ran ? 1 : 0, eb_diag.enabled, eb_diag.vnodes, eb_diag.clock_epoch,
 	    eb_diag.root_ok ? eb_diag.root_dev : "ramdisk", eb_diag.root_rw ? "rw" : "ro",
 	    eb_diag.cryptex_os_ok ? 1 : 0, eb_diag.cryptex_app_ok ? 1 : 0,
-	    eb_diag.var_ok ? eb_diag.var_dev : "none", eb_diag.var_ok ? 1 : 0,
+	    eb_diag.darwin_ok ? 1 : 0, eb_diag.var_ok ? eb_diag.var_dev : "none", eb_diag.var_ok ? 1 : 0,
+	    eb_diag.var_made, eb_diag.var_failed,
 	    eb_diag.inject_path[0] ? eb_diag.inject_path : "none", eb_diag.inject_bytes);
 	if (n < 0) {
 		return EINVAL;
@@ -177,6 +188,246 @@ eb_init_clock(void)
 	if (sec < 1767225600LL) {
 		clock_set_calendar_microtime(1767225600, 0);
 		printf("early-boot: wall clock raised from %ld to baseline 2026-01-01\n", (long)sec);
+	}
+}
+
+static int
+eb_set_owner(vnode_t vp, uint32_t mode, uint32_t uid, uint32_t gid)
+{
+	struct vnode_attr va;
+
+	VATTR_INIT(&va);
+	VATTR_SET(&va, va_mode, (mode_t)mode);
+	VATTR_SET(&va, va_uid, (uid_t)uid);
+	VATTR_SET(&va, va_gid, (gid_t)gid);
+	return vnode_setattr(vp, &va, vfs_context_kernel());
+}
+
+/*
+ * PATH looked up to be made there: 0 with ND's directory held and its ni_vp NULL, or what is there already. The caller
+ * gives it all back with eb_create_done().
+ */
+static int
+eb_create_lookup(const char *path, enum path_operation op, struct nameidata *nd)
+{
+	NDINIT(nd, CREATE, op, LOCKPARENT, UIO_SYSSPACE, CAST_USER_ADDR_T(path), vfs_context_kernel());
+	if (op == OP_MKDIR) {
+		nd->ni_cnd.cn_flags |= WILLBEDIR;
+	}
+	return namei(nd);
+}
+
+static void
+eb_create_done(struct nameidata *nd, vnode_t vp)
+{
+	vnode_t dvp = nd->ni_dvp;
+
+	/* (nameidone() looks at ni_dvp: it goes first) */
+	nameidone(nd);
+	if (vp != NULLVP) {
+		vnode_put(vp);
+	}
+	vnode_put(dvp);
+}
+
+static int
+eb_make_directory(const char *path, uint32_t mode, uint32_t uid, uint32_t gid)
+{
+	struct nameidata nd;
+	struct vnode_attr va;
+	vnode_t vp;
+	int error = eb_create_lookup(path, OP_MKDIR, &nd);
+
+	if (error != 0) {
+		return error;
+	}
+	vp = nd.ni_vp;
+	if (vp == NULLVP) {
+		VATTR_INIT(&va);
+		VATTR_SET(&va, va_type, VDIR);
+		VATTR_SET(&va, va_mode, (mode_t)mode);
+		error = vn_create(nd.ni_dvp, &vp, &nd, &va, VN_CREATE_NOAUTH, 0, NULL, vfs_context_kernel());
+	} else if (!vnode_isdir(vp)) {
+		error = ENOTDIR;
+	}
+	if (error == 0) {
+		error = eb_set_owner(vp, mode, uid, gid);
+	}
+	eb_create_done(&nd, vp);
+	return error;
+}
+
+static int
+eb_make_link(const char *target, const char *path)
+{
+	vfs_context_t ctx = vfs_context_kernel();
+	struct nameidata nd;
+	struct vnode_attr va;
+	vnode_t vp;
+	int error = eb_create_lookup(path, OP_SYMLINK, &nd);
+
+	if (error != 0) {
+		return error;
+	}
+	vp = nd.ni_vp;
+	if (vp == NULLVP) {             /* (one that is there is what the system made of it since) */
+		VATTR_INIT(&va);
+		VATTR_SET(&va, va_type, VLNK);
+		VATTR_SET(&va, va_mode, 0755);
+		VATTR_SET(&va, va_uid, 0);
+		VATTR_SET(&va, va_gid, 0);
+		error = VNOP_SYMLINK(nd.ni_dvp, &vp, &nd.ni_cnd, &va, __DECONST(char *, target), ctx);
+	}
+	eb_create_done(&nd, vp);
+	return error;
+}
+
+/* the bytes of FROM into TO, which is empty */
+static int
+eb_copy(vnode_t from, vnode_t to)
+{
+	vfs_context_t ctx = vfs_context_kernel();
+	char *buf = kalloc_data(COPY_CHUNK, Z_WAITOK);
+	off_t at = 0;
+	int error = 0, left = 0;
+
+	if (buf == NULL) {
+		return ENOMEM;
+	}
+	for (;;) {
+		int got;
+
+		error = vn_rdwr(UIO_READ, from, buf, COPY_CHUNK, at, UIO_SYSSPACE, 0, vfs_context_ucred(ctx), &left,
+		    vfs_context_proc(ctx));
+		got = COPY_CHUNK - left;
+		if (error != 0 || got <= 0) {
+			break;
+		}
+		error = vn_rdwr(UIO_WRITE, to, buf, got, at, UIO_SYSSPACE, 0, vfs_context_ucred(ctx), &left,
+		    vfs_context_proc(ctx));
+		if (error == 0 && left != 0) {
+			error = ENOSPC;
+		}
+		if (error != 0) {
+			break;
+		}
+		at += got;
+	}
+	kfree_data(buf, COPY_CHUNK);
+	return error;
+}
+
+/* SOURCE is a path in the port's own volume. A file that is there already stays: it is the system's by now. */
+static int
+eb_make_file(const char *path, const char *source, uint32_t mode, uint32_t uid, uint32_t gid)
+{
+	vfs_context_t ctx = vfs_context_kernel();
+	vnode_t from = NULLVP, to = NULLVP;
+	char full[MAXPATHLEN / 4];
+	int error;
+
+	if (vnode_lookup(path, 0, &to, ctx) == 0) {
+		vnode_put(to);
+		return 0;
+	}
+	if ((size_t)snprintf(full, sizeof(full), DARWIN_VOLUME "%s", source) >= sizeof(full)) {
+		return ENAMETOOLONG;
+	}
+	error = vnode_open(full, FREAD, 0, 0, &from, ctx);
+	if (error != 0) {
+		return error;
+	}
+	error = vnode_open(path, O_CREAT | O_EXCL | FWRITE, (int)mode, 0, &to, ctx);
+	if (error == 0) {
+		int closed;
+
+		error = eb_copy(from, to);
+		if (error == 0) {
+			error = eb_set_owner(to, mode, uid, gid);
+		}
+		closed = vnode_close(to, FWRITE, ctx);
+		if (error == 0) {
+			error = closed;
+		}
+	}
+	vnode_close(from, FREAD, ctx);
+	return error;
+}
+
+/* What a new data volume starts with, from the template in the port's own volume; what is there stays as it is. */
+static void
+eb_fill_var(void)
+{
+	static const char template[] = DARWIN_VOLUME "/etc/var.skel";
+	static const struct var_maker maker = {
+		.directory = eb_make_directory,
+		.link = eb_make_link,
+		.file = eb_make_file,
+	};
+	vfs_context_t ctx = vfs_context_kernel();
+	struct var_made made;
+	struct vnode_attr va;
+	vnode_t vp = NULLVP;
+	char *text = NULL;
+	int left = 0;
+	int size = 0;
+
+	if (vnode_lookup(template, 0, &vp, ctx) != 0) {
+		return;
+	}
+	VATTR_INIT(&va);
+	VATTR_WANTED(&va, va_data_size);
+	if (vnode_getattr(vp, &va, ctx) != 0 || va.va_data_size == 0 || va.va_data_size >= TEMPLATE_MAX) {
+		printf("early-boot: %s: not a template of 1 to %d bytes\n", template, TEMPLATE_MAX - 1);
+		goto out;
+	}
+	size = (int)va.va_data_size;
+	text = kalloc_data((vm_size_t)size + 1, Z_WAITOK | Z_ZERO);
+	if (text == NULL || vn_rdwr(UIO_READ, vp, text, size, 0, UIO_SYSSPACE, 0, vfs_context_ucred(ctx), &left,
+	    vfs_context_proc(ctx)) != 0 || left != 0) {
+		printf("early-boot: %s: not read\n", template);
+		goto out;
+	}
+	darwin_var_make(text, &maker, &made);
+	eb_diag.var_made = made.directories + made.links + made.files;
+	eb_diag.var_failed = made.failed;
+	printf("early-boot: /private/var from its template: %u directories, %u links, %u files\n", made.directories,
+	    made.links, made.files);
+	if (made.failed != 0) {
+		printf("early-boot: %u lines of the template failed, the first %s (%d)\n", made.failed, made.first, made.error);
+	}
+out:
+	if (text != NULL) {
+		kfree_data(text, (vm_size_t)size + 1);
+	}
+	vnode_put(vp);
+}
+
+/*
+ * The port's own volume, read only on /darwin: its libraries, its firmware, the template of /private/var. There already when
+ * the root was switched from it to a system on the phone's storage.
+ */
+static void
+eb_mount_darwin(void)
+{
+	char dev[64];
+	vnode_t vp = NULLVP;
+	int error;
+
+	/* boot-arg darwin_vol=DEV: the port's own APFS volume (md1), mounted on /darwin before launchd; the stock one is PID 1 */
+	if (!eb_diag.darwin_ok && PE_parse_boot_arg_str("darwin_vol", dev, sizeof(dev)) && eb_dir_exists(DARWIN_VOLUME, true)) {
+		error = eb_mount_apfs(DARWIN_VOLUME, dev, false);
+		eb_diag.darwin_ok = error == 0;
+		printf("early-boot: " DARWIN_VOLUME " (%s): %s (%d)\n", dev, error == 0 ? "mounted" : "failed", error);
+	}
+	if (!eb_diag.darwin_ok) {
+		return;
+	}
+
+	/* a daemon that is not root's opens the console as its standard error too, where a job says so */
+	if (vnode_lookup("/dev/console", 0, &vp, vfs_context_kernel()) == 0) {
+		eb_set_owner(vp, CONSOLE_MODE, 0, 0);
+		vnode_put(vp);
 	}
 }
 
@@ -332,13 +583,18 @@ darwin_early_boot(void)
 			}
 		}
 		if (err == 0) {
-			const char *outgoing = eb_dir_exists("/mnt/private/preboot", false) ? "private/preboot" : NULL;
+			/* (the RAM disk that was the root is the port's own volume: it goes on being there, where the system
+			 * has a place for it) */
+			const bool ours = eb_dir_exists("/mnt" DARWIN_VOLUME, false);
+			const char *outgoing = ours ? &DARWIN_VOLUME[1] :
+			    eb_dir_exists("/mnt/private/preboot", false) ? "private/preboot" : NULL;
 
 			if (outgoing != NULL) {
 				err = vfs_switch_root("/mnt", outgoing, 0);
 				if (err == 0) {
 					eb_diag.root_ok = true;
 					eb_diag.root_rw = (root_rw != 0);
+					eb_diag.darwin_ok = ours;
 					strlcpy(eb_diag.root_dev, root_dev, sizeof(eb_diag.root_dev));
 					printf("early-boot: pivoted root onto /dev/%s (%s)\n", root_dev,
 					    root_rw ? "rw" : "ro");
@@ -368,6 +624,8 @@ darwin_early_boot(void)
 		printf("early-boot: Cryptexes/App (%s): %s (%d)\n", cryptex_app, err == 0 ? "mounted" : "failed", err);
 	}
 
+	eb_mount_darwin();
+
 	/* boot-arg var_apfs=DEV: APFS device mounted RW on /private/var (defaults to ufs_darwin_var if present) */
 	if (eb_dir_exists("/private/var", true)) {
 		bool have_var = PE_parse_boot_arg_str("var_apfs", var_dev, sizeof(var_dev));
@@ -394,6 +652,9 @@ darwin_early_boot(void)
 				printf("early-boot: /private/var (/dev/%s,rw): %s (%d)\n", target_dev,
 				    err == 0 ? "mounted" : "failed", err);
 			}
+		}
+		if (eb_diag.var_ok && eb_diag.darwin_ok) {
+			eb_fill_var();
 		}
 	}
 

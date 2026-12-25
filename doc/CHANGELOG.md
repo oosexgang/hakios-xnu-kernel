@@ -6,6 +6,14 @@ tags yet, so the current work is one section.
 
 ## Unreleased: one image for a phone, a phone's own repository, Bluetooth, the kernel's own UFS driver
 
+- **All of iOS, started the way an iPhone starts it.** `mkimage26.py --whole` makes an image of the whole system: every program,
+  language and font of the IPSW but the setup assistant, 10.8 GB of 27.2 as APFS compresses it. Apple's `/sbin/launchd` is the first
+  process, with Apple's own job list (727 of its 732 jobs; `stockjobs.py` names the five and says why). Nothing of ours is in
+  that image but links to `/darwin`, the small volume the kernel started from. The kernel does itself what our `init` did
+  before: it changes the root to the system (`root_apfs=ufs_dsu`), keeps the small volume at `/darwin`, and fills a new
+  `/private/var` from a template. It is too big for a phone's RAM, so it lies in the room Android makes for a second
+  system. `--ram` makes a smaller one of the same kind. **Not seen on a phone yet.**
+
 - **The name is HackiOS.** The documents say so, and link the repository as `hackios-xnu-kernel`; what the code calls itself
   stays `darwin` (`darwin_board()`, `/dev/darwin-touch`), and the documents now use those names too. Licences, copyright
   lines and other people's repositories keep theirs.

@@ -151,6 +151,8 @@ F:	bsd/dev/board/soc/soc.h
 F:	bsd/dev/board/core/bringup.h
 F:	bsd/dev/board/core/drivers.c
 F:	bsd/dev/board/core/early_boot.c
+F:	bsd/dev/board/core/var_template.c
+F:	bsd/sys/board/var_template.h
 F:	tools/samples/device-repo/
 T:	tests/boards_test.py
 T:	tests/device_test.py
@@ -158,6 +160,7 @@ T:	tests/board_test.c
 T:	tests/soc_test.c
 T:	tests/bringup_test.c
 T:	tests/drivers_list_test.c
+T:	tests/var_template_test.c
 T:	tests/porting_test.sh
 T:	tests/qupclocks_test.py
 D:	doc/porting/porting.md

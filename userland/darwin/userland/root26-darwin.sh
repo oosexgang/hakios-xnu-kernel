@@ -99,6 +99,7 @@ pac_strip "$OBJ/oslog"
 # --- the tree ----------------------------------------------------------------------------------------
 rm -rf "$T"
 mkdir -p "$T/sbin" "$T/bin" "$T/etc" "$T/lib" "$T/share" "$T/LaunchDaemons"
+mkdir -p "$T/dev" "$T/mnt"         # (it is the first root where the system is on the phone's storage: boot-arg root_apfs)
 cp "$OBJ/init" "$T/sbin/init"
 cp "$OBJ/child" "$T/bin/child"           # (init execs it and collects its exit status: one of its checks)
 # /private/var between boots (userland/init/var_store.c): init unpacks the last one with boot-arg var_store=1, and the
@@ -653,6 +654,18 @@ fi
 #  sapd on the flash with SAPD_DIR, so the line is harmless when it is absent: exec fails and the store falls back.
 #  xtra_fetch waits, at a minute's pace, for the modem's GNSS receiver, which is there with modem=1 alone.)
 { echo "/darwin/bin/var_store watch &"; echo "/var/jb/bin/sh /var/jb/prep.sh &"; [ -n "${SAPD_RC:-}" ] && echo "/usr/local/sapd >> /var/sapd.log &"; echo "/darwin/bin/xtra_fetch >> /var/xtra.log &"; cat $T/etc/rc.jobs; } > $T/etc/rc.jobs.new && mv $T/etc/rc.jobs.new $T/etc/rc.jobs
+# For a system image whose /sbin/launchd is Apple's (mkimage26.py --ram; boot-args darwin_vol=md1 var_apfs=ramfs): nothing of
+# ours runs before it. The kernel mounts this image on /darwin and makes /private/var from etc/var.skel (early_boot.c),
+# logd's markers with it, and launchd takes Apple's job list from xpc/launchd.plist here (stockjobs.py). JOBS_QUIET=1: what
+# the jobs print goes where Apple's list says, not to the console. One job of ours beside them hands the shaders compiled
+# in this run to the host, as the last line of rc.jobs does.
+: > "$T/etc/empty"
+for d in db/diagnostics db/diagnostics/timesync db/uuidtext; do
+	printf 'f\t644\t272\t272\t/private/var/%s/.migrated\t/etc/empty\n' "$d"
+done >> "$T/etc/var.skel"
+mkdir -p "$T/xpc"
+python3 "$RN/tools/stockjobs.py" $([ -n "${JOBS_QUIET:-}" ] || echo --console) --job "$US/launchd/com.darwin.shaders.plist" \
+	"$IOS/rootfs" "$T/xpc/launchd.plist" | tail -n 1
 # The image is what somebody would be handed to run this on a second phone, and two of the things put in it
 # are secrets: the Wi-Fi network's name and passphrase, and this machine's ssh keys. One small file each in
 # an image of megabytes: said here, and the image is then readable by its owner alone.
