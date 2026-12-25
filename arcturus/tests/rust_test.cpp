@@ -742,7 +742,15 @@ TEST(rust_takes_a_draws_buffers_as_cpp_does) {
     std::vector<uint32_t> cppWords(kWords), rustWords(kWords);
     auto cpp = std::make_unique<Taken>(), rust = std::make_unique<Taken>();
     VertexFetch cppFetch, rustFetch;
-    uint32_t wrong = 0, taken = 0, copied = 0, carried = 0;
+    uint32_t wrong = 0, taken = 0, copied = 0, carried = 0, kernels = 0, based = 0;
+    auto sameRanges = [&](const Range* p, const Range* q, uint32_t count) {
+        for (uint32_t i = 0; i < count; i++, p++, q++) {
+            if (p->from != q->from || p->to != q->to || p->units != q->units || p->copyAt != q->copyAt || p->words.count != q->words.count) return false;
+            if (memcmp(p->words.at, q->words.at, 4 * p->words.count) != 0) return false;
+            copied += p->copyAt != 0, carried += p->words.count != 0;
+        }
+        return true;
+    };
     std::map<uint32_t, uint32_t> refused;
     for (int round = 0; round < 200000; round++) {
         Bound bound[2][kMaxVertexBuffers];
@@ -806,20 +814,27 @@ TEST(rust_takes_a_draws_buffers_as_cpp_does) {
             }
             for (int w = 0; w < 2; w++) {
                 same = same && x.rangeCount[w] == y.rangeCount[w] && x.uboWords[w] == y.uboWords[w] && memcmp(x.ubos[w], y.ubos[w], 4 * x.uboWords[w]) == 0;
-                for (uint32_t i = 0; same && i < x.rangeCount[w]; i++) {
-                    const Range &p = x.ranges[w][i], &q = y.ranges[w][i];
-                    same = p.from == q.from && p.to == q.to && p.units == q.units && p.copyAt == q.copyAt && p.words.count == q.words.count &&
-                           memcmp(p.words.at, q.words.at, 4 * p.words.count) == 0;
-                    copied += p.copyAt != 0, carried += p.words.count != 0;
-                }
+                same = same && sameRanges(x.ranges[w], y.ranges[w], x.rangeCount[w]);
             }
         }
         if (!same && wrong++ == 0) printf("  round %d: refused %u and %u, %llu %llu and %llu %llu\n", round, a.what, b.what, (unsigned long long)a.n[0], (unsigned long long)a.n[1], (unsigned long long)b.n[0], (unsigned long long)b.n[1]);
+        // the same stage as a kernel, half of them told where their threadgroup memory lies
+        draw_buffers::Stage k = d.vs;
+        if (one(2)) k.basesUbo = 1 + (one(4) || k.ranges.count == 0 ? upTo(8) : ranges[0][upTo(uint32_t(k.ranges.count))].block), k.bases = {code.data() + upTo(50), size_t(upTo(41))};
+        Constants p, q;
+        const Refusal e = constantsCpp(k, &p, cppWords.data()), f = constantsRust(k, &q, rustWords.data());
+        refused[e.what]++;
+        same = memcmp(&e, &f, sizeof e) == 0;
+        if (same && e.what == Refusal::kNone) {
+            kernels++, based += k.basesUbo != 0;
+            same = p.rangeCount == q.rangeCount && p.uboWords == q.uboWords && memcmp(p.ubos, q.ubos, 4 * p.uboWords) == 0 && sameRanges(p.ranges, q.ranges, p.rangeCount);
+        }
+        if (!same && wrong++ == 0) printf("  round %d, a kernel: refused %u and %u\n", round, e.what, f.what);
     }
     CHECK_EQ(wrong, 0u);
-    CHECK(taken > 40000 && copied > 10000 && carried > 10000);
+    CHECK(taken > 40000 && copied > 10000 && carried > 10000 && kernels > 80000 && based > 20000);
     // (each refusal there is, but for one that takes more words than ranges have here)
-    for (uint32_t what = Refusal::kDataPastConstants; what <= Refusal::kLong; what++) {
+    for (uint32_t what = Refusal::kDataPastConstants; what <= Refusal::kNoBases; what++) {
         if (refused[what] == 0 && what != Refusal::kTooManyWords) printf("  never refused with %u\n", what);
         CHECK(refused[what] != 0 || what == Refusal::kTooManyWords);
     }

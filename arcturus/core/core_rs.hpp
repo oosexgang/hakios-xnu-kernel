@@ -57,6 +57,8 @@ namespace draw_buffers {
 struct Vertices;      // (draw_buffers.hpp)
 struct Draw;
 struct Taken;
+struct Stage;
+struct Constants;
 struct Refusal;
 }
 namespace draw_groups {
@@ -275,6 +277,8 @@ void arcturus_rs_draw_check(const arcturus::engine::draw_state::State* s, arctur
 void arcturus_rs_blend_check(const arcturus::engine::ColorBlend* b, bool floats, bool second, arcturus::engine::draw_state::Refusal* refused);
 // draw_buffers.hpp's, one for one, the answer in REFUSED
 void arcturus_rs_draw_fetch(const arcturus::engine::draw_buffers::Vertices* v, arcturus::engine::draw_packets::VertexFetch* fetch, arcturus::engine::draw_buffers::Refusal* refused);
+void arcturus_rs_dispatch_constants(const arcturus::engine::draw_buffers::Stage* s, arcturus::engine::draw_buffers::Constants* out, uint32_t* words,
+                                    arcturus::engine::draw_buffers::Refusal* refused);
 void arcturus_rs_draw_take(const arcturus::engine::draw_buffers::Draw* draw, arcturus::engine::draw_buffers::Taken* out, arcturus::engine::draw_packets::VertexFetch* fetch,
                            uint32_t* words, arcturus::engine::draw_buffers::Refusal* refused);
 // tile_packets.hpp's write: how many words it is, whole where that is within ROOM

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "core/command.hpp"
 #include "core/refusal.hpp"
 
 namespace arcturus::engine::draw_buffers {
@@ -13,9 +14,11 @@ namespace arcturus::engine::draw_buffers {
 #ifdef ARCTURUS_ENGINE_RUST
 Refusal fetch(const Vertices& v, VertexFetch* f) { return fetchRust(v, f); }
 Refusal take(const Draw& draw, Taken* out, VertexFetch* f, uint32_t* words) { return takeRust(draw, out, f, words); }
+Refusal constants(const Stage& s, Constants* out, uint32_t* words) { return constantsRust(s, out, words); }
 #else
 Refusal fetch(const Vertices& v, VertexFetch* f) { return fetchCpp(v, f); }
 Refusal take(const Draw& draw, Taken* out, VertexFetch* f, uint32_t* words) { return takeCpp(draw, out, f, words); }
+Refusal constants(const Stage& s, Constants* out, uint32_t* words) { return constantsCpp(s, out, words); }
 #endif
 
 namespace {
@@ -138,15 +141,19 @@ Refusal ranges(const Stage& s, Room* room, Range* out, uint32_t* made) {
         const bool whole = r.sizeDwords != 0 && r.sizeDwords % 4 == 0;
         const bool fits = uint64_t(r.offsetVec4) + units <= s.constants;
         // the constant data's range (a module's constant table, kernel.hpp: constantDataUbo): its words direct, from
-        // the program's own, past their end zeros (ir3 pushes whole vec4, the table need not fill the last)
-        if (s.dataUbo != 0 && r.block == s.dataUbo - 1) {
+        // the program's own, past their end zeros (ir3 pushes whole vec4, the table need not fill the last). A kernel's
+        // bases the same way, from where the dispatch laid them out
+        const bool data = s.dataUbo != 0 && r.block == s.dataUbo - 1;
+        if (data || (s.basesUbo != 0 && r.block == s.basesUbo - 1)) {
+            const Span<uint32_t>& own = data ? s.words : s.bases;
+            const uint64_t first = data ? s.dataAt / 4 : 0, count = data ? s.dataBytes / 4 : own.count;
             if (!whole) return {Refusal::kNotVec4, 0, {r.sizeDwords}};
             if (!fits) return {Refusal::kDataPastConstants, 0, {r.offsetVec4}};
             uint32_t* to = room->take(r.sizeDwords);
             if (to == nullptr) return {Refusal::kTooManyWords};
             for (uint32_t d = 0; d < r.sizeDwords; d++) {
-                const uint64_t word = uint64_t(r.startDword) + d, at = s.dataAt / 4 + word;
-                to[d] = 4 * word + 4 <= s.dataBytes && at < s.words.count ? s.words.at[at] : 0;
+                const uint64_t word = uint64_t(r.startDword) + d, at = first + word;
+                to[d] = word < count && at < own.count ? own.at[at] : 0;
             }
             p.words = {to, r.sizeDwords};
             continue;
@@ -199,6 +206,10 @@ Refusal ubos(const Stage& s, uint32_t* out, uint32_t* made) {
         if (s.dataUbo != 0 && u == s.dataUbo - 1) {
             // the constant data, where the program's words were uploaded (they carry it at constantDataOffset)
             uboDescriptor(s.program + s.dataAt, uint32_t((uint64_t(s.dataBytes) + 15) / 16), d);
+            continue;
+        }
+        if (s.basesUbo != 0 && u == s.basesUbo - 1) {
+            d[0] = d[1] = 0;   // (in the ranges, and nowhere in memory)
             continue;
         }
         const Bound* b = boundAt(s.bound, u);
@@ -332,13 +343,47 @@ Refusal takeCpp(const Draw& draw, Taken* out, VertexFetch* f, uint32_t* words) {
     return stored(draw, out);
 }
 
+Refusal constantsCpp(const Stage& s, Constants* out, uint32_t* words) {
+    if (s.ubos > kMaxVertexBuffers || s.ranges.count > kMaxUboRanges) return {Refusal::kTooManyBuffers, 0, {s.ubos, s.stored}};
+    Room room{words, kWords, 0, 0};
+    if (const Refusal r = ranges(s, &room, out->ranges, &out->rangeCount); r.what != Refusal::kNone) return r;
+    // (read with an ldc instead, a base would come from a descriptor that names nothing: 0, the first argument's bytes)
+    auto isBases = [&](const KernelUboRange& r) { return r.block == s.basesUbo - 1; };
+    if (s.basesUbo != 0 && std::none_of(s.ranges.at, s.ranges.at + s.ranges.count, isBases)) return {Refusal::kNoBases};
+    return ubos(s, out->ubos, &out->uboWords);
+}
+
+Span<Bound> boundOf(const Bindings& b, Bound* to) {
+    const size_t count = std::min<size_t>(b.buffers.size(), kMaxVertexBuffers);
+    for (size_t i = 0; i < count; i++) {
+        const Binding& x = b.buffers[i];
+        if (x.buffer == nullptr) {
+            to[i].at = 0;
+            continue;
+        }
+        to[i] = {x.buffer->gpuAddress(), x.offset, x.buffer->length(), static_cast<const uint8_t*>(x.buffer->contents()), x.buffer->bo().size()};
+    }
+    return {to, count};
+}
+
+Stage constantsOf(const Kernel& k, uint64_t program, Span<Bound> bound) {
+    Stage c;
+    c.bound = bound;
+    c.ranges = {k.uboRanges, std::min(k.numUboRanges, kMaxUboRanges)};
+    c.words = {k.words, k.numWords};
+    c.program = program;
+    c.constants = k.constlen, c.ubos = k.numUbos, c.stored = k.numSsbos;
+    c.dataUbo = k.constantDataUbo, c.dataAt = k.constantDataOffset, c.dataBytes = k.constantDataSize;
+    return c;
+}
+
 std::string words(const Refusal& r, const char* stage, uint32_t constants) {
     using refusal::n;
     const std::string of(stage), first = n(r.n[0]), second = n(r.n[1]);
     const std::string attribute = of + ": [[attribute(" + first + ")]]", bound = "; " + n(r.n[3]) + " are bound";
     switch (Refusal::What(r.what)) {
         case Refusal::kNone: break;
-        case Refusal::kDataPastConstants: return of + ": its constant data's range at vec4 " + first + " runs past its constlen of " + n(constants);
+        case Refusal::kDataPastConstants: return of + ": its own data's range at vec4 " + first + " runs past its constlen of " + n(constants);
         case Refusal::kNoConstants: return of + ": no buffer bound at index " + first + " (its constant buffer)";
         case Refusal::kNotWhole: return of + ": buffer " + first + ": offset " + second + " is not a multiple of 4 inside it";
         case Refusal::kNotVec4: return of + ": a constant range of " + first + " dwords, not a whole number of vec4";
@@ -368,6 +413,7 @@ std::string words(const Refusal& r, const char* stage, uint32_t constants) {
         case Refusal::kTwoTables:
             return "the vertex and fragment stages bind different device buffers at table slot " + first + ": the 3D pipeline has one IBO table for both";
         case Refusal::kLong: return "buffer " + first + " is longer than a descriptor counts";
+        case Refusal::kNoBases: return of + ": ir3 did not push its threadgroup arguments' bases into its constants";
     }
     return of + " cannot be given its buffers";
 }

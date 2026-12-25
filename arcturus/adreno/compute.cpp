@@ -5,6 +5,7 @@
 
 #include "adreno/a6xx.hpp"
 #include "adreno/dispatch_packets.hpp"
+#include "adreno/draw_buffers.hpp"
 #include "adreno/stage_state.hpp"
 #include "core/command.hpp"
 #include "core/dispatch_state.hpp"
@@ -20,7 +21,7 @@ namespace compute {
 namespace {
 
 using namespace a6xx;
-using dispatch_packets::Dispatch, dispatch_packets::Range, dispatch_packets::Shader;
+using dispatch_packets::Dispatch, dispatch_packets::Shader;
 using refusal::n;
 using refusal::refuse;
 
@@ -44,11 +45,11 @@ bool encode(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], cons
 namespace {
 constexpr uint32_t when(bool on, uint32_t bits) { return on ? bits : 0u; }
 
-// A dispatch as numbers and all they name, kept for the thread's next with its memory. WORDS is what RANGES of words have,
-// one after another.
+// A dispatch as numbers and all they name, kept for the thread's next with its memory
 struct Scratch {
-    std::vector<uint32_t> ubos, imm, words;
-    std::vector<Range> ranges;
+    std::vector<uint32_t> imm;
+    draw_buffers::Constants taken;
+    uint32_t words[draw_buffers::kWords];
     Dispatch dispatch;
 };
 
@@ -56,10 +57,9 @@ struct Scratch {
 // zeros)
 bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64_t indirect, const uint32_t local[3], const Bindings& bindings,
              const uint32_t* immediates, uint64_t program, uint64_t table, uint8_t* tableCpu, std::string* why, const Options& o) {
-    std::vector<uint32_t>&ubos = scratch.ubos, &imm = scratch.imm, &words = scratch.words;
-    std::vector<Range>& ranges = scratch.ranges;
+    std::vector<uint32_t>& imm = scratch.imm;
+    draw_buffers::Constants& taken = scratch.taken;
     Dispatch& d = scratch.dispatch;
-    ubos.clear(), words.clear(), ranges.clear();
     const std::vector<Binding>& buffers = bindings.buffers;
     const dispatch_state::State state = dispatch_state::stateOf(k, indirect == 0 ? groups : nullptr, local, bindings);
     if (const auto refused = dispatch_state::check(state); refused.what != 0) return refuse(why, dispatch_state::words(refused, k.name));
@@ -69,43 +69,11 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
         if (refused.what != 0) return refuse(why, stage_state::words(refused, k.name));
     }
     const PrivateMemory& pm = bindings.privateMemory;
-    // an indexed `constant` load ir3 kept as an ldc reads UBO descriptor n, Metal's [[buffer(n)]]: one per UBO ir3 counts,
-    // the bound buffer past its offset and its length in vec4 (fd6_emit_ubos, fd6_const.cc:266-296), each bound and
-    // starting on a vec4 -- the ldc would otherwise read a descriptor nobody wrote
-    for (uint32_t u = 0; u < k.numUbos; u++) {
-        if (bindings.threadgroupBasesUbo != 0 && u == bindings.threadgroupBasesUbo - 1) {
-            // the threadgroup bases: pushed into the constants below (the range must be there), no buffer behind them
-            ubos.push_back(0);
-            ubos.push_back(0);
-            continue;
-        }
-        if (k.constantDataUbo != 0 && u == k.constantDataUbo - 1) {
-            // the constant data (a module's constant table) where the program's words were uploaded (render.cpp's way)
-            uint32_t d[2];
-            uboDescriptor(program + k.constantDataOffset, (k.constantDataSize + 15) / 16, d);
-            ubos.push_back(d[0]);
-            ubos.push_back(d[1]);
-            continue;
-        }
-        if (u >= buffers.size() || buffers[u].buffer == nullptr) {
-            // the highest is what an ldc reads; one below it may be read by none (render.cpp: uboDescriptors)
-            if (u + 1 == k.numUbos) {
-                return refuse(why, std::string(k.name) + ": no buffer bound at index " + n(u) + " (a constant buffer it indexes)");
-            }
-            ubos.push_back(0);
-            ubos.push_back(0);
-            continue;
-        }
-        const Binding& x = buffers[u];
-        // (a multiple of 4, as a draw's: render.cpp's uboDescriptors and probe 9o2)
-        if (x.offset % 4 != 0 || x.offset > x.buffer->length()) {
-            return refuse(why, std::string(k.name) + ": buffer " + n(u) + ": offset " + n(x.offset) + " is not a multiple of 4 inside it");
-        }
-        uint32_t d[2];
-        uboDescriptor(x.buffer->gpuAddress() + x.offset, uint32_t(std::min<uint64_t>((x.buffer->length() - x.offset + 15) / 16, kUboMaxVec4)), d);
-        ubos.push_back(d[0]);
-        ubos.push_back(d[1]);
-    }
+    // --- its constants: the ranges ir3 pushes, and the descriptors its ldc read through ---
+    draw_buffers::Bound given[kMaxVertexBuffers];
+    draw_buffers::Stage constants = draw_buffers::constantsOf(k, program, draw_buffers::boundOf(bindings, given));
+    constants.bases = {bindings.threadgroupBases.data(), bindings.threadgroupBases.size()}, constants.basesUbo = bindings.threadgroupBasesUbo;
+    if (const auto refused = draw_buffers::constants(constants, &taken, scratch.words); refused.what != 0) return refuse(why, draw_buffers::words(refused, k.name, k.constlen));
     // --- the buffers: one descriptor per IBO slot, sized as the kernel declared or as the buffer is ---
     uint32_t nibo = std::max(k.numBufs, k.numIbos);
     // bytes: what the program bound (its length past the offset); mapped: what the GPU can read there without a
@@ -285,84 +253,6 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
                                    ", not a vec4's start: an indirect dispatch loads the counts a vec4 at a time");
         }
     }
-    // (a source off 16 bytes is loaded direct from a snapshot of the words: render.cpp's PushedRange says why)
-    auto pushed = [&](const KernelUboRange& r) {   // words in the packet, zeros so far
-        ranges.push_back({0, {nullptr, r.sizeDwords}, r.offsetVec4, r.sizeDwords / 4});
-        words.resize(words.size() + r.sizeDwords, 0);
-        return words.data() + words.size() - r.sizeDwords;
-    };
-    bool basesPushed = false;
-    for (uint32_t i = 0; i < k.numUboRanges; i++) {
-        const KernelUboRange& r = k.uboRanges[i];
-        if (bindings.threadgroupBasesUbo != 0 && r.block == bindings.threadgroupBasesUbo - 1) {
-            // the threadgroup arguments' bases, as the dispatch laid them out (Bindings::threadgroupBases)
-            if (r.offsetVec4 + r.sizeDwords / 4 > k.constlen) {
-                return refuse(why, std::string(k.name) + ": its threadgroup bases' range runs past its constlen");
-            }
-            uint32_t* to = pushed(r);
-            for (uint32_t i = 0; i < r.sizeDwords; i++) {
-                if (r.startDword + i < bindings.threadgroupBases.size()) to[i] = bindings.threadgroupBases[r.startDword + i];
-            }
-            basesPushed = true;
-            continue;
-        }
-        if (k.constantDataUbo != 0 && r.block == k.constantDataUbo - 1) {
-            // the constant data's range: its words direct, zeros past their end (render.cpp: pushedRanges)
-            if (r.offsetVec4 + r.sizeDwords / 4 > k.constlen) {
-                return refuse(why, std::string(k.name) + ": its constant data's range runs past its constlen");
-            }
-            uint32_t* to = pushed(r);
-            for (uint32_t i = 0; i < r.sizeDwords; i++) {
-                if (uint64_t(r.startDword + i) * 4 + 4 <= k.constantDataSize) to[i] = k.words[k.constantDataOffset / 4 + r.startDword + i];
-            }
-            continue;
-        }
-        uint64_t address = 0, bytes = 0, mapped = 0;
-        if (!bound(r.block, &address, &bytes, &mapped)) {
-            return false;
-        }
-        if (r.sizeDwords == 0 || r.sizeDwords % 4 != 0) {
-            return refuse(why, std::string(k.name) + ": a constant range of " + n(r.sizeDwords) + " dwords, not a whole number of vec4");
-        }
-        // The range is ir3's, in whole vec4 and padded: fill_id reads 4 bytes of its constant and the range is 64. The
-        // GPU reads the padding too, so the read must stay inside the object's pages, where nothing faults -- not
-        // inside the length the program bound. Metal binds 4 bytes by -setBytes:length:atIndex: to such a kernel as
-        // a matter of course (the plug-in's test on the phone, 28 October), and a refusal here failed that dispatch.
-        if (r.offsetVec4 + r.sizeDwords / 4 > k.constlen) {
-            return refuse(why, std::string(k.name) + ": constant buffer " + n(r.block) + "'s range at vec4 " + n(r.offsetVec4) + " runs past its constlen");
-        }
-        // ... and where it runs off them, this processor loads the range itself: the bound bytes it covers, zeros for the
-        // padding (render.cpp: pushedRanges, for the draw iOS 27's window server binds that way)
-        if (uint64_t(r.startDword) * 4 + uint64_t(r.sizeDwords) * 4 > mapped) {
-            const Binding& x = buffers[r.block];
-            if (x.buffer->contents() == nullptr) {
-                return refuse(why, std::string(k.name) + " reads " + n(r.sizeDwords * 4) + " bytes at " + n(r.startDword * 4) + " of constant buffer " + n(r.block) +
-                                       "; " + n(bytes) + " are bound and " + n(mapped) + " mapped behind the offset, and nothing maps them here to load from");
-            }
-            uint32_t* to = pushed(r);
-            const uint8_t* at = static_cast<const uint8_t*>(x.buffer->contents()) + x.offset;
-            for (uint32_t i = 0; i < r.sizeDwords; i++) {
-                const uint64_t byte = uint64_t(r.startDword + i) * 4;
-                if (byte + 4 <= bytes) memcpy(&to[i], at + byte, 4);
-            }
-            continue;
-        }
-        const uint64_t from = address + 4ull * r.startDword;
-        if (from % 16 != 0) {
-            const Binding& x = buffers[r.block];
-            if (x.buffer->contents() == nullptr) {
-                return refuse(why, std::string(k.name) + ": constant buffer " + n(r.block) + " is bound at an address the CP cannot load from (not a multiple of 16) and is mapped nowhere to copy from");
-            }
-            memcpy(pushed(r), static_cast<const uint8_t*>(x.buffer->contents()) + x.offset + 4ull * r.startDword, 4ull * r.sizeDwords);
-            continue;
-        }
-        ranges.push_back({from, {}, r.offsetVec4, r.sizeDwords / 4});
-    }
-    if (bindings.threadgroupBasesUbo != 0 && !basesPushed) {
-        // read with an ldc instead, it would read the descriptor above, which names nothing: base 0, the first argument's bytes
-        return refuse(why, std::string(k.name) + ": ir3 did not push its threadgroup arguments' bases into its constants");
-    }
-
     // --- nothing is refused from here on: the numbers (dispatch_packets.hpp) ---
     // NTEX ir3's num_samp, as Gallium writes it; NSAMP the same while it fits its 5 bits, which is every kernel with
     // 16 textures or fewer. Past them (ir3 counts each image at its Metal index on top of the textures:
@@ -375,15 +265,11 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
             if (k.samplerMask >> i & 1) nsamp = i + 1;
         nsamp = std::min(nsamp, 31u);
     }
-    const uint32_t* direct = words.data();
-    for (Range& r : ranges) {
-        if (r.words.count != 0) r.words.at = direct, direct += r.words.count;
-    }
     d = Dispatch{};
     Shader& s = d.kernel;
     s.code = program;
     if (k.pvtmemSize != 0) s.privateAt = pm.address, s.privatePerFiber = pm.perFiber, s.privatePerSp = pm.perSp, s.privatePerWave = pm.perWave;
-    s.immediates = {imm.data(), imm.size()}, s.ranges = {ranges.data(), ranges.size()}, s.ubos = {ubos.data(), ubos.size()};
+    s.immediates = {imm.data(), imm.size()}, s.ranges = {taken.ranges, taken.rangeCount}, s.ubos = {taken.ubos, taken.uboWords};
     s.instructions = k.instrlen, s.constants = k.constlen, s.samplers = k.numSamp, s.buffers = nibo;
     s.full = uint32_t(k.maxReg + 1), s.half = uint32_t(k.maxHalfReg + 1), s.branches = k.branchstackHw;
     s.is = when(k.mergedRegs, Shader::kMerged) | when(k.earlyPreamble, Shader::kEarlyPreamble) | when(k.doubleThreadsize, Shader::kDoubled);

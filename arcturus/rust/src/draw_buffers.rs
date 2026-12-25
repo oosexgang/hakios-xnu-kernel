@@ -1,5 +1,5 @@
 //! What a draw takes out of the buffers bound for it, as numbers: the constants of both stages, the fetch of its vertices, the
-//! descriptors of its constant and device buffers. `adreno/draw_buffers.cpp` has the C++, says where each rule was measured,
+//! descriptors of its constant and device buffers; and a dispatch the constants of its one. `adreno/draw_buffers.cpp` has the C++, says where each rule was measured,
 //! and has the sentence for each refusal.
 
 use core::sync::atomic::Ordering::Relaxed;
@@ -59,6 +59,9 @@ pub struct Stage<'a> {
     pub data_ubo: u32,
     pub data_at: u32,
     pub data_bytes: u32,
+    pub bases: Span<'a, u32>,
+    pub bases_ubo: u32,
+    pub pad: u32,
 }
 
 /// An attribute of a vertex (render.hpp: `VertexAttribute`).
@@ -134,6 +137,17 @@ pub struct Taken<'a> {
     pub descriptors: [[u32; 16]; BUFFERS],
 }
 
+/// What a dispatch took (draw_buffers.hpp: `Constants`).
+#[derive(Debug)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct Constants<'a> {
+    pub ranges: [Range<'a>; RANGES],
+    pub ubos: [u32; 2 * BUFFERS],
+    pub range_count: u32,
+    pub ubo_words: u32,
+}
+
 /// Why a draw may not be (draw_buffers.hpp: `Refusal`, with the same numbers).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -164,6 +178,7 @@ pub enum What {
     NoUbo,
     TwoTables,
     Long,
+    NoBases,
 }
 /// It with its numbers, and 1 for the fragment stage's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,22 +255,28 @@ impl<'a> Room<'a> {
 }
 
 impl<'a> Stage<'a> {
+    /// The words of a constant buffer that is no buffer: the program's table, or where a kernel's threadgroup memory lies.
+    fn own(&self, block: u32) -> Option<&'a [u32]> {
+        if self.data_ubo != 0 && block == self.data_ubo - 1 {
+            let table = self.words.get().get((self.data_at / 4) as usize..).unwrap_or(&[]);
+            return Some(&table[..table.len().min((self.data_bytes / 4) as usize)]);
+        }
+        (self.bases_ubo != 0 && block == self.bases_ubo - 1).then(|| self.bases.get())
+    }
+
     fn range(&self, r: &Pushed, room: &mut Room<'a>) -> Result<Range<'a>, Refusal> {
         let whole = if r.words == 0 || r.words % 4 != 0 { Err(Refusal::new(What::NotVec4, [r.words.into()])) } else { Ok(()) };
         let units = r.words / 4;
         let fits = u64::from(r.to) + u64::from(units) <= self.constants.into();
         let named = |words: &'a [u32]| Range { from: 0, words: Span::new(words), to: r.to, units, copy_at: 0, pad: 0 };
-        if self.data_ubo != 0 && r.block == self.data_ubo - 1 {
+        if let Some(own) = self.own(r.block) {
             whole?;
             if !fits {
                 return Err(Refusal::new(What::DataPastConstants, [r.to.into()]));
             }
-            // (the table's words, zeros past its end)
+            // (zeros past its end)
             let words = room.take(r.words)?;
-            let table = self.words.get();
-            let table = table.get((self.data_at / 4) as usize..).unwrap_or(&[]);
-            let table = &table[..table.len().min((self.data_bytes / 4) as usize)];
-            let from = table.get(r.start as usize..).unwrap_or(&[]);
+            let from = own.get(r.start as usize..).unwrap_or(&[]);
             for (i, to) in words.iter_mut().enumerate() {
                 *to = from.get(i).copied().unwrap_or(0);
             }
@@ -310,6 +331,8 @@ impl<'a> Stage<'a> {
         for (u, to) in (0..self.ubos).zip(out.as_chunks_mut::<2>().0) {
             let (at, vec4) = if self.data_ubo != 0 && u == self.data_ubo - 1 {
                 (self.program + u64::from(self.data_at), u64::from(self.data_bytes).div_ceil(16))
+            } else if self.bases_ubo != 0 && u == self.bases_ubo - 1 {
+                (0, 0)
             } else if let Some(b) = bound_at(bound, u) {
                 if b.offset % 4 != 0 || b.offset > b.length {
                     return Err(Refusal::new(What::NotWhole, [u.into(), b.offset]));
@@ -470,6 +493,21 @@ pub fn take<'a>(draw: &Draw<'a>, out: &mut Taken<'a>, f: &mut VertexFetch, words
         out.ubo_words[i] = s.ubos(to).map_err(|r| r.of(i))?;
     }
     out.stored = stored(draw, &mut out.descriptors)?;
+    Ok(())
+}
+
+/// A dispatch's constants, into `out` and `words` as [`take`]'s.
+pub fn constants<'a>(s: &Stage<'a>, out: &mut Constants<'a>, words: &'a mut [u32]) -> Result<(), Refusal> {
+    let ranges = s.ranges.get();
+    if s.ubos as usize > BUFFERS || ranges.len() > RANGES {
+        return Err(Refusal::new(What::TooManyBuffers, [s.ubos.into(), s.stored.into()]));
+    }
+    out.range_count = s.ranges(&mut Room { words, copies_at: 0, copies_end: 0 }, &mut out.ranges)?;
+    // (read with an ldc instead, a base would come from a descriptor that names nothing)
+    if s.bases_ubo != 0 && ranges.iter().all(|r| r.block != s.bases_ubo - 1) {
+        return Err(Refusal::new(What::NoBases, []));
+    }
+    out.ubo_words = s.ubos(&mut out.ubos)?;
     Ok(())
 }
 

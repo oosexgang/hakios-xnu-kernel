@@ -1,5 +1,5 @@
 // What a draw takes out of the buffers bound for it, as numbers: the constants of both stages, the fetch of its vertices, the
-// descriptors of its constant and device buffers. In C++ (draw_buffers.cpp) and, with RUST=1, in Rust
+// descriptors of its constant and device buffers; and a dispatch the constants of its one. In C++ (draw_buffers.cpp) and, with RUST=1, in Rust
 // (rust/src/draw_buffers.rs), which is then what it is. Either says why a draw may not be as a number and what the number is
 // about; words() has the sentence.
 //
@@ -25,7 +25,7 @@ struct Bound {
 
 // A stage's constants: the RANGES ir3 made of its constant buffers, CONSTANTS vec4 of room, UBOS buffers read through
 // descriptors, STORED device buffers. DATA_UBO - 1 is the one that is a table of the program's own, DATA_BYTES at DATA_AT of
-// WORDS, which are at PROGRAM (0: it has none)
+// WORDS, which are at PROGRAM (0: it has none); BASES_UBO - 1 is a kernel's that holds BASES, where its threadgroup memory lies
 struct Stage {
     Span<Bound> bound;   // (kMaxVertexBuffers at most)
     Span<KernelUboRange> ranges;
@@ -33,6 +33,8 @@ struct Stage {
     uint64_t program = 0;
     uint32_t constants = 0, ubos = 0, stored = 0;
     uint32_t dataUbo = 0, dataAt = 0, dataBytes = 0;
+    Span<uint32_t> bases;
+    uint32_t basesUbo = 0, pad = 0;
 };
 
 // The vertices it fetches: COUNT from FIRST, INSTANCES from FIRST_INSTANCE. An indexed draw's are named in its indices, an
@@ -63,6 +65,13 @@ struct Taken {
     uint32_t descriptors[kMaxVertexBuffers][16];
 };
 
+// A dispatch's, the ranges' words beside it as a Taken's
+struct Constants {
+    Range ranges[kMaxUboRanges];
+    uint32_t ubos[2 * kMaxVertexBuffers];
+    uint32_t rangeCount, uboWords;
+};
+
 struct Refusal {
     enum What : uint32_t {
         kNone,
@@ -90,6 +99,7 @@ struct Refusal {
         kNoUbo,                // nothing bound at N0, which it indexes
         kTwoTables,            // the stages' device buffers at N0 of the one table are not one
         kLong,                 // buffer N0
+        kNoBases,              // the kernel's BASES are in no range
     };
     uint32_t what = kNone;
     uint32_t stage = 0;        // 1: the fragment stage's
@@ -100,13 +110,18 @@ struct Refusal {
     /* FETCH is as the last call left it or fresh; not whole where the draw is refused */     \
     Refusal fetch##WHO(const Vertices& v, VertexFetch* fetch);                                \
     /* WORDS has room for kWords */                                                           \
-    Refusal take##WHO(const Draw& draw, Taken* out, VertexFetch* fetch, uint32_t* words);
+    Refusal take##WHO(const Draw& draw, Taken* out, VertexFetch* fetch, uint32_t* words);     \
+    Refusal constants##WHO(const Stage& s, Constants* out, uint32_t* words);
 ARCTURUS_ENGINE_DRAW_BUFFERS(Cpp)
 ARCTURUS_ENGINE_DRAW_BUFFERS()
 #ifdef ARCTURUS_ENGINE_RUST
 ARCTURUS_ENGINE_DRAW_BUFFERS(Rust)
 #endif
 #undef ARCTURUS_ENGINE_DRAW_BUFFERS
+
+// What is bound of B as numbers, TO having kMaxVertexBuffers, and a stage's constants of them
+Span<Bound> boundOf(const Bindings& b, Bound* to);
+Stage constantsOf(const Kernel& k, uint64_t program, Span<Bound> bound);
 
 // CONSTANTS: the constlen of the stage it is of
 std::string words(const Refusal& r, const char* stage, uint32_t constants);

@@ -95,20 +95,6 @@ bool checkStage(const Stage& s, std::string* why) {
     return r.what == stage_state::Refusal::kNone || refuse(why, stage_state::words(r, stageName(s)));
 }
 
-// A stage's buffers as they are bound, as numbers: TO has kMaxVertexBuffers
-draw_buffers::Span<draw_buffers::Bound> boundOf(const Bindings& b, draw_buffers::Bound* to) {
-    const size_t count = std::min<size_t>(b.buffers.size(), kMaxVertexBuffers);
-    for (size_t i = 0; i < count; i++) {
-        const Binding& x = b.buffers[i];
-        if (x.buffer == nullptr) {
-            to[i].at = 0;
-            continue;
-        }
-        to[i] = {x.buffer->gpuAddress(), x.offset, x.buffer->length(), static_cast<const uint8_t*>(x.buffer->contents()), x.buffer->bo().size()};
-    }
-    return {to, count};
-}
-
 draw_buffers::Vertices verticesOf(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, draw_buffers::Span<draw_buffers::Bound> bound) {
     draw_buffers::Vertices v;
     v.bound = bound;
@@ -120,23 +106,12 @@ draw_buffers::Vertices verticesOf(const Stage& vs, const VertexDescriptor& vd, c
     return v;
 }
 
-draw_buffers::Stage constantsOf(const Stage& s, uint64_t program, draw_buffers::Span<draw_buffers::Bound> bound) {
-    draw_buffers::Stage c;
-    c.bound = bound;
-    c.ranges = {s.k.uboRanges, std::min(s.k.numUboRanges, kMaxUboRanges)};
-    c.words = {s.k.words, s.k.numWords};
-    c.program = program;
-    c.constants = s.k.constlen, c.ubos = s.k.numUbos, c.stored = s.k.numSsbos;
-    c.dataUbo = s.k.constantDataUbo, c.dataAt = s.k.constantDataOffset, c.dataBytes = s.k.constantDataSize;
-    return c;
-}
-
 }  // namespace
 
 bool checkAttributes(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, const Bindings& b, std::string* why) {
     static thread_local VertexFetch f;
     draw_buffers::Bound bound[kMaxVertexBuffers];
-    const draw_buffers::Refusal r = draw_buffers::fetch(verticesOf(vs, vd, draw, boundOf(b, bound)), &f);
+    const draw_buffers::Refusal r = draw_buffers::fetch(verticesOf(vs, vd, draw, draw_buffers::boundOf(b, bound)), &f);
     return r.what == draw_buffers::Refusal::kNone || refuse(why, draw_buffers::words(r, stageName(vs), vs.k.constlen));
 }
 
@@ -422,8 +397,8 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
     // each stage's constants and device buffers out of its own [[buffer(n)]] table (Metal's setVertexBuffer /
     // setFragmentBuffer), and the VS's [[stage_in]] attributes through the pipeline's vertex descriptor
     {
-        const auto vsb = boundOf(vsBindings, vsBound), fsb = boundOf(fsBindings, fsBound);
-        const draw_buffers::Draw of{constantsOf(vs, vsProgram, vsb), constantsOf(fs, fsProgram, fsb), verticesOf(vs, program.vertexDescriptor, draw, vsb),
+        const auto vsb = draw_buffers::boundOf(vsBindings, vsBound), fsb = draw_buffers::boundOf(fsBindings, fsBound);
+        const draw_buffers::Draw of{draw_buffers::constantsOf(vs.k, vsProgram, vsb), draw_buffers::constantsOf(fs.k, fsProgram, fsb), verticesOf(vs, program.vertexDescriptor, draw, vsb),
                                     program.fsIboBase, kCopiesAt, kCopiesEnd};
         const draw_buffers::Refusal r = draw_buffers::take(of, &taken, &fetch, words);
         if (r.what != draw_buffers::Refusal::kNone) {
