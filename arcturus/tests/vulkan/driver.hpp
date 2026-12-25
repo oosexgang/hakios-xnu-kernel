@@ -24,6 +24,8 @@ std::unique_ptr<Transport> openFar(std::string* why);
 bool asked();
 // its vkGetInstanceProcAddr, for openDriver
 void* driver();
+// what a driver that was given up on left behind is forgotten: the next one may open
+void forget();
 // an AHardwareBuffer is an address here, and all of them this long
 void setHardwareBytes(uint64_t bytes);
 // how many times it was given what Vulkan does not allow (each is printed); 0 again when RESET
@@ -35,6 +37,7 @@ struct Device {
     bool demote = true;             // VK_EXT_shader_demote_to_helper_invocation
     bool subgroups = true;          // SIMD-groups of 32 may be asked for
     bool stale = false;             // the GPU sees memory it was given as it was when it was given
+    bool hangs = false;             // the GPU never says it is done
     bool strange = false;           // what Vulkan has and this driver has not is passed over, and is no complaint
 };
 void setDevice(const Device& d);

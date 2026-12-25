@@ -669,6 +669,7 @@ VKAPI_ATTR VkResult VKAPI_CALL deviceWaitIdle(VkDevice) {
 }
 VKAPI_ATTR VkResult VKAPI_CALL waitForFences(VkDevice d, uint32_t count, const VkFence* f, VkBool32, uint64_t) {
     if (count != 1 || (gSubmitted == nullptr && !f[0]->signalled)) complain("a wait for a fence nothing was submitted with");
+    if (hangs()) return VK_TIMEOUT;
     deviceWaitIdle(d);
     return f[0]->signalled = true, VK_SUCCESS;
 }
@@ -845,6 +846,8 @@ VKAPI_ATTR void VKAPI_CALL cmdEndQuery(VkCommandBuffer c, VkQueryPool q, uint32_
 const PFN_vkBeginCommandBuffer BeginCommandBuffer = beginCommandBuffer;
 const PFN_vkEndCommandBuffer EndCommandBuffer = endCommandBuffer;
 const PFN_vkQueueSubmit QueueSubmit = queueSubmit;
+void forget() { gSubmitted = nullptr, forgetObjects(); }
+
 const PFN_vkDeviceWaitIdle DeviceWaitIdle = deviceWaitIdle;
 const PFN_vkWaitForFences WaitForFences = waitForFences;
 #define COMMAND(name) const PFN_vkCmd##name Cmd##name = cmd##name;

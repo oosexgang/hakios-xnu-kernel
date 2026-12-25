@@ -47,6 +47,10 @@ protected:
     // whole pages of zeros; nullptr when there are none
     virtual void* allocate(uint64_t bytes);
     virtual void release(void* at, uint64_t bytes);
+    // A job that writes the IOSurfaces of these IDs was given, NUMBER its fence; true: whoever shows or locks one of them waits
+    // until surfacesDrawn(NUMBER)
+    virtual bool surfacesDrawing(const std::vector<uint32_t>& surfaces, uint32_t number) { return (void)surfaces, (void)number, false; }
+    virtual void surfacesDrawn(uint32_t number) { (void)number; }
     // a job took NS nanoseconds
     virtual void ran(int64_t ns) { (void)ns; }
 
@@ -57,9 +61,16 @@ private:
         void* surface = nullptr;   // an IOSurface's memory: the surface, held
         uint32_t id = 0;
     };
+    struct Use {
+        void* surface;
+        uint32_t id;
+        bool write;
+    };
     struct Job {
         std::function<void()> body;
-        std::vector<std::pair<void*, bool>> surfaces;   // locked while it runs: what makes other devices see what was written
+        std::vector<Use> surfaces;   // locked while it runs: what makes other devices see what was written
+        uint32_t number = 0;
+        bool named = false;          // surfacesDrawing() took it
     };
 
     void drop(const Object& o);
@@ -71,6 +82,7 @@ private:
     std::map<uint32_t, Object> objects_;
     std::map<uint32_t, uint32_t> surfaces_;   // by the surface's ID: its handle
     std::deque<Job> jobs_;
+    std::map<uint32_t, uint32_t> drawing_;    // by the surface's ID: how many jobs that are not done were named to write it
     uint32_t nextHandle_ = 1, nextQueue_ = 1;
     uint32_t given_ = 0, done_ = 0;           // fences
     bool quit_ = false;

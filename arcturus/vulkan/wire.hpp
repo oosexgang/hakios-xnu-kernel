@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "vulkan/stream.hpp"
 
@@ -37,6 +38,9 @@ struct Hello {
 class Wire {
 public:
     virtual ~Wire() = default;
+    // Link's drawing() and drawn(), which whoever carries the calls does himself: the driver knows of no surface
+    virtual bool drawing(const std::vector<uint32_t>& surfaces, uint32_t number) { return (void)surfaces, (void)number, false; }
+    virtual void drawn(uint32_t number) { (void)number; }
     // WHAT with IN's numbers and BYTES of DATA; up to two numbers into OUT and *ANSWERED bytes at most into ANSWER, and how
     // many those are. False: it did not get there, or was refused
     virtual bool ask(Ask what, const uint64_t* in, uint32_t count, const void* data, size_t bytes, uint64_t out[2], void* answer, size_t* answered) = 0;

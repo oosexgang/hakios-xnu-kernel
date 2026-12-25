@@ -41,7 +41,8 @@ public:
     struct Mapper {
         virtual ~Mapper() = default;
         virtual bool map(uint64_t at, uint64_t bytes, uint64_t* address) = 0;
-        virtual void unmap(uint64_t at, uint64_t bytes, uint64_t address) = 0;
+        // false: the process may still reach it
+        virtual bool unmap(uint64_t at, uint64_t bytes, uint64_t address) = 0;
     };
     // GET as openDriver() has it
     Served(void* get, Region& region) : get_(get), region_(region) {}

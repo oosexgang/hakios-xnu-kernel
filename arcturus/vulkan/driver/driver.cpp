@@ -9,7 +9,9 @@
 namespace arcturus::engine::vulkan {
 
 namespace {
-constexpr uint64_t kPiece = 32 << 20, kPage = 65536;
+constexpr uint64_t kPage = 65536;
+// How much a heap that has COUNT pieces asks for next: a program that draws a button has no use for what the window server has
+uint64_t pieceAfter(size_t count) { return (4ull << 20) << std::min<size_t>(count, 3); }
 constexpr uint64_t roundUp(uint64_t v, uint64_t to) { return (v + to - 1) / to * to; }
 }  // namespace
 
@@ -176,7 +178,7 @@ bool Driver::room(uint64_t bytes, Heap::Room* out) {
     bytes = roundUp(std::max<uint64_t>(bytes, 1), kPage);
     if ((*out = shared_.take(bytes, kPage))) return true;
     std::string why;
-    if (!addPiece(&shared_, std::max(bytes, kPiece), ~0u, true, &why)) return failed(why);
+    if (!addPiece(&shared_, std::max(bytes, pieceAfter(shared_.pieces().size())), ~0u, true, &why)) return failed(why);
     return bool(*out = shared_.take(bytes, kPage));
 }
 constexpr uint64_t kMostMemory = 1ull << 40;
@@ -269,7 +271,7 @@ bool Driver::addImage(const ImageRecord& r) {
     Heap& heap = images_[i.heap];
     const uint64_t align = std::max<uint64_t>(needs.alignment, 4096), bytes = roundUp(needs.size, 4096);
     std::string why;
-    if (!(i.room = heap.take(bytes, align)) && (!addPiece(&heap, std::max(bytes, kPiece), needs.memoryTypeBits, false, &why) || !(i.room = heap.take(bytes, align)))) {
+    if (!(i.room = heap.take(bytes, align)) && (!addPiece(&heap, std::max(bytes, pieceAfter(heap.pieces().size())), needs.memoryTypeBits, false, &why) || !(i.room = heap.take(bytes, align)))) {
         f_.DestroyImage(device_, i.image, nullptr);
         return failed("an image's " + why);
     }
@@ -888,6 +890,7 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
 }
 
 Driver::~Driver() {
+    if (stuck_) return;   // (nothing may be taken from under a GPU that is still at it)
     if (device_ != VK_NULL_HANDLE && f_.DeviceWaitIdle != nullptr) {
         f_.DeviceWaitIdle(device_);
         for (auto& [id, i] : imageOf_) dropImage(i);

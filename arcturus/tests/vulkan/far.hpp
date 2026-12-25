@@ -19,7 +19,7 @@ struct Far final : Served::Mapper {
     Far(uint64_t bytes, bool hardware);
     ~Far() override;
     bool map(uint64_t at, uint64_t bytes, uint64_t* address) override;
-    void unmap(uint64_t at, uint64_t bytes, uint64_t address) override;
+    bool unmap(uint64_t at, uint64_t bytes, uint64_t address) override;
     bool ask(Ask what, const uint64_t* in, uint32_t count, const void* data, size_t bytes, uint64_t out[2], void* answer, size_t* answered);
 
     Given given;

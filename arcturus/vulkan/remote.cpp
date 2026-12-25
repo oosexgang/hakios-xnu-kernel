@@ -47,6 +47,9 @@ public:
         wire_->ask(Ask::kRelease, &in, 1, nullptr, 0, out, nullptr, &none);
     }
 
+    bool drawing(const std::vector<uint32_t>& surfaces, uint32_t number) override { return wire_->drawing(surfaces, number); }
+    void drawn(uint32_t number) override { wire_->drawn(number); }
+
     bool play(const std::vector<const Stream*>& streams, std::string* why) override {
         std::lock_guard<std::mutex> g(lock_);
         size_t words = 0;

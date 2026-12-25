@@ -29,7 +29,7 @@ Far::~Far() {
     munmap(base_, size_t(all_));
 }
 bool Far::map(uint64_t at, uint64_t, uint64_t* address) { return *address = uint64_t(uintptr_t(given.at + at)), mapped++, true; }
-void Far::unmap(uint64_t, uint64_t, uint64_t) { mapped--; }
+bool Far::unmap(uint64_t, uint64_t, uint64_t) { return mapped--, true; }
 
 bool Far::ask(Ask what, const uint64_t* in, uint32_t count, const void* data, size_t bytes, uint64_t out[2], void* answer, size_t* answered) {
     // (as a channel has it: one call at a time, and copies on both ends)

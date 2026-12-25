@@ -65,6 +65,8 @@ public:
     const Caps& caps() const override { return caps_; }
     const char* device() const override { return name_.c_str(); }
     bool sharesAddresses() const override { return !foreign_; }
+    // work was given to the GPU and it never said it was done: its memory is nobody else's until this process ends
+    bool stuck() const { return stuck_; }
     void* allocate(uint64_t bytes, uint32_t* memory) override;
     void release(uint32_t memory) override;
     bool play(const std::vector<const Stream*>& streams, std::string* why) override;
@@ -216,6 +218,7 @@ private:
     bool finish();
     void cleanUp();
 
+    bool stuck_ = false;
     const bool foreign_;         // the streams come from another process: its addresses are none here
     const Given given_;
     VkDeviceMemory givenMemory_ = VK_NULL_HANDLE;

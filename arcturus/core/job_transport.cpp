@@ -191,9 +191,16 @@ int JobTransport::runJob(std::function<void()> job, const std::vector<std::pair<
         std::lock_guard<std::mutex> g(lock_);
         for (const auto& [handle, write] : uses) {
             auto it = objects_.find(handle);
-            if (it != objects_.end() && it->second.surface != nullptr) j.surfaces.emplace_back(it->second.surface, write);
+            if (it != objects_.end() && it->second.surface != nullptr) j.surfaces.push_back({it->second.surface, it->second.id, write});
         }
-        *fence = ++given_;
+        *fence = j.number = ++given_;
+        // (before the caller returns: next he has the surface shown)
+        std::vector<uint32_t> written;
+        for (const Use& u : j.surfaces) {
+            if (u.write) written.push_back(u.id);
+        }
+        if (!written.empty()) j.named = surfacesDrawing(written, j.number);
+        for (const uint32_t id : written) drawing_[id] += j.named;
         jobs_.push_back(std::move(j));
     }
     changed_.notify_all();
@@ -259,12 +266,24 @@ void JobTransport::work() {
         if (jobs_.empty()) return;
         Job j = std::move(jobs_.front());
         jobs_.pop_front();
+        // (a lock waits for the drawing that was named, and here that would be this device's own: 2, kIOSurfaceLockAvoidSync)
+        std::vector<uint32_t> options;
+        for (const Use& u : j.surfaces) {
+            const auto it = drawing_.find(u.id);
+            options.push_back((u.write ? 0 : 1) | (it != drawing_.end() && it->second != 0 ? 2 : 0));
+        }
         g.unlock();
-        for (const auto& [s, write] : j.surfaces) surfaceCalls().lock(s, write ? 0 : 1, nullptr);
+        for (size_t i = 0; i < options.size(); i++) surfaceCalls().lock(j.surfaces[i].surface, options[i], nullptr);
         const int64_t began = now();
         j.body();
         ran(now() - began);
-        for (const auto& [s, write] : j.surfaces) surfaceCalls().unlock(s, write ? 0 : 1, nullptr);
+        for (size_t i = 0; i < options.size(); i++) surfaceCalls().unlock(j.surfaces[i].surface, options[i], nullptr);
+        if (j.named) surfacesDrawn(j.number);
+        g.lock();
+        for (const Use& u : j.surfaces) {
+            if (j.named && u.write && --drawing_[u.id] == 0) drawing_.erase(u.id);
+        }
+        g.unlock();
         j = Job{};
         g.lock();
         done_++;

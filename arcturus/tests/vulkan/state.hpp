@@ -18,6 +18,8 @@
 namespace arcturus::engine::vulkan::test {
 
 void complain(const std::string& what);
+bool hangs();
+void forgetObjects();
 // what is allowed, but not done here: the processor draws it no more than Metal does
 void cannot(const std::string& what);
 

@@ -245,22 +245,33 @@ TEST(vulkan_believes_no_stream) {
     complaints(true);
 }
 
+namespace {
+// the engine's end of a wire to FAR, and what went over it
+class Over final : public vulkan::Wire {
+public:
+    explicit Over(vulkan::test::Far& far) : to(far) {}
+    bool ask(vulkan::Ask what, const uint64_t* in, uint32_t count, const void* data, size_t bytes, uint64_t out[2], void* answer, size_t* answered) override {
+        there += what == vulkan::Ask::kPlayThere, along += what == vulkan::Ask::kPlay;
+        if (what == vulkan::Ask::kPlay || what == vulkan::Ask::kPlayThere) told += "p";
+        CHECK(bytes <= vulkan::kWireMost);
+        return to.ask(what, in, count, data, bytes, out, answer, answered);
+    }
+    bool drawing(const std::vector<uint32_t>& surfaces, uint32_t) override { return shown.insert(shown.end(), surfaces.begin(), surfaces.end()), told += "<", true; }
+    void drawn(uint32_t) override { told += ">"; }
+
+    vulkan::test::Far& to;
+    uint32_t there = 0, along = 0;
+    std::vector<uint32_t> shown;
+    std::string told;   // in order: a surface being drawn, streams played, drawn
+};
+}  // namespace
+
 // The driver on the far side of a wire (vulkan/wire.hpp): the same work, short streams and long ones, and all given back
 TEST(vulkan_draws_from_afar) {
     complaints(true);
     for (const bool hardware : {false, true}) {
         std::string why;
         auto far = std::make_unique<vulkan::test::Far>(64 << 20, hardware);
-        struct Over final : vulkan::Wire {
-            explicit Over(vulkan::test::Far& f) : to(f) {}
-            bool ask(vulkan::Ask what, const uint64_t* in, uint32_t count, const void* data, size_t bytes, uint64_t out[2], void* answer, size_t* answered) override {
-                there += what == vulkan::Ask::kPlayThere, along += what == vulkan::Ask::kPlay;
-                CHECK(bytes <= vulkan::kWireMost);
-                return to.ask(what, in, count, data, bytes, out, answer, answered);
-            }
-            vulkan::test::Far& to;
-            uint32_t there = 0, along = 0;
-        };
         const uint64_t all = far->region->left();
         {
             auto wire = std::make_unique<Over>(*far);
@@ -310,8 +321,11 @@ TEST(vulkan_draws_into_a_surface) {
         for (size_t i = 0; i < row * H; i++) rows[i] = uint8_t(i * 7);
         IOSurfaceUnlock(surface, 0, nullptr);
         std::string why;
+        vulkan::test::Far far(32 << 20, true);
+        auto wire = std::make_unique<Over>(far);
+        Over& w = *wire;
         {
-            Device d(distant ? vulkan::test::openFar(&why) : vulkan::openDevice(openLink(false)));
+            Device d(vulkan::openDevice(distant ? vulkan::openRemote(std::move(wire), &why) : openLink(false)));
             TextureDesc is;
             is.format = PixelFormat::kBGRA8Unorm, is.width = W, is.height = H;
             is.usage = kTextureUsageRenderTarget | kTextureUsageRead;
@@ -327,6 +341,8 @@ TEST(vulkan_draws_into_a_surface) {
             Pipeline plain;
             s.add(plain, v);
             finished(s.cb);
+            // (whoever shows the surface knew before the drawing began, and that it was done after it)
+            if (distant) CHECK(w.told == "<p>" && w.shown == std::vector<uint32_t>{IOSurfaceGetID(surface)});
         }
         IOSurfaceLock(surface, kIOSurfaceLockReadOnly, nullptr);
         rows = static_cast<uint8_t*>(IOSurfaceGetBaseAddress(surface));
@@ -389,6 +405,38 @@ TEST(vulkan_serves_nobody_more_than_his_own) {
         CHECK(std::all_of(at, at + 65536, [](uint8_t b) { return b == 0; }));
     }
     CHECK_EQ(complaints(true), 0u);
+}
+
+// A GPU that never answers is left alone, with the memory it may still write; whoever drew with it is told so and goes on
+TEST(vulkan_gives_up_a_gpu_that_hangs) {
+    complaints(true);
+    vulkan::test::Far far(4 << 20, true);
+    const uint64_t all = far.region->left();
+    auto ask = [&](vulkan::Ask what, std::vector<uint64_t> in, const std::vector<uint64_t>& data, std::string* said) {
+        uint64_t out[2];
+        char answer[256];
+        size_t length = sizeof answer;
+        const bool ok = far.ask(what, in.data(), uint32_t(in.size()), data.data(), 8 * data.size(), out, answer, &length);
+        return said->assign(answer, ok ? length : 0), ok ? out[0] : 0;
+    };
+    std::string said;
+    ask(vulkan::Ask::kOpen, {vulkan::kWireVersion}, {}, &said);
+    const uint64_t memory = ask(vulkan::Ask::kAllocate, {65536}, {}, &said);
+    CHECK(memory != 0);
+    vulkan::Stream s;
+    s.add(vulkan::Op::kCopy, vulkan::CopyRecord{vulkan::Place{uint32_t(memory), 0, 0}, vulkan::Place{uint32_t(memory), 0, 4096}, 4096});
+    CHECK_EQ(ask(vulkan::Ask::kPlay, {}, s.words(), &said), 1u);
+    {
+        vulkan::test::Device hung;
+        hung.hangs = true;
+        As as(hung);
+        CHECK(ask(vulkan::Ask::kPlay, {}, s.words(), &said) == 0 && said.find("has not answered") != std::string::npos);
+        CHECK(ask(vulkan::Ask::kPlay, {}, s.words(), &said) == 0 && said.find("stopped answering") != std::string::npos);
+    }
+    far.served = nullptr;
+    CHECK_EQ(far.region->left(), all - 65536);   // (what the GPU may still write is nobody's)
+    CHECK_EQ(complaints(true), 0u);
+    vulkan::test::forget();
 }
 
 // A GPU that does not see the processor's writes is found out before anybody draws with it

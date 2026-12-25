@@ -7,11 +7,15 @@
 
 namespace arcturus::engine::vulkan {
 
+namespace {
+uint64_t whole(uint64_t bytes) { return (bytes + Region::kPage - 1) / Region::kPage * Region::kPage; }
+}  // namespace
+
 // --- the region ----------------------------------------------------------------------------------------------------------------------------
 
 bool Region::take(uint64_t bytes, uint64_t* at) {
     if (bytes == 0 || bytes > is_.bytes) return false;
-    bytes = (bytes + kPage - 1) / kPage * kPage;
+    bytes = whole(bytes);
     {
         std::lock_guard<std::mutex> g(lock_);
         const auto it = std::find_if(free_.begin(), free_.end(), [&](const auto& f) { return f.second >= bytes; });
@@ -25,7 +29,7 @@ bool Region::take(uint64_t bytes, uint64_t* at) {
     return true;
 }
 void Region::give(uint64_t at, uint64_t bytes) {
-    bytes = (bytes + kPage - 1) / kPage * kPage;
+    bytes = whole(bytes);
     std::lock_guard<std::mutex> g(lock_);
     auto it = free_.emplace(at, bytes).first;
     const auto next = std::next(it);
@@ -45,7 +49,9 @@ uint64_t Region::left() {
 
 Served::~Served() {
     // (the device first: its queue is done with the memory then. The process's own mapping of it is gone by now)
+    const bool stuck = driver_ != nullptr && driver_->stuck();
     driver_ = nullptr;
+    if (stuck) return;
     for (const auto& [id, p] : pieces_) region_.give(p.at, p.bytes);
 }
 
@@ -78,14 +84,13 @@ bool Served::answer(Ask what, const uint64_t* in, uint32_t count, const void* da
         if (in[0] > region_.is().bytes / 2 || held_ > region_.is().bytes / 2 - in[0]) return refuse(std::to_string(in[0]) + " bytes for a process that holds " + std::to_string(held_));
         Piece p{0, in[0], 0};
         if (!region_.take(p.bytes, &p.at)) return refuse("no room for " + std::to_string(p.bytes) + " bytes, " + std::to_string(region_.left()) + " are left");
-        if (!mapper.map(p.at, (p.bytes + Region::kPage - 1) / Region::kPage * Region::kPage, &p.address)) {
+        if (!mapper.map(p.at, whole(p.bytes), &p.address)) {
             region_.give(p.at, p.bytes);
             return refuse("memory not mapped into the process");
         }
         const uint32_t id = driver_->adopt(p.at, p.bytes);
         if (id == 0) {
-            mapper.unmap(p.at, (p.bytes + Region::kPage - 1) / Region::kPage * Region::kPage, p.address);
-            region_.give(p.at, p.bytes);
+            if (mapper.unmap(p.at, whole(p.bytes), p.address)) region_.give(p.at, p.bytes);
             return refuse("memory the driver does not take");
         }
         pieces_[id] = p;
@@ -98,10 +103,10 @@ bool Served::answer(Ask what, const uint64_t* in, uint32_t count, const void* da
         if (it == pieces_.end()) return refuse("memory given back that it does not have");
         const Piece p = it->second;
         driver_->release(it->first);
-        mapper.unmap(p.at, (p.bytes + Region::kPage - 1) / Region::kPage * Region::kPage, p.address);
-        region_.give(p.at, p.bytes);
-        held_ -= p.bytes;
         pieces_.erase(it);
+        held_ -= p.bytes;
+        if (!mapper.unmap(p.at, whole(p.bytes), p.address)) return refuse("memory not taken out of the process: it stays its own");
+        if (!driver_->stuck()) region_.give(p.at, p.bytes);
         return true;
     }
     case Ask::kPlay:

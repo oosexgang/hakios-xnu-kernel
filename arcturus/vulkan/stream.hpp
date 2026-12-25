@@ -248,6 +248,9 @@ public:
     virtual void release(uint32_t memory) = 0;
     // the streams carried out one after another, and done when this returns. False with *WHY: some of it was not
     virtual bool play(const std::vector<const Stream*>& streams, std::string* why) = 0;
+    // Whoever shows the IOSurfaces of these IDs, or locks them, waits until drawn(NUMBER), numbers going up; false: nobody is told
+    virtual bool drawing(const std::vector<uint32_t>& surfaces, uint32_t number) { return (void)surfaces, (void)number, false; }
+    virtual void drawn(uint32_t number) { (void)number; }
 };
 
 // The driver in this process: GET is its vkGetInstanceProcAddr (nullptr: that of the system's Vulkan library). nullptr with

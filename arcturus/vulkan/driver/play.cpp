@@ -10,6 +10,8 @@
 
 namespace arcturus::engine::vulkan {
 
+constexpr uint64_t kPatience = 5000000000;   // ns, for the GPU
+
 namespace {
 
 constexpr VkAccessFlags kWrites = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
@@ -808,6 +810,7 @@ bool Driver::playOne(Reader* r) {
 bool Driver::play(const std::vector<const Stream*>& streams, std::string* why) {
     std::lock_guard<std::mutex> g(lock_);
     why_.clear();
+    if (stuck_) return *why = "the GPU stopped answering", false;
     VkCommandBufferBeginInfo b{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     b.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     bool ok = failed("the commands", f_.ResetCommandPool(device_, commands_, 0)) && failed("the commands", f_.BeginCommandBuffer(cb_, &b));
@@ -823,7 +826,7 @@ bool Driver::play(const std::vector<const Stream*>& streams, std::string* why) {
         }
         ok = finish() && ok;
     }
-    cleanUp();
+    if (!stuck_) cleanUp();
     if (!ok && why != nullptr) *why = why_;
     return ok;
 }
@@ -842,7 +845,9 @@ bool Driver::finish() {
     VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     s.commandBufferCount = 1, s.pCommandBuffers = &cb_;
     if (!failed("the queue", f_.QueueSubmit(queue_, 1, &s, fence_))) return false;
-    const VkResult r = f_.WaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX);
+    // (a phone's kernel resets a GPU that hangs within a second or two, and then this returns; who draws waits meanwhile)
+    const VkResult r = f_.WaitForFences(device_, 1, &fence_, VK_TRUE, kPatience);
+    if (r == VK_TIMEOUT) return stuck_ = true, failed("the GPU has not answered for 5 s");
     f_.ResetFences(device_, 1, &fence_);
     if (!failed("the GPU", r)) return false;
     for (const Row& row : after_) {

@@ -28,6 +28,7 @@ Device gDevice;
 VkInstance_T gInstance;
 VkPhysicalDevice_T gPhysical;
 VkDevice gOpen = nullptr;
+VkCommandBuffer gCommands = nullptr;   // (a device of this driver's has one)
 std::map<const void*, const char*> gLive;   // every object there is, and what it is
 std::set<VkImage> gImages;
 std::set<VkDeviceMemory> gMemories;
@@ -73,6 +74,8 @@ void cannot(const std::string& what) {
 }
 void setDevice(const Device& d) { gDevice = d; }
 Gpu& gpu() { return gOpen->gpu; }
+bool hangs() { return gDevice.hangs; }
+void forgetObjects() { gLive.clear(), gImages.clear(), gMemories.clear(), gOpen = nullptr, gCommands = nullptr; }
 bool isLive(const void* o) { return gLive.count(o) != 0; }
 const std::set<VkImage>& images() { return gImages; }
 const std::set<VkDeviceMemory>& memories() { return gMemories; }
@@ -966,7 +969,6 @@ VKAPI_ATTR VkResult VKAPI_CALL GetQueryPoolResults(VkDevice, VkQueryPool q, uint
 VKAPI_ATTR VkResult VKAPI_CALL CreateCommandPool(VkDevice, const VkCommandPoolCreateInfo*, const VkAllocationCallbacks*, VkCommandPool* out) {
     return *out = born(new VkCommandPool_T, "command pool"), VK_SUCCESS;
 }
-VkCommandBuffer gCommands = nullptr;   // (a device of this driver's has one)
 VKAPI_ATTR void VKAPI_CALL DestroyCommandPool(VkDevice, VkCommandPool p, const VkAllocationCallbacks*) {
     delete gCommands;
     gCommands = nullptr;

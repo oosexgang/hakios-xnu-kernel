@@ -23,7 +23,22 @@ public:
         return IOConnectCallMethod(c_, uint32_t(what), in, count, data, bytes, out, &numbers, answer, answered) == KERN_SUCCESS;
     }
 
+    // the kernel's display and its locks of a surface wait for what is named so (gsi/iokit/GsiGpu.cpp): a queue, a number
+    // in it, how many, and for each of them a word that is not read here and its ID
+    bool drawing(const std::vector<uint32_t>& surfaces, uint32_t number) override {
+        constexpr size_t kMost = 64;
+        const size_t count = surfaces.size() < kMost ? surfaces.size() : kMost;
+        uint64_t words[3 + 2 * kMost] = {0, number, count};
+        for (size_t i = 0; i < count; i++) words[3 + 2 * i + 1] = surfaces[i];
+        return IOConnectCallStructMethod(c_, kNameWrites, words, (3 + 2 * count) * sizeof words[0], nullptr, nullptr) == KERN_SUCCESS;
+    }
+    void drawn(uint32_t number) override {
+        const uint64_t in[2] = {0, number};
+        IOConnectCallScalarMethod(c_, kWritesDone, in, 2, nullptr, nullptr);
+    }
+
 private:
+    static constexpr uint32_t kNameWrites = 0x10c, kWritesDone = 9;
     io_connect_t c_;
 };
 }  // namespace

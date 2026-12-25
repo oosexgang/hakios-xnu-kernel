@@ -123,6 +123,8 @@ public:
 protected:
     void* allocate(uint64_t bytes) override;
     void release(void* at, uint64_t bytes) override;
+    bool surfacesDrawing(const std::vector<uint32_t>& surfaces, uint32_t number) override { return link_->drawing(surfaces, number); }
+    void surfacesDrawn(uint32_t number) override { link_->drawn(number); }
 
 private:
     friend class Image;
