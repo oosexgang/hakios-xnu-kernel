@@ -120,6 +120,9 @@ HM_REFUSES_OUT_LOUD
 	hm_depth_resolve_take(&depth, _descriptor);
 	hm_depth_resolve_do(&depth, &_pass, none && hm_owes_clear(&_pass), cb);
 	hm_depth_resolve_drop(&depth);
+	hm_stencil_resolve_take(&depth, _descriptor);
+	hm_stencil_resolve_do(&depth, &_pass, none && hm_owes_clear(&_pass), cb);
+	hm_depth_resolve_drop(&depth);
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */
 }
 

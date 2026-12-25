@@ -528,9 +528,22 @@ HM_REFUSES_OUT_LOUD
 		hm_print("refused: %s with no bytes; nothing is copied\n", what);
 		return NO;
 	}
-	if (_askedFormat == MTLPixelFormatDepth16Unorm) {
-		hm_print("refused: %s of a Depth16Unorm texture, which is kept as Depth32Float: its rows are not the caller's; nothing is copied\n", what);
+	return YES;
+}
+
+/* a Depth16Unorm texture's rows, which it keeps as floats (hm_depth16): the engine's to turn into 16 bits a depth and back.
+ * NO: not such a texture */
+- (BOOL)darwinDepth16:(MTLRegion)region level:(NSUInteger)level slice:(NSUInteger)slice from:(const void *)from to:(void *)to row:(NSUInteger)row
+{
+	const unsigned x = (unsigned)region.origin.x, y = (unsigned)region.origin.y, w = (unsigned)region.size.width, h = (unsigned)region.size.height;
+
+	if (_askedFormat != MTLPixelFormatDepth16Unorm) {
 		return NO;
+	}
+	if ((from != NULL ? arcturus_engine_texture_replace_plane(_texture, ARCTURUS_ENGINE_PLANE_DEPTH16, (unsigned)level, (unsigned)slice, x, y, w, h, from, row)
+			  : arcturus_engine_texture_read_plane(_texture, ARCTURUS_ENGINE_PLANE_DEPTH16, (unsigned)level, (unsigned)slice, x, y, w, h, to, row)) != 0) {
+		hm_print("refused: %s of %ux%u of a Depth16Unorm texture: %s; nothing is copied\n", from != NULL ? "replaceRegion" : "getBytes", w, h,
+			 arcturus_engine_error());
 	}
 	return YES;
 }
@@ -547,7 +560,8 @@ HM_REFUSES_OUT_LOUD
 	  bytesPerRow:(NSUInteger)bytesPerRow bytesPerImage:(NSUInteger)bytesPerImage
 {
 	HM_MAIN_TIMED("replaceRegion");
-	if (![self darwinRegion:region level:level slice:slice bytes:bytes isFor:"replaceRegion"]) {
+	if (![self darwinRegion:region level:level slice:slice bytes:bytes isFor:"replaceRegion"] ||
+	    [self darwinDepth16:region level:level slice:slice from:bytes to:NULL row:bytesPerRow]) {
 		return;
 	}
 	[self darwinRefreshShadow];
@@ -591,7 +605,8 @@ HM_REFUSES_OUT_LOUD
      mipmapLevel:(NSUInteger)level slice:(NSUInteger)slice
 {
 	HM_MAIN_TIMED("getBytes");
-	if (![self darwinRegion:region level:level slice:slice bytes:bytes isFor:"getBytes"]) {
+	if (![self darwinRegion:region level:level slice:slice bytes:bytes isFor:"getBytes"] ||
+	    [self darwinDepth16:region level:level slice:slice from:NULL to:bytes row:bytesPerRow]) {
 		return;
 	}
 	[self darwinRefreshShadow];

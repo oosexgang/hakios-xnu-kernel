@@ -1062,10 +1062,77 @@ planes(id<MTLDevice> device, id<MTLCommandQueue> queue)
 			  destinationBytesPerRow:row destinationBytesPerImage:row * kSide options:options];
 		}) == MTLCommandBufferStatusCompleted);
 		check("... each as it was", !runs || memcmp([from contents], [to contents], row * kSide) == 0);
+		if (!stencil && runs) {
+			memset([to contents], 0, kRow * kSide);
+			[t replaceRegion:MTLRegionMake2D(16, 8, 200, 100) mipmapLevel:0 withBytes:(char *)[from contents] + 2 bytesPerRow:kRow];
+			[t getBytes:[to contents] bytesPerRow:kRow fromRegion:MTLRegionMake2D(0, 0, kSide, kSide) mipmapLevel:0];
+			uint32_t wrong = 0;
+			for (uint32_t i = 0; i < kSide * kSide; i++) {
+				const uint32_t x = i % kSide - 16, y = i / kSide - 8;
+				wrong += ((uint16_t *)[to contents])[i] != (x < 200 && y < 100 ? depths[y * kSide + x + 1] : depths[i]);
+			}
+			check("... and by -replaceRegion: and -getBytes:", wrong == 0);
+		}
 		[t release];
 	}
 	[from release];
 	[to release];
+}
+
+/* a pass of 4 samples with a stencil, cleared and resolved: by itself, by its samples' depths, by a parallel pass, and by a store
+ * action set late */
+static void
+stencil_resolves(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	const BOOL runs = getenv("ARCTURUS_ENGINE_PROCESSOR") != NULL && arcturus_engine_has_compiler();
+	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8 width:16 height:16 mipmapped:NO];
+	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+	d.storageMode = MTLStorageModePrivate;
+	id<MTLTexture> flat = [device newTextureWithDescriptor:d];
+	d.usage = MTLTextureUsageRenderTarget;
+	d.textureType = MTLTextureType2DMultisample;
+	d.sampleCount = 4;
+	id<MTLTexture> samples = [device newTextureWithDescriptor:d];
+	id<MTLBuffer> out = [device newBufferWithLength:256 options:0];
+
+	for (uint32_t way = 0; way < 4 && arcturus_engine_has_compiler(); way++) {
+		static const char *const names[] = { "a stencil is resolved after its pass", "... by its samples' depths", "... after a parallel pass",
+			"... by a store action set late" };
+		uint32_t wrong = 0;
+		const MTLCommandBufferStatus ended = run(queue, ^(id<MTLCommandBuffer> cb) {
+			MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+
+			pass.depthAttachment.texture = pass.stencilAttachment.texture = samples;
+			pass.depthAttachment.loadAction = pass.stencilAttachment.loadAction = MTLLoadActionClear;
+			pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+			pass.depthAttachment.depthResolveFilter = MTLMultisampleDepthResolveFilterMax;
+			pass.stencilAttachment.clearStencil = 0x31 + way;
+			pass.stencilAttachment.resolveTexture = flat;
+			pass.stencilAttachment.storeAction = way == 3 ? MTLStoreActionUnknown : MTLStoreActionMultisampleResolve;
+			pass.stencilAttachment.stencilResolveFilter = way == 1 ? MTLMultisampleStencilResolveFilterDepthResolvedSample :
+			    MTLMultisampleStencilResolveFilterSample0;
+			if (way == 2) {
+				id<MTLParallelRenderCommandEncoder> p = [cb parallelRenderCommandEncoderWithDescriptor:pass];
+				[[p renderCommandEncoder] endEncoding];
+				[p endEncoding];
+			} else {
+				id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
+				if (way == 3) [e setStencilStoreAction:MTLStoreActionStoreAndMultisampleResolve];
+				[e endEncoding];
+			}
+			id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+			[b copyFromTexture:flat sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(16, 16, 1) toBuffer:out
+			      destinationOffset:0 destinationBytesPerRow:16 destinationBytesPerImage:256 options:MTLBlitOptionStencilFromDepthStencil];
+			[b endEncoding];
+		});
+		for (uint32_t i = 0; i < 256 && runs; i++) {
+			wrong += ((uint8_t *)[out contents])[i] != 0x31 + way;
+		}
+		check(names[way], ended == MTLCommandBufferStatusCompleted && wrong == 0);
+	}
+	[flat release];
+	[samples release];
+	[out release];
 }
 
 int
@@ -1092,6 +1159,7 @@ main(void)
 		slices(device, queue);
 		resolves(device, queue);
 		resolves_into_parts(device, queue);
+		stencil_resolves(device, queue);
 		views(device, queue);
 		samplers(device);
 		argument_buffers(device);

@@ -6,6 +6,11 @@ tags yet, so the current work is one section.
 
 ## Unreleased: one image for a phone, a phone's own repository, Bluetooth, the kernel's own UFS driver
 
+- **The stencil of a multisample pass is resolved, and a depth texture takes its rows from the processor.** A pass that asked for its
+  stencil to be resolved was drawn without that; now the sample Metal names is taken, its first or the one its depth
+  filter chooses. `-replaceRegion:` and `-getBytes:` of a depth texture were refused, always for Depth16Unorm and on an Adreno for every
+  one, as a depth buffer is in tiles of the GPU's own: the GPU copies the rows now. **Not seen on a phone yet.**
+
 - **All of iOS, started the way an iPhone starts it.** `mkimage26.py --whole` makes an image of the whole system: every program,
   language and font of the IPSW but the setup assistant, 10.8 GB of 27.2 as APFS compresses it. Apple's `/sbin/launchd` is the first
   process, with Apple's own job list (727 of its 732 jobs; `stockjobs.py` names the five and says why). Nothing of ours is in

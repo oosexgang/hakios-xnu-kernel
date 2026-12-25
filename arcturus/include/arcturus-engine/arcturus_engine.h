@@ -302,6 +302,13 @@ int arcturus_engine_texture_replace_level(arcturus_engine_texture *texture, unsi
     unsigned h, const void *bytes, uint64_t bytes_per_row);
 int arcturus_engine_texture_read_level(arcturus_engine_texture *texture, unsigned level, unsigned x, unsigned y, unsigned w,
     unsigned h, void *bytes, uint64_t bytes_per_row);
+/* the two of one plane of a depth texture (ARCTURUS_ENGINE_PLANE_*, whose rows these are) at slice SLICE. The GPU copies them, as
+ * a depth buffer is in tiles of its own: the call waits for it, and for nothing that was committed before. The calls above do
+ * the same where a depth texture is tiled */
+int arcturus_engine_texture_replace_plane(arcturus_engine_texture *texture, unsigned plane, unsigned level, unsigned slice, unsigned x, unsigned y,
+    unsigned w, unsigned h, const void *bytes, uint64_t bytes_per_row);
+int arcturus_engine_texture_read_plane(arcturus_engine_texture *texture, unsigned plane, unsigned level, unsigned slice, unsigned x, unsigned y,
+    unsigned w, unsigned h, void *bytes, uint64_t bytes_per_row);
 /* whether BUFFER's bytes from OFFSET hold all that a write of a W x H region of TEXTURE reads from a pointer there:
  * arcturus_engine_texture_replace_level's rows (D 0) or arcturus_engine_texture_replace_3d's D images, at BYTES_PER_ROW and
  * BYTES_PER_IMAGE, in TEXTURE's format. What a copy out of a buffer's memory by the processor checks first: the offset
@@ -607,6 +614,12 @@ int arcturus_engine_cb_blit(arcturus_engine_cb *cb, arcturus_engine_texture *fro
  * MTLMultisampleDepthResolveFilter: Sample0 0, Min 1, Max 2. It is a draw over the window, a pass of its own. The stencil of either is left alone. -1 with the reason. */
 int arcturus_engine_cb_resolve_depth(arcturus_engine_cb *cb, arcturus_engine_texture *from, arcturus_engine_texture *to, unsigned to_level,
     unsigned to_slice, unsigned width, unsigned height, unsigned filter);
+/* A stencil attachment's: one stencil out of each pixel's samples in FROM, a multisample texture that has one and whose pass
+ * stored it, into TO's, of one sample and that size (a texture's first level and slice alone have a stencil). FILTER is whose:
+ * sample 0's 0, that of the sample with the least depth 1, with the greatest 2 -- MTLMultisampleStencilResolveFilterDepthResolvedSample
+ * is the depth's own filter, and reads FROM's depths, which must be stored then. The depths of TO are left alone. */
+int arcturus_engine_cb_resolve_stencil(arcturus_engine_cb *cb, arcturus_engine_texture *from, arcturus_engine_texture *to, unsigned width,
+    unsigned height, unsigned filter);
 /* arcturus_engine_cb_blit, texel for texel, out of FROM's slice FROM_SLICE into TO's slice TO_SLICE: an array's layer, a cube's face or a
  * 3D texture's plane, 0 of anything else. A depth texture's (one sample) is drawn into the other, and its stencil too. */
 int arcturus_engine_cb_copy_slice(arcturus_engine_cb *cb, arcturus_engine_texture *from, unsigned from_slice, unsigned from_level, unsigned sx,

@@ -672,7 +672,8 @@ bool FakeGpu::check2d(const uint32_t* d, const char* what, uint32_t i, bool samp
     }
     if (tile == TILE6_LINEAR && linearOverUbwc(base, who)) return false;
     // (a multisample one's texel is its samples: 32 bits each. Or a stencil's plane, a byte a texel: fd6_format_table.c's S8_UINT)
-    const bool stencil = fmt == FMT6_8_UINT && ns == 1 && pitchalign == 1;
+    // (its samples together are a texel of 2 or 4 bytes, both of which fdl6_tile_alignment gives a PITCHALIGN of 2)
+    const bool stencil = fmt == FMT6_8_UINT && pitchalign == (ns == 1 ? 1 : 2);
     if (tile != TILE6_LINEAR && (tile != TILE6_3 || !sampled || (bpp != 4 * ns && !stencil) || (d[3] & A6XX_TEX_CONST_3_TILE_ALL) == 0)) {
         fault(who + text(": tile mode %llu", tile) + ((d[3] & A6XX_TEX_CONST_3_TILE_ALL) ? " with TILE_ALL" : " without TILE_ALL") +
               ": linear, or a sampled 32-bit depth or 8-bit stencil layout (TILE6_3, TILE_ALL), is what this GPU model reads");

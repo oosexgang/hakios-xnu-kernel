@@ -36,6 +36,7 @@
 #include "tests/fixtures/depth_rows_bc.hpp"
 #include "tests/fixtures/null_fs_bc.hpp"
 #include "tests/fixtures/resolve_depth_fs_bc.hpp"
+#include "tests/fixtures/resolve_stencil_fs_bc.hpp"
 #include "tests/fixtures/rows_depth16_fs_bc.hpp"
 #include "tests/fixtures/rows_depth_fs_bc.hpp"
 #include "tests/fixtures/rows_stencil_fs_bc.hpp"
@@ -723,8 +724,12 @@ arcturus_engine_texture* arcturus_engine_texture_new_multisample(arcturus_engine
 unsigned arcturus_engine_texture_samples(arcturus_engine_texture* t) { return t->texture->samples(); }
 unsigned arcturus_engine_texture_depth(arcturus_engine_texture* t) { return t->texture->depth(); }
 
+// whether T's bytes are a GPU's tiles, which its GPU copies out of and into rows
+static bool tiled(const Texture& t) { return t.info().depth && !t.buffer()->bo().gpu().takesJobs(); }
+
 int arcturus_engine_texture_replace_3d(arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d, const void* bytes,
                                     uint64_t bytesPerRow, uint64_t bytesPerImage) {
+    if (tiled(*t->texture) && d == 1) return arcturus_engine_texture_replace_plane(t, ARCTURUS_ENGINE_PLANE_DEPTH, level, z, x, y, w, h, bytes, bytesPerRow);
     std::string why;
     if (!t->texture->replaceSlices(level, x, y, z, w, h, d, bytes, bytesPerRow, bytesPerImage, &why)) {
         failed(why);
@@ -735,6 +740,7 @@ int arcturus_engine_texture_replace_3d(arcturus_engine_texture* t, unsigned leve
 
 int arcturus_engine_texture_read_3d(arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned z, unsigned w, unsigned h, unsigned d, void* bytes,
                                  uint64_t bytesPerRow, uint64_t bytesPerImage) {
+    if (tiled(*t->texture) && d == 1) return arcturus_engine_texture_read_plane(t, ARCTURUS_ENGINE_PLANE_DEPTH, level, z, x, y, w, h, bytes, bytesPerRow);
     std::string why;
     if (!t->texture->readSlices(level, x, y, z, w, h, d, bytes, bytesPerRow, bytesPerImage, &why)) {
         failed(why);
@@ -894,6 +900,7 @@ int arcturus_engine_texture_replace(arcturus_engine_texture* t, unsigned x, unsi
 
 int arcturus_engine_texture_replace_level(arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h, const void* bytes,
                                        uint64_t bytesPerRow) {
+    if (tiled(*t->texture)) return arcturus_engine_texture_replace_plane(t, ARCTURUS_ENGINE_PLANE_DEPTH, level, 0, x, y, w, h, bytes, bytesPerRow);
     std::string why;
     if (!t->texture->replace(level, x, y, w, h, bytes, bytesPerRow, &why)) {
         failed(why);
@@ -921,6 +928,7 @@ int arcturus_engine_texture_read(arcturus_engine_texture* t, unsigned x, unsigne
 
 int arcturus_engine_texture_read_level(arcturus_engine_texture* t, unsigned level, unsigned x, unsigned y, unsigned w, unsigned h, void* bytes,
                                     uint64_t bytesPerRow) {
+    if (tiled(*t->texture)) return arcturus_engine_texture_read_plane(t, ARCTURUS_ENGINE_PLANE_DEPTH, level, 0, x, y, w, h, bytes, bytesPerRow);
     std::string why;
     if (!t->texture->read(level, x, y, w, h, bytes, bytesPerRow, &why)) {
         failed(why);
@@ -1128,14 +1136,14 @@ int drawDepths(arcturus_engine_cb* cb, arcturus_engine_program* p, arcturus_engi
 // The stencil's bytes as a shader reads them. Null with the reason.
 std::shared_ptr<Texture> flatStencil(const std::shared_ptr<Texture>& t) {
     std::string why;
-    std::shared_ptr<Texture> s = Texture::view(t, PixelFormat::kX32Stencil8, TextureType::k2D, 0, 1, 0, 1, &why);
+    std::shared_ptr<Texture> s = Texture::view(t, PixelFormat::kX32Stencil8, t->samples() > 1 ? TextureType::k2DMultisample : TextureType::k2D, 0, 1, 0, 1, &why);
     if (s == nullptr) failed(why);
     return s;
 }
-// FS (rows_stencil_fs, copy_stencil_fs) over the rectangle D of TO, whose stencil is made what it reads: zeros first, and then
-// a draw a bit. HOW is its words, the last of them the bit
+// FS (rows_stencil_fs, copy_stencil_fs, resolve_stencil_fs) over the rectangle D of TO, whose stencil is made what it reads out
+// of ROWS or the COUNT textures FROM: zeros first, and then a draw a bit. HOW is its words, the last of them the bit
 int drawStencils(arcturus_engine_cb* cb, arcturus_engine_program* p, arcturus_engine_texture* to, const render::BlitRect& d, std::array<uint32_t, 4> how,
-                 arcturus_engine_buffer* rows, uint64_t offset, arcturus_engine_texture* from) {
+                 arcturus_engine_buffer* rows, uint64_t offset, arcturus_engine_texture* const* from, unsigned count) {
     constexpr uint32_t kApart = 64;       // (words: where a constant buffer may begin)
     std::array<uint32_t, 9 * kApart> all{};
     for (uint32_t i = 0; i < 9; i++) how[3] = 8 - i, memcpy(&all[i * kApart], how.data(), sizeof how);
@@ -1154,8 +1162,8 @@ int drawStencils(arcturus_engine_cb* cb, arcturus_engine_program* p, arcturus_en
         arcturus_engine_buffer* both[2] = {rows, words.get()};
         const uint64_t offsets[2] = {offset, 4ull * i * kApart};
         const unsigned first = rows == nullptr;
-        if (arcturus_engine_cb_draw2(cb, p, &pass, &whole, &there, 3, 0, 3, 1, nullptr, nullptr, 0, both + first, offsets + first, 2 - first, &from, from != nullptr,
-                                  nullptr, 0) != 0) {
+        if (arcturus_engine_cb_draw2(cb, p, &pass, &whole, &there, 3, 0, 3, 1, nullptr, nullptr, 0, both + first, offsets + first, 2 - first, from, count, nullptr,
+                                  0) != 0) {
             return -1;
         }
     }
@@ -1186,7 +1194,8 @@ int copyDepth(arcturus_engine_cb* cb, arcturus_engine_texture* from, unsigned fr
     bytes.texture = flatStencil(from->texture);
     p = bytes.texture != nullptr ? ownProgram(kernels::copy_stencil_fs_bc, sizeof kernels::copy_stencil_fs_bc, nullptr, 0) : nullptr;
     if (p == nullptr) return leftOut(cb, arcturus_engine_error());
-    return drawStencils(cb, p, to, d, {shift[0], shift[1], 0, 0}, nullptr, 0, &bytes);
+    arcturus_engine_texture* const read = &bytes;
+    return drawStencils(cb, p, to, d, {shift[0], shift[1], 0, 0}, nullptr, 0, &read, 1);
 }
 // what a plane's rows in a buffer are: ARCTURUS_ENGINE_PLANE_*
 struct PlaneRows {
@@ -1225,7 +1234,7 @@ int copyPlaneRows(arcturus_engine_cb* cb, arcturus_engine_buffer* rows, uint64_t
         arcturus_engine_program* p = ownProgram(of.in, of.inBytes, nullptr, 0);
         if (p == nullptr) return leftOut(cb, arcturus_engine_error());
         const uint32_t how[4] = {r.x - early, r.y, texels, 0};
-        if (stencil) return drawStencils(cb, p, t, r, {how[0], how[1], how[2], 0}, rows, offsets[0], nullptr);
+        if (stencil) return drawStencils(cb, p, t, r, {how[0], how[1], how[2], 0}, rows, offsets[0], nullptr, 0);
         const std::unique_ptr<arcturus_engine_buffer> words = ownWords(cb, how, 4);
         if (words == nullptr) return leftOut(cb, arcturus_engine_error());
         arcturus_engine_buffer* both[2] = {rows, words.get()};
@@ -1242,8 +1251,48 @@ int copyPlaneRows(arcturus_engine_cb* cb, arcturus_engine_buffer* rows, uint64_t
     arcturus_engine_texture* one = &flat;
     return arcturus_engine_cb_dispatch2(cb, k, groups, local, both, offsets, 2, &one, 1, nullptr, 0);
 }
+// The caller's own rows of a plane, into the texture or out of it: through a buffer, by a command buffer of a queue made for
+// it, which is waited for. (A queue's completion handlers run on that queue's own thread, so that this may be called in one.)
+int moveRows(arcturus_engine_texture* t, unsigned plane, unsigned level, const render::BlitRect& r, uint8_t* bytes, uint64_t bytesPerRow, bool intoTexture) {
+    const char* why = plane > ARCTURUS_ENGINE_PLANE_STENCIL || !t->texture->info().depth ? "it has no such plane" : outsideDepth(*t->texture, level, r);
+    const uint64_t across = why == nullptr ? uint64_t(kPlaneRows[plane].bytes) * r.w : 0, row = (across + 3) & ~uint64_t(3);
+    if (why == nullptr && r.h > 1 && bytesPerRow < across) why = "the caller's rows are nearer one another than they are long";
+    if (why != nullptr) return failed(std::string("the rows of a ") + t->texture->info().name + " texture: " + why), -1;
+    std::string reason;
+    arcturus_engine_queue q;
+    arcturus_engine_buffer rows;
+    q.queue = CommandQueue::make(t->texture->buffer()->bo().gpu(), &reason);
+    if (q.queue != nullptr) rows.buffer = newBuffer(q.queue->gpu(), row * r.h, &reason, false);
+    auto* const at = rows.buffer != nullptr ? static_cast<uint8_t*>(rows.buffer->contents()) : nullptr;
+    if (at == nullptr) return failed(reason), -1;
+    if (intoTexture) {
+        for (uint32_t i = 0; i < r.h; i++) memcpy(at + i * row, bytes + i * bytesPerRow, across);
+    }
+    arcturus_engine_cb* cb = arcturus_engine_cb_new(&q);
+    int moved = copyPlaneRows(cb, &rows, 0, row, t, plane, level, r, intoTexture);
+    if (moved == 0) {
+        arcturus_engine_cb_commit(cb, nullptr, nullptr);
+        arcturus_engine_cb_wait(cb);
+        if (arcturus_engine_cb_status(cb) != ARCTURUS_ENGINE_COMPLETED) failed(arcturus_engine_cb_error(cb)), moved = -1;
+    }
+    arcturus_engine_cb_free(cb);
+    if (moved == 0 && !intoTexture) {
+        for (uint32_t i = 0; i < r.h; i++) memcpy(bytes + i * bytesPerRow, at + i * row, across);
+    }
+    return moved;
+}
 }  // namespace
 }  // extern "C++"
+
+int arcturus_engine_texture_replace_plane(arcturus_engine_texture* t, unsigned plane, unsigned level, unsigned slice, unsigned x, unsigned y, unsigned w,
+                                       unsigned h, const void* bytes, uint64_t bytesPerRow) {
+    return moveRows(t, plane, level, {x, y, w, h, slice}, static_cast<uint8_t*>(const_cast<void*>(bytes)), bytesPerRow, true);
+}
+
+int arcturus_engine_texture_read_plane(arcturus_engine_texture* t, unsigned plane, unsigned level, unsigned slice, unsigned x, unsigned y, unsigned w,
+                                    unsigned h, void* bytes, uint64_t bytesPerRow) {
+    return moveRows(t, plane, level, {x, y, w, h, slice}, static_cast<uint8_t*>(bytes), bytesPerRow, false);
+}
 
 static int blitRects(arcturus_engine_cb* cb, arcturus_engine_texture* from, unsigned fromLevel, render::BlitRect s, arcturus_engine_texture* to, unsigned toLevel,
                      render::BlitRect d, bool linear) {
@@ -2270,6 +2319,24 @@ int arcturus_engine_cb_resolve_depth(arcturus_engine_cb* cb, arcturus_engine_tex
     pass.depth_state_set = 1, pass.depth_compare = 7, pass.depth_write = 1;
     const arcturus_engine_viewport whole{0, 0, double(f.width()), double(f.height()), 0, 1};
     return arcturus_engine_cb_draw2(cb, p, &pass, &whole, nullptr, 3, 0, 3, 1, nullptr, nullptr, 0, nullptr, nullptr, 0, &from, 1, nullptr, 0);
+}
+
+int arcturus_engine_cb_resolve_stencil(arcturus_engine_cb* cb, arcturus_engine_texture* from, arcturus_engine_texture* to, unsigned width, unsigned height,
+                                    unsigned filter) {
+    const Texture &f = *from->texture, &t = *to->texture;
+    if (!f.info().stencil || !t.info().stencil || f.samples() == 1 || t.samples() != 1) return failed("a stencil resolve is from a multisample texture with a stencil into one of one sample"), -1;
+    if (filter > 2) return failed("stencil resolve filter " + std::to_string(filter) + ": sample 0's, that of the least depth and that of the greatest are the ones there are"), -1;
+    if (t.width() != f.width() || t.height() != f.height()) {
+        return failed("a stencil resolve of " + std::to_string(f.width()) + " x " + std::to_string(f.height()) + " into a texture of another size"), -1;
+    }
+    const arcturus_engine_constant constants[2] = {{0, filter, {}}, {1, f.samples(), {}}};
+    arcturus_engine_program* p = ownProgram(kernels::resolve_stencil_fs_bc, sizeof kernels::resolve_stencil_fs_bc, constants, 2);
+    arcturus_engine_texture bytes;
+    bytes.texture = p != nullptr ? flatStencil(from->texture) : nullptr;
+    if (bytes.texture == nullptr) return -1;
+    arcturus_engine_texture* const both[2] = {&bytes, from};
+    const render::BlitRect all{0, 0, width != 0 ? std::min(width, f.width()) : f.width(), height != 0 ? std::min(height, f.height()) : f.height(), 0};
+    return drawStencils(cb, p, to, all, {0, 0, 0, 0}, nullptr, 0, both, 2);
 }
 
 int arcturus_engine_cb_draw3(arcturus_engine_cb* cb, arcturus_engine_program* p, const struct arcturus_engine_render_pass* pass,

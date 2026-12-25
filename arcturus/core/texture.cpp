@@ -746,7 +746,8 @@ a6xx::TexConst Texture::sampledDescriptor() const {
     }
     if (info_->depth) v.is |= View::kDepth;   // level 0 alone (depthLevel)
     // (a multisample depth's texels are its samples together, in the tiles as in fdl6's pitchalign: layout::depthPlane)
-    if (info_->depth && desc_.samples > 1) v.pitchAlign = log2u(info_->bytesPerPixel * desc_.samples);
+    // (and a stencil's, 2 or 4 bytes together, are aligned to 256: layout::stencilPlane)
+    if (info_->depth && desc_.samples > 1) v.pitchAlign = std::max(log2u(info_->bytesPerPixel * desc_.samples), 2u);
     if (info_->twoPlane) v.is |= View::kTwoPlane, v.second = buffer_->gpuAddress() + chroma_.offset, v.secondPitch = uint32_t(chroma_.rowBytes);
     return descriptors::sampled(v);
 }
@@ -1079,8 +1080,8 @@ std::shared_ptr<Texture> Texture::viewOf(const std::shared_ptr<Texture>& parent,
     // own image, past the depth plane, at its pitch -- 128-byte aligned, PITCHALIGN 1 (fdl6's tiled alignment for cpp 1)
     if (format == PixelFormat::kX32Stencil8) {
         if (p.format() != PixelFormat::kDepth32FloatStencil8 || levels != 1 || slices != 1 ||
-            (type != TextureType::k2D && type != TextureType::k2DArray)) {
-            refuse(why, asked + ": X32_Stencil8 is a Depth32Float_Stencil8 texture's stencil plane, one level, as 2D or a one-slice 2D array");
+            (p.samples() > 1 ? type != TextureType::k2DMultisample : type != TextureType::k2D && type != TextureType::k2DArray)) {
+            refuse(why, asked + ": X32_Stencil8 is a Depth32Float_Stencil8 texture's stencil plane, one level, as 2D or a one-slice 2D array, or multisample as it is");
             return nullptr;
         }
         TextureDesc d = p.desc_;

@@ -82,6 +82,7 @@
 - (void)darwinTakeResolves:(MTLRenderPassDescriptor *)descriptor
 {
 	hm_depth_resolve_take(&_depthResolve, descriptor);
+	hm_stencil_resolve_take(&_stencilResolve, descriptor);
 	for (NSUInteger i = 0; i < 8; i++) {
 		MTLRenderPassColorAttachmentDescriptor *c = [[descriptor colorAttachments] objectAtIndexedSubscript:i];
 		MTLStoreAction a = [c storeAction];
@@ -101,6 +102,7 @@
 		hm_color_resolve_drop(&_resolve[i]);
 	}
 	hm_depth_resolve_drop(&_depthResolve);
+	hm_depth_resolve_drop(&_stencilResolve);
 	[_colorTexture release];
 	[_pipeline release];
 	for (unsigned i = 0; i < HM_MAX_BUFFERS; i++) {
@@ -594,7 +596,8 @@
 		return;
 	}
 	_depthResolve.on = hm_depth_resolves(action, (id<MTLTexture>)_depthResolve.to);
-	_pass.depth_store_action = hm_depth_store(action, _depthResolve.on);
+	/* (a stencil resolved by its samples' depths reads them too) */
+	_pass.depth_store_action = hm_depth_store(action, _depthResolve.on || (_stencilResolve.on && _stencilResolve.filter != 0));
 }
 
 - (void)setStencilStoreAction:(MTLStoreAction)action
@@ -607,7 +610,9 @@
 		HM_ONCE("a stencil store action (%lu) was set on a pass with no stencil attachment; nothing to store\n", (unsigned long)action);
 		return;
 	}
-	_pass.stencil_store_action = hm_depth_store(action, NO);
+	_stencilResolve.on = hm_depth_resolves(action, (id<MTLTexture>)_stencilResolve.to);
+	_pass.stencil_store_action = hm_depth_store(action, _stencilResolve.on);
+	if (_stencilResolve.on && _stencilResolve.filter != 0 && _pass.depth != NULL) _pass.depth_store_action = (unsigned)MTLStoreActionStore;
 }
 
 - (void)setColorStoreActionOptions:(MTLStoreActionOptions)options atIndex:(NSUInteger)index
@@ -1121,6 +1126,7 @@
 		}
 	}
 	hm_depth_resolve_do(&_depthResolve, &_pass, owed, [self darwinCb]);
+	hm_stencil_resolve_do(&_stencilResolve, &_pass, owed, [self darwinCb]);
 	/* the bindings were handed to arcturus-engine at each draw, which holds them until the GPU is done */
 	[_scratch release];
 	_scratch = nil;

@@ -750,7 +750,7 @@ hm_taken(struct hm_not_taken *n, enum hm_place place, NSUInteger index)
 - (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer;
 @end
 
-/* a depth attachment's resolve, drawn after its pass (arcturus_engine_cb_resolve_depth): both textures retained; ON while
+/* a depth or a stencil attachment's resolve, drawn after its pass (arcturus_engine_cb_resolve_depth, _stencil): both textures retained; ON while
  * the store action asks for it */
 struct hm_depth_resolve { ArcturusTexture *from, *to; unsigned level, slice, filter; BOOL on; };
 
@@ -770,7 +770,7 @@ struct hm_color_resolve { ArcturusTexture *from, *to; unsigned level, slice; };
 	ArcturusTexture *_colorTexture;          /* colour attachment 0, retained until the encoder goes */
 	struct hm_color_resolve _resolve[8];        /* each colour attachment's samples and its resolveTexture, retained */
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
-	struct hm_depth_resolve _depthResolve;
+	struct hm_depth_resolve _depthResolve, _stencilResolve;
 	struct arcturus_engine_render_pass _pass;      /* its darwin texture, load and store actions, clear colour */
 	ArcturusRenderPipelineState *_pipeline;
 	struct arcturus_engine_viewport _viewport;
@@ -1028,6 +1028,8 @@ extern unsigned hm_reuse_checked, hm_reuse_racing;
 BOOL hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pass *pass, ArcturusTexture **texture, char *why, size_t size);
 void hm_depth_resolve_take(struct hm_depth_resolve *r, MTLRenderPassDescriptor *d);
 void hm_depth_resolve_do(const struct hm_depth_resolve *r, const struct arcturus_engine_render_pass *pass, BOOL whole, arcturus_engine_cb *cb);
+void hm_stencil_resolve_take(struct hm_depth_resolve *r, MTLRenderPassDescriptor *d);
+void hm_stencil_resolve_do(const struct hm_depth_resolve *r, const struct arcturus_engine_render_pass *pass, BOOL whole, arcturus_engine_cb *cb);
 BOOL hm_color_resolve_take(struct hm_color_resolve *r, MTLRenderPassColorAttachmentDescriptor *c);
 void hm_color_resolve_do(const struct hm_color_resolve *r, NSUInteger i, const struct arcturus_engine_render_pass *pass, BOOL whole, arcturus_engine_cb *cb);
 void hm_color_resolve_drop(struct hm_color_resolve *r);

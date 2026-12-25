@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "arcturus-engine/arcturus_engine.h"
+#include "core/layout.hpp"
 #include "test.hpp"
 
 // a pass of one colour attachment, all else as Metal has it when nobody says otherwise
@@ -1354,6 +1355,167 @@ TEST(c_api_the_planes_of_a_depth_texture_are_rows) {
     arcturus_engine_buffer_free(in);
     arcturus_engine_buffer_free(out);
     arcturus_engine_queue_free(q);
+    arcturus_engine_close(d);
+}
+
+// A stencil resolved, by the values: each sample of the processor's device is written where it lies, and the stencil that comes
+// out is that of the sample the filter names -- its first, the one nearest, the one farthest --, over a part of it and whole
+TEST(c_api_a_multisample_stencil_is_resolved) {
+    if (!arcturus_engine_has_compiler()) return;
+    arcturus_engine_device* d = arcturus_engine_open_processor();
+    CHECK(d != nullptr);
+    if (d == nullptr) return;
+    arcturus_engine_queue* q = arcturus_engine_queue_new(d);
+    constexpr unsigned W = 70, H = 40, kRow = 128;
+    arcturus_engine_texture* one = arcturus_engine_texture_new(d, 2, 260, W, H, 5);
+    arcturus_engine_buffer* out = arcturus_engine_buffer_new(d, kRow * H);
+    const auto* seen = static_cast<const uint8_t*>(arcturus_engine_buffer_contents(out));
+    for (const unsigned samples : {2u, 4u}) {
+        arcturus_engine_texture* many = arcturus_engine_texture_new_multisample(d, 260, W, H, samples, 4);
+        CHECK(many != nullptr && one != nullptr);
+        if (many == nullptr || one == nullptr) return;
+        auto* const depths = reinterpret_cast<uint8_t*>(uintptr_t(arcturus_engine_texture_gpu_address(many)));
+        const arcturus::engine::layout::Plane stencils = arcturus::engine::layout::stencilPlane(W, H, samples);
+        const uint64_t pitch = (uint64_t(W) * 4 * samples + 64 * 4 * samples - 1) / (64 * 4 * samples) * (64 * 4 * samples);
+        uint8_t* const plane = depths + ((H + 15) / 16 * 16 * pitch + 4095) / 4096 * 4096;
+        const auto hash = [&](uint32_t x, uint32_t y, uint32_t s) { return (x * 73856093u ^ y * 19349663u ^ s * 83492791u) * 2654435761u; };
+        for (uint32_t y = 0; y < H; y++) {
+            for (uint32_t x = 0; x < W; x++) {
+                for (uint32_t s = 0; s < samples; s++) {
+                    const float z = float(hash(x, y, s) >> 12) / 1048576.0f;
+                    memcpy(depths + y * pitch + (uint64_t(x) * samples + s) * 4, &z, 4);
+                    plane[y * stencils.pitch + uint64_t(x) * samples + s] = uint8_t(hash(x, y, s + 9) >> 20);
+                }
+            }
+        }
+        for (unsigned filter = 0; filter < 3; filter++) {
+            for (const bool whole : {true, false}) {
+                const uint32_t w = whole ? W : 33, h = whole ? H : 21;
+                arcturus_engine_cb* cb = arcturus_engine_cb_new(q);
+                arcturus_engine_render_pass pass{};
+                pass.depth = pass.stencil = one, pass.depth_load_action = pass.stencil_load_action = 2, pass.clear_depth = 0.25, pass.clear_stencil = 0x5a;
+                pass.depth_store_action = pass.stencil_store_action = 1;
+                CHECK_EQ(arcturus_engine_cb_clear(cb, &pass), 0);
+                CHECK_EQ(arcturus_engine_cb_resolve_stencil(cb, many, one, whole ? 0 : w, whole ? 0 : h, filter), 0);
+                CHECK_EQ(arcturus_engine_cb_copy_plane_out(cb, out, 0, kRow, one, ARCTURUS_ENGINE_PLANE_STENCIL, 0, 0, 0, 0, W, H), 0);
+                arcturus_engine_cb_commit(cb, nullptr, nullptr);
+                arcturus_engine_cb_wait(cb);
+                CHECK(arcturus_engine_cb_status(cb) == ARCTURUS_ENGINE_COMPLETED);
+                if (arcturus_engine_cb_status(cb) != ARCTURUS_ENGINE_COMPLETED) std::printf("       %s\n", arcturus_engine_cb_error(cb));
+                arcturus_engine_cb_free(cb);
+                uint32_t wrong = 0;
+                for (uint32_t y = 0; y < H; y++) {
+                    for (uint32_t x = 0; x < W; x++) {
+                        uint32_t which = 0;
+                        for (uint32_t s = 1; s < samples && filter != 0; s++) {
+                            const uint32_t is = hash(x, y, s) >> 12, was = hash(x, y, which) >> 12;
+                            if (filter == 1 ? is < was : is > was) which = s;
+                        }
+                        wrong += seen[y * kRow + x] != (x < w && y < h ? uint8_t(hash(x, y, which + 9) >> 20) : 0x5a);
+                    }
+                }
+                CHECK_EQ(wrong, 0u);
+            }
+        }
+        arcturus_engine_cb* bad = arcturus_engine_cb_new(q);
+        CHECK_EQ(arcturus_engine_cb_resolve_stencil(bad, many, one, 0, 0, 3), -1);
+        CHECK_EQ(arcturus_engine_cb_resolve_stencil(bad, one, one, 0, 0, 0), -1);
+        CHECK(std::strstr(arcturus_engine_error(), "multisample") != nullptr);
+        arcturus_engine_cb_free(bad);
+        arcturus_engine_texture_free(many);
+    }
+    arcturus_engine_texture_free(one);
+    arcturus_engine_buffer_free(out);
+    arcturus_engine_queue_free(q);
+    arcturus_engine_close(d);
+}
+
+// the same as an Adreno is given it, whose model takes the packets and says what it does not know of them
+TEST(c_api_a_multisample_stencil_is_resolved_on_an_adreno) {
+    if (!arcturus_engine_has_compiler()) return;
+    arcturus_engine_device* d = arcturus_engine_open_fake();
+    arcturus_engine_queue* q = arcturus_engine_queue_new(d);
+    for (const unsigned samples : {2u, 4u}) {
+        arcturus_engine_texture* many = arcturus_engine_texture_new_multisample(d, 260, 200, 120, samples, 4);
+        arcturus_engine_texture* one = arcturus_engine_texture_new(d, 2, 260, 200, 120, 5);
+        for (unsigned filter = 0; filter < 3; filter++) {
+            arcturus_engine_cb* cb = arcturus_engine_cb_new(q);
+            arcturus_engine_render_pass pass{};
+            pass.depth = pass.stencil = many, pass.depth_load_action = pass.stencil_load_action = 2, pass.depth_store_action = pass.stencil_store_action = 1;
+            CHECK_EQ(arcturus_engine_cb_clear(cb, &pass), 0);
+            CHECK_EQ(arcturus_engine_cb_resolve_stencil(cb, many, one, 0, 0, filter), 0);
+            arcturus_engine_cb_commit(cb, nullptr, nullptr);
+            arcturus_engine_cb_wait(cb);
+            CHECK(arcturus_engine_cb_status(cb) == ARCTURUS_ENGINE_COMPLETED);
+            if (arcturus_engine_cb_status(cb) != ARCTURUS_ENGINE_COMPLETED) std::printf("       %s\n", arcturus_engine_cb_error(cb));
+            arcturus_engine_cb_free(cb);
+        }
+        arcturus_engine_texture_free(many);
+        arcturus_engine_texture_free(one);
+    }
+    arcturus_engine_queue_free(q);
+    arcturus_engine_close(d);
+}
+
+// The caller's rows into a depth texture and out of it, by the GPU, whose tiles they are not: 16 bits a depth, floats, a stencil's
+// bytes; a part of a layer; and a call inside another command buffer's completion handler, which has to end
+TEST(c_api_a_depth_textures_rows_are_the_callers) {
+    if (!arcturus_engine_has_compiler()) return;
+    arcturus_engine_device* d = arcturus_engine_open_processor();
+    CHECK(d != nullptr);
+    if (d == nullptr) return;
+    constexpr unsigned W = 256, H = 256;
+    std::vector<uint16_t> in(W * H), out(W * H + 1, 0xeeee);
+    for (uint32_t i = 0; i < W * H; i++) in[i] = uint16_t(i);
+    arcturus_engine_texture *deep = arcturus_engine_texture_new(d, 2, 252, W, H, 5), *both = arcturus_engine_texture_new(d, 2, 260, W, H, 5);
+    CHECK_EQ(arcturus_engine_texture_replace_plane(deep, ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 0, 0, 0, W, H, in.data(), 2 * W), 0);
+    CHECK_EQ(arcturus_engine_texture_read_plane(deep, ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 0, 0, 0, W, H, out.data(), 2 * W), 0);
+    CHECK(memcmp(in.data(), out.data(), 2 * W * H) == 0 && out[W * H] == 0xeeee);
+    // a part, from rows an odd number of texels apart, over what is there
+    CHECK_EQ(arcturus_engine_texture_replace_plane(deep, ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 0, 7, 9, 31, 3, in.data() + 1000, 2 * 33), 0);
+    CHECK_EQ(arcturus_engine_texture_read_plane(deep, ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 0, 0, 0, W, H, out.data(), 2 * W), 0);
+    uint32_t wrong = 0;
+    for (uint32_t y = 0; y < H; y++) {
+        for (uint32_t x = 0; x < W; x++) wrong += out[y * W + x] != (x - 7 < 31 && y - 9 < 3 ? in[1000 + (y - 9) * 33 + x - 7] : in[y * W + x]);
+    }
+    CHECK_EQ(wrong, 0u);
+    std::vector<uint8_t> bytes(W * H), back(W * H);
+    for (uint32_t i = 0; i < W * H; i++) bytes[i] = uint8_t(i * 7 + (i >> 8));
+    CHECK_EQ(arcturus_engine_texture_replace_plane(both, ARCTURUS_ENGINE_PLANE_STENCIL, 0, 0, 0, 0, W, H, bytes.data(), W), 0);
+    CHECK_EQ(arcturus_engine_texture_read_plane(both, ARCTURUS_ENGINE_PLANE_STENCIL, 0, 0, 0, 0, W, H, back.data(), W), 0);
+    CHECK(bytes == back);
+    CHECK_EQ(arcturus_engine_texture_read_plane(deep, ARCTURUS_ENGINE_PLANE_STENCIL, 0, 0, 0, 0, W, H, back.data(), W), -1);
+    CHECK_EQ(arcturus_engine_texture_read_plane(deep, ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 0, 0, 0, W, H, out.data(), 2 * W - 2), -1);
+    CHECK_EQ(arcturus_engine_texture_read_plane(deep, ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 1, 0, 0, W, H, out.data(), 2 * W), -1);
+    CHECK_EQ(arcturus_engine_texture_read_plane(deep, 7, 0, 0, 0, 0, W, H, out.data(), 2 * W), -1);
+    // in a handler
+    arcturus_engine_queue* q = arcturus_engine_queue_new(d);
+    arcturus_engine_buffer* b = arcturus_engine_buffer_new(d, 64);
+    struct Asked { arcturus_engine_texture* t; std::vector<uint16_t>* out; int result; } asked{deep, &out, 7};
+    out.assign(W * H, 0);
+    arcturus_engine_cb* cb = arcturus_engine_cb_new(q);
+    CHECK_EQ(arcturus_engine_cb_fill(cb, b, 0, 64, 1), 0);
+    arcturus_engine_cb_commit(cb, [](arcturus_engine_cb*, void* c) {
+        auto* a = static_cast<Asked*>(c);
+        a->result = arcturus_engine_texture_read_plane(a->t, ARCTURUS_ENGINE_PLANE_DEPTH16, 0, 0, 0, 0, W, 9, a->out->data(), 2 * W);
+    }, &asked);
+    arcturus_engine_cb_wait(cb);
+    CHECK_EQ(asked.result, 0);
+    CHECK(memcmp(in.data(), out.data(), 2 * W * 9) == 0);
+    arcturus_engine_cb_free(cb);
+    arcturus_engine_buffer_free(b);
+    arcturus_engine_queue_free(q);
+    arcturus_engine_texture_free(deep);
+    arcturus_engine_texture_free(both);
+    arcturus_engine_close(d);
+    // where a depth texture is in tiles, the calls for any texture go the same way
+    d = arcturus_engine_open_fake();
+    deep = arcturus_engine_texture_new(d, 2, 252, 64, 64, 5);
+    std::vector<float> floats(64 * 64);
+    CHECK_EQ(arcturus_engine_texture_replace(deep, 0, 0, 64, 64, floats.data(), 256), 0);
+    CHECK_EQ(arcturus_engine_texture_read(deep, 3, 5, 20, 30, floats.data(), 80), 0);
+    CHECK_EQ(arcturus_engine_texture_read(deep, 3, 5, 62, 30, floats.data(), 256), -1);
+    arcturus_engine_texture_free(deep);
     arcturus_engine_close(d);
 }
 
