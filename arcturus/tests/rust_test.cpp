@@ -22,6 +22,7 @@
 #include "adreno/draw_packets.hpp"
 #include "adreno/draw_groups.hpp"
 #include "adreno/gmem_tiles.hpp"
+#include "core/dispatch_state.hpp"
 #include "core/draw_state.hpp"
 #include "core/gpu_lists.hpp"
 #include "core/layout.hpp"
@@ -659,6 +660,28 @@ TEST(rust_checks_a_draws_state_as_cpp_does) {
         if (refused[what] == 0) printf("  never refused with %u\n", what);
         CHECK(refused[what] != 0);
     }
+}
+
+// dispatches at the edges of what may be, and past them: the same refusal, or none, from the two
+TEST(rust_checks_a_dispatchs_state_as_cpp_does) {
+    using namespace dispatch_state;
+    std::mt19937 random(47);
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    uint32_t wrong = 0, refused[Refusal::kShared + 1] = {};
+    for (int round = 0; round < 200000; round++) {
+        State s{};
+        s.is = random() % 4, s.shared = one(4) ? 32 * 1024 + random() % 3 - 1 : random() % 40000;
+        for (uint32_t i = 0; i < 3; i++) {
+            s.local[i] = one(30) ? 1023 + random() % 3 : one(60) ? uint32_t(random()) : random() % 12 + (one(30) ? 0 : 1);
+            s.groups[i] = one(20) ? 0 : one(20) ? uint32_t(random()) : one(10) ? UINT32_MAX / std::max(s.local[i], 1u) + random() % 2 : 1 + random() % 100;
+            s.fixed[i] = one(12) ? random() % 12 : s.local[i];
+        }
+        const Refusal a = checkCpp(s), b = checkRust(s);
+        refused[a.what]++;
+        if (memcmp(&a, &b, sizeof a) != 0 && wrong++ == 0) printf("  round %d: %s; %s\n", round, words(a, "k").c_str(), words(b, "k").c_str());
+    }
+    CHECK_EQ(wrong, 0u);
+    for (uint32_t times : refused) CHECK(times > 100);
 }
 
 // draws of a few buffers, attributes and ranges, most of them sound and each kind of fault now and then: the two give the same

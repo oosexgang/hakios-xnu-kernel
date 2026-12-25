@@ -6,6 +6,7 @@
 #include "adreno/a6xx.hpp"
 #include "adreno/dispatch_packets.hpp"
 #include "core/command.hpp"
+#include "core/dispatch_state.hpp"
 #include "core/recorder.hpp"
 #include "core/texture.hpp"
 #include "core/command_render.hpp"
@@ -58,34 +59,10 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
     std::vector<Range>& ranges = scratch.ranges;
     Dispatch& d = scratch.dispatch;
     ubos.clear(), words.clear(), ranges.clear();
-    static const char* const axis = "xyz";
     const std::vector<Binding>& buffers = bindings.buffers;
-    // --- the grid ---
-    uint64_t threads = 1;
-    for (int i = 0; i < 3; i++) {
-        if (indirect == 0 && groups[i] == 0) {
-            return refuse(why, std::string("a grid of 0 work groups along ") + axis[i]);
-        }
-        if (local[i] == 0 || local[i] > kMaxLocalThreads) {
-            return refuse(why, std::string("a threadgroup of ") + n(local[i]) + " along " + axis[i] + ": 1 to " + n(kMaxLocalThreads));
-        }
-        // (HLSQ_CS_NDRANGE holds the grid in threads, 32 bits an axis: a larger one ran as what was left of it)
-        if (uint64_t(groups[i]) * local[i] > UINT32_MAX) {
-            return refuse(why, "a grid of " + n(uint64_t(groups[i]) * local[i]) + " threads along " + axis[i] + ": the GPU counts to " + n(UINT32_MAX));
-        }
-        threads *= local[i];
-    }
-    if (threads > kMaxLocalThreads) {
-        return refuse(why, "a threadgroup of " + n(threads) + " threads: the GPU runs at most " + n(kMaxLocalThreads));
-    }
-    if (!k.localSizeVariable) {
-        for (int i = 0; i < 3; i++) {
-            if (local[i] != k.localSize[i]) {
-                return refuse(why, std::string(k.name) + " fixes its threadgroup at " + n(k.localSize[0]) + "x" + n(k.localSize[1]) + "x" +
-                                       n(k.localSize[2]) + ", not " + n(local[0]) + "x" + n(local[1]) + "x" + n(local[2]));
-            }
-        }
-    }
+    const dispatch_state::State state = dispatch_state::stateOf(k, indirect == 0 ? groups : nullptr, local, bindings);
+    if (const auto refused = dispatch_state::check(state); refused.what != 0) return refuse(why, dispatch_state::words(refused, k.name));
+    const uint32_t shared = state.shared;
     // --- the program ---
     if (k.instrlen == 0 || uint64_t(k.numWords) * 4 < uint64_t(k.instrlen) * 128) {
         return refuse(why, std::string(k.name) + ": " + n(k.numWords) + " words do not hold its instrlen of " + n(k.instrlen) + " units");
@@ -99,10 +76,6 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
     if (k.pvtmemSize != 0 && (pm.address == 0 || pm.perFiber < k.pvtmemSize || pm.perWave != k.pvtmemPerWave || pm.address % 32 != 0)) {
         return refuse(why, std::string(k.name) + " wants " + n(k.pvtmemSize) + " bytes of private memory a fiber" + (k.pvtmemPerWave ? " laid out a wave" : "") +
                                ": the private memory bound has " + n(pm.perFiber) + (pm.perWave ? " laid out a wave" : "") + " at " + n(pm.address));
-    }
-    const uint32_t shared = std::max(k.sharedSize, bindings.sharedBytes);
-    if (shared > kMaxSharedBytes) {
-        return refuse(why, std::string(k.name) + " with " + n(shared) + " bytes of threadgroup memory: a group has " + n(kMaxSharedBytes) + " on this GPU");
     }
     if (k.numSamp > 255) {
         // SP_CS_CONFIG.NTEX is 8 bits (a6xx.hpp: A6XX_SP_CS_CONFIG_NTEX__MASK) and field() masks silently

@@ -39,6 +39,10 @@ namespace draw_packets {
 struct Draw;          // (draw_packets.hpp)
 struct VertexFetch;
 }
+namespace dispatch_state {
+struct State;         // (dispatch_state.hpp)
+struct Refusal;
+}
 namespace draw_state {
 struct State;         // (draw_state.hpp)
 struct Window;
@@ -256,6 +260,8 @@ bool arcturus_rs_rows_next(arcturus::engine::rows::Cut* cut, arcturus::engine::r
 // draw_packets.hpp's write: the draw's own words into the ROOM at TO and those apart into the APART_ROOM at APART, how many
 // of each -- more than there is room for: asked again with more
 size_t arcturus_rs_draw(uint32_t* to, size_t room, uint32_t* apart, size_t apart_room, size_t* apart_size, const arcturus::engine::draw_packets::Draw* draw);
+// dispatch_state.hpp's, the answer in REFUSED
+void arcturus_rs_dispatch_check(const arcturus::engine::dispatch_state::State* s, arcturus::engine::dispatch_state::Refusal* refused);
 // draw_state.hpp's, one for one, the answer in REFUSED
 void arcturus_rs_draw_check(const arcturus::engine::draw_state::State* s, arcturus::engine::draw_state::Window* window, arcturus::engine::draw_state::Refusal* refused);
 void arcturus_rs_blend_check(const arcturus::engine::ColorBlend* b, bool floats, bool second, arcturus::engine::draw_state::Refusal* refused);

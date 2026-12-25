@@ -30,6 +30,9 @@ tags yet, so the current work is one section.
   draw against Metal's limits in their own code. It is one set of rules now, so a pipeline made for another sample count than
   its pass, which SiriUICore has, is drawn on all three and not on Adreno alone; a Mac's GPU draws it the same way.
 
+- **A dispatch too.** Its grid and threadgroup are held against one set of rules by Adreno, the processor and Vulkan. A grid of
+  more threads along an axis than 32 bits count is refused by all three, where only Adreno did.
+
 - **Depths beyond the range.** With `MTLDepthClipModeClamp` a fragment function drawn on the processor was told a `position.z`
   cut to the viewport's range; it is told the depth as it is now, as on a Mac's GPU, and only the depth test sees it cut. The
   comparison with the Mac has scenes for the rest of an encoder's state too: viewports, scissors, depth bias, fill modes,

@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "adreno/a6xx.hpp"
+#include "core/dispatch_state.hpp"
 #include "core/draw_state.hpp"
 #include "core/refusal.hpp"
 #include "core/render_shared.hpp"
@@ -63,18 +64,9 @@ bool draw(const Program& program, const RenderPass& pass, const Draw& d, const B
 
 bool dispatch(const Kernel& k, const uint32_t* groups, const uint32_t local[3], const Bindings& b, uint32_t* shared, std::string* why) {
     const std::string name = nameOf(k);
-    uint64_t threads = 1;
-    for (uint32_t i = 0; i < 3; i++) {
-        if (groups != nullptr && groups[i] == 0) return refuse(why, std::string("a grid of 0 work groups along ") + "xyz"[i]);
-        if (local[i] == 0 || local[i] > compute::kMaxLocalThreads) {
-            return refuse(why, "a threadgroup of " + n(local[i]) + " along " + "xyz"[i] + ": 1 to " + n(compute::kMaxLocalThreads));
-        }
-        if (!k.localSizeVariable && local[i] != k.localSize[i]) return refuse(why, name + " fixes its threadgroup size, and the dispatch asks for another");
-        threads *= local[i];
-    }
-    if (threads > compute::kMaxLocalThreads) return refuse(why, "a threadgroup of " + n(threads) + " threads: " + n(compute::kMaxLocalThreads) + " is the most");
-    *shared = std::max(k.sharedSize, b.sharedBytes);
-    if (*shared > compute::kMaxSharedBytes) return refuse(why, name + " with " + n(*shared) + " bytes of threadgroup memory: " + n(compute::kMaxSharedBytes) + " is the most");
+    const dispatch_state::State state = dispatch_state::stateOf(k, groups, local, b);
+    if (const auto refused = dispatch_state::check(state); refused.what != 0) return refuse(why, dispatch_state::words(refused, name.c_str()));
+    *shared = state.shared;
     // what the caller binds, held as a GPU's descriptors are: a device buffer left out is refused where the kernel names it
     for (uint32_t i = 0; i < k.numSsbos && i < 32; i++) {
         if ((i >= b.buffers.size() || b.buffers[i].buffer == nullptr) && (k.ssboUndeclared >> i & 1) == 0) return refuse(why, name + ": no buffer bound at index " + n(i));

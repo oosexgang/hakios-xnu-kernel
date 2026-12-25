@@ -1059,6 +1059,11 @@ TEST(processor_believes_no_program_it_has_not_checked) {
     auto cb = d.queue->commandBuffer();
     CHECK(!cb->dispatch(k, one, one, std::vector<Binding>{}));
     CHECK(cb->error().find("compiled for a GPU") != std::string::npos);
+    // nor is a grid run whose threads 32 bits do not count: [[thread_position_in_grid]] would begin again
+    const uint32_t groups[3] = {1, 1u << 23, 1}, local[3] = {1, 512, 1};
+    auto large = d.queue->commandBuffer();
+    CHECK(!large->dispatch(k, groups, local, std::vector<Binding>{}));
+    CHECK(large->error().find("a grid of 4294967296 threads along y") != std::string::npos);
 }
 
 // A jump of a program goes to the end of its own side of a branch, or it is refused: anywhere else the interpreter would come to

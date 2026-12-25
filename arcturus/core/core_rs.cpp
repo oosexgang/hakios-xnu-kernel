@@ -20,6 +20,7 @@
 #include "adreno/descriptors.hpp"
 #include "adreno/dispatch_packets.hpp"
 #include "adreno/draw_buffers.hpp"
+#include "core/dispatch_state.hpp"
 #include "core/draw_state.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
@@ -542,6 +543,20 @@ uint32_t run(const Tests& t, uint32_t mask, uint32_t front, const float z[32], c
 }
 
 }  // namespace cpu::depth
+
+namespace dispatch_state {
+
+static_assert(sizeof(State) == 44 && offsetof(State, shared) == 36 && sizeof(Refusal) == 56 && Refusal::kShared == 6 && compute::kMaxLocalThreads == 1024 &&
+                  compute::kMaxSharedBytes == 32 * 1024,
+              "rust/src/dispatch_state.rs");
+
+Refusal checkRust(const State& s) {
+    Refusal refused;
+    arcturus_rs_dispatch_check(&s, &refused);
+    return refused;
+}
+
+}  // namespace dispatch_state
 
 namespace draw_state {
 
