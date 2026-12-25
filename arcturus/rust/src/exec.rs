@@ -2,11 +2,11 @@
 //! answer the same bits, but for which NaN a NaN is: what is multiplied and added in one step is [`fused`], and nothing else is.
 //!
 //! A program was verified before anybody runs it ([`crate::program`]), and what it names is there. Its slots and its own
-//! words are looked up with their bounds all the same. An instruction of a texture or an image is C++'s in both, called by
-//! its name ([`Batch::texture`]).
+//! words are looked up with their bounds all the same. What a texture is asked for is [`crate::sample`]'s.
 
 use crate::ffi::{ceil, cosine, floor, fused, half_of, larger, nearest, of_half, root, sine, smaller, whole, Batch, Frame, Memory};
 use crate::program::{Op, NONE};
+use crate::sample;
 use core::cell::Cell;
 use core::sync::atomic::{AtomicU32, AtomicU8, Ordering::Relaxed};
 
@@ -14,7 +14,9 @@ use core::sync::atomic::{AtomicU32, AtomicU8, Ordering::Relaxed};
 pub const LANES: usize = 32;
 /// How many are worked out at once: few enough for registers, so that a slot may be written that is read too.
 type Eight = [u32; 8];
-const ALL: u32 = !0;
+/// A word a lane.
+type Row = [u32; LANES];
+pub(crate) const ALL: u32 = !0;
 /// A loop past this is one that never ends: a GPU would be reset.
 const MOST_TURNS: u32 = 1 << 24;
 
@@ -24,18 +26,28 @@ const MOST_TURNS: u32 = 1 << 24;
 pub struct Lanes([Cell<Eight>; LANES / 8]);
 
 impl Lanes {
+    /// Eight of them, the ones from 8 * `n` on.
     #[inline(always)]
-    fn lane(&self, i: usize) -> &Cell<u32> {
+    pub(crate) fn put(&self, n: usize, eight: Eight) {
+        self.0[n].set(eight);
+    }
+    /// These.
+    pub(crate) fn of(all: Row) -> Lanes {
+        let mut eights = all.as_chunks::<8>().0.iter();
+        Lanes(core::array::from_fn(|_| Cell::new(eights.next().copied().unwrap_or_default())))
+    }
+    #[inline(always)]
+    pub(crate) fn lane(&self, i: usize) -> &Cell<u32> {
         let eight: &Cell<[u32]> = &self.0[i / 8 % 4];
         &eight.as_slice_of_cells()[i % 8]
     }
     #[inline(always)]
-    fn fill(&self, v: u32) {
+    pub(crate) fn fill(&self, v: u32) {
         self.0.iter().for_each(|d| d.set([v; 8]));
     }
     /// All of them, as they are.
     #[inline(always)]
-    fn read(&self) -> [u32; LANES] {
+    pub(crate) fn read(&self) -> [u32; LANES] {
         let mut all = [0; LANES];
         for (to, from) in all.as_chunks_mut::<8>().0.iter_mut().zip(&self.0) {
             *to = from.get();
@@ -43,7 +55,7 @@ impl Lanes {
         all
     }
     #[inline(always)]
-    fn write(&self, from: &[u32; LANES]) {
+    pub(crate) fn write(&self, from: &[u32; LANES]) {
         self.0.iter().zip(from.as_chunks::<8>().0).for_each(|(to, from)| to.set(*from));
     }
     /// `from` in the lanes of `mask`, the others as they were.
@@ -81,7 +93,7 @@ pub enum Stop {
 }
 
 /// The places of the lanes in `mask`, from the first.
-fn each(mask: u32) -> impl Iterator<Item = usize> {
+pub(crate) fn each(mask: u32) -> impl Iterator<Item = usize> {
     let mut rest = mask;
     core::iter::from_fn(move || {
         let i = rest.trailing_zeros();
@@ -92,21 +104,21 @@ fn each(mask: u32) -> impl Iterator<Item = usize> {
 
 /// An instruction's first operands.
 #[inline(always)]
-fn first<const N: usize>(args: &[u32]) -> [u32; N] {
+pub(crate) fn first<const N: usize>(args: &[u32]) -> [u32; N] {
     *args.first_chunk().expect("a verified program")
 }
 
 /// The slots of a batch, and what every instruction of arithmetic is made of.
 #[derive(Clone, Copy)]
-struct Slots<'a>(&'a [Lanes]);
+pub(crate) struct Slots<'a>(&'a [Lanes]);
 
 impl<'a> Slots<'a> {
     #[inline(always)]
-    fn at(self, n: u32) -> &'a Lanes {
+    pub(crate) fn at(self, n: u32) -> &'a Lanes {
         &self.0[n as usize]
     }
     #[inline(always)]
-    fn maybe(self, n: u32) -> Option<&'a Lanes> {
+    pub(crate) fn maybe(self, n: u32) -> Option<&'a Lanes> {
         (n != NONE).then(|| self.at(n))
     }
     #[inline(always)]
@@ -188,7 +200,7 @@ fn yes(is: bool) -> u32 {
 /// log2 of a positive normal float: the exponent, and 2 atanh of the mantissa about 1 (within 2 units of the last place).
 #[inline(always)]
 #[allow(clippy::excessive_precision)]
-fn log2(x: f32) -> f32 {
+fn log2_near(x: f32) -> f32 {
     // a subnormal is scaled up first
     let tiny = x < f32::MIN_POSITIVE;
     let shifted = if tiny { x * 8388608.0 } else { x }.to_bits().wrapping_sub(0x3f35_04f3);   // the mantissa to [sqrt(1/2), sqrt(2))
@@ -614,7 +626,7 @@ pub fn run(b: &mut Batch) -> Stop {
             Op::Ffract => s.float(args, fraction),
             Op::Fsign => s.float(args, |a| if a > 0.0 { 1.0 } else if a < 0.0 { -1.0 } else { 0.0 }),
             Op::Fexp2 => s.float(args, exp2),
-            Op::Flog2 => s.float(args, log2),
+            Op::Flog2 => s.float(args, log2_near),
             Op::Fsin => s.turn(args, 0),
             Op::Fcos => s.turn(args, 1),
             Op::Flt => s.asks(args, |a, c| a < c),
@@ -795,7 +807,7 @@ pub fn run(b: &mut Batch) -> Stop {
             | Op::Reduce => across(s, op, args, mask),
 
             Op::Tex | Op::TexSize | Op::TexLevels | Op::TexSamples | Op::TexLod | Op::ImageLoad | Op::ImageStore | Op::ImageSize => {
-                b.texture(pc, mask);
+                sample::instruction(b, s, op, args, mask);
             }
         }
         pc = to;

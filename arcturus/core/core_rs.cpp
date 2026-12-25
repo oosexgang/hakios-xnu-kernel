@@ -349,6 +349,12 @@ a6xx::TexSamp samplerRust(const Sampling& s) {
 namespace cpu {
 
 static_assert(offsetof(Environment, ubos) == 0 && offsetof(Environment, ssbos) == 512 && sizeof(BufferView) == 16, "rust/src/ffi.rs: Batch");
+static_assert(offsetof(Environment, textures) == 1024 && offsetof(Environment, samplers) == 15872 && sizeof(SamplerDesc) == 48 && offsetof(SamplerDesc, lodMinClamp) == 28 &&
+                  offsetof(SamplerDesc, borderColor) == 44,
+              "rust/src/ffi.rs: Environment, Sampler");
+static_assert(sizeof(TextureView) == 464 && offsetof(TextureView, type) == 12 && offsetof(TextureView, sliceBytes) == 48 && offsetof(TextureView, level) == 64 && sizeof(TextureLevel) == 24 &&
+                  offsetof(TextureView, chroma) == 448 && offsetof(TextureView, plain) == 460 && offsetof(TextureView, alpha) == 462,
+              "rust/src/ffi.rs: Texture");
 static_assert(sizeof(Batch) == 1280 && offsetof(Batch, active) == 48 && offsetof(Batch, quads) == 88 && offsetof(Batch, bary1) == 344 && offsetof(Batch, baryDx) == 376 &&
                   offsetof(Batch, targets) == 440 && offsetof(Batch, one) == 448 && offsetof(Batch, frames) == 468,
               "rust/src/ffi.rs: Batch");
@@ -359,7 +365,11 @@ bool run(Batch& b) { return runRust(b); }
 }  // namespace cpu
 
 // (what Rust calls, by its name)
-extern "C" void arcturus_cpp_texture(cpu::Batch* b, uint32_t pc, uint32_t mask) { cpu::texture(*b, b->words + pc, mask); }
+extern "C" {
+void arcturus_cpp_decode(const cpu::TextureView* t, const uint64_t* at, uint32_t mask, uint32_t (*out)[cpu::kLanes]) { cpu::decodeTexels(t->format, t->data, at, mask, out); }
+void arcturus_cpp_encode(const cpu::TextureView* t, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[cpu::kLanes]) { cpu::encodeTexels(t->format, t->data, at, mask, texels); }
+void arcturus_cpp_planes(const cpu::TextureView* t, cpu::TextureView* two) { cpu::planesOf(*t, two); }
+}
 
 namespace cpu::setup {
 

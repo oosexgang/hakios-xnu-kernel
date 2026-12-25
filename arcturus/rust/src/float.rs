@@ -11,11 +11,12 @@ pub(crate) fn most(a: f32, b: f32) -> f32 {
     if a < b { b } else { a }
 }
 
+/// A 255th, and what that lost by being a float.
+pub(crate) const PART: f32 = 1.0 / 255.0;
+pub(crate) const REST: f32 = (1.0 / 255.0 - PART as f64) as f32;
 /// An 8-bit channel as the float nearest to a 255th of it: the product alone is a step below for some, and the second is what
 /// the reciprocal lost by being a float.
 pub(crate) fn of_byte(v: u32) -> f32 {
-    const PART: f32 = 1.0 / 255.0;
-    const REST: f32 = (1.0 / 255.0 - PART as f64) as f32;
     let v = v as f32;
     fused(v, PART, v * REST)
 }

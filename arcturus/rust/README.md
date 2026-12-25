@@ -15,7 +15,8 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/blend.rs`, `src/float.rs` | `cpu/blend.cpp`, `core/texel.hpp` in part | 32 colours laid on what a target holds, as an attachment's blend has it |
 | `src/cover.rs` | `cpu/cover.cpp` | The pixels of a tile that a triangle covers, eight by four at a time or as runs of a row |
 | `src/pixels.rs` | `cpu/pixels.cpp` | What a pixel is given by its triangle: its vertices' shares, their change, the depth |
-| `src/exec.rs` | `cpu/exec.cpp` | The shader core: a program's instructions over 32 lanes at a time; textures stay C++, called by name |
+| `src/exec.rs` | `cpu/exec.cpp` | The shader core: a program's instructions over 32 lanes at a time |
+| `src/sample.rs` | `cpu/sample.cpp` | What a texture is asked for: filters, levels, cubes, gathers, loads and stores. The formats in memory stay C++, called by name |
 | `src/depth.rs` | `cpu/depth.cpp` | The depth and the stencil test of 32 pixels at once |
 | `src/setup.rs` | `cpu/setup.cpp` | Triangles, lines and points clipped and made ready for the processor executor's tiles |
 | `src/pass_packets.rs` | `adreno/pass_packets.cpp` | The packets around a pass's draws: how it starts, how what it drew gets into memory, and the 2D engine's fills and copies |
@@ -75,7 +76,8 @@ It says that a module means what the shader meant. It does not say that some pho
 ## What is next
 
 What decides whether a draw may be, and makes it into numbers (the rest of `render.cpp`), and a dispatch (`compute.cpp`).
-Of the processor executor, what a texture is asked for (`sample.cpp`).
+Of the processor executor, the walk over a pass (`cpu/render.cpp`) and the compiler of its programs (`cpu/compile.cpp`); the
+formats of textures (`cpu/texture.cpp`) stay.
 `gpu.cpp` stays: its calculations have moved, and what is left of it is calls of the driver. The compiled stages'
 files (`shader_cache.cpp`) wait for a change of the compiler: the cache's key is made of that source and of the headers it
 reads (the Makefile's `IOS_CACHE_HEADERS`), so any edit of one has every phone compile its shaders again. Mesa's compiler stays in C, and the plug-in in Objective-C.

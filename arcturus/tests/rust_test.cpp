@@ -1176,15 +1176,25 @@ TEST(rust_gives_pixels_what_cpp_does) {
 
 // Everything a batch of the processor's reads and writes, as SEED has it: two of one seed are the same
 struct Lab {
-    static constexpr uint32_t kSlots = 16, kScratch = 64, kBuffer = 260;
+    static constexpr uint32_t kViews = 3, kTexels = 1 << 16, kSlots = 16, kScratch = 64, kBuffer = 260;
     std::mt19937 random;
     alignas(64) uint32_t slots[kSlots][cpu::kLanes], outputs[cpu::kMaxOutputs][cpu::kLanes], system[cpu::kSystemCount][cpu::kLanes], attributes[31 * 4][cpu::kLanes],
         targets[8 * 4][cpu::kLanes];
     alignas(64) uint8_t scratch[kScratch * cpu::kLanes], shared[kBuffer], buffers[4][kBuffer + 4];
     float corners[4][4][4 * cpu::kMaxVaryings], shares[12][cpu::kLanes];
+    std::vector<uint8_t> texels;
     std::unique_ptr<cpu::Environment> env = std::make_unique<cpu::Environment>();
     cpu::Batch b;
     explicit Lab(uint32_t seed) : random(seed) {
+        // (of any bits, but the floats of them small numbers)
+        static const std::vector<uint8_t> bytes = [] {
+            std::mt19937 r(26);
+            std::vector<uint8_t> v(kTexels);
+            for (uint8_t& x : v) x = uint8_t(r());
+            for (size_t i = 3; i < v.size(); i += 4) v[i] = uint8_t(0x3a + r() % 6);
+            return v;
+        }();
+        texels = bytes;
         for (auto& row : slots) fill(row);
         for (auto& row : outputs) fill(row);
         for (auto& row : system) fill(row);
@@ -1197,6 +1207,7 @@ struct Lab {
         for (auto& row : shares) for (float& x : row) x = near(1);
         // two buffers to read and two to write, one of each where no word begins, and none at the rest
         for (uint32_t k = 0; k < 4; k++) (k < 2 ? env->ubos : env->ssbos)[k & 1] = cpu::BufferView{buffers[k] + (k & 1 ? random() % 4 : 0), kBuffer - 3 * (random() % 2)};
+        for (uint32_t k = 0; k < kViews; k++) picture(k);
         b.slots = slots[0], b.env = env.get(), b.shared = shared, b.sharedBytes = kBuffer, b.scratch = scratch;
         b.system = system, b.attributes = attributes, b.outputs = outputs, b.targets = targets;
         b.active = random() % 3 ? ~0u : uint32_t(random()), b.covered = random() % 3 ? ~0u : uint32_t(random());
@@ -1207,6 +1218,41 @@ struct Lab {
         }
         b.bary1 = shares[0], b.bary2 = shares[1], b.line1 = shares[2], b.line2 = shares[3];
         for (uint32_t k = 0; k < 4; k++) b.baryDx[k] = shares[4 + k], b.baryDy[k] = shares[8 + k];
+    }
+    // a texture of any kind and size, and a sampler
+    void picture(uint32_t k) {
+        static const PixelFormat formats[] = {PixelFormat::kRGBA8Unorm, PixelFormat::kBGRA8Unorm, PixelFormat::kR8Unorm, PixelFormat::kA8Unorm, PixelFormat::kRGBA16Float, PixelFormat::kRGBA8UnormSrgb,
+                                              PixelFormat::kRG8Uint, PixelFormat::kDepth32Float, PixelFormat::kR16Float, PixelFormat::kYCbCr8_420_2P};
+        cpu::TextureView& v = env->textures[k];
+        v.format = formats[random() % (sizeof formats / sizeof *formats)];
+        const bool planes = v.format == PixelFormat::kYCbCr8_420_2P;
+        v.type = planes || random() % 2 ? TextureType::k2D : TextureType(random() % 8);
+        v.bytesPerPixel = planes ? 1 : formatInfo(v.format)->bytesPerPixel;
+        const bool flat = v.type == TextureType::k1D || v.type == TextureType::k1DArray, cube = v.type == TextureType::kCube || v.type == TextureType::kCubeArray;
+        v.width = 1 + random() % 16, v.height = flat ? 1 : cube ? v.width : 1 + random() % 16;
+        v.samples = v.type == TextureType::k2DMultisample ? 4 : 1;
+        v.depth = v.type == TextureType::kCube ? 6 : v.type == TextureType::kCubeArray ? 12 : v.type == TextureType::k3D || v.type == TextureType::k2DArray || v.type == TextureType::k1DArray ? 1 + random() % 6 : 1;
+        v.levels = planes || v.samples > 1 || random() % 2 ? 1 : 1 + random() % 4;
+        const bool plain = random() % 2;
+        for (uint32_t c = 0; !plain && c < 4; c++) v.swizzle[c] = uint8_t(random() % 6);
+        uint64_t at = 0;
+        for (uint32_t l = 0; l < v.levels; l++) {
+            TextureLevel& L = v.level[l];
+            L.width = std::max(v.width >> l, 1u), L.height = std::max(v.height >> l, 1u);
+            L.offset = at, L.pitch = (uint64_t(L.width) * v.samples * v.bytesPerPixel + random() % 9 + 7) & ~uint64_t(7);
+            at += L.pitch * L.height;
+        }
+        v.sliceBytes = at;
+        v.data = texels.data();
+        if (planes) v.chroma = texels.data() + at, v.chromaPitch = (v.width + 1) / 2 * 2;
+        if (at * v.depth + (planes ? 256 : 0) > kTexels) v.data = nullptr;
+        cpu::describe(&v);
+        SamplerDesc& s = env->samplers[k];
+        s.minFilter = random() % 3, s.magFilter = random() % 4 ? s.minFilter : random() % 3, s.mipFilter = random() % 3;
+        s.sAddress = random() % 2 ? 0 : random() % 6, s.tAddress = random() % 2 ? 0 : random() % 6, s.rAddress = random() % 6;
+        s.normalizedCoordinates = random() % 4 != 0;
+        if (random() % 3 == 0) s.lodMinClamp = float(random() % 20) / 8, s.lodMaxClamp = s.lodMinClamp + float(random() % 20) / 8;
+        s.compareFunction = random() % 8, s.borderColor = random() % 3;
     }
     float near(float most) { return most * (float(random() % 65536) / 32768.0f - 1); }
     static uint32_t bits(float f) {
@@ -1219,22 +1265,27 @@ struct Lab {
         static const uint32_t edges[] = {0, 1, 2, 31, 32, 33, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff, 0x3f800000, 0xbf800000, 0x3f7fffff,
                                          0x4b000000, 0x4f000000, 0x4effffff, 0xcf000000, 0x4f800000, 0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00000, 0x00800000, 0x007fffff, 0x46000000, 0x45ffffff,
                                          0x477fe000, 0x477ff000, 0x387fffff, 0x33000000, 0x3f000000, 0x40200000, 0xc0200000};
-        const uint32_t kind = random() % 6;
+        const uint32_t kind = random() % 9;
+        // (6: a texel's number; 7 and 8: places across a picture, texel by texel and wherever)
+        const float from = kind == 7 ? float(random() % 8) : near(4), step = kind == 7 ? 1.0f : near(1), size = 1.0f + float(random() % 16);
         for (uint32_t& x : row) {
+            const uint32_t i = uint32_t(&x - row);
             const uint32_t r = uint32_t(random());
-            x = kind == 0 ? r % 300 : kind == 1 ? bits(near(8)) : kind == 2 ? bits(near(9000)) : kind == 3 ? edges[r % (sizeof edges / 4)] : kind == 4 ? bits(near(100000)) : r;
+            x = kind == 0 ? r % 300 : kind == 1 ? bits(near(8)) : kind == 2 ? bits(near(9000)) : kind == 3 ? edges[r % (sizeof edges / 4)] : kind == 4 ? bits(near(100000)) : kind == 5 ? r : kind == 6 ? r % 17 :
+                bits((from + 0.5f + step * float((i >> 2 & 3) * 2 + (i & 1) + (step < 0.3f ? (i >> 4) * 2 + (i >> 1 & 1) : 0))) / size);
         }
     }
-    bool same(const Lab& o, bool floats) const {
+    // LANES of the slots, where NaNs are alike if they are FLOATS
+    bool same(const Lab& o, bool floats, uint32_t lanes = ~0u) const {
         for (uint32_t s = 0; s < kSlots; s++) {
             for (uint32_t i = 0; i < cpu::kLanes; i++) {
                 float f, g;
                 memcpy(&f, &slots[s][i], 4), memcpy(&g, &o.slots[s][i], 4);
-                if (slots[s][i] != o.slots[s][i] && !(floats && std::isnan(f) && std::isnan(g))) return false;
+                if ((lanes >> i & 1) != 0 && slots[s][i] != o.slots[s][i] && !(floats && std::isnan(f) && std::isnan(g))) return false;
             }
         }
         return memcmp(outputs, o.outputs, sizeof outputs) == 0 && memcmp(scratch, o.scratch, sizeof scratch) == 0 && memcmp(shared, o.shared, sizeof shared) == 0 &&
-               memcmp(buffers, o.buffers, sizeof buffers) == 0 && b.killed == o.b.killed && b.covered == o.b.covered && b.turns == o.b.turns;
+               memcmp(buffers, o.buffers, sizeof buffers) == 0 && texels == o.texels && b.killed == o.b.killed && b.covered == o.b.covered && b.turns == o.b.turns;
     }
 };
 // a program written at random, of what a batch may run
@@ -1275,9 +1326,20 @@ struct Writer {
         case kTarget: v[1] = random() % 8, v[2] = random() % 4; break;
         case kQuadSwap: v[2] = 1 + random() % 3; break;
         case kReduce: v[2] = random() % 3, v[3] = random() % (kRedXor + 1), v[4] = random() % 40; break;
-        case kTexSize: v[3] = random() % kMaxTextureSlots; break;
-        case kTexLevels: case kTexSamples: v[1] = random() % kMaxTextureSlots; break;
-        case kImageSize: v[3] = random() % kMaxTextureSlots; break;
+        // (one past those there are is one that is not bound)
+        case kTex: case kTexLod: {
+            uint32_t* a = &v[o == kTex ? 4 : 2];
+            const uint32_t dim = 1 + random() % 5, op = random() % 7;
+            a[0] = random() % (Lab::kViews + 1), a[1] = random() % Lab::kViews;
+            a[2] = (plain ? uint32_t(kTexSample) : op) | (plain ? uint32_t(kTexDim2D) : dim) << kTexDimShift | (random() % 4 == 0 && !plain ? kTexShadow : 0) | random() % 4 << kTexComponentShift;
+            for (uint32_t k = 3; k < 6; k++) a[k] = random() % 12;
+            for (uint32_t k = 6; o == kTex && k < 19; k++) a[k] = plain || random() % 2 ? kNoSlot : random() % 12;
+            break;
+        }
+        case kImageLoad: v[4] = random() % (Lab::kViews + 1), v[5] = random() % 12; break;
+        case kImageStore: v[0] = random() % (Lab::kViews + 1), v[1] = random() % 12; break;
+        case kTexSize: case kImageSize: v[3] = random() % (Lab::kViews + 1); break;
+        case kTexLevels: case kTexSamples: v[1] = random() % (Lab::kViews + 1); break;
         default: break;
         }
         return op(o, v);
@@ -1353,10 +1415,11 @@ TEST(rust_does_each_instruction_as_cpp_does) {
     const bool bench = getenv("ARCTURUS_ENGINE_BENCH") != nullptr;
     std::mt19937 random(24);
     for (uint32_t o = 0; o < cpu::kOpCount; o++) {
-        if (Writer::way(o) || Writer::samples(o)) continue;
+        if (Writer::way(o)) continue;
+        const uint32_t rounds = Writer::samples(o) ? 6000 : 300;
         uint32_t wrong = 0;
         double took[2] = {};
-        for (uint32_t round = 0; round < 300; round++) {
+        for (uint32_t round = 0; round < rounds; round++) {
             Writer p(random);
             const uint32_t mainAt = p.op(cpu::kEnd, {}) + 1;
             p.plain = bench;
@@ -1369,7 +1432,8 @@ TEST(rust_does_each_instruction_as_cpp_does) {
             for (Lab* l : {a.get(), b.get()}) l->b.words = p.w.data(), cpu::start(l->b);
             CHECK(!cpu::runCpp(a->b));
             CHECK(!cpu::runRust(b->b));
-            wrong += !a->same(*b, true);
+            // (what a texture answers in a lane that did not ask is nobody's)
+            wrong += !a->same(*b, true, Writer::samples(o) ? a->b.active : ~0u);
             // (timed at places that are there, as a program's are)
             if (o >= cpu::kLoadUboConst && o <= cpu::kSharedAtomic) {
                 for (auto& row : a->slots) for (uint32_t& x : row) x = 4 * (x % (o == cpu::kLoadScratch || o == cpu::kStoreScratch ? 16 : 60));
@@ -1379,10 +1443,10 @@ TEST(rust_does_each_instruction_as_cpp_does) {
             for (uint32_t k = 0; bench && k < 2; k++) {
                 const auto t = Clock::now();
                 for (uint32_t n = 0; n < 100; n++) cpu::start(a->b), k ? cpu::runRust(a->b) : cpu::runCpp(a->b);
-                took[k] += std::chrono::duration<double, std::nano>(Clock::now() - t).count() / 100 / 300;
+                took[k] += std::chrono::duration<double, std::nano>(Clock::now() - t).count() / 100 / rounds;
             }
         }
-        if (wrong != 0) printf("  %s: %u of 300 differ\n", cpu::opName(o), wrong);
+        if (wrong != 0) printf("  %s: %u of %u differ\n", cpu::opName(o), wrong, rounds);
         CHECK_EQ(wrong, 0u);
         if (bench) printf("  %-16s %5.1f ns by C++, %5.1f by Rust%s\n", cpu::opName(o), took[0], took[1], took[1] > 1.2 * took[0] + 1 ? "  *" : "");
     }

@@ -10,6 +10,7 @@
 use crate::{blend, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 use core::slice;
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU8};
 
@@ -106,6 +107,11 @@ pub(crate) fn larger(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 unsafe extern "C" {
     safe fn sinf(a: f32) -> f32;
     safe fn cosf(a: f32) -> f32;
+    safe fn log2f(a: f32) -> f32;
+}
+/// The logarithm of any float.
+pub(crate) fn log2(a: f32) -> f32 {
+    log2f(a)
 }
 /// The sine of any float.
 pub(crate) fn sine(a: f32) -> f32 {
@@ -143,6 +149,122 @@ pub(crate) fn of_half(h: [u32; 4]) -> [f32; 4] {
     }
     #[cfg(not(target_arch = "aarch64"))]
     h.map(crate::float::of_half)
+}
+
+/// Four texels of four halves each, channel by channel.
+#[inline(always)]
+pub(crate) fn of_halves(texels: [u64; 4]) -> [[f32; 4]; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{vcvt_f32_f16, vld4_u16, vreinterpret_f16_u16, vst1q_f32};
+        let mut to = [[0.0; 4]; 4];
+        // SAFETY: as above, sixteen halves being four texels.
+        unsafe {
+            let v = vld4_u16(texels.as_ptr().cast());
+            vst1q_f32(to[0].as_mut_ptr(), vcvt_f32_f16(vreinterpret_f16_u16(v.0)));
+            vst1q_f32(to[1].as_mut_ptr(), vcvt_f32_f16(vreinterpret_f16_u16(v.1)));
+            vst1q_f32(to[2].as_mut_ptr(), vcvt_f32_f16(vreinterpret_f16_u16(v.2)));
+            vst1q_f32(to[3].as_mut_ptr(), vcvt_f32_f16(vreinterpret_f16_u16(v.3)));
+        }
+        to
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    [0, 16, 32, 48].map(|by| of_half(texels.map(|t| (t >> by) as u32)))
+}
+/// Four texels of four bytes each, channel by channel, as [`crate::float::of_byte`] has them.
+#[inline(always)]
+pub(crate) fn of_bytes(texels: [u32; 4]) -> [[f32; 4]; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use crate::float::{PART, REST};
+        use core::arch::aarch64::{uint32x4_t, vandq_u32, vcvtq_f32_u32, vdupq_n_f32, vdupq_n_u32, vfmaq_f32, vld1q_u32, vmulq_f32, vshrq_n_u32, vst1q_f32};
+        let mut to = [[0.0; 4]; 4];
+        // SAFETY: as in [`of_halves`].
+        unsafe {
+            let (v, low) = (vld1q_u32(texels.as_ptr()), vdupq_n_u32(0xff));
+            let float = |v: uint32x4_t| {
+                let v = vcvtq_f32_u32(v);
+                vfmaq_f32(vmulq_f32(v, vdupq_n_f32(REST)), v, vdupq_n_f32(PART))
+            };
+            vst1q_f32(to[0].as_mut_ptr(), float(vandq_u32(v, low)));
+            vst1q_f32(to[1].as_mut_ptr(), float(vandq_u32(vshrq_n_u32::<8>(v), low)));
+            vst1q_f32(to[2].as_mut_ptr(), float(vandq_u32(vshrq_n_u32::<16>(v), low)));
+            vst1q_f32(to[3].as_mut_ptr(), float(vshrq_n_u32::<24>(v)));
+        }
+        to
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    [0, 8, 16, 24].map(|by| texels.map(|t| crate::float::of_byte(t >> by & 0xff)))
+}
+/// The words at four places, and the ones after them.
+///
+/// # Safety
+/// Two words are there at each, wherever a word begins.
+#[inline(always)]
+unsafe fn apart(at: [*const u32; 4]) -> ([u32; 4], [u32; 4]) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{vcombine_u32, vld1_u32, vst1q_u32, vuzp1q_u32, vuzp2q_u32};
+        let mut to = ([0; 4], [0; 4]);
+        // SAFETY: the caller's word, and four are written of each.
+        unsafe {
+            let (a, b) = (vcombine_u32(vld1_u32(at[0]), vld1_u32(at[1])), vcombine_u32(vld1_u32(at[2]), vld1_u32(at[3])));
+            vst1q_u32(to.0.as_mut_ptr(), vuzp1q_u32(a, b));
+            vst1q_u32(to.1.as_mut_ptr(), vuzp2q_u32(a, b));
+        }
+        to
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        // SAFETY: the caller's word.
+        let [a, b, c, d] = at.map(|at| unsafe { at.cast::<[u32; 2]>().read_unaligned() });
+        ([a[0], b[0], c[0], d[0]], [a[1], b[1], c[1], d[1]])
+    }
+}
+/// Each held to 0 and `last`, which is not below 0; the one after each held so too; and something below 0 if any had to be.
+#[inline(always)]
+fn within(v: [i32; 4], last: i32) -> ([u32; 4], [u32; 4], i32) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{int32x4_t, vaddq_s32, vdupq_n_s32, vld1q_s32, vmaxq_s32, vminq_s32, vminvq_s32, vorrq_s32, vreinterpretq_u32_s32, vst1q_u32, vsubq_s32};
+        let mut to = ([0; 4], [0; 4]);
+        // SAFETY: as above.
+        let past = unsafe {
+            let (v, most) = (vld1q_s32(v.as_ptr()), vdupq_n_s32(last));
+            let next = vaddq_s32(v, vdupq_n_s32(1));
+            let held = |v: int32x4_t| vreinterpretq_u32_s32(vminq_s32(vmaxq_s32(v, vdupq_n_s32(0)), most));
+            vst1q_u32(to.0.as_mut_ptr(), held(v));
+            vst1q_u32(to.1.as_mut_ptr(), held(next));
+            vminvq_s32(vorrq_s32(v, vsubq_s32(most, next)))
+        };
+        (to.0, to.1, past)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let next = v.map(|v| v.wrapping_add(1));
+        let held = |v: i32| v.max(0).min(last) as u32;
+        (v.map(held), next.map(held), (0..4).fold(0, |past, i| past | v[i] | last.wrapping_sub(next[i])))
+    }
+}
+/// `first` and so many of each stride, four times.
+#[inline(always)]
+fn strides(first: u64, [a, by_a]: [[u32; 4]; 2], [b, by_b]: [[u32; 4]; 2]) -> [u64; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{vdupq_n_u64, vget_low_u32, vld1q_u32, vmlal_high_u32, vmlal_u32, vst1q_u64};
+        let mut to = [0; 4];
+        // SAFETY: as above.
+        unsafe {
+            let (a, by_a, b, by_b) = (vld1q_u32(a.as_ptr()), vld1q_u32(by_a.as_ptr()), vld1q_u32(b.as_ptr()), vld1q_u32(by_b.as_ptr()));
+            let low = vmlal_u32(vdupq_n_u64(first), vget_low_u32(a), vget_low_u32(by_a));
+            let high = vmlal_high_u32(vdupq_n_u64(first), a, by_a);
+            vst1q_u64(to.as_mut_ptr(), vmlal_u32(low, vget_low_u32(b), vget_low_u32(by_b)));
+            vst1q_u64(to.as_mut_ptr().add(2), vmlal_high_u32(high, b, by_b));
+        }
+        to
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    [0, 1, 2, 3].map(|i| first.wrapping_add(u64::from(a[i]) * u64::from(by_a[i])).wrapping_add(u64::from(b[i]) * u64::from(by_b[i])))
 }
 
 /// `n` things at `p`; none where `p` is null.
@@ -723,6 +845,243 @@ impl<'a> Memory<'a> {
     }
 }
 
+/// How a format is read by a short way of its own, or that it is in two planes (cpu.hpp: `Plain`).
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Plain { None, Rgba, Bgra, Red, Alpha, Halves, Planes }
+/// A level of a texture (core/texture.hpp: `TextureLevel`).
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct Level {
+    offset: u64,
+    pitch: u64,
+    /// in texels
+    pub width: u32,
+    /// and down
+    pub height: u32,
+}
+/// A texture as the processor reads it (cpu.hpp: `TextureView`). Only C++ makes one, and it promises that every texel of every
+/// level and slice is there, or that there is no texture.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Texture<'a> {
+    data: *mut u8,
+    format: u32,
+    pub(crate) kind: u32,
+    texel_bytes: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
+    pub(crate) levels: u32,
+    pub(crate) samples: u32,
+    block: [u32; 2],
+    slice_bytes: u64,
+    pub(crate) swizzle: [u8; 4],
+    level: [Level; 16],
+    chroma: *const u8,
+    chroma_pitch: u32,
+    pub(crate) plain: Plain,
+    pub(crate) integer: bool,
+    pub(crate) alpha: bool,
+    of: PhantomData<&'a [AtomicU8]>,
+}
+/// Where the texels of a batch are, for the lanes that have one. [`Texture::put`] alone writes it.
+#[derive(Default)]
+pub struct Places {
+    at: [u64; exec::LANES],
+    lanes: u32,
+}
+impl Places {
+    /// Those that have one.
+    pub(crate) fn lanes(&self) -> u32 {
+        self.lanes
+    }
+}
+/// Four texels a lane, of level 0 of a texture. [`Four::at`] alone says which, and every one of them is there.
+pub(crate) struct Four<'t, 'a> {
+    of: &'t Texture<'a>,
+    /// whether what follows has been written (zeroing it first took as long as the reading)
+    there: bool,
+    /// where the upper row and the lower begin
+    row: [[MaybeUninit<[u64; 4]>; exec::LANES / 4]; 2],
+    /// the left texel and the right
+    x: [[MaybeUninit<[u32; 4]>; exec::LANES / 4]; 2],
+    /// every lane's right texel is the one after its left
+    pub(crate) beside: bool,
+}
+impl<'t, 'a> Four<'t, 'a> {
+    /// Of `t`, and none yet.
+    #[inline(always)]
+    pub(crate) fn of(t: &'t Texture<'a>) -> Self {
+        Four { of: t, there: false, row: [[MaybeUninit::uninit(); exec::LANES / 4]; 2], x: [[MaybeUninit::uninit(); exec::LANES / 4]; 2], beside: false }
+    }
+    /// Those from `x`, `y` of `slice`, right and down, all held to what is there. False where nothing is, or where a row or a
+    /// slice is of more bytes than a word says.
+    #[inline(always)]
+    pub(crate) fn at(&mut self, slice: &Row, x: &[i32; exec::LANES], y: &[i32; exec::LANES]) -> bool {
+        let t = self.of;
+        let l = &t.level[0];
+        let last = |n: u32| n.wrapping_sub(1).min(i32::MAX as u32) as i32;
+        let (right, bottom, deepest) = (last(l.width), last(l.height), last(t.depth));
+        let (pitch, deep) = (l.pitch as u32, t.slice_bytes as u32);
+        let all = l.width != 0 && l.height != 0 && t.depth != 0 && u64::from(pitch) == l.pitch && u64::from(deep) == t.slice_bytes;
+        let mut past = 0;
+        for four in 0..exec::LANES / 4 {
+            let at = 4 * four;
+            let (x0, x1, edge) = within([x[at], x[at + 1], x[at + 2], x[at + 3]], right);
+            let (y0, y1, _) = within([y[at], y[at + 1], y[at + 2], y[at + 3]], bottom);
+            let (slice, ..) = within([slice[at] as i32, slice[at + 1] as i32, slice[at + 2] as i32, slice[at + 3] as i32], deepest);
+            past |= edge;
+            self.x[0][four].write(x0);
+            self.x[1][four].write(x1);
+            self.row[0][four].write(strides(l.offset, [slice, [deep; 4]], [y0, [pitch; 4]]));
+            self.row[1][four].write(strides(l.offset, [slice, [deep; 4]], [y1, [pitch; 4]]));
+        }
+        self.beside = past >= 0;
+        self.there = all && t.is_there();
+        self.there
+    }
+    /// Where texel `n` is in lanes 4 * `four` on: the upper left, the upper right, and those below. None where a texel is not of
+    /// `bytes`.
+    #[inline(always)]
+    fn places(&self, n: usize, four: usize, bytes: usize) -> Option<[*const u8; 4]> {
+        if !self.there || self.of.texel_bytes as usize != bytes {
+            return None;
+        }
+        // SAFETY: `at` wrote all of both before it said they are there.
+        let (row, x) = unsafe { (self.row[n / 2 % 2][four].assume_init(), self.x[n % 2][four].assume_init()) };
+        let place = |i: usize| self.of.data.wrapping_add(row[i] as usize).wrapping_add(bytes * x[i] as usize).cast_const();
+        Some([place(0), place(1), place(2), place(3)])
+    }
+    /// Texel `n` in those lanes.
+    #[inline(always)]
+    pub(crate) fn read<T: Copy + Default>(&self, n: usize, four: usize) -> [T; 4] {
+        match self.places(n, four, size_of::<T>()) {
+            // SAFETY: texels that are there. (One that is drawn into while it is read holds what either made of it, which Metal
+            // leaves to whoever does that.)
+            Some([a, b, c, d]) => unsafe { [a.cast::<T>().read_unaligned(), b.cast::<T>().read_unaligned(), c.cast::<T>().read_unaligned(), d.cast::<T>().read_unaligned()] },
+            None => [T::default(); 4],
+        }
+    }
+    /// All four, of four bytes and each two side by side, read two at once.
+    #[inline(always)]
+    pub(crate) fn pairs(&self, four: usize) -> [[u32; 4]; 4] {
+        match (self.places(0, four, 4), self.places(2, four, 4)) {
+            (Some(up), Some(low)) if self.beside => {
+                // SAFETY: as above, and the ones after them.
+                let ((a, b), (c, d)) = unsafe { (apart(up.map(|p| p.cast())), apart(low.map(|p| p.cast()))) };
+                [a, b, c, d]
+            }
+            _ => [[0; 4]; 4],
+        }
+    }
+}
+impl<'a> Texture<'a> {
+    /// Whether anything is bound.
+    #[inline(always)]
+    pub(crate) fn is_there(&self) -> bool {
+        !self.data.is_null()
+    }
+    #[inline(always)]
+    pub(crate) fn level(&self, n: u32) -> &Level {
+        &self.level[n as usize % 16]
+    }
+    /// Eight texels of four bytes in a row, and those of the three rows below: a block of pixels' own. None where one is not there.
+    #[inline(always)]
+    pub(crate) fn block(&self, slice: u32, x: u32, y: u32) -> Option<[[u32; 8]; 4]> {
+        let l = &self.level[0];
+        let inside = |at: u32, size: u32, all: u32| all >= size && at <= all - size;
+        if self.data.is_null() || self.texel_bytes != 4 || slice >= self.depth || !inside(x, 8, l.width) || !inside(y, 4, l.height) {
+            return None;
+        }
+        let of = |n: u32, each: u64| u64::from(n).wrapping_mul(each);
+        let first = l.offset.wrapping_add(of(slice, self.slice_bytes)).wrapping_add(of(x, 4));
+        let mut rows = [[0; 8]; 4];
+        for (y, row) in (y..).zip(&mut rows) {
+            // SAFETY: as above.
+            *row = unsafe { self.data.add(first.wrapping_add(of(y, l.pitch)) as usize).cast::<[u32; 8]>().read_unaligned() };
+        }
+        Some(rows)
+    }
+    /// Lane `i` at texel `x`, `y` of `slice` in a level, and one of its samples; at none where there is no such.
+    #[inline(always)]
+    pub(crate) fn put(&self, to: &mut Places, i: usize, level: u32, [x, y, slice, sample]: [u32; 4]) {
+        let l = self.level(level);
+        if level < self.levels && x < l.width && y < l.height && slice < self.depth && sample < self.samples {
+            let of = |n: u32, each: u64| u64::from(n).wrapping_mul(each);
+            let across = of(x, u64::from(self.samples)).wrapping_add(u64::from(sample)).wrapping_mul(u64::from(self.texel_bytes));
+            to.at[i % exec::LANES] = l.offset.wrapping_add(of(slice, self.slice_bytes)).wrapping_add(of(y, l.pitch)).wrapping_add(across);
+            to.lanes |= 1 << (i % exec::LANES);
+        }
+    }
+    /// The texels at those places, which [`Texture::put`] of this texture found. (cpu/texture.cpp: `decodeTexels`)
+    pub(crate) fn decode(&self, at: &Places, out: &mut [Row; 4]) {
+        #[cfg(not(test))]
+        {
+            unsafe extern "C" {
+                fn arcturus_cpp_decode(t: *const Texture, at: *const u64, mask: u32, out: *mut Row);
+            }
+            // SAFETY: C++ reads the texture there and writes four rows.
+            unsafe { arcturus_cpp_decode(self, at.at.as_ptr(), at.lanes, out.as_mut_ptr()) }
+        }
+        #[cfg(test)]
+        let _ = (at, out, self.format);
+    }
+    /// And into them. (`encodeTexels`)
+    pub(crate) fn encode(&self, at: &Places, texels: &[Row; 4]) {
+        #[cfg(not(test))]
+        if self.is_there() {
+            unsafe extern "C" {
+                fn arcturus_cpp_encode(t: *const Texture, at: *const u64, mask: u32, texels: *const Row);
+            }
+            // SAFETY: C++ writes the texture there and reads four rows.
+            unsafe { arcturus_cpp_encode(self, at.at.as_ptr(), at.lanes, texels.as_ptr()) }
+        }
+        #[cfg(test)]
+        let _ = (at, texels);
+    }
+    /// The two of a texture in planes, each a texture: its brightness, and its colour at half the size. (cpu/sample.cpp: `planesOf`)
+    pub(crate) fn planes(&self) -> [Texture<'a>; 2] {
+        #[allow(unused_mut)]
+        let mut two = [*self; 2];
+        #[cfg(not(test))]
+        {
+            unsafe extern "C" {
+                fn arcturus_cpp_planes(t: *const Texture, two: *mut Texture);
+            }
+            // SAFETY: C++ writes both.
+            unsafe { arcturus_cpp_planes(self, two.as_mut_ptr()) }
+        }
+        #[cfg(test)]
+        let _ = (self.chroma, self.chroma_pitch, self.block);
+        two
+    }
+}
+/// How a texture is read, as it was asked for (core/texture.hpp: `SamplerDesc`).
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct Sampler {
+    pub(crate) min: u32,
+    pub(crate) mag: u32,
+    pub(crate) mip: u32,
+    pub(crate) address: [u32; 3],
+    pub(crate) normalized: bool,
+    pub(crate) lod_min: f32,
+    pub(crate) lod_max: f32,
+    anisotropy: u32,
+    pub(crate) compare: u32,
+    pub(crate) border: u32,
+}
+/// What a stage's program is given (cpu.hpp: `Environment`), as far as it is looked at here.
+#[repr(C)]
+struct Environment<'a> {
+    uniforms: [Memory<'a>; program::BUFFERS as usize],
+    storages: [Memory<'a>; program::BUFFERS as usize],
+    textures: [Texture<'a>; program::TEXTURES as usize],
+    samplers: [Sampler; program::TEXTURES as usize],
+}
+
 /// A branch or a loop a batch is in (cpu.hpp: `Batch::Frame`).
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -752,7 +1111,7 @@ type Shares = [f32; exec::LANES];
 pub struct Batch<'a> {
     words: *const u32,
     slots: *const exec::Lanes,
-    env: *const [[Memory<'a>; program::BUFFERS as usize]; 2],
+    env: *const Environment<'a>,
     shared: *mut u8,
     shared_bytes: u32,
     scratch: *mut u8,
@@ -793,11 +1152,11 @@ impl<'a> Batch<'a> {
     }
     #[inline(always)]
     pub(crate) fn uniform(&self, n: u32) -> Memory<'a> {
-        unsafe { (&*self.env)[0][n as usize] }
+        unsafe { (&*self.env).uniforms[n as usize] }
     }
     #[inline(always)]
     pub(crate) fn storage(&self, n: u32) -> Memory<'a> {
-        unsafe { (&*self.env)[1][n as usize] }
+        unsafe { (&*self.env).storages[n as usize] }
     }
     pub(crate) fn shared(&self) -> Memory<'a> {
         Memory { data: self.shared, bytes: u64::from(self.shared_bytes), of: PhantomData }
@@ -819,18 +1178,11 @@ impl<'a> Batch<'a> {
     pub(crate) fn output(&self, n: u32) -> &'a exec::Lanes {
         unsafe { &*self.outputs.add(n as usize) }
     }
-    /// The instruction at `pc`, one of a texture or an image, for the lanes of `mask`: C++'s (cpu/exec.cpp: `texture`).
-    #[inline(always)]
-    pub(crate) fn texture(&mut self, pc: u32, mask: u32) {
-        #[cfg(not(test))]
-        {
-            unsafe extern "C" {
-                fn arcturus_cpp_texture(b: *mut Batch, pc: u32, mask: u32);
-            }
-            unsafe { arcturus_cpp_texture(self, pc, mask) }
-        }
-        #[cfg(test)]
-        let _ = (pc, mask);
+    pub(crate) fn view(&self, n: u32) -> &'a Texture<'a> {
+        unsafe { &(&*self.env).textures[n as usize] }
+    }
+    pub(crate) fn sampler(&self, n: u32) -> &'a Sampler {
+        unsafe { &(&*self.env).samplers[n as usize] }
     }
     /// Varying `which` at the three corners of the triangle quad `q` is of.
     #[inline(always)]
@@ -1178,6 +1530,7 @@ mod tests {
         assert_eq!((size_of::<crate::setup::Tri>(), size_of::<crate::setup::Draw>(), size_of::<super::RsRoom>()), (160, 144, 32));
         assert_eq!(core::mem::offset_of!(crate::setup::Tri, at), 112);
         assert_eq!(size_of::<crate::blend::How>(), 52);
+        assert_eq!((size_of::<super::Texture>(), core::mem::offset_of!(super::Texture, plain), size_of::<super::Sampler>()), (464, 460, 48));
         assert_eq!((size_of::<super::Batch>(), core::mem::offset_of!(super::Batch, frames)), (1280, 468));
         assert_eq!((size_of::<super::RsQuads>(), size_of::<crate::pixels::Values>()), (136, 1664));
         assert_eq!((size_of::<crate::depth::Face>(), size_of::<crate::depth::Tests>()), (28, 64));
@@ -1189,6 +1542,27 @@ mod tests {
         assert_eq!(core::mem::offset_of!(super::RsFunction, air), 32);
         assert_eq!(core::mem::offset_of!(super::RsFunction, kind), 40);
         assert_eq!(core::mem::offset_of!(crate::metallib::Library, version), 36);
+    }
+
+    #[test]
+    fn four_at_a_time_are_as_one_by_one() {
+        for v in [[-3, 0, 6, 7], [7, 8, i32::MAX, i32::MIN], [0, 1, 5, 6]] {
+            let (held, next, past) = super::within(v, 7);
+            assert_eq!(held, v.map(|v| v.clamp(0, 7) as u32));
+            assert_eq!(next, v.map(|v| v.wrapping_add(1).clamp(0, 7) as u32));
+            assert_eq!(past < 0, v.iter().any(|v| !(0..7).contains(v)));
+        }
+        let (a, b) = ([0, 1, 5, u32::MAX], [3, 0, 2, u32::MAX]);
+        let far = |i: usize| 9u64.wrapping_add(u64::from(a[i]) * 1000).wrapping_add(u64::from(b[i]) * u64::from(u32::MAX));
+        assert_eq!(super::strides(9, [a, [1000; 4]], [b, [u32::MAX; 4]]), [0, 1, 2, 3].map(far));
+        for v in 0..=255u32 {
+            let all = super::of_bytes([v * 0x0101_0101, v, v << 8, v << 24]);
+            assert_eq!(all.map(|c| c[0]), [crate::float::of_byte(v); 4]);
+            assert_eq!((all[0][1], all[1][2], all[2][3], all[3][3]), (all[0][0], all[0][0], 0.0, all[0][0]));
+        }
+        let all = super::of_halves([0x3c00_0000_4000_bc00, 0, 0x7c00, 1]);
+        assert_eq!(all.map(|c| c[0]), [-1.0, 2.0, 0.0, 1.0]);
+        assert_eq!((all[0][2], all[0][3]), (f32::INFINITY, 1.0 / 16777216.0));
     }
 
     #[test]

@@ -50,6 +50,7 @@ struct Tiles;         // (tile_packets.hpp)
 }
 namespace cpu {
 struct Batch;         // (cpu/cpu.hpp)
+struct TextureView;
 }
 namespace cpu::setup {
 struct Draw;          // (cpu/setup.hpp)
@@ -166,9 +167,11 @@ void arcturus_rs_link(const arcturus_rs_stages* stages, arcturus::engine::Linkag
 void arcturus_rs_blend_colours(const arcturus::engine::cpu::blend::How* h, const uint32_t (*color)[32], const uint32_t (*second)[32], const uint32_t (*dst)[32],
                                uint32_t (*out)[32]);
 void arcturus_rs_blend_words(const arcturus::engine::cpu::blend::How* h, bool bgra, const uint32_t (*color)[32], const uint32_t (*second)[32], uint32_t* raw);
-// cpu.hpp's run(): 0 at the end, 1 at a barrier; and what it calls for the instruction of a texture or an image at word PC
+// cpu.hpp's run(): 0 at the end, 1 at a barrier; and what it calls for a texture's formats: texels into OUT, TEXELS into them, and the two of one in planes
 uint32_t arcturus_rs_run(arcturus::engine::cpu::Batch* b);
-void arcturus_cpp_texture(arcturus::engine::cpu::Batch* b, uint32_t pc, uint32_t mask);
+void arcturus_cpp_decode(const arcturus::engine::cpu::TextureView* t, const uint64_t* at, uint32_t mask, uint32_t (*out)[32]);
+void arcturus_cpp_encode(const arcturus::engine::cpu::TextureView* t, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[32]);
+void arcturus_cpp_planes(const arcturus::engine::cpu::TextureView* t, arcturus::engine::cpu::TextureView* two);
 // pixels.hpp's, one for one
 void arcturus_rs_pixels_lines(const arcturus::engine::cpu::pixels::Quads* q, float sx, float sy, arcturus::engine::cpu::pixels::Values* v);
 void arcturus_rs_pixels_depths(const arcturus::engine::cpu::pixels::Quads* q, const arcturus::engine::cpu::pixels::Values* v, float low, float high, float* z);
