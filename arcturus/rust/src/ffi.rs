@@ -245,6 +245,48 @@ pub(crate) fn to_bytes(channels: [[f32; 4]; 4]) -> [u32; 4] {
         to
     }
 }
+/// [`to_bytes`] for 32 texels, the first and third channel changed about with `bgra`.
+pub(crate) fn all_to_bytes(channels: &[[f32; 32]; 4], bgra: bool, texels: &mut Row) {
+    let [r, g, b, a] = channels;
+    let [first, third] = if bgra { [b, r] } else { [r, b] };
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{uint8x16_t, uint8x16x4_t, vdupq_n_f32, vfmaq_f32, vld1q_f32, vmaxnmq_f32, vminnmq_f32, vreinterpretq_u8_f32, vst4q_u8, vuzp1q_u8};
+        // SAFETY: as in [`of_bytes`]; what is read and written is 16 lanes of rows of 32, from 0 and from 16 on.
+        unsafe {
+            let sixteen = |v: &[f32; 32], from: usize| -> uint8x16_t {
+                let byte = |k: usize| {
+                    let v = vminnmq_f32(vmaxnmq_f32(vld1q_f32(v.as_ptr().add(from + 4 * k)), vdupq_n_f32(0.0)), vdupq_n_f32(1.0));
+                    vreinterpretq_u8_f32(vfmaq_f32(vdupq_n_f32(8388608.0), v, vdupq_n_f32(255.0)))
+                };
+                vuzp1q_u8(vuzp1q_u8(byte(0), byte(1)), vuzp1q_u8(byte(2), byte(3)))
+            };
+            for from in [0, 16] {
+                vst4q_u8(texels.as_mut_ptr().add(from).cast(), uint8x16x4_t(sixteen(first, from), sixteen(g, from), sixteen(third, from), sixteen(a, from)));
+            }
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    for ((((to, r), g), b), a) in texels.iter_mut().zip(first).zip(g).zip(third).zip(a) {
+        *to = [r, g, b, a].iter().rev().fold(0, |to, v| to << 8 | crate::float::to_byte(**v));
+    }
+}
+/// The lanes that are true, a bit each.
+#[inline(always)]
+pub(crate) fn bits_of(lanes: &[bool; 32]) -> u32 {
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: as in [`of_bytes`]; a bool is a byte of 0 or 1, and there are 32.
+    unsafe {
+        use core::arch::aarch64::{vgetq_lane_u32, vld1q_s8, vld1q_u8, vpaddq_u8, vreinterpretq_u32_u8, vshlq_u8};
+        let by = vld1q_s8([0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7].as_ptr());
+        let at = |from: usize| vshlq_u8(vld1q_u8(lanes.as_ptr().add(from).cast()), by);
+        let eights = vpaddq_u8(at(0), at(16));
+        let eights = vpaddq_u8(eights, eights);
+        vgetq_lane_u32::<0>(vreinterpretq_u32_u8(vpaddq_u8(eights, eights)))
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    lanes.iter().rev().fold(0, |bits, lane| bits << 1 | u32::from(*lane))
+}
 /// Four channels as texels of four halves, cut off towards 0 as a target is given them (core/texel.hpp: `halfToward0`).
 #[inline(always)]
 pub(crate) fn to_halves(channels: [[f32; 4]; 4]) -> [u64; 4] {
@@ -2547,6 +2589,19 @@ mod tests {
         for v in [-1.0, -0.0, 0.0, 0.1, 0.5, 0.501, 0.9999, 1.0, 7.0, f32::NAN] {
             let byte = crate::float::to_byte(v);
             assert_eq!(super::to_bytes([[v; 4], [0.0, v, 0.0, 0.0], [0.0, 0.0, v, 0.0], [0.0, 0.0, 0.0, v]]), [byte, byte * 0x101, byte * 0x1_0001, byte * 0x100_0001]);
+        }
+        let v: [f32; 32] = core::array::from_fn(|i| [-1.0, 0.1, 0.5, 0.501, 0.9999, 1.0, 7.0, f32::NAN, f32::INFINITY][i % 9]);
+        let channels = [v, v.map(|v| v / 2.0), v.map(|v| 1.0 - v), v.map(|v| v * v)];
+        for bgra in [false, true] {
+            let mut texels = [0; 32];
+            super::all_to_bytes(&channels, bgra, &mut texels);
+            for (i, texel) in texels.into_iter().enumerate() {
+                let [r, g, b, a] = [0, 1, 2, 3].map(|c| crate::float::to_byte(channels[c][i]));
+                assert_eq!(texel, if bgra { b | g << 8 | r << 16 | a << 24 } else { r | g << 8 | b << 16 | a << 24 });
+            }
+        }
+        for bits in [0, !0, 1, 1 << 31, 0x1234_5678, 0xfedc_ba98_u32] {
+            assert_eq!(super::bits_of(&core::array::from_fn(|i| bits >> i & 1 != 0)), bits);
         }
         let halves = super::to_halves([[1.0, -1.0, 65535.0, f32::INFINITY], [f32::NAN; 4], [1.0003; 4], [1e-9; 4]]);
         assert_eq!(halves, [0x0000_3c00_7e00_3c00, 0x0000_3c00_7e00_bc00, 0x0000_3c00_7e00_7bff, 0x0000_3c00_7e00_7c00]);

@@ -1,6 +1,8 @@
 //! The depth and the stencil test of a block's 32 pixels at once: which pass, and what the stencil becomes. `cpu/depth.cpp`
 //! has the C++, and the two agree to the bit.
 
+use crate::ffi::bits_of;
+
 /// Bits of [`Tests::is`]: which are done.
 pub mod done {
     #![allow(missing_docs)] // (the header has them)
@@ -40,7 +42,9 @@ pub struct Tests {
 fn compare<T: Copy + PartialOrd>(function: u32, a: &[T; 32], b: &[T; 32]) -> u32 {
     let lanes = |of: fn(&T, &T) -> bool| -> u32 {
         // (a byte a lane, then a bit: the first is what the processor compares in, eight or sixteen at once)
-        a.iter().zip(b).enumerate().fold(0, |bits, (i, (a, b))| bits | u32::from(of(a, b)) << i)
+        let mut are = [false; 32];
+        are.iter_mut().zip(a).zip(b).for_each(|((is, a), b)| *is = of(a, b));
+        bits_of(&are)
     };
     match function {
         0 => 0,

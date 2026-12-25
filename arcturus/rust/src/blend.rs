@@ -1,6 +1,7 @@
 //! A block's 32 colours laid on what a target holds, as an attachment's blend has it. `cpu/blend.cpp` has the C++, and the
 //! two agree to the bit: what is multiplied and added in one step is [`fused`], and nothing else is.
 
+use crate::ffi::all_to_bytes;
 use crate::float::{fused, least, most, of_byte, to_byte};
 
 /// Bits of [`How::is`].
@@ -137,12 +138,7 @@ pub fn words(h: &How, bgra: bool, color: &[Lanes; 4], second: Option<&[Lanes; 4]
         color
     };
     if h.channels & 15 == 15 {
-        let [r, g, b, a] = color;
-        let [first, third] = [shifts[0], shifts[2]];
-        for ((((raw, r), g), b), a) in raw.iter_mut().zip(r).zip(g).zip(b).zip(a) {
-            *raw = to_byte(*r) << first | to_byte(*g) << 8 | to_byte(*b) << third | to_byte(*a) << 24;
-        }
-        return;
+        return all_to_bytes(color, bgra, raw);
     }
     let written = |c: usize| h.channels >> c & 1 != 0;
     let keep = (0..4).fold(0, |keep, c| if written(c) { keep } else { keep | 0xff << shifts[c] });

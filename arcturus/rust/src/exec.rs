@@ -73,12 +73,11 @@ impl Lanes {
     /// The lowest bit of each, one beside the other.
     #[inline(always)]
     fn bits(&self) -> u32 {
-        let mut bits = 0;
-        for (k, eight) in self.0.iter().enumerate() {
-            let eight = eight.get();
-            bits |= (0..8).fold(0, |b, i| b | (eight[i] & 1) << i) << (8 * k);
+        let mut are = [false; LANES];
+        for (are, eight) in are.as_chunks_mut::<8>().0.iter_mut().zip(&self.0) {
+            *are = eight.get().map(|v| v & 1 != 0);
         }
-        bits
+        crate::ffi::bits_of(&are)
     }
 }
 

@@ -152,7 +152,9 @@ pub fn test(at: &mut [Surface; 2], asked: &Tests, writes: bool, q: &Spots, mask:
         write(stencil, q, lanes, &now);
     }
     if tests && writes && pass != 0 {
-        if lanes == ALL {
+        if pass == ALL {
+            write(deep, q, ALL, z);
+        } else if lanes == ALL {
             write(deep, q, ALL, &core::array::from_fn(|i| if pass >> i & 1 != 0 { z[i] } else { was[i] }));
         } else {
             write(deep, q, pass, z);

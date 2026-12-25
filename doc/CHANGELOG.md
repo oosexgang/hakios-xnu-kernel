@@ -46,7 +46,8 @@ tags yet, so the current work is one section.
   And what gathers a draw's vertices: 98304 indices are read in 10 us, not 111, and a strip cut into triangles in 59, not 216.
   A whole tile of a pass is now one call to Rust, not six a block: a 1080x2400 layer with round corners takes 4.6 ms on an M1
   Pro, not 4.8, and a half-float layer 1.55, not 2.0. A draw's vertex stage and a dispatch's threadgroups are run by Rust too,
-  at the speed they had. No phone has run it.
+  at the speed they had. Colours are packed into bytes and comparisons into bits sixteen lanes at a time: a gradient with a
+  stencil test 2.4 ms, not 2.7. No phone has run it.
 
 - **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
   compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it

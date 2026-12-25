@@ -81,7 +81,7 @@ const LANES: ([i32; 32], [i32; 32]) = {
 
 /// A bit a lane.
 fn lanes(of: impl Fn(usize) -> bool) -> u32 {
-    (0..32).fold(0, |bits, i| bits | u32::from(of(i)) << i)
+    crate::ffi::bits_of(&core::array::from_fn(of))
 }
 
 /// The lanes in the first columns of a block, and in its first rows, by how many of them.
