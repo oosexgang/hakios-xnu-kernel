@@ -15,7 +15,8 @@
 //
 //   cpu/compile.cpp   NIR to a program (needs Mesa's NIR, nothing of ir3 or freedreno)
 //   cpu/exec.cpp      the interpreter
-//   cpu/texture.cpp   the formats, sampling, loads and stores
+//   cpu/texture.cpp   the formats in memory
+//   cpu/sample.cpp    where texels are: sampling, loads and stores
 //   cpu/render.cpp    vertices, triangles, tiles, depth, blending; clears and copies; dispatches
 //   cpu/device.cpp    the Transport: memory, IOSurfaces, the thread the jobs run on, the worker threads
 #pragma once
@@ -173,6 +174,8 @@ struct BufferView {
     uint64_t bytes = 0;
 };
 
+// the formats that are read by a short way of their own, and the one in two planes
+enum class Plain : uint8_t { kNone, kRgba, kBgra, kRed, kAlpha, kHalves, kPlanes };
 // a texture as the processor reads it: taken off the Texture when the work is recorded
 struct TextureView {
     uint8_t* data = nullptr;      // nullptr: nothing bound (reads zero, stores go nowhere)
@@ -185,7 +188,11 @@ struct TextureView {
     TextureLevel level[16] = {};
     const uint8_t* chroma = nullptr;   // a two-plane format's second plane
     uint32_t chromaPitch = 0;
+    // of the format (describe())
+    Plain plain = Plain::kRgba;
+    bool integer = false, alpha = true;
 };
+void describe(TextureView* v);
 TextureView viewOf(const Texture& t);
 // ...of mip level LEVEL alone
 TextureView levelViewOf(const Texture& t, uint32_t level);
@@ -244,7 +251,7 @@ bool run(Batch& b);
 // the instruction at PC, one of a texture or an image, for the lanes of MASK: false for any other
 bool texture(Batch& b, const uint32_t* pc, uint32_t mask);
 
-// --- textures (cpu/texture.cpp) ------------------------------------------------------------------------------------------
+// --- textures (cpu/texture.cpp, cpu/sample.cpp) ------------------------------------------------------------------------------------------
 
 // 32 texels at DATA + OFFSET[i] in FORMAT, into four arrays of float or integer bits; lanes outside MASK are left alone
 void decodeTexels(PixelFormat format, const uint8_t* data, const uint64_t* offsets, uint32_t mask, uint32_t out[4][kLanes]);

@@ -1,4 +1,4 @@
-// The processor's texture unit (cpu/texture.cpp) by itself: which level of a texture is read, and what a comparison says.
+// The processor's texture unit (cpu/sample.cpp) by itself: which level of a texture is read, and what a comparison says.
 //
 // SPDX-License-Identifier: MIT
 #include <cmath>
@@ -47,6 +47,7 @@ struct Levels {
             for (uint32_t l = 0; l < view.levels; l++) bytes.insert(bytes.end(), size_t(view.level[l].width) * view.level[l].width, uint8_t(l));
         }
         view.data = bytes.data();
+        cpu::describe(&view);
     }
 };
 float levelRead(const uint32_t out[4][kLanes], uint32_t lane) {
@@ -142,6 +143,7 @@ TEST(processor_reads_no_texel_past_a_textures_last) {
     TextureView t;
     t.data = memory, t.format = PixelFormat::kR8Unorm, t.bytesPerPixel = 1, t.sliceBytes = 4;
     t.width = t.height = 2, t.level[0].pitch = 2, t.level[0].width = t.level[0].height = 2;
+    describe(&t);
     for (uint32_t face = 0; face < 6; face++) {
         Lanes d[3];
         for (uint32_t k = 0; k < 3; k++) d[k].all(k == face / 2 ? (face & 1 ? -1.0f : 1.0f) : 0.9f);
@@ -165,6 +167,7 @@ TEST(processor_compares_with_never) {
     cpu::TextureView t;
     t.data = reinterpret_cast<uint8_t*>(&depth), t.format = PixelFormat::kDepth32Float, t.sliceBytes = 4;
     t.level[0].pitch = 4, t.level[0].width = t.level[0].height = 1;
+    cpu::describe(&t);
     Lanes half, reference;
     half.all(0.5f), reference.all(0.25f);
     for (uint32_t function = 0; function < 8; function++) {

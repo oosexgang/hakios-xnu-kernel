@@ -75,7 +75,7 @@ It says that a module means what the shader meant. It does not say that some pho
 ## What is next
 
 What decides whether a draw may be, and makes it into numbers (the rest of `render.cpp`), and a dispatch (`compute.cpp`).
-Of the processor executor, what a texture is asked for (`texture.cpp`'s `sample`, not its formats).
+Of the processor executor, what a texture is asked for (`sample.cpp`).
 `gpu.cpp` stays: its calculations have moved, and what is left of it is calls of the driver. The compiled stages'
 files (`shader_cache.cpp`) wait for a change of the compiler: the cache's key is made of that source and of the headers it
 reads (the Makefile's `IOS_CACHE_HEADERS`), so any edit of one has every phone compile its shaders again. Mesa's compiler stays in C, and the plug-in in Objective-C.
