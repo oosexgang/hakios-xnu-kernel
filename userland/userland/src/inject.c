@@ -3451,9 +3451,9 @@ darwin_init(void)
 		warmup_off_the_main_thread((uintptr_t)cache, length);
 		/*
 		 * No layer detached to the display: the window server hands an app's full-screen Metal layer (Maps' map) to the
-		 * display as a plane of its own under its frame, and this display has no planes -- MiniIOMobileFramebuffer puts
-		 * them together on the processor, two scaled screens and a blend a frame (11-15 frames a second in Maps against
-		 * 18 composited on the GPU, as everything else is). caenv=CA_DISABLE_DETACHED=0 detaches again.
+		 * display as a plane of its own under its frame. The controller does blend them (seen on a POCO X5 Pro on 2026-12-25,
+		 * over 200 frames), but Maps moved at 37 frames a second so and at 67 composited on the GPU, one run of each;
+		 * why is not known yet (the driver counted no layer drawn by the processor). caenv=CA_DISABLE_DETACHED=0 detaches again.
 		 */
 		setenv("CA_DISABLE_DETACHED", "1", 0);
 		/*
