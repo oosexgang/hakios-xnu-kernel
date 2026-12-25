@@ -244,7 +244,8 @@ static_assert(render::kTableFbReadFlushAt == 56 && render::kFbReadFlushValue == 
 
 void writeRust(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) {
     // (kept: a draw is some 350 words, and up to 4096 of constants more)
-    static thread_local std::vector<uint32_t> own(1024), shared(1024);
+    static thread_local std::vector<uint32_t> kept[2] = {std::vector<uint32_t>(1024), std::vector<uint32_t>(1024)};
+    auto& [own, shared] = kept;
     for (;;) {
         size_t beside = 0;
         const size_t count = arcturus_rs_draw(own.data(), own.size(), shared.data(), shared.size(), &beside, &d);
@@ -265,7 +266,8 @@ namespace registers {
 static_assert(sizeof(Held) == 27400 && offsetof(Held, written) == 1032 && offsetof(Held, value) == 1800 && offsetof(Held, program) == 26376, "rust/src/registers.rs");
 
 bool appendChangedRust(pm4::Stream& to, const pm4::Stream& from, Held& h) {
-    static thread_local std::vector<uint32_t> words(2048);
+    static thread_local std::vector<uint32_t> kept(2048);
+    std::vector<uint32_t>& words = kept;
     if (words.size() < 1 + 2 * from.size()) words.resize(1 + 2 * from.size());
     bool forgot = false;
     to.appendWords(words.data(), arcturus_rs_changed(words.data(), words.size(), from.words().data(), from.size(), &h, &forgot));
@@ -284,7 +286,8 @@ static_assert(render::kVscDrawPitch == 0x4000 && render::kVscPrimPitch == 0x2000
               "rust/src/tile_packets.rs");
 
 void writeRust(pm4::Stream& stream, const Tiles& t) {
-    static thread_local std::vector<uint32_t> words(4096);   // (some 100 a tile)
+    static thread_local std::vector<uint32_t> kept(4096);   // (some 100 a tile)
+    std::vector<uint32_t>& words = kept;
     size_t count = arcturus_rs_tiles(words.data(), words.size(), &t);
     if (count > words.size()) {
         words.resize(count);

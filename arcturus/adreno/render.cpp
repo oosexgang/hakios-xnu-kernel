@@ -743,6 +743,17 @@ void shaderOf(const Stage& s, const Bindings& b, const std::vector<PushedRange>&
     out->textureSamplers = textures.numSamp;
 }
 
+// What encodeDraw makes on the way, kept for the thread's next draw with its memory; one variable of the thread, as each is
+// a call to find
+struct Scratch {
+    std::vector<PushedRange> vsRanges, fsRanges;
+    VertexFetch fetch;
+    StageTextures vsTex, fsTex;
+    std::vector<uint32_t> vsUbos, fsUbos;
+    GfxIbos ibos;
+    std::vector<draw_packets::Range> vsPushed, fsPushed;
+};
+
 // A draw, either WHOLE (its own pass: the batch start, the pass begin, the clears, the draw, the tail) or inside a pass
 // encodeBegin opened (the draw's state and the draw alone: TABLE is then the draw's own, holding only its descriptors;
 // the pass's table, which the batch start pointed the border colours at and the tail writes, is the pass's)
@@ -793,7 +804,8 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         return false;
     }
     // each stage's pushed constant ranges out of its own [[buffer(n)]] table (Metal's setVertexBuffer / setFragmentBuffer)
-    static thread_local std::vector<PushedRange> vsRanges, fsRanges;
+    static thread_local Scratch scratch;
+    auto& [vsRanges, fsRanges, fetch, vsTex, fsTex, vsUbos, fsUbos, ibos, vsPushed, fsPushed] = scratch;
     if (!pushedRanges(vs, vsBindings, &vsRanges, why) || !pushedRanges(fs, fsBindings, &fsRanges, why)) {
         return false;
     }
@@ -808,7 +820,6 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
                                n(fs.k.constlen) + "): the pipeline has " + n(kMaxConstPipeline) + " (ir3_compiler.c max_const_pipeline)");
     }
     // the VS's [[stage_in]] attributes through the pipeline's vertex descriptor and the VS's own [[buffer(n)]] table
-    static thread_local VertexFetch fetch;
     if (!vertexFetch(vs, program.vertexDescriptor, draw, vsBindings, &fetch, why)) {
         return false;
     }
@@ -932,15 +943,12 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         }
         if (cb.enabled) blendMask |= 1u << i;
     }
-    static thread_local StageTextures vsTex, fsTex;
     if (!stageTextures(vs, vsBindings, pass, &vsTex, why, gmem) || !stageTextures(fs, fsBindings, pass, &fsTex, why, gmem)) {
         return false;
     }
-    static thread_local std::vector<uint32_t> vsUbos, fsUbos;
     if (!uboDescriptors(vs, vsBindings, vsProgram, &vsUbos, why) || !uboDescriptors(fs, fsBindings, fsProgram, &fsUbos, why)) {
         return false;
     }
-    static thread_local GfxIbos ibos;
     if (!gfxIbos(vs, vsBindings, fs, fsBindings, program.fsIboBase, &ibos, why)) {
         return false;
     }
@@ -1154,7 +1162,6 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     d.blocks = blocks;
     d.apart = apart;
     d.table = table;
-    static thread_local std::vector<Range> vsPushed, fsPushed;
     shaderOf(vs, vsBindings, vsRanges, vsUbos, vsProgram, vsTex, &vsPushed, &d.vs);
     shaderOf(fs, fsBindings, fsRanges, fsUbos, fsProgram, fsTex, &fsPushed, &d.fs);
     Fragment fragment;

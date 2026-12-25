@@ -3461,7 +3461,7 @@ TEST(the_cost_of_a_draw_on_this_machine) {
     const int draws = 100;
     const Program fp = flatProgram(), tp = texProgram();
     // in memory, and in tiles (binned: the draws' state in draw-state groups, CommandBuffer::appendGrouped)
-    // (ARCTURUS_ENGINE_BENCH_ONLY=N: that one of the six alone, for a profiler)
+    // (ARCTURUS_ENGINE_BENCH_ONLY=N: that one of the six alone, recorded and not run, for a profiler)
     const char* only = getenv("ARCTURUS_ENGINE_BENCH_ONLY");
     for (int shape = 0; shape < 6; shape++) {
         if (only != nullptr && atoi(only) != shape) continue;
@@ -3480,6 +3480,7 @@ TEST(the_cost_of_a_draw_on_this_machine) {
             if (darwin_bench_mark != nullptr) darwin_bench_mark(0);
             const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / draws;
             best = std::min(best, us);
+            if (only != nullptr) continue;   // (dropped: what the fake GPU does with it is not to be in the profile)
             cb->commit();
             cb->waitUntilCompleted();
             CHECK(cb->status() == CommandBuffer::kCompleted);
