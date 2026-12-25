@@ -1,5 +1,5 @@
 //! What a draw takes out of the buffers bound for it, as numbers: the constants of both stages, the fetch of its vertices, the
-//! descriptors of its constant and device buffers; and a dispatch the constants of its one. `adreno/draw_buffers.cpp` has the C++, says where each rule was measured,
+//! descriptors of its constant and device buffers; and a dispatch the same of its one stage. `adreno/draw_buffers.cpp` has the C++, says where each rule was measured,
 //! and has the sentence for each refusal.
 
 use core::sync::atomic::Ordering::Relaxed;
@@ -137,15 +137,39 @@ pub struct Taken<'a> {
     pub descriptors: [[u32; 16]; BUFFERS],
 }
 
-/// What a dispatch took (draw_buffers.hpp: `Constants`).
+/// A device buffer a text kernel declares (kernel.hpp: `KernelBuf`).
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct Declared {
+    pub bytes: u32,
+    pub address_to: u32,
+}
+
+/// A dispatch (draw_buffers.hpp: `Dispatch`).
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct Dispatch<'a> {
+    pub kernel: Stage<'a>,
+    pub declared: Span<'a, Declared>,
+    pub hole: u64,
+    pub undeclared: u32,
+    pub pad: u32,
+}
+
+/// What a dispatch took (draw_buffers.hpp: `DispatchTaken`).
 #[derive(Debug)]
 #[repr(C)]
 #[allow(missing_docs)]
-pub struct Constants<'a> {
+pub struct DispatchTaken<'a> {
     pub ranges: [Range<'a>; RANGES],
     pub ubos: [u32; 2 * BUFFERS],
     pub range_count: u32,
     pub ubo_words: u32,
+    pub stored: u32,
+    pub pad: u32,
+    pub descriptors: [[u32; 16]; BUFFERS],
 }
 
 /// Why a draw may not be (draw_buffers.hpp: `Refusal`, with the same numbers).
@@ -179,6 +203,8 @@ pub enum What {
     TwoTables,
     Long,
     NoBases,
+    NoStored,
+    StoredShort,
 }
 /// It with its numbers, and 1 for the fragment stage's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -496,10 +522,11 @@ pub fn take<'a>(draw: &Draw<'a>, out: &mut Taken<'a>, f: &mut VertexFetch, words
     Ok(())
 }
 
-/// A dispatch's constants, into `out` and `words` as [`take`]'s.
-pub fn constants<'a>(s: &Stage<'a>, out: &mut Constants<'a>, words: &'a mut [u32]) -> Result<(), Refusal> {
+/// A dispatch's constants and device buffers, into `out` and `words` as [`take`]'s.
+pub fn dispatch<'a>(d: &Dispatch<'a>, out: &mut DispatchTaken<'a>, words: &'a mut [u32]) -> Result<(), Refusal> {
+    let s = &d.kernel;
     let ranges = s.ranges.get();
-    if s.ubos as usize > BUFFERS || ranges.len() > RANGES {
+    if s.ubos as usize > BUFFERS || s.stored as usize > BUFFERS || ranges.len() > RANGES {
         return Err(Refusal::new(What::TooManyBuffers, [s.ubos.into(), s.stored.into()]));
     }
     out.range_count = s.ranges(&mut Room { words, copies_at: 0, copies_end: 0 }, &mut out.ranges)?;
@@ -508,7 +535,33 @@ pub fn constants<'a>(s: &Stage<'a>, out: &mut Constants<'a>, words: &'a mut [u32
         return Err(Refusal::new(What::NoBases, []));
     }
     out.ubo_words = s.ubos(&mut out.ubos)?;
+    for (i, to) in (0..s.stored).zip(&mut out.descriptors) {
+        *to = d.stored(i)?;
+    }
+    out.stored = s.stored;
     Ok(())
+}
+
+impl Dispatch<'_> {
+    /// The descriptor of device buffer `i`: as long as the kernel declares it, or as what is bound is.
+    fn stored(&self, i: u32) -> Result<[u32; 16], Refusal> {
+        let Some(b) = bound_at(self.kernel.bound.get(), i) else {
+            let hole = self.undeclared >> i & 1 != 0;
+            return if hole { Ok(buffer(self.hole, 1)) } else { Err(Refusal::new(What::NoStored, [i.into()])) };
+        };
+        if b.offset % 4 != 0 || b.offset > b.length {
+            return Err(Refusal::new(What::NotWhole, [i.into(), b.offset]));
+        }
+        let bound = b.length - b.offset;
+        let bytes = self.declared.get().get(i as usize).map_or(bound, |k| k.bytes.into());
+        if bytes > bound {
+            return Err(Refusal::new(What::StoredShort, [i.into(), bytes, bound]));
+        }
+        if bytes / 4 >= 1 << 30 {
+            return Err(Refusal::new(What::Long, [i.into()]));
+        }
+        Ok(buffer(b.at + b.offset, (bytes / 4) as u32))
+    }
 }
 
 #[cfg(test)]

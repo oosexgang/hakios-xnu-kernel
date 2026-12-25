@@ -856,7 +856,7 @@ TEST(rust_takes_a_draws_buffers_as_cpp_does) {
     std::vector<uint32_t> cppWords(kWords), rustWords(kWords);
     auto cpp = std::make_unique<Taken>(), rust = std::make_unique<Taken>();
     VertexFetch cppFetch, rustFetch;
-    uint32_t wrong = 0, taken = 0, copied = 0, carried = 0, kernels = 0, based = 0;
+    uint32_t wrong = 0, taken = 0, copied = 0, carried = 0, kernels = 0, based = 0, stores = 0;
     auto sameRanges = [&](const Range* p, const Range* q, uint32_t count) {
         for (uint32_t i = 0; i < count; i++, p++, q++) {
             if (p->from != q->from || p->to != q->to || p->units != q->units || p->copyAt != q->copyAt || p->words.count != q->words.count) return false;
@@ -932,23 +932,29 @@ TEST(rust_takes_a_draws_buffers_as_cpp_does) {
             }
         }
         if (!same && wrong++ == 0) printf("  round %d: refused %u and %u, %llu %llu and %llu %llu\n", round, a.what, b.what, (unsigned long long)a.n[0], (unsigned long long)a.n[1], (unsigned long long)b.n[0], (unsigned long long)b.n[1]);
-        // the same stage as a kernel, half of them told where their threadgroup memory lies
-        draw_buffers::Stage k = d.vs;
+        // the same stage as a kernel, half of them told where their threadgroup memory lies, some with buffers of a declared size
+        Dispatch kernel;
+        draw_buffers::Stage& k = kernel.kernel;
+        k = d.vs;
+        KernelBuf declared[kMaxBufs];
+        for (KernelBuf& b : declared) b = {4 * upTo(one(4) ? 200 : 20), 0};
+        if (one(4)) kernel.declared = {declared, size_t(upTo(kMaxBufs + 1))};
+        kernel.hole = 0x5000000000ull + 64 * upTo(1000), kernel.undeclared = one(2) ? 0 : upTo(512);
         if (one(2)) k.basesUbo = 1 + (one(4) || k.ranges.count == 0 ? upTo(8) : ranges[0][upTo(uint32_t(k.ranges.count))].block), k.bases = {code.data() + upTo(50), size_t(upTo(41))};
-        Constants p, q;
-        const Refusal e = constantsCpp(k, &p, cppWords.data()), f = constantsRust(k, &q, rustWords.data());
+        DispatchTaken p, q;
+        const Refusal e = dispatchCpp(kernel, &p, cppWords.data()), f = dispatchRust(kernel, &q, rustWords.data());
         refused[e.what]++;
         same = memcmp(&e, &f, sizeof e) == 0;
         if (same && e.what == Refusal::kNone) {
-            kernels++, based += k.basesUbo != 0;
-            same = p.rangeCount == q.rangeCount && p.uboWords == q.uboWords && memcmp(p.ubos, q.ubos, 4 * p.uboWords) == 0 && sameRanges(p.ranges, q.ranges, p.rangeCount);
+            kernels++, based += k.basesUbo != 0, stores += p.stored != 0;
+            same = p.stored == q.stored && memcmp(p.descriptors, q.descriptors, 64 * p.stored) == 0 && p.rangeCount == q.rangeCount && p.uboWords == q.uboWords && memcmp(p.ubos, q.ubos, 4 * p.uboWords) == 0 && sameRanges(p.ranges, q.ranges, p.rangeCount);
         }
         if (!same && wrong++ == 0) printf("  round %d, a kernel: refused %u and %u\n", round, e.what, f.what);
     }
     CHECK_EQ(wrong, 0u);
-    CHECK(taken > 40000 && copied > 10000 && carried > 10000 && kernels > 80000 && based > 20000);
+    CHECK(taken > 40000 && copied > 10000 && carried > 10000 && kernels > 80000 && based > 20000 && stores > 20000);
     // (each refusal there is, but for one that takes more words than ranges have here)
-    for (uint32_t what = Refusal::kDataPastConstants; what <= Refusal::kNoBases; what++) {
+    for (uint32_t what = Refusal::kDataPastConstants; what <= Refusal::kStoredShort; what++) {
         if (refused[what] == 0 && what != Refusal::kTooManyWords) printf("  never refused with %u\n", what);
         CHECK(refused[what] != 0 || what == Refusal::kTooManyWords);
     }

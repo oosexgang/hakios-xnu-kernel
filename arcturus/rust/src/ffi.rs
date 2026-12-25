@@ -951,22 +951,22 @@ pub unsafe extern "C" fn arcturus_rs_draw_fetch(v: *const draw_buffers::Vertices
     unsafe { refused.write(draw_buffers::fetch(&*v, &mut *fetch).err().unwrap_or(draw_buffers::Refusal::NONE)) }
 }
 
-/// [`draw_buffers::constants`], the same way.
+/// [`draw_buffers::dispatch`], the same way.
 ///
 /// # Safety
-/// `s` and all it names are there; `out` and `refused` are theirs, and `words` has [`draw_buffers::WORDS`] and outlives what is
+/// `d` and all it names are there; `out` and `refused` are theirs, and `words` has [`draw_buffers::WORDS`] and outlives what is
 /// made of `out`.
 #[no_mangle]
-pub unsafe extern "C" fn arcturus_rs_dispatch_constants<'a>(
-    s: *const draw_buffers::Stage<'a>,
-    out: *mut draw_buffers::Constants<'a>,
+pub unsafe extern "C" fn arcturus_rs_dispatch_take<'a>(
+    d: *const draw_buffers::Dispatch<'a>,
+    out: *mut draw_buffers::DispatchTaken<'a>,
     words: *mut u32,
     refused: *mut draw_buffers::Refusal,
 ) {
     // SAFETY: the caller's word.
     unsafe {
         let words = slice::from_raw_parts_mut(words, draw_buffers::WORDS);
-        refused.write(draw_buffers::constants(&*s, &mut *out, words).err().unwrap_or(draw_buffers::Refusal::NONE));
+        refused.write(draw_buffers::dispatch(&*d, &mut *out, words).err().unwrap_or(draw_buffers::Refusal::NONE));
     }
 }
 
@@ -2692,8 +2692,8 @@ mod tests {
         assert_eq!((size_of::<crate::draw_state::Blend>(), crate::draw_state::What::Other as u32), (32, 26));
         assert_eq!((size_of::<crate::draw_buffers::Bound>(), size_of::<crate::draw_buffers::Stage>(), size_of::<crate::draw_buffers::Vertices>()), (40, 104, 64));
         assert_eq!((size_of::<crate::draw_buffers::Draw>(), size_of::<crate::draw_buffers::Taken>(), size_of::<crate::draw_buffers::Refusal>()), (288, 5064, 56));
-        assert_eq!((size_of::<crate::draw_buffers::Descriptor>(), crate::draw_buffers::What::NoBases as u32), (744, 25));
-        assert_eq!(size_of::<crate::draw_buffers::Constants>(), 1536);
+        assert_eq!((size_of::<crate::draw_buffers::Descriptor>(), crate::draw_buffers::What::StoredShort as u32), (744, 27));
+        assert_eq!((size_of::<crate::draw_buffers::Dispatch>(), size_of::<crate::draw_buffers::DispatchTaken>()), (136, 3528));
         assert_eq!((size_of::<crate::descriptors::View>(), size_of::<crate::descriptors::Sampling>()), (96, 48));
         assert_eq!(core::mem::offset_of!(crate::descriptors::View, swizzle), 88);
         assert_eq!((size_of::<crate::draw_packets::Fragment>(), size_of::<crate::draw_packets::VertexFetch>()), (132, 880));

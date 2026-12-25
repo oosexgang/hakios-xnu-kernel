@@ -36,7 +36,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/texture_state.rs` | `core/texture_state.cpp` | whether the texture bound at a slot is what the stage asks for there |
 | `src/dispatch_state.rs` | `core/dispatch_state.cpp` | whether a dispatch's grid, threadgroup and its memory may be |
 | `src/draw_state.rs` | `core/draw_state.cpp` | whether a draw's state may be: its viewport, scissor, indices, depth, stencil, blend; what of the target it reaches |
-| `src/draw_buffers.rs` | `adreno/draw_buffers.cpp` | what a draw takes out of its buffers: constants, the fetch of its vertices, the descriptors; a dispatch's constants; or why either may not be |
+| `src/draw_buffers.rs` | `adreno/draw_buffers.cpp` | what a draw takes out of its buffers: constants, the fetch of its vertices, the descriptors; a dispatch's constants and device buffers; or why either may not be |
 | `src/draw_packets.rs` | `adreno/draw_packets.cpp` | A draw's packets, from the numbers `render.cpp` has made of it |
 | `src/tile_packets.rs` | `adreno/tile_packets.cpp` | A pass drawn tile by tile: the binning, and what each tile loads, draws and stores |
 | `src/registers.rs` | `adreno/registers.cpp` | What each register written in a pass holds, and a draw's packets without those that change nothing: from a stream, or as `draw_packets.rs` writes them, with no stream between |
@@ -90,7 +90,7 @@ It says that a module means what the shader meant. It does not say that some pho
 
 ## What is next
 
-The rest of what decides whether a draw may be (`render.cpp`: what it fetches from its targets), and a dispatch (`compute.cpp`: the buffers its kernel stores into).
+The rest of what decides whether a draw may be (`render.cpp`: what it fetches from its targets).
 Of the processor executor, what records a pass and shares it out among the cores (`cpu/render.cpp`) and the compiler of its programs (`cpu/compile.cpp`); the
 formats of textures (`cpu/texture.cpp`) stay.
 `gpu.cpp` stays: its calculations have moved, and what is left of it is calls of the driver. The compiled stages'

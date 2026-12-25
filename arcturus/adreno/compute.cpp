@@ -42,7 +42,7 @@ constexpr uint32_t when(bool on, uint32_t bits) { return on ? bits : 0u; }
 // A dispatch as numbers and all they name, kept for the thread's next with its memory
 struct Scratch {
     std::vector<uint32_t> imm;
-    draw_buffers::Constants taken;
+    draw_buffers::DispatchTaken taken;
     uint32_t words[draw_buffers::kWords];
     Dispatch dispatch;
 };
@@ -52,9 +52,8 @@ struct Scratch {
 bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64_t indirect, const uint32_t local[3], const Bindings& bindings,
              const uint32_t* immediates, uint64_t program, uint64_t table, uint8_t* tableCpu, std::string* why, const Options& o) {
     std::vector<uint32_t>& imm = scratch.imm;
-    draw_buffers::Constants& taken = scratch.taken;
+    draw_buffers::DispatchTaken& taken = scratch.taken;
     Dispatch& d = scratch.dispatch;
-    const std::vector<Binding>& buffers = bindings.buffers;
     const dispatch_state::State state = dispatch_state::stateOf(k, indirect == 0 ? groups : nullptr, local, bindings);
     if (const auto refused = dispatch_state::check(state); refused.what != 0) return refuse(why, dispatch_state::words(refused, k.name));
     const uint32_t shared = state.shared;
@@ -63,28 +62,14 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
         if (refused.what != 0) return refuse(why, stage_state::words(refused, k.name));
     }
     const PrivateMemory& pm = bindings.privateMemory;
-    // --- its constants: the ranges ir3 pushes, and the descriptors its ldc read through ---
+    // --- its constants, the ranges ir3 pushes and the descriptors its ldc read through; and its device buffers' descriptors ---
     draw_buffers::Bound given[kMaxVertexBuffers];
-    draw_buffers::Stage constants = draw_buffers::constantsOf(k, program, draw_buffers::boundOf(bindings, given));
-    constants.bases = {bindings.threadgroupBases.data(), bindings.threadgroupBases.size()}, constants.basesUbo = bindings.threadgroupBasesUbo;
-    if (const auto refused = draw_buffers::constants(constants, &taken, scratch.words); refused.what != 0) return refuse(why, draw_buffers::words(refused, k.name, k.constlen));
-    // --- the buffers: one descriptor per IBO slot, sized as the kernel declared or as the buffer is ---
-    uint32_t nibo = std::max(k.numBufs, k.numIbos);
-    // bytes: what the program bound (its length past the offset); mapped: what the GPU can read there without a
-    // fault (the object's pages past the offset; the object is whole pages, so it is never less)
-    auto bound = [&](uint32_t slot, uint64_t* address, uint64_t* bytes, uint64_t* mapped = nullptr) -> bool {
-        if (slot >= buffers.size() || buffers[slot].buffer == nullptr) {
-            return refuse(why, std::string(k.name) + ": no buffer bound at index " + n(slot));
-        }
-        const Binding& b = buffers[slot];
-        if (b.offset % 4 != 0 || b.offset > b.buffer->length()) {
-            return refuse(why, "buffer " + n(slot) + ": offset " + n(b.offset) + " is not a multiple of 4 inside it");
-        }
-        *address = b.buffer->gpuAddress() + b.offset;
-        *bytes = b.buffer->length() - b.offset;
-        if (mapped != nullptr) *mapped = b.buffer->bo().size() - b.offset;
-        return true;
-    };
+    draw_buffers::Dispatch taking = draw_buffers::dispatchOf(k, program, draw_buffers::boundOf(bindings, given), table + kTableHoleAt);
+    taking.kernel.bases = {bindings.threadgroupBases.data(), bindings.threadgroupBases.size()}, taking.kernel.basesUbo = bindings.threadgroupBasesUbo;
+    if (const auto refused = draw_buffers::dispatch(taking, &taken, scratch.words); refused.what != 0) return refuse(why, draw_buffers::words(refused, k.name, k.constlen));
+    memcpy(tableCpu + kTableIbosAt, taken.descriptors, sizeof taken.descriptors[0] * taken.stored);
+    // --- its images, an IBO slot each past those ---
+    const uint32_t nibo = std::max(k.numBufs, k.numIbos);
     // the texture the kernel's instructions address at index I: a sampled one is read through the texture table, an image stored
     // (and loaded) through an IBO slot
     auto boundTexture = [&](uint32_t i, const Texture** out) -> bool {
@@ -93,51 +78,24 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
         const texture_state::Refusal r = texture_state::check(k.textures[i], at, texture_state::boundOf(*out, texture_state::Bound::kFlatImages));
         return r.what == texture_state::Refusal::kNone || refuse(why, texture_state::words(r, k.name, *out));
     };
-    for (uint32_t slot = 0; slot < nibo; slot++) {
+    for (uint32_t slot = taken.stored; slot < nibo; slot++) {
         TexConst d{};
-        if (k.numBufs == 0 && slot < k.numSsbos && slot < 32 && (k.ssboUndeclared >> slot & 1) &&
-            (slot >= buffers.size() || buffers[slot].buffer == nullptr)) {
-            // a device-buffer slot nothing is bound at, under which the kernel declares no device buffer: ir3 counts
-            // SSBOs up to the highest index, so an index below it may be none of them -- compute_average_luma has its constants at
-            // [[buffer(0)]] and its result at [[buffer(2)]], and binds nothing at 1; refused, the dispatch was dropped
-            // and the glass went without the average of what is behind it. The hole descriptor, as for an image slot
-            // the kernel does not store through; Metal itself does not check.
-            d = bufferIbo(table + kTableHoleAt, 1);
-        } else if (k.numBufs != 0 || slot < k.numSsbos) {
-            // a text kernel's @buf, or a device buffer (an SSBO) of an AIR kernel: Metal's [[buffer(slot)]]
-            uint64_t address = 0, bytes = 0;
-            if (!bound(slot, &address, &bytes)) {
-                return false;
-            }
-            if (slot < k.numBufs) {
-                if (bytes < k.bufs[slot].sizeBytes) {
-                    return refuse(why, std::string(k.name) + " declares buffer " + n(slot) + " as " + n(k.bufs[slot].sizeBytes) + " bytes; " +
-                                           n(bytes) + " are bound");
-                }
-                bytes = k.bufs[slot].sizeBytes;   // the descriptor covers what the kernel declared, not what lies beyond
-            }
-            if (bytes / 4 >= (1ull << 30)) {
-                return refuse(why, "buffer " + n(slot) + " is longer than a descriptor counts");
-            }
-            d = bufferIbo(address, uint32_t(bytes / 4));
+        // an image slot: Metal's [[texture(i)]] declared write or read_write lands at IBO numSsbos + i (ir3_image.c:50-52).
+        // An index in that range the kernel does not store through (tex_copy: in at texture 1 is sampled, out at 0 is
+        // the image, and ir3 counts images up to the highest index) gets the hole descriptor: one FMT6_32_UINT element
+        // over the table's own kTableHoleAt bytes, real memory nothing names (compute.hpp says why not zeros).
+        const uint32_t i = slot - taken.stored;
+        if (i < kMaxTextureSlots && k.textures[i].kind == kTexImage) {
+            const KernelTexture& t = k.textures[i];
+            const Texture* tex = nullptr;
+            if (!boundTexture(i, &tex)) return false;
+            // (one mip level of the texture bound at levelOf - 1, which the kernel reaches at a level it computes,
+            // compute_bloom_down_sample_lod: that level's own rows, or the hole past the last level -- a store there is
+            // dropped and a load reads zero, as at a level the texture does not have)
+            if (t.levelOf == 0) d = tex->storageDescriptor();
+            else d = t.level != 0xff && t.level < tex->levels() ? tex->storageDescriptor(t.level) : bufferIbo(table + kTableHoleAt, 1);
         } else {
-            // an image slot: Metal's [[texture(i)]] declared write or read_write lands at IBO numSsbos + i (ir3_image.c:50-52).
-            // An index in that range the kernel does not store through (tex_copy: in at texture 1 is sampled, out at 0 is
-            // the image, and ir3 counts images up to the highest index) gets the hole descriptor: one FMT6_32_UINT element
-            // over the table's own kTableHoleAt bytes, real memory nothing names (compute.hpp says why not zeros).
-            uint32_t i = slot - k.numSsbos;
-            if (i < kMaxTextureSlots && k.textures[i].kind == kTexImage) {
-                const KernelTexture& t = k.textures[i];
-                const Texture* tex = nullptr;
-                if (!boundTexture(i, &tex)) return false;
-                // (one mip level of the texture bound at levelOf - 1, which the kernel reaches at a level it computes,
-                // compute_bloom_down_sample_lod: that level's own rows, or the hole past the last level -- a store there is
-                // dropped and a load reads zero, as at a level the texture does not have)
-                if (t.levelOf == 0) d = tex->storageDescriptor();
-                else d = t.level != 0xff && t.level < tex->levels() ? tex->storageDescriptor(t.level) : bufferIbo(table + kTableHoleAt, 1);
-            } else {
-                d = bufferIbo(table + kTableHoleAt, 1);
-            }
+            d = bufferIbo(table + kTableHoleAt, 1);
         }
         memcpy(tableCpu + kTableIbosAt + 64 * slot, d.dword, sizeof d.dword);
     }
@@ -180,8 +138,7 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
     for (uint32_t i = 0; i < k.numBufs; i++) {
         if (k.bufs[i].constRegid != kNoConstRegid) {
             // a text kernel that reads its buffer's address out of a constant (ldg/stg): computerator patches it in here too
-            uint64_t address = 0, bytes = 0;
-            bound(i, &address, &bytes);
+            const uint64_t address = given[i].at + given[i].offset;
             int64_t at = int64_t(k.bufs[i].constRegid) - int64_t(k.immediatesOffsetVec4) * 4;
             if (at < 0 || uint64_t(at) + 1 >= imm.size()) {
                 return refuse(why, std::string(k.name) + ": buffer " + n(i) + "'s address slot c" + n(k.bufs[i].constRegid / 4) + " is outside its constants");

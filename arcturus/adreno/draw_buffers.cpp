@@ -14,11 +14,11 @@ namespace arcturus::engine::draw_buffers {
 #ifdef ARCTURUS_ENGINE_RUST
 Refusal fetch(const Vertices& v, VertexFetch* f) { return fetchRust(v, f); }
 Refusal take(const Draw& draw, Taken* out, VertexFetch* f, uint32_t* words) { return takeRust(draw, out, f, words); }
-Refusal constants(const Stage& s, Constants* out, uint32_t* words) { return constantsRust(s, out, words); }
+Refusal dispatch(const Dispatch& d, DispatchTaken* out, uint32_t* words) { return dispatchRust(d, out, words); }
 #else
 Refusal fetch(const Vertices& v, VertexFetch* f) { return fetchCpp(v, f); }
 Refusal take(const Draw& draw, Taken* out, VertexFetch* f, uint32_t* words) { return takeCpp(draw, out, f, words); }
-Refusal constants(const Stage& s, Constants* out, uint32_t* words) { return constantsCpp(s, out, words); }
+Refusal dispatch(const Dispatch& d, DispatchTaken* out, uint32_t* words) { return dispatchCpp(d, out, words); }
 #endif
 
 namespace {
@@ -343,14 +343,39 @@ Refusal takeCpp(const Draw& draw, Taken* out, VertexFetch* f, uint32_t* words) {
     return stored(draw, out);
 }
 
-Refusal constantsCpp(const Stage& s, Constants* out, uint32_t* words) {
-    if (s.ubos > kMaxVertexBuffers || s.ranges.count > kMaxUboRanges) return {Refusal::kTooManyBuffers, 0, {s.ubos, s.stored}};
+Refusal dispatchCpp(const Dispatch& d, DispatchTaken* out, uint32_t* words) {
+    const Stage& s = d.kernel;
+    if (s.ubos > kMaxVertexBuffers || s.stored > kMaxVertexBuffers || s.ranges.count > kMaxUboRanges) return {Refusal::kTooManyBuffers, 0, {s.ubos, s.stored}};
     Room room{words, kWords, 0, 0};
     if (const Refusal r = ranges(s, &room, out->ranges, &out->rangeCount); r.what != Refusal::kNone) return r;
     // (read with an ldc instead, a base would come from a descriptor that names nothing: 0, the first argument's bytes)
     auto isBases = [&](const KernelUboRange& r) { return r.block == s.basesUbo - 1; };
     if (s.basesUbo != 0 && std::none_of(s.ranges.at, s.ranges.at + s.ranges.count, isBases)) return {Refusal::kNoBases};
-    return ubos(s, out->ubos, &out->uboWords);
+    if (const Refusal r = ubos(s, out->ubos, &out->uboWords); r.what != Refusal::kNone) return r;
+    for (uint32_t i = 0; i < s.stored; i++) {
+        const Bound* b = boundAt(s.bound, i);
+        TexConst to;
+        if (b != nullptr) {
+            if (b->offset % 4 != 0 || b->offset > b->length) return {Refusal::kNotWhole, 0, {i, b->offset}};
+            uint64_t bytes = b->length - b->offset;
+            if (i < d.declared.count) {
+                const uint32_t covers = d.declared.at[i].sizeBytes;
+                if (bytes < covers) return {Refusal::kStoredShort, 0, {i, covers, bytes}};
+                bytes = covers;
+            }
+            if (bytes / 4 >= 1ull << 30) return {Refusal::kLong, 0, {i}};
+            to = bufferIbo(b->at + b->offset, uint32_t(bytes / 4));
+        } else if ((d.undeclared >> i & 1) != 0) {
+            // compute_average_luma has its constants at [[buffer(0)]], its result at 2 and nothing at 1: refused for that, its
+            // dispatch was dropped, and the glass went without the average of what is behind it
+            to = bufferIbo(d.hole, 1);
+        } else {
+            return {Refusal::kNoStored, 0, {i}};
+        }
+        memcpy(out->descriptors[i], to.dword, sizeof to.dword);
+    }
+    out->stored = s.stored;
+    return {};
 }
 
 Span<Bound> boundOf(const Bindings& b, Bound* to) {
@@ -375,6 +400,15 @@ Stage constantsOf(const Kernel& k, uint64_t program, Span<Bound> bound) {
     c.constants = k.constlen, c.ubos = k.numUbos, c.stored = k.numSsbos;
     c.dataUbo = k.constantDataUbo, c.dataAt = k.constantDataOffset, c.dataBytes = k.constantDataSize;
     return c;
+}
+
+Dispatch dispatchOf(const Kernel& k, uint64_t program, Span<Bound> bound, uint64_t hole) {
+    Dispatch d;
+    d.kernel = constantsOf(k, program, bound);
+    if (k.numBufs != 0) d.kernel.stored = k.numBufs;
+    d.declared = {k.bufs, k.numBufs};
+    d.hole = hole, d.undeclared = k.numBufs != 0 ? 0 : k.ssboUndeclared;
+    return d;
 }
 
 std::string words(const Refusal& r, const char* stage, uint32_t constants) {
@@ -414,6 +448,8 @@ std::string words(const Refusal& r, const char* stage, uint32_t constants) {
             return "the vertex and fragment stages bind different device buffers at table slot " + first + ": the 3D pipeline has one IBO table for both";
         case Refusal::kLong: return "buffer " + first + " is longer than a descriptor counts";
         case Refusal::kNoBases: return of + ": ir3 did not push its threadgroup arguments' bases into its constants";
+        case Refusal::kNoStored: return of + ": no buffer bound at index " + first;
+        case Refusal::kStoredShort: return of + " declares buffer " + first + " as " + second + " bytes; " + n(r.n[2]) + " are bound";
     }
     return of + " cannot be given its buffers";
 }

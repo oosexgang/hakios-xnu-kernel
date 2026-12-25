@@ -1,6 +1,6 @@
 // What a draw takes out of the buffers bound for it, as numbers: the constants of both stages, the fetch of its vertices, the
-// descriptors of its constant and device buffers; and a dispatch the constants of its one. In C++ (draw_buffers.cpp) and, with RUST=1, in Rust
-// (rust/src/draw_buffers.rs), which is then what it is. Either says why a draw may not be as a number and what the number is
+// descriptors of its constant and device buffers; and a dispatch the same of its one stage. In C++ (draw_buffers.cpp) and, with RUST=1,
+// in Rust (rust/src/draw_buffers.rs), which is then what it is. Either says why a draw may not be as a number and what the number is
 // about; words() has the sentence.
 //
 // SPDX-License-Identifier: MIT
@@ -55,6 +55,15 @@ struct Draw {
     uint32_t pad = 0;
 };
 
+// A kernel's, and the device buffers it stores into: those UNDECLARED (a bit each) are counted by ir3 for a higher one's sake, and one
+// left unbound is the 4 bytes at HOLE. DECLARED: a text kernel's own, each with the bytes its descriptor covers
+struct Dispatch {
+    Stage kernel;
+    Span<KernelBuf> declared;
+    uint64_t hole = 0;
+    uint32_t undeclared = 0, pad = 0;
+};
+
 // The words the Ranges of both stages may name, which the caller has beside a Taken
 constexpr uint32_t kWords = 4 * a6xx::kMaxConstPipeline;
 struct Taken {
@@ -66,10 +75,12 @@ struct Taken {
 };
 
 // A dispatch's, the ranges' words beside it as a Taken's
-struct Constants {
+struct DispatchTaken {
     Range ranges[kMaxUboRanges];
     uint32_t ubos[2 * kMaxVertexBuffers];
     uint32_t rangeCount, uboWords;
+    uint32_t stored, pad;
+    uint32_t descriptors[kMaxVertexBuffers][16];
 };
 
 struct Refusal {
@@ -100,6 +111,8 @@ struct Refusal {
         kTwoTables,            // the stages' device buffers at N0 of the one table are not one
         kLong,                 // buffer N0
         kNoBases,              // the kernel's BASES are in no range
+        kNoStored,             // nothing bound at N0, a device buffer of the kernel's
+        kStoredShort,          // buffer N0 declared as N1 bytes, N2 bound
     };
     uint32_t what = kNone;
     uint32_t stage = 0;        // 1: the fragment stage's
@@ -111,7 +124,7 @@ struct Refusal {
     Refusal fetch##WHO(const Vertices& v, VertexFetch* fetch);                                \
     /* WORDS has room for kWords */                                                           \
     Refusal take##WHO(const Draw& draw, Taken* out, VertexFetch* fetch, uint32_t* words);     \
-    Refusal constants##WHO(const Stage& s, Constants* out, uint32_t* words);
+    Refusal dispatch##WHO(const Dispatch& d, DispatchTaken* out, uint32_t* words);
 ARCTURUS_ENGINE_DRAW_BUFFERS(Cpp)
 ARCTURUS_ENGINE_DRAW_BUFFERS()
 #ifdef ARCTURUS_ENGINE_RUST
@@ -122,6 +135,7 @@ ARCTURUS_ENGINE_DRAW_BUFFERS(Rust)
 // What is bound of B as numbers, TO having kMaxVertexBuffers, and a stage's constants of them
 Span<Bound> boundOf(const Bindings& b, Bound* to);
 Stage constantsOf(const Kernel& k, uint64_t program, Span<Bound> bound);
+Dispatch dispatchOf(const Kernel& k, uint64_t program, Span<Bound> bound, uint64_t hole);
 
 // CONSTANTS: the constlen of the stage it is of
 std::string words(const Refusal& r, const char* stage, uint32_t constants);

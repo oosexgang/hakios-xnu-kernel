@@ -652,10 +652,11 @@ Refusal blendRust(const ColorBlend& b, bool floats, bool given, bool second) {
 namespace draw_buffers {
 
 static_assert(sizeof(Bound) == 40 && offsetof(Bound, bytes) == 24 && sizeof(Stage) == 104 && offsetof(Stage, program) == 48 && offsetof(Stage, dataUbo) == 68 &&
-                  offsetof(Stage, bases) == 80 && sizeof(Constants) == 1536 && offsetof(Constants, rangeCount) == 1528 &&
+                  offsetof(Stage, bases) == 80 && sizeof(Dispatch) == 136 && offsetof(Dispatch, hole) == 120 && sizeof(DispatchTaken) == 3528 &&
+                  offsetof(DispatchTaken, rangeCount) == 1528 && offsetof(DispatchTaken, descriptors) == 1544 && sizeof(KernelBuf) == 8 &&
                   sizeof(Vertices) == 64 && offsetof(Vertices, how) == 32 && sizeof(Draw) == 288 && offsetof(Draw, fsStoredFrom) == 272 &&
                   sizeof(Taken) == 5064 && offsetof(Taken, rangeCount) == 3056 && offsetof(Taken, descriptors) == 3080 && sizeof(Refusal) == 56 &&
-                  Refusal::kNoBases == 25 && sizeof(VertexDescriptor) == 744 && offsetof(VertexDescriptor, layouts) == 372 && sizeof(KernelUboRange) == 16 &&
+                  Refusal::kStoredShort == 27 && sizeof(VertexDescriptor) == 744 && offsetof(VertexDescriptor, layouts) == 372 && sizeof(KernelUboRange) == 16 &&
                   kWords == 2048 && kMaxUboRanges == 32 && kMaxVertexBuffers == 31 && kMaxVertexAttributes == 31,
               "rust/src/draw_buffers.rs");
 
@@ -664,9 +665,9 @@ Refusal fetchRust(const Vertices& v, VertexFetch* fetch) {
     arcturus_rs_draw_fetch(&v, fetch, &refused);
     return refused;
 }
-Refusal constantsRust(const Stage& s, Constants* out, uint32_t* words) {
+Refusal dispatchRust(const Dispatch& d, DispatchTaken* out, uint32_t* words) {
     Refusal refused;
-    arcturus_rs_dispatch_constants(&s, out, words, &refused);
+    arcturus_rs_dispatch_take(&d, out, words, &refused);
     return refused;
 }
 Refusal takeRust(const Draw& draw, Taken* out, VertexFetch* fetch, uint32_t* words) {
