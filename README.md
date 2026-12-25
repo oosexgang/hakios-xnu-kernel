@@ -10,13 +10,6 @@ It is made from `xnu-12377.121.6` and runs Darwin 26 and 27.
 There are no Apple files here: no firmware, no IPSW, no system image, no screenshot. You make them on your own machine
 from files you have.
 
-| What | State |
-| --- | --- |
-| Darwin 27.2 (24B119) | Home screen on a Snapdragon 780G phone, booted from RAM, drawn in software (`gpu=0`). Lock screen in QEMU. |
-| Darwin 26.6.2 (23G90) | Home screen on the same phone, first on 31 October 2026. |
-| Written, not yet seen on a phone | Bluetooth (`bt=2`), the kernel's own UFS driver (`phone_perf`), one image for a phone, iOS as an Android GSI (`gsi/`). Covered by the host tests and, where possible, by QEMU. |
-| Not working | What Darwin draws with the GPU (app icons, Liquid Glass) while the GPU is off. |
-
 "Seen on a phone", "runs in QEMU" and "passes the host tests" are three different things here.
 
 Documentation: [doc/README.md](doc/README.md), in Simplified Chinese: [中文](doc/README.md#中文).
@@ -210,15 +203,6 @@ For a change to the kernel also `makedefs/verify.sh` (the release and the patche
   * Nothing of Apple's, of a phone maker's or of a vendor's is committed: `tools/check-publishable.sh` looks.
 
 More: [CONTRIBUTING.md](.github/CONTRIBUTING.md).
-
-## Developers
-
-  * @oodze
-  * @netusd
-  * @chainarb
-  * @wryzzew
-  * @hxfuxyyXD
-  * 🇨🇳 @hualuo520, Rhaenja Hun｜杭润嘉, Developer / Sponsor
 
 ## License
 
