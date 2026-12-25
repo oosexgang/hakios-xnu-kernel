@@ -167,6 +167,7 @@ static bool there_is_a_board;
 static uint32_t pipe_registers[0x400], ctl_registers[0x400], intf_registers[0x400];
 static volatile uint32_t fetched;       /* where the panel's pipe reads the frame from: taken at a refresh */
 static volatile bool refreshing;
+static volatile bool refresh_held;      /* the panel takes no flush for now */
 
 extern "C" {
 const struct darwin_board * darwin_board(void) { return there_is_a_board ? &the_board : NULL; }
@@ -205,7 +206,7 @@ static void *
 refreshes(void *)
 {
 	while (refreshing) {
-		if (__atomic_load_n(&ctl_registers[CTL_FLUSH / 4], __ATOMIC_ACQUIRE) != 0) {
+		if (!refresh_held && __atomic_load_n(&ctl_registers[CTL_FLUSH / 4], __ATOMIC_ACQUIRE) != 0) {
 			fetched = pipe_registers[SSPP_SRC0_ADDR / 4];
 			__atomic_store_n(&ctl_registers[CTL_FLUSH / 4], 0, __ATOMIC_RELEASE);
 		}
@@ -800,6 +801,37 @@ flipping(void)
 		darwin_display_poll_settle();
 		CHECK(surfaces_there() == 1, "after frame %d: %u surfaces, and one on the panel", i, surfaces_there());
 	}
+	/* one on the panel and the next on its way: how long the first is still read is what is left of the refresh, and nothing
+	 * is said close to one, of another surface, or once the panel has taken the frame */
+	MiniIOSurface * on = filled(200, 200, RED), * next = filled(200, 200, BLUE), * other = filled(200, 200, GREEN);
+
+	on->scanoutPhys = 0xb0600000ull, next->scanoutPhys = 0xb0700000ull;
+	fake_physical(on->scanoutPhys, on->kpixels, on->info.allocSize);
+	fake_physical(next->scanoutPhys, next->kpixels, next->info.allocSize);
+	shown(client, swap().set(0, on));
+	refresh_held = true;
+	shown(client, swap().set(0, next));
+	gPanel.period = usToAbs(1000000);
+	gPanel.start = mach_absolute_time() + usToAbs(500000);
+	gPanel.ok = true;
+	const uint32_t left = darwin_display_settle_us(on);
+	CHECK(left > 100000 && left < 500000, "half a second to the refresh, %u us said", left);
+	CHECK(darwin_display_settle_us(next) > 100000 && darwin_display_settle_us(NULL) > 100000, "the one on its way");
+	CHECK(darwin_display_settle_us(other) == 0, "a surface the panel has nothing to do with");
+	gPanel.start = mach_absolute_time() - gPanel.period;
+	CHECK(darwin_display_settle_us(on) == 0, "a refresh is due now");
+	gPanel.ok = false;
+	CHECK(darwin_display_settle_us(on) == 0, "no refresh known");
+	gPanel.ok = true;
+	refresh_held = false;
+	usleep(5000);
+	darwin_display_poll_settle();
+	gPanel.start = mach_absolute_time() + usToAbs(500000);
+	CHECK(on->shownReading == 0 && darwin_display_settle_us(on) == 0 && darwin_display_settle_us(next) == 0, "the panel has taken it");
+	gPanel = {};
+	MiniIOSurfaceDrop(on);
+	MiniIOSurfaceDrop(next);
+	MiniIOSurfaceDrop(other);
 	closed(client);
 	CHECK(surfaces_there() == 1, "the one on the panel is held though its maker is gone: %u", surfaces_there());
 	/* back to the loader: the other processors are stopped, nothing may wait */

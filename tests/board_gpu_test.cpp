@@ -164,6 +164,7 @@ kernel_thread_start_priority(thread_continue_t continuation, void * parameter, i
 extern "C" void darwin_tl(const char *, ...) { }
 void darwin_boot_progress(uint32_t, uint32_t) { }
 void darwin_display_poll_settle(void) { }
+uint32_t darwin_display_settle_us(const void *) { return 0; }
 static unsigned shown;                                  /* pictures put on the panel, and the last one's size */
 static uint32_t shown_width, shown_height;
 void MiniIOMobileFramebufferPanel(uint32_t * width, uint32_t * height) { *width = 64; *height = 32; }

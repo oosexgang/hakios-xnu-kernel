@@ -313,6 +313,7 @@ public:
 	void flipStart(void);
 	unsigned flipBack(void);
 	bool pollFlipSettle(void);
+	uint32_t flipDueUs(const void * surface);
 	void flipSettle(void);
 	void flipShow(unsigned buffer);
 	void flipShowSurface(MiniIOSurface * s, uint64_t address);

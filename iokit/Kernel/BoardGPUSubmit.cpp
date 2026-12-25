@@ -41,9 +41,15 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 	/*
 	 * A surface this submission draws into that the display's driver is copying to the panel right now: waited for, the
 	 * lock let go meanwhile (MiniIOSurface shownReading). A copy takes some 10 ms at most; past GPU_SHOWN_WAIT_MS the
-	 * submission goes on all the same, as before.
+	 * submission goes on all the same, as before. A surface shown from where it is stays until the panel has refreshed,
+	 * and when that is the display's driver knows: slept until then, not looked for every 100 us -- the window server
+	 * waits so for 13 ms of every frame of a 60 Hz animation.
 	 */
-	for (uint32_t waited = 0; waited < GPU_SHOWN_WAIT_MS * 10; waited++) {
+	uint64_t shownUntil;
+
+	clock_interval_to_deadline(GPU_SHOWN_WAIT_MS, NSEC_PER_MSEC, &shownUntil);
+	for (uint32_t waited = 0; waited == 0 || mach_absolute_time() < shownUntil; waited++) {
+		const void * surface = NULL;
 		bool reading = false;
 
 		for (uint32_t i = 0; i < request->nr_bos && !reading; i++) {
@@ -52,6 +58,7 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 
 			reading = b != NULL && b->surface != NULL && b->surface->shownReading != 0 &&
 			    ((flags & MSM_SUBMIT_BO_WRITE) != 0 || (flags & (MSM_SUBMIT_BO_READ | MSM_SUBMIT_BO_WRITE)) == 0);
+			surface = reading ? b->surface : NULL;
 		}
 		if (!reading) {
 			break;
@@ -61,7 +68,7 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 		}
 		IOLockUnlock(gGPULock);
 		if (waited != 0) {
-			delay_for_interval(100, NSEC_PER_USEC);
+			delay_for_interval(MAX(darwin_display_settle_us(surface), 100u), NSEC_PER_USEC);
 		}
 		darwin_display_poll_settle();
 		IOLockLock(gGPULock);

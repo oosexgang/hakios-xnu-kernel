@@ -28,6 +28,10 @@ tags yet, so the current work is one section.
   of one after another, and loses the branches it does not take before anything else is done to it. On a Mac, with a shader like it, one
   takes 17 ms instead of 32, and the code that comes out is the same. **Not seen on a phone yet.**
 
+- **The processor sleeps while the panel still shows a frame.** The window server draws a frame ahead, and the kernel holds its work until the
+  panel has let go of the surface it goes into: some 13 ms of every frame of a 60 Hz animation, looked for every 100 us. When the panel's next
+  refresh is, the display's driver knows, and it is slept until then. **Not seen on a phone yet.**
+
 - **Packed vertex formats.** A vertex descriptor may name `Int1010102Normalized`, `UInt1010102Normalized` and `FloatRG11B10`:
   a draw with one was refused before. Every vertex format Metal has but `FloatRGB9E5`, which Adreno's vertex fetch cannot
   read, is now compared with a Mac's GPU to the last bit but one. **Not seen on a phone yet.**

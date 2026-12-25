@@ -320,6 +320,8 @@ static TUNABLE(uint32_t, gScanLeadUs, "fb_scan_lead", 2000);
 
 struct panel_scan gPanel;               /* (its fields: MiniIOMobileFramebuffer.h) */
 #define SCAN_MARGIN_US  250             /* kept between a band's writing and the readout of it */
+#define FLIP_EARLY_US   200             /* a flush may be taken so long before the model's refresh ... */
+#define FLIP_LATE_US    500             /* ... and so long after it: looked at every 100 us in between */
 
 uint64_t
 usToAbs(uint64_t us)
@@ -1170,6 +1172,36 @@ IOMobileFramebuffer::pollFlipSettle(void)
 	return false;
 }
 
+/*
+ * How long until the frame flushed last can be on the panel, and SURFACE (NULL: any) off it for that: the panel takes a
+ * flush at a refresh, and when the next one is the model knows (gPanel). 0 close before a refresh and just after one,
+ * when the flush's bit may clear at any moment, and where nothing is known of either: then the bit is looked at.
+ */
+uint32_t
+IOMobileFramebuffer::flipDueUs(const void * surface)
+{
+#if DARWIN_GSI
+	(void) surface;
+	return 0;
+#else
+	bool waits;
+
+	if (fFlipQuiescing || fFlipLock == NULL || !fGraphics || fFlipCount == 0) {
+		return 0;
+	}
+	IOLockLock(fFlipLock);
+	waits = (fPending != FLIP_NONE || fPendingSurface != NULL) &&
+	    (surface == NULL || surface == fFrontSurface || surface == fPendingSurface);
+	IOLockUnlock(fFlipLock);
+	if (!waits || !gPanel.ok || gPanel.period == 0) {
+		return 0;
+	}
+	const uint64_t now = mach_absolute_time(), left = micros(scanNextStart(now) - now), period = micros(gPanel.period);
+
+	return left > FLIP_EARLY_US && left + FLIP_LATE_US < period ? (uint32_t) (left - FLIP_EARLY_US) : 0;
+#endif
+}
+
 void
 IOMobileFramebuffer::flipSettle(void)
 {
@@ -1191,11 +1223,11 @@ IOMobileFramebuffer::flipSettle(void)
 		bool taken = false;
 #endif
 
-		for (uint32_t waited = 0; waited < 250 && !taken; waited++) {          /* (25 ms: three refreshes) */
-			taken = flipTaken();
-			if (!taken) {
-				delay_for_interval(100, NSEC_PER_USEC);
-			}
+		const uint64_t until = mach_absolute_time() + usToAbs(25000);           /* (three refreshes) */
+		while (!taken && !(taken = flipTaken()) && mach_absolute_time() < until) {
+			const uint32_t due = flipDueUs(NULL);
+
+			delay_for_interval(MAX(due, 100u), NSEC_PER_USEC);
 		}
 		fStatFlushLate += !taken;
 		MiniIOSurface * drop = NULL;
@@ -1448,6 +1480,12 @@ darwin_display_poll_settle(void)
 	if (gFlipping != NULL) {
 		gFlipping->pollFlipSettle();
 	}
+}
+
+extern "C" uint32_t
+darwin_display_settle_us(const void * surface)
+{
+	return gFlipping != NULL ? gFlipping->flipDueUs(surface) : 0;
 }
 
 extern "C" void

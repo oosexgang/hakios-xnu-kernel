@@ -20,6 +20,11 @@ void MiniIOMobileFramebufferPanel(uint32_t *width, uint32_t *height);
 void darwin_boot_progress(uint32_t done, uint32_t expected);
 /* If the panel has taken the frame flushed last, the surface that was on it before is let go: the GPU may draw into it again. */
 void darwin_display_poll_settle(void);
+/*
+ * How long that will be for SURFACE (a MiniIOSurface; NULL: for any), in microseconds, a little less than the panel's next refresh is away:
+ * 0 where it may be at any moment, or nobody can say. Whoever waits sleeps so long before looking again and again.
+ */
+uint32_t darwin_display_settle_us(const void *surface);
 
 /* ---- where the panel's own refresh is (bsd/dev/board/video/display_scan.c) ---- */
 
