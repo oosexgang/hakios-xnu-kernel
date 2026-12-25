@@ -104,6 +104,7 @@ phone only.
 | `gsi/image/verify.py` | A finished image compared with what went into it |
 | `gsi/image/start.sh`, `darwin.rc`, `darwin.cil`, `secilc.c`, `klog.c` | What runs on the phone at boot |
 | `gsi/install.sh` | The image onto a phone over adb, by `dsuput`: the check before, the logs after |
+| `gsi/try-gpu.sh` | Whether the engine can draw with a phone's Vulkan driver, with nothing installed on it |
 | `gsi/image/dsuput.c` | Installs the image where gsid will not ([gsi-internals.md](gsi-internals.md#without-gsid-dsuput)) |
 | `gsi/sdk.sh` | Finds the NDK and the SDK, on Linux and on a Mac |
 | `gsi/kernel/`, `drivers/`, `iokit/`, `pexpert/`, `config/` | Layer 1's own code; the rest of it is the kernel every phone has |
@@ -129,6 +130,28 @@ and `ARCTURUS_SEED=DIR` puts the ones of an earlier run of the same build into t
 
 `GSI_GPU=gpud` is Metal on any phone whose Vulkan is good enough: `darwin-gpud` over `reims-vgpu`, a project of its own
 whose checkout has to be given. `GSI_ARCTURUS=1` adds the engine to it.
+
+What draws with an image of `GSI_GPU=arcturus`, by the phone's GPU:
+
+| GPU | Phones, for example | By itself | Asked for, with `vulkan` |
+| --- | --- | --- | --- |
+| Adreno 6xx | Snapdragon 6xx to 8xx up to 2022 | The engine's own packets, through kgsl | The engine through Vulkan |
+| Adreno 7xx and later | Snapdragon 8 Gen 1 and later | OpenGL ES, CoreAnimation alone | The engine through Vulkan |
+| Mali | Pixel 6 to 9 (Tensor), Dimensity, Helio, Exynos | OpenGL ES, CoreAnimation alone | The engine through Vulkan |
+| PowerVR, Xclipse | Pixel 10, some Helio; Exynos 2200 and later | OpenGL ES, CoreAnimation alone | The engine through Vulkan |
+
+**The last column has not been seen on a phone yet**: how to ask for it, and what it says of itself, is in
+[gsi-internals.md](gsi-internals.md#arcturus-engine-over-vulkan). Whether a phone's driver is good enough can be found out
+without installing anything and without root:
+
+```bash
+make -C arcturus compare MESA=1 RUST=1     # on a Mac
+gsi/try-gpu.sh scenes scenes.arv           # the engine's test scenes, written down there
+gsi/try-gpu.sh scenes.arv report.txt       # and drawn by the phone adb sees
+```
+
+The report has a line for each scene the driver drew otherwise than a Mac's GPU, or not at all. It is what to send for a
+phone that is not in the table's examples.
 
 ## What is not in it
 

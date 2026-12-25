@@ -3,6 +3,7 @@
  * (osfmk/gsi/gsi_gpu.h says what each side says).
  *
  *   darwin-gpud RAM-FD RAM-PHYS RAM-BYTES CHANNELS PANEL-WIDTH PANEL-HEIGHT [SCANOUT-FD]
+ *   darwin-gpud --try SCENES         whether Arcturus Engine can draw with this phone's Vulkan driver (vulkan.cpp)
  *
  * There are five ways to the GPU, a file each; here is which is taken. DARWIN_GPU (gsi/image/start.sh) asks for one:
  *
@@ -114,8 +115,12 @@ gpud_gles_or_fail(int channels)
 int
 main(int argc, char **argv)
 {
+	if (argc == 3 && strcmp(argv[1], "--try") == 0) {
+		return vulkan_try(argv[2]);
+	}
 	if (argc != 7 && argc != 8) {
-		fprintf(stderr, "usage: darwin-gpud RAM-FD RAM-PHYS RAM-BYTES CHANNELS PANEL-WIDTH PANEL-HEIGHT [SCANOUT-FD]\n");
+		fprintf(stderr, "usage: darwin-gpud RAM-FD RAM-PHYS RAM-BYTES CHANNELS PANEL-WIDTH PANEL-HEIGHT [SCANOUT-FD]\n"
+		    "       darwin-gpud --try SCENES\n");
 		return 2;
 	}
 	/* the display's memory (gsi_gpu.h): the GPU's for good where it is kgsl's or kbase's, else of no use here */

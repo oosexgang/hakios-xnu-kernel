@@ -31,7 +31,7 @@
 
 #include "gpud.h"
 #include "gsi_gpu.h"
-#include "vulkan/driver/serve.hpp"
+#include "vulkan/driver/replay.hpp"
 
 namespace vk = arcturus::engine::vulkan;
 
@@ -388,12 +388,12 @@ channel_main(void *arg)
 } // namespace
 
 /*
- * The region made and tried on the GPU (serve.hpp, regionWorks), the channels served: its descriptor, or -1. The first
- * of three kinds of memory that works is taken: a buffer of Android's the processors cache, which a GPU that sees their
- * caches can be given; one they do not; and a file of memory taken by its address.
+ * The region made and tried on the GPU (serve.hpp, regionWorks): its descriptor, or -1. The first of three kinds of memory
+ * that works is taken: a buffer of Android's the processors cache, which a GPU that sees their caches can be given; one they
+ * do not; and a file of memory taken by its address.
  */
-int
-vulkan_start(int channels, uint64_t *region_size)
+static int
+make_region()
 {
 	static const struct {
 		const char *what;
@@ -427,25 +427,92 @@ vulkan_start(int channels, uint64_t *region_size)
 		}
 		given.compiled = &compiled;
 		region = std::make_unique<vk::Region>(given);
-		if (const char *path = getenv("DARWIN_VULKAN_PIPELINES")) {
-			pthread_t t;
-			read_pipelines(path);
-			pthread_create(&t, nullptr, write_pipelines, (void *)path);
-		}
-		for (int i = 0; i < channels; i++) {
-			pthread_t t;
-			pthread_attr_t attr;
-			pthread_attr_init(&attr);
-			/* (a driver compiles its shaders on the caller's stack) */
-			pthread_attr_setstacksize(&attr, 1024 * 1024);
-			if (pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(GSI_GPU_GPUD_CHANNEL_FD + i)) != 0) {
-				say("channel %d has no thread", i);
-			}
-			pthread_attr_destroy(&attr);
-		}
 		say("%s; the region: %" PRIu64 " MB, %s", device.c_str(), mb, kind.what);
-		*region_size = bytes;
 		return m.fd;
 	}
 	return -1;
+}
+
+int
+vulkan_start(int channels, uint64_t *region_size)
+{
+	const int fd = make_region();
+
+	if (fd < 0) {
+		return -1;
+	}
+	if (const char *path = getenv("DARWIN_VULKAN_PIPELINES")) {
+		pthread_t t;
+		read_pipelines(path);
+		pthread_create(&t, nullptr, write_pipelines, (void *)path);
+	}
+	for (int i = 0; i < channels; i++) {
+		pthread_t t;
+		pthread_attr_t attr;
+		pthread_attr_init(&attr);
+		/* (a driver compiles its shaders on the caller's stack) */
+		pthread_attr_setstacksize(&attr, 1024 * 1024);
+		if (pthread_create(&t, &attr, channel_main, (void *)(intptr_t)(GSI_GPU_GPUD_CHANNEL_FD + i)) != 0) {
+			say("channel %d has no thread", i);
+		}
+		pthread_attr_destroy(&attr);
+	}
+	*region_size = region->is().bytes;
+	return fd;
+}
+
+/*
+ * darwin-gpud --try SCENES: no kernel and no iOS, only whether the phone's driver draws the engine's test scenes as they
+ * should come out (arcturus/vulkan/driver/replay.hpp). 0: every one of them; else 1. The report is on the standard output.
+ */
+int
+vulkan_try(const char *path)
+{
+	std::vector<uint8_t> file;
+	std::string why;
+	unsigned scenes = 0, same = 0, near = 0, wrong = 0, refused = 0;
+
+	FILE *f = fopen(path, "re");
+	if (f == nullptr) {
+		say("%s: %s", path, strerror(errno));
+		return 1;
+	}
+	uint8_t part[65536];
+	for (size_t n; (n = fread(part, 1, sizeof(part), f)) != 0;) {
+		file.insert(file.end(), part, part + n);
+	}
+	fclose(f);
+	if (make_region() < 0) {
+		printf("this phone's Vulkan driver cannot be used\n");
+		return 1;
+	}
+	std::unique_ptr<vk::Link> link = vk::openOverRegion(nullptr, *region, &why);
+	if (link == nullptr) {
+		printf("%s\n", why.c_str());
+		return 1;
+	}
+	const vk::Caps &c = link->caps();
+	printf("%s: has %#x, shaders %#x, features %#x, samples %#x, aligned to %u and %u\n", link->device(), c.has, c.shaders, c.features,
+	    c.samples, c.uniformAlign, c.storageAlign);
+	const bool whole = vk::replay(file, *link, [&](const vk::Verdict &v) {
+		scenes++;
+		if (!v.refused.empty()) {
+			refused++;
+			printf("not drawn  %s: %s\n", v.scene.c_str(), v.refused.c_str());
+		} else if (v.far != 0) {
+			/* (where an edge falls and how a filter rounds is a GPU's own affair, up to a point) */
+			const bool few = v.far * 100 <= v.words;
+			(few ? near : wrong)++;
+			printf("%s %s: %" PRIu64 " words of %" PRIu64 " are others, the first %s\n", few ? "nearly    " : "WRONG     ", v.scene.c_str(),
+			    v.far, v.words, v.first.c_str());
+		} else {
+			same++;
+		}
+		fflush(stdout);
+	}, &why);
+	if (!whole) {
+		printf("%s\n", why.c_str());
+	}
+	printf("%u scenes: %u the same, %u nearly, %u wrong, %u not drawn\n", scenes, same, near, wrong, refused);
+	return whole && scenes != 0 && wrong == 0 && refused == 0 ? 0 : 1;
 }

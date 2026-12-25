@@ -27,6 +27,8 @@ tags yet, so the current work is one section.
   the Mac's own GPU draws them. **No real Vulkan driver and no phone has run it yet**, and nothing chooses it by itself.
   In the GSI it can be asked for: `touch /data/local/tmp/darwin/vulkan` on the phone, and `darwin-gpud` draws with the driver
   Android has. See [gsi-internals.md](gsi/gsi-internals.md#arcturus-engine-over-vulkan).
+  `gsi/try-gpu.sh` has any phone with Android 11 draw the engine's test scenes with nothing installed on it, and says which
+  came out wrong.
 
 - **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
   compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it
