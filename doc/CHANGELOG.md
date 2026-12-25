@@ -6,6 +6,14 @@ tags yet, so the current work is one section.
 
 ## Unreleased: one image for a phone, a phone's own repository, Bluetooth, the kernel's own UFS driver
 
+- **All of iOS from the phone's storage, and its animations with fewer stops.** Apple's own launchd was process 1 with 726 of
+  its 732 jobs on a POCO X5 Pro on 2026-12-25; the engine drew on the GPU. Three things held frames up. The compiled shaders were
+  thrown away at every build, as the archives they are keyed by had their dates in them: the window server compiled for 35 seconds
+  of a run, for 0.1 now. Each draw was recorded by the thread that animates, 25 us of it; a thread of the engine's own does that now
+  (`metal_defer=0`: as before) and the caller spends 8. And with that thread a surface could reach the panel ahead of its own drawing, which
+  then waited 30 ms for the panel: `-commit` returns once the kernel has the work. In the 0.7 s after a gesture 76 to 93 % of
+  the frames came within 18 ms. What is left is mostly SpringBoard's main thread, busy for 50 to 230 ms when an application opens.
+
 - **The stencil of a multisample pass is resolved, and a depth texture takes its rows from the processor.** A pass that asked for its
   stencil to be resolved was drawn without that; now the sample Metal names is taken, its first or the one its depth
   filter chooses. `-replaceRegion:` and `-getBytes:` of a depth texture were refused, always for Depth16Unorm and on an Adreno for every
@@ -13,7 +21,7 @@ tags yet, so the current work is one section.
 
 - **All of iOS, started the way an iPhone starts it.** `mkimage26.py --whole` makes an image of the whole system: every program,
   language and font of the IPSW but the setup assistant, 10.8 GB of 27.2 as APFS compresses it. Apple's `/sbin/launchd` is the first
-  process, with Apple's own job list (727 of its 732 jobs; `stockjobs.py` names the five and says why). Nothing of ours is in
+  process, with Apple's own job list (726 of its 732 jobs; `stockjobs.py` names the six and says why). Nothing of ours is in
   that image but links to `/darwin`, the small volume the kernel started from. The kernel does itself what our `init` did
   before: it changes the root to the system (`root_apfs=ufs_dsu`), keeps the small volume at `/darwin`, and fills a new
   `/private/var` from a template. It is too big for a phone's RAM, so it lies in the room Android makes for a second

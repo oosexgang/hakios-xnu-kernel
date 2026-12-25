@@ -78,25 +78,33 @@ public:
     void post(std::shared_ptr<std::atomic<int>> pending, std::function<void()> f) {
         reapRetired();
         pending->fetch_add(1);
+        bool wake;
         {
             std::lock_guard<std::mutex> g(m_);
             q_.push_back(Job{std::move(pending), std::move(f)});
+            wake = asleep_;
+            asleep_ = false;
         }
-        more_.notify_one();
+        // (a wake is a system call: none for the draws that come while the thread is at work, which are nearly all)
+        if (wake) more_.notify_one();
     }
     // until the jobs posted for one command buffer are done
     void drain(std::atomic<int>* pending) {
         if (pending->load() == 0 || mine()) return;
         reapRetired();
         std::unique_lock<std::mutex> g(m_);
+        waiting_++;
         done_.wait(g, [&] { return pending->load() == 0; });
+        waiting_--;
     }
     // until every job is done (before the caller records something itself)
     void drainAll() {
         if (mine()) return;
         reapRetired();
         std::unique_lock<std::mutex> g(m_);
+        waiting_++;
         done_.wait(g, [&] { return q_.empty() && !busy_; });
+        waiting_--;
     }
     // whether this is its own thread: what is done there is done at once. (Another queue's thread is a caller like any)
     bool mine() const { return worker_ == this; }
@@ -123,24 +131,39 @@ private:
 #endif
         worker_ = this;
         std::unique_lock<std::mutex> g(m_);
+        std::deque<Job> taken;
         for (;;) {
-            more_.wait(g, [this] { return quit_ || !q_.empty(); });
+            while (!quit_ && q_.empty()) {
+                asleep_ = true;
+                more_.wait(g);
+            }
+            asleep_ = false;
             if (q_.empty()) return;
-            Job j = std::move(q_.front());
-            q_.pop_front();
+            // (all there are at once: the lock is taken once for them, not twice for each)
+            taken.swap(q_);
             busy_ = true;
             g.unlock();
-            j.f();
+            while (!taken.empty()) {
+                Job j = std::move(taken.front());
+                taken.pop_front();
+                j.f();
+                j.f = nullptr;   // (what it holds is let go before anybody is told that it is done)
+                if (j.pending->fetch_sub(1) == 1) {
+                    // (a command buffer's last: whoever waits for that one goes on, the others' jobs still to come)
+                    std::lock_guard<std::mutex> l(m_);
+                    if (waiting_ != 0) done_.notify_all();
+                }
+            }
             g.lock();
-            j.pending->fetch_sub(1);
             busy_ = false;
-            done_.notify_all();
+            if (waiting_ != 0) done_.notify_all();
         }
     }
     std::mutex m_;
     std::condition_variable more_, done_;
     std::deque<Job> q_;
-    bool busy_ = false, quit_ = false;
+    bool busy_ = false, quit_ = false, asleep_ = false;
+    int waiting_ = 0;   // how many wait for done_
     static thread_local const Deferrer* worker_;   // whose thread this is, if any's
     std::thread thread_;   // last: started once the members above exist
 };

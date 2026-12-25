@@ -631,6 +631,7 @@ HM_REFUSES_OUT_LOUD
 			}
 			[waits release];
 			arcturus_engine_cb_commit(_cb, hm_completed, self);
+			arcturus_engine_cb_wait_scheduled(_cb);
 			dispatch_semaphore_signal(_sent);
 			[self darwinDeliverScheduled];
 			[self release];
@@ -641,6 +642,14 @@ HM_REFUSES_OUT_LOUD
 		const double began = hm_fps_on() ? hm_now() : 0.0;
 
 		arcturus_engine_cb_commit(_cb, hm_completed, self);
+		/*
+		 * Until it has reached the kernel, with deferred recording too: the window server hands the surface to the display
+		 * right after this. The display knows only of work it has been given, so it put the surface on the panel as an
+		 * earlier buffer of the frame had left it; this buffer, which draws into it, then waited in the kernel for the
+		 * panel to let the surface go, which it does for a newer frame alone: 30 ms, GPU_SHOWN_WAIT_MS, some 25 times a second
+		 * (POCO X5 Pro, 2026-12-25). The recording has been going on beside the caller all along: what is left is its end.
+		 */
+		arcturus_engine_cb_wait_scheduled(_cb);
 		if (began != 0.0) hm_fps_commit(hm_now() - began);
 		if (_sent != NULL) dispatch_semaphore_signal(_sent);
 	}

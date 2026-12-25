@@ -65,11 +65,12 @@ HM_REFUSES_OUT_LOUD
 		return nil;
 	}
 	{
-		/* boot-arg metal_defer=1: deferred recording by a thread of arcturus-engine's own (off by default: backboardd's
-		 * swap runs right after -commit before a deferred thread reaches BoardGPU, causing scanout/shownWaits races). */
-		if (hm_boot_arg_set("metal_defer=1")) {
+		/* Deferred recording, by a thread of arcturus-engine's own: the window server's render thread spends 8 us on a draw
+		 * where it spent 25 (POCO X5 Pro, 2026-12-25). -commit returns once the kernel has the work (darwinCommitNow), so that
+		 * the display never shows a surface ahead of it. Boot-arg metal_defer=0: each draw recorded by its caller. */
+		if (!hm_boot_arg_set("metal_defer=0")) {
 			arcturus_engine_queue_set_deferred(_queue, 1);
-			HM_ONCE("command buffers recorded deferred, by a thread of arcturus-engine's (metal_defer=1)\n");
+			HM_ONCE("command buffers recorded deferred, by a thread of arcturus-engine's (metal_defer=0: by the caller)\n");
 		}
 	}
 	_device = [device retain];
