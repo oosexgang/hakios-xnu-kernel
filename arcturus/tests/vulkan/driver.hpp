@@ -24,6 +24,8 @@ std::unique_ptr<Transport> openFar(std::string* why);
 bool asked();
 // its vkGetInstanceProcAddr, for openDriver
 void* driver();
+// how many pipelines were compiled since the last call: not found in the cache that came with them
+unsigned compiledAnew();
 // what a driver that was given up on left behind is forgotten: the next one may open
 void forget();
 // an AHardwareBuffer is an address here, and all of them this long

@@ -140,7 +140,9 @@ struct VkFramebuffer_T {
     std::vector<VkImageView> views;
     uint32_t width, height;
 };
-struct VkPipelineCache_T {};
+struct VkPipelineCache_T {
+    std::set<uint64_t> compiled;   // a number for each pipeline
+};
 struct VkPipeline_T {
     VkPipelineBindPoint point;
     VkPipelineLayout_T layout;

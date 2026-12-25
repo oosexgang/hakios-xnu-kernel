@@ -23,7 +23,7 @@ namespace arcturus::engine::vulkan {
     F(BindBufferMemory) F(CreateImage) F(DestroyImage) F(GetImageMemoryRequirements) F(BindImageMemory) F(CreateImageView) F(DestroyImageView)        \
     F(CreateSampler) F(DestroySampler) F(CreateShaderModule) F(DestroyShaderModule) F(CreateDescriptorSetLayout) F(DestroyDescriptorSetLayout)        \
     F(CreatePipelineLayout) F(DestroyPipelineLayout) F(CreateRenderPass) F(DestroyRenderPass) F(CreateFramebuffer) F(DestroyFramebuffer)              \
-    F(CreatePipelineCache) F(DestroyPipelineCache) F(CreateGraphicsPipelines) F(CreateComputePipelines) F(DestroyPipeline) F(CreateDescriptorPool)    \
+    F(CreatePipelineCache) F(DestroyPipelineCache) F(GetPipelineCacheData) F(MergePipelineCaches) F(CreateGraphicsPipelines) F(CreateComputePipelines) F(DestroyPipeline) F(CreateDescriptorPool)    \
     F(ResetDescriptorPool) F(DestroyDescriptorPool) F(AllocateDescriptorSets) F(UpdateDescriptorSets) F(CreateQueryPool) F(DestroyQueryPool)          \
     F(GetQueryPoolResults) F(CreateCommandPool) F(DestroyCommandPool) F(AllocateCommandBuffers) F(ResetCommandPool) F(BeginCommandBuffer)             \
     F(EndCommandBuffer) F(QueueSubmit) F(DeviceWaitIdle) F(CreateFence) F(DestroyFence) F(ResetFences) F(WaitForFences) F(CmdPipelineBarrier)         \

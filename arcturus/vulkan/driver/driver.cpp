@@ -543,6 +543,7 @@ bool Driver::addKernel(const KernelRecord& r) {
         c.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT, c.stage.module = s->module, c.stage.pName = "main", c.stage.pSpecializationInfo = &local;
         c.layout = p.layout;
         ok = failed("a kernel's pipeline", f_.CreateComputePipelines(device_, cache_, 1, &c, nullptr, &p.whole));
+        unshared_++, madeLast_ = std::chrono::steady_clock::now();
     }
     pipelineOf_.emplace(r.id, std::move(p));
     return ok;
@@ -734,6 +735,7 @@ VkPipeline Driver::pipelineFor(Pipeline& p, const TargetKind& kind, VkRenderPass
     c.layout = p.layout, c.renderPass = pass;
     VkPipeline made = VK_NULL_HANDLE;
     failed("a pipeline", f_.CreateGraphicsPipelines(device_, cache_, 1, &c, nullptr, &made));
+    unshared_++, madeLast_ = std::chrono::steady_clock::now();
     p.forTargets.emplace_back(n, made);   // (one the driver refuses is refused once)
     return made;
 }
@@ -877,6 +879,9 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
     ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, ca.commandBufferCount = 1;
     VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VkPipelineCacheCreateInfo cc{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    std::vector<uint8_t> known;
+    if (given_.compiled != nullptr) known = given_.compiled->have();
+    cc.initialDataSize = known.size(), cc.pInitialData = known.data();
     VkResult r = f_.CreateCommandPool(device_, &pc, nullptr, &commands_);
     ca.commandPool = commands_;
     if (r == VK_SUCCESS) r = f_.AllocateCommandBuffers(device_, &ca, &cb_);
@@ -889,10 +894,31 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
     return true;
 }
 
+void Driver::shareCompiled(bool atOnce) {
+    if (given_.compiled == nullptr || unshared_ == 0 || cache_ == VK_NULL_HANDLE) return;
+    if (!atOnce && std::chrono::steady_clock::now() - madeLast_ < std::chrono::seconds(3)) return;
+    unshared_ = 0;
+    // (others have added theirs since this device began)
+    std::lock_guard<std::mutex> g(given_.compiled->adding);
+    const std::vector<uint8_t> known = given_.compiled->have();
+    VkPipelineCacheCreateInfo c{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    if (known.size() < Compiled::kMost) c.initialDataSize = known.size(), c.pInitialData = known.data();
+    VkPipelineCache all = VK_NULL_HANDLE;
+    if (f_.CreatePipelineCache(device_, &c, nullptr, &all) != VK_SUCCESS) return;
+    size_t bytes = 0;
+    std::vector<uint8_t> data;
+    if (f_.MergePipelineCaches(device_, all, 1, &cache_) == VK_SUCCESS && f_.GetPipelineCacheData(device_, all, &bytes, nullptr) == VK_SUCCESS) {
+        data.resize(bytes);
+        if (f_.GetPipelineCacheData(device_, all, &bytes, data.data()) == VK_SUCCESS) data.resize(bytes), given_.compiled->keep(std::move(data));
+    }
+    f_.DestroyPipelineCache(device_, all, nullptr);
+}
+
 Driver::~Driver() {
     if (stuck_) return;   // (nothing may be taken from under a GPU that is still at it)
     if (device_ != VK_NULL_HANDLE && f_.DeviceWaitIdle != nullptr) {
         f_.DeviceWaitIdle(device_);
+        shareCompiled(true);
         for (auto& [id, i] : imageOf_) dropImage(i);
         cleanUp();
         for (const Frame& f : frames_) f_.DestroyFramebuffer(device_, f.frame, nullptr);

@@ -7,6 +7,7 @@
 // trust who writes it. driver.cpp has the device and its things, play.cpp the work.
 #pragma once
 
+#include <chrono>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -14,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "vulkan/driver/compiled.hpp"
 #include "vulkan/driver/vk.hpp"
 #include "vulkan/shader.hpp"
 #include "vulkan/stream.hpp"
@@ -52,6 +54,7 @@ struct Given {
     uint8_t* at = nullptr;          // where this process has it; a whole 64 KB, as BYTES is
     uint64_t bytes = 0;
     void* hardwareBuffer = nullptr; // the AHardwareBuffer it is, or none: then it is taken by its address
+    Compiled* compiled = nullptr;   // the pipelines every device here shares, or none
 };
 
 class Driver final : public Link {
@@ -253,7 +256,12 @@ private:
     uint32_t nextOwn_ = kOwn, nextMemory_ = 1;
     uint32_t slots_ = 0;                                    // the vertex buffers bound so far
     uint32_t zeros_ = 0;                                    // memory of zeros, for a buffer that is none
+    // What this device has compiled goes to the others (given_.compiled) once it has compiled nothing for a while, for asking
+    // the driver for it takes time, and a program compiles all it needs in its first second
+    void shareCompiled(bool atOnce);
     VkPipelineCache cache_ = VK_NULL_HANDLE;
+    uint32_t unshared_ = 0;                 // pipelines made since
+    std::chrono::steady_clock::time_point madeLast_{};
 
     // of the stream being played
     VkCommandPool commands_ = VK_NULL_HANDLE;

@@ -19,7 +19,7 @@ Far::Far(uint64_t bytes, bool hardware) {
     all_ = bytes + Region::kPage;
     base_ = mmap(nullptr, size_t(all_), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
     auto* at = reinterpret_cast<uint8_t*>((uintptr_t(base_) + Region::kPage - 1) / Region::kPage * Region::kPage);
-    given = Given{at, bytes, hardware ? at : nullptr};
+    given = Given{at, bytes, hardware ? at : nullptr, &compiled};
     setHardwareBytes(bytes);
     region = std::make_unique<Region>(given);
     served = std::make_unique<Served>(driver(), *region);

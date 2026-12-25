@@ -737,8 +737,41 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice, const VkFramebufferCr
     return *out = born(f, "framebuffer"), VK_SUCCESS;
 }
 VKAPI_ATTR void VKAPI_CALL DestroyFramebuffer(VkDevice, VkFramebuffer f, const VkAllocationCallbacks*) { gone(f, "framebuffer"); }
-VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineCache(VkDevice, const VkPipelineCacheCreateInfo*, const VkAllocationCallbacks*, VkPipelineCache* out) {
-    return *out = born(new VkPipelineCache_T, "pipeline cache"), VK_SUCCESS;
+// (what a driver gives out begins with VkPipelineCacheHeaderVersionOne: 32 bytes)
+VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineCache(VkDevice, const VkPipelineCacheCreateInfo* i, const VkAllocationCallbacks*, VkPipelineCache* out) {
+    auto* c = new VkPipelineCache_T;
+    if (i->initialDataSize != 0) {
+        const auto* at = static_cast<const uint8_t*>(i->pInitialData);
+        if (i->initialDataSize < 32 || (i->initialDataSize - 32) % 8 != 0 || at[0] != 32) complain("a pipeline cache this driver did not give");
+        for (size_t n = 32; n + 8 <= i->initialDataSize; n += 8) {
+            uint64_t key;
+            memcpy(&key, at + n, 8);
+            c->compiled.insert(key);
+        }
+    }
+    return *out = born(c, "pipeline cache"), VK_SUCCESS;
+}
+VKAPI_ATTR VkResult VKAPI_CALL GetPipelineCacheData(VkDevice, VkPipelineCache c, size_t* bytes, void* data) {
+    const size_t all = 32 + 8 * c->compiled.size();
+    if (data == nullptr) return *bytes = all, VK_SUCCESS;
+    if (*bytes < all) return VK_INCOMPLETE;
+    auto* at = static_cast<uint8_t*>(data);
+    memset(at, 0, 32);
+    at[0] = 32;
+    for (const uint64_t key : c->compiled) at += at == data ? 32 : 8, memcpy(at, &key, 8);
+    return *bytes = all, VK_SUCCESS;
+}
+VKAPI_ATTR VkResult VKAPI_CALL MergePipelineCaches(VkDevice, VkPipelineCache to, uint32_t count, const VkPipelineCache* from) {
+    for (uint32_t i = 0; i < count; i++) to->compiled.insert(from[i]->compiled.begin(), from[i]->compiled.end());
+    return VK_SUCCESS;
+}
+unsigned gAnew = 0;
+void lookUp(VkPipelineCache c, std::initializer_list<const VkPipelineShaderStageCreateInfo*> stages) {
+    uint64_t key = 0;
+    for (const auto* s : stages) {
+        for (const uint32_t w : s != nullptr ? s->module->words : std::vector<uint32_t>{}) key = (key ^ w) * 0x100000001b3ull;
+    }
+    if (c == VK_NULL_HANDLE || c->compiled.insert(key).second) gAnew++;
 }
 VKAPI_ATTR void VKAPI_CALL DestroyPipelineCache(VkDevice, VkPipelineCache c, const VkAllocationCallbacks*) { gone(c, "pipeline cache"); }
 
@@ -767,13 +800,14 @@ uint32_t factorOf(VkBlendFactor f) {
 }
 StencilFace faceOf(const VkStencilOpState& s) { return {uint32_t(s.compareOp), uint32_t(s.failOp), uint32_t(s.depthFailOp), uint32_t(s.passOp), s.compareMask, s.writeMask}; }
 
-VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice d, VkPipelineCache, uint32_t count, const VkGraphicsPipelineCreateInfo* c, const VkAllocationCallbacks*, VkPipeline* out) {
+VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, uint32_t count, const VkGraphicsPipelineCreateInfo* c, const VkAllocationCallbacks*, VkPipeline* out) {
     if (count != 1) complain("one pipeline at a time");
     auto* p = new VkPipeline_T{};
     p->point = VK_PIPELINE_BIND_POINT_GRAPHICS;
     p->layout = *c->layout, p->pass = *c->renderPass;
     const VkPipelineShaderStageCreateInfo *vs = nullptr, *fs = nullptr;
     for (uint32_t i = 0; i < c->stageCount; i++) (c->pStages[i].stage == VK_SHADER_STAGE_VERTEX_BIT ? vs : fs) = &c->pStages[i];
+    lookUp(cache, {vs, fs});
     const uint32_t samples = c->pMultisampleState->rasterizationSamples;
     p->local[0] = p->local[1] = p->local[2] = 1;
     if (!takeStage(p, 0, vs, kVertex, samples) || !takeStage(p, 1, fs, kFragment, samples)) return delete p, VK_ERROR_UNKNOWN;
@@ -864,10 +898,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice d, VkPipelineCac
     }
     return *out = born(p, "pipeline"), VK_SUCCESS;
 }
-VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice d, VkPipelineCache, uint32_t count, const VkComputePipelineCreateInfo* c, const VkAllocationCallbacks*, VkPipeline* out) {
+VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice d, VkPipelineCache cache, uint32_t count, const VkComputePipelineCreateInfo* c, const VkAllocationCallbacks*, VkPipeline* out) {
     if (count != 1) complain("one pipeline at a time");
     auto* p = new VkPipeline_T{};
     p->point = VK_PIPELINE_BIND_POINT_COMPUTE;
+    lookUp(cache, {&c->stage});
     p->layout = *c->layout;
     for (uint32_t i = 0; i < 3; i++) p->local[i] = 1;
     if (const VkSpecializationInfo* s = c->stage.pSpecializationInfo) {
@@ -1026,6 +1061,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice, const char*
 }  // namespace
 
 void* driver() { return reinterpret_cast<void*>(GetInstanceProcAddr); }
+unsigned compiledAnew() { return std::exchange(gAnew, 0u); }
 void setHardwareBytes(uint64_t bytes) { gHardwareBytes = bytes; }
 std::unique_ptr<Transport> openDevice(std::string* why) {
     const char* e = std::getenv("ARCTURUS_ENGINE_THROUGH_VULKAN");

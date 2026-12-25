@@ -22,6 +22,7 @@ struct Far final : Served::Mapper {
     bool unmap(uint64_t at, uint64_t bytes, uint64_t address) override;
     bool ask(Ask what, const uint64_t* in, uint32_t count, const void* data, size_t bytes, uint64_t out[2], void* answer, size_t* answered);
 
+    Compiled compiled;
     Given given;
     std::unique_ptr<Region> region;
     std::unique_ptr<Served> served;

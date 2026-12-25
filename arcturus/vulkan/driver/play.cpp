@@ -826,7 +826,7 @@ bool Driver::play(const std::vector<const Stream*>& streams, std::string* why) {
         }
         ok = finish() && ok;
     }
-    if (!stuck_) cleanUp();
+    if (!stuck_) cleanUp(), shareCompiled(false);
     if (!ok && why != nullptr) *why = why_;
     return ok;
 }

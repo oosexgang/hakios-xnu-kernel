@@ -407,6 +407,35 @@ TEST(vulkan_serves_nobody_more_than_his_own) {
     CHECK_EQ(complaints(true), 0u);
 }
 
+// What one program's driver compiled the next one's need not, nor the next start's; and a file that is not whole is no use
+TEST(vulkan_compiles_once) {
+    complaints(true);
+    std::string why;
+    auto draw = [&](vulkan::test::Far& far) {
+        vulkan::test::compiledAnew();
+        {
+            Device d(vulkan::openDevice(vulkan::openRemote(std::make_unique<Over>(far), &why)));
+            drawAll(d);
+        }
+        far.served = std::make_unique<vulkan::Served>(vulkan::test::driver(), *far.region);
+        return vulkan::test::compiledAnew();
+    };
+    std::vector<uint8_t> file;
+    {
+        vulkan::test::Far far(64 << 20, true);
+        CHECK(draw(far) != 0);
+        CHECK_EQ(draw(far), 0u);
+        file = far.compiled.file();
+    }
+    vulkan::test::Far next(64 << 20, true);
+    std::vector<uint8_t> spoiled = file;
+    spoiled.back() ^= 1;
+    CHECK(!next.compiled.take(spoiled) && !next.compiled.take({file.begin(), file.end() - 1}) && !next.compiled.take({}) && next.compiled.have().empty());
+    CHECK(next.compiled.take(file));
+    CHECK_EQ(draw(next), 0u);
+    CHECK_EQ(complaints(true), 0u);
+}
+
 // A GPU that never answers is left alone, with the memory it may still write; whoever drew with it is told so and goes on
 TEST(vulkan_gives_up_a_gpu_that_hangs) {
     complaints(true);
