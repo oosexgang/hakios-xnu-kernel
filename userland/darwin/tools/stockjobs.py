@@ -23,6 +23,7 @@ CONSOLE = '/dev/console'
 # Not in the list, by label. A service nobody offers is refused at once, where one whose daemon never answers is waited for.
 LEFT_OUT = {
     'com.apple.watchdogd': 'no watchdog of Apple\'s to feed, and launchd panics when it ends again and again',
+    'com.apple.driverkitd': 'the kernel loads no driver from outside itself, and panics at a request of it (OSKext::iokitDaemonAvailable)',
     'com.apple.PerfPowerServices': 'the kernel refuses to run it (a core busy from boot to the end of every run)',
     'com.apple.ScreenTimeAgent': 'a core busy all the time',
     'com.apple.syncdefaultsd': 'ended 32 times in four minutes',
