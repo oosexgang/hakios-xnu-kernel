@@ -49,11 +49,11 @@ if [ ! -d mesa-$VERSION ] || [ "$(cat mesa-$VERSION/.darwin-patches 2>/dev/null)
 	done
 	echo "$STAMP" > mesa-$VERSION/.darwin-patches
 fi
-# ours: copied in at every run (freedreno-darwin.patch's meson names src/darwin-drm, so it has to be there
+# ours: copied in at every run, with their dates, so that nothing unchanged is compiled again (freedreno-darwin.patch's meson names src/darwin-drm, so it has to be there
 # for the build to be set up, though nothing of it is compiled here)
 rm -rf mesa-$VERSION/src/compiler/air mesa-$VERSION/src/darwin-drm
-cp -r "$HERE/../compiler/air" mesa-$VERSION/src/compiler/air
-cp -r "$HERE/../compiler/mesa/darwin-drm" mesa-$VERSION/src/darwin-drm
+cp -rp "$HERE/../compiler/air" mesa-$VERSION/src/compiler/air
+cp -rp "$HERE/../compiler/mesa/darwin-drm" mesa-$VERSION/src/darwin-drm
 
 if [ ! -x venv/bin/python3 ]; then
 	python3 -m venv venv
@@ -100,7 +100,8 @@ BUILD=build-$IOS_ARCH
 ARCHIVES="src/compiler/air/libair.a $(awk '/^MESA_ARCHIVE_PATHS *=/ { on = 1; next }
 	on { line = $0; more = line ~ /\\[ \t]*$/; sub(/\\[ \t]*$/, "", line); print line; if (!more) exit }' \
 	"$HERE/kernels.mk" | tr -s ' \t\n' ' ')"
-ninja -C $BUILD $ARCHIVES > ninja-$IOS_ARCH.log
+# (no dates in the archives: the compiled stages' key is a hash of them, IOS_CACHE_BUILD)
+ZERO_AR_DATE=1 ninja -C $BUILD $ARCHIVES > ninja-$IOS_ARCH.log
 for a in $ARCHIVES; do
 	[ -s $BUILD/$a ] || { echo "mk-mesa.sh: $BUILD/$a was not made (ninja-$IOS_ARCH.log)" >&2; exit 1; }
 done
