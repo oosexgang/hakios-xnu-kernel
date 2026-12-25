@@ -196,6 +196,7 @@ std::string cacheBytes(const CompiledKernel& k) {
     w.u32(k.numThreadgroupArgs);
     w.u32(k.threadgroupBasesUbo);
     w.words(k.runtimeAddressBindings);
+    w.u32(k.asksDispatchSize ? 1 : 0);
     w.str(k.name);
     w.str(k.listing);
     return w.done();
@@ -216,6 +217,7 @@ std::unique_ptr<CompiledKernel> kernelOfCache(const std::string& bytes) {
     k->numThreadgroupArgs = r.u32();
     k->threadgroupBasesUbo = r.u32();
     k->runtimeAddressBindings = r.words();
+    k->asksDispatchSize = r.u32() != 0;
     k->name = r.str();
     k->listing = r.str();
     if (!r.done() || !withinLimits(k->kernel, k->words.size())) return nullptr;

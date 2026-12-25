@@ -31,6 +31,7 @@ struct Translation {
     air_shader_info info{};
     std::shared_ptr<void> made;           // what the executor's compiler made of it (its own type), gone before MEM
     uint8_t fbTargets[kMaxTextureSlots] = {};   // the slots a framebuffer fetch was made a texture read of: n + 1 where colour attachment n is read
+    bool unevenGrid = false;              // compileAir's UNEVEN_GRID
     uint32_t fbSamples = 1;               // the samples of the targets those slots read (compileStage's FB_SAMPLES)
     Translation() = default;
     Translation(const Translation&) = delete;

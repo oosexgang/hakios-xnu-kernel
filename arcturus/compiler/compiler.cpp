@@ -82,7 +82,7 @@ StageInScope::~StageInScope() { tStageIn = saved_; }
 
 bool hasCompiler() { return false; }
 
-std::unique_ptr<CompiledKernel> compileAir(const void*, size_t, std::string* why, const FunctionConstants&) {
+std::unique_ptr<CompiledKernel> compileAir(const void*, size_t, std::string* why, const FunctionConstants&, bool) {
     *why = "no compiler in this build: it is linked in with MESA_BUILD= (tools/compiler.mk), and was not";
     return nullptr;
 }
@@ -495,6 +495,7 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
         air_to_nir_options options{};
         options.constants = constants;
         options.num_constants = numConstants;
+        options.uneven_grid = t.unevenGrid;
         air_stage_in stageIn{};
         if (tStageIn != nullptr) {
             for (const KernelStageInput::Attribute& a : tStageIn->attributes) {
@@ -788,9 +789,10 @@ bool hasCompiler() {
     return backend()->options(&why) != nullptr;
 }
 
-std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants) {
+std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, bool unevenGrid) {
     if (backend()->options(why) == nullptr) return nullptr;
     Translation t;
+    t.unevenGrid = unevenGrid;
     if (!translate(bitcode, size, t, why, constants)) return nullptr;
     if (t.nir->info.stage != MESA_SHADER_COMPUTE) {
         refuse(why, std::string(t.info.entry_point ? t.info.entry_point : "the function") +
@@ -811,6 +813,8 @@ std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size,
     out->threadgroupArgBase = t.info.threadgroup_arg_base;
     out->numThreadgroupArgs = t.info.num_threadgroup_args;
     out->threadgroupBasesUbo = t.info.threadgroup_bases_ubo;
+    static_assert(kGridWordsAt == AIR_GRID_BASE_THREAD && kRuntimeWords == AIR_GRID_WORDS, "the front end's words");
+    out->asksDispatchSize = t.info.asks_dispatch_size;
     out->runtimeAddressBindings.assign(t.info.runtime_address_bindings, t.info.runtime_address_bindings + t.info.num_runtime_addresses);
     return out;
 }
@@ -1229,12 +1233,13 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
 
 namespace {
 // Deterministic .kernel cache filename keyed on compiler build, kernel ABI layout, AIR bitcode, constants, and stageIn.
-std::string kernelCacheName(const void* bitcode, size_t size, const FunctionConstants& constants, const KernelStageInput* stageIn) {
+std::string kernelCacheName(const void* bitcode, size_t size, const FunctionConstants& constants, const KernelStageInput* stageIn, bool unevenGrid) {
     CacheName name;
     auto mix = [&](const void* p, size_t n) { name.mix(p, n); };
     const uint32_t layout[2] = {uint32_t(sizeof(CompiledKernel)), uint32_t(sizeof(Kernel))};
     mix(layout, sizeof(layout));
     name.function(bitcode, size, constants);
+    if (unevenGrid) mix("unevenGrid", 10);
     if (stageIn != nullptr) {
         static const char tag[] = "stageIn";
         mix(tag, sizeof(tag));
@@ -1305,9 +1310,9 @@ std::unique_ptr<CompiledKernel> lookupKernelCached(const std::string& name) {
 }
 }  // namespace
 
-std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants) {
+std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, bool unevenGrid) {
     if (backend()->options(why) == nullptr) return nullptr;
-    const std::string name = kernelCacheName(bitcode, size, constants, tStageIn);
+    const std::string name = kernelCacheName(bitcode, size, constants, tStageIn, unevenGrid);
     if (std::unique_ptr<CompiledKernel> k = lookupKernelCached(name)) return k;
     bool enteredInFlight = false;
     {
@@ -1336,7 +1341,7 @@ std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std
         }
     } guard{name, enteredInFlight};
 
-    std::unique_ptr<CompiledKernel> out = compileAirOnce(bitcode, size, why, constants);
+    std::unique_ptr<CompiledKernel> out = compileAirOnce(bitcode, size, why, constants, unevenGrid);
     if (out != nullptr) {
         const std::string cached = stageCacheWritable(name);
         if (!cached.empty()) kernelCacheSave(cached, *out);

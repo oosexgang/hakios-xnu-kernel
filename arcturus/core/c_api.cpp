@@ -148,6 +148,13 @@ struct arcturus_engine_library {
 };
 struct arcturus_engine_kernel {
     std::shared_ptr<CompiledKernel> kernel;   // shared with every command buffer that dispatched it and has not completed
+    // the same function for grids whose last groups are partial, compiled at the first of them (unevenOf), and what it
+    // is compiled from
+    std::mutex mu;
+    std::shared_ptr<CompiledKernel> uneven;
+    std::vector<uint8_t> bitcode;
+    FunctionConstants constants;
+    std::optional<KernelStageInput> stageIn;
 };
 struct arcturus_engine_queue {
     std::shared_ptr<CommandQueue> queue;   // (its command buffers hold it too: freed with the last of them)
@@ -491,18 +498,23 @@ arcturus_engine_kernel* arcturus_engine_kernel_compile_bitcode_stage_in(const vo
         input.indexBufferIndex = stageIn->index_buffer_index;
     }
     StageInScope scope(stageIn != nullptr ? &input : nullptr);
-    return arcturus_engine_kernel_compile_bitcode_constants(bitcode, size, constants, count);
+    arcturus_engine_kernel* k = arcturus_engine_kernel_compile_bitcode_constants(bitcode, size, constants, count);
+    if (k != nullptr && stageIn != nullptr) k->stageIn = std::move(input);
+    return k;
 }
 
 arcturus_engine_kernel* arcturus_engine_kernel_compile_bitcode_constants(const void* bitcode, size_t size, const arcturus_engine_constant* constants, unsigned count) {
     std::string why;
-    std::unique_ptr<CompiledKernel> k = compileAir(bitcode, size, &why, constantsOf(constants, count));
+    FunctionConstants with = constantsOf(constants, count);
+    std::unique_ptr<CompiledKernel> k = compileAir(bitcode, size, &why, with);
     if (k == nullptr) {
         failed(why);
         return nullptr;
     }
     auto* r = new arcturus_engine_kernel;
     r->kernel = std::move(k);
+    r->bitcode.assign(static_cast<const uint8_t*>(bitcode), static_cast<const uint8_t*>(bitcode) + size);
+    r->constants = std::move(with);
     return r;
 }
 
@@ -1253,8 +1265,9 @@ int arcturus_engine_cb_generate_mipmaps(arcturus_engine_cb* cb, arcturus_engine_
 
 namespace {
 // the dispatches' shared half: the bindings from the C tables, the dispatch itself (DO), and what has to live until
-// the GPU is done with it
-int dispatchWith(arcturus_engine_cb* cb, arcturus_engine_kernel* k, arcturus_engine_buffer* const* buffers, const uint64_t* offsets, unsigned count,
+// the GPU is done with it. GRID, for a kernel compiled for uneven grids: its words from kGridWordsAt on
+using GridWords = std::array<uint32_t, kRuntimeWords - kGridWordsAt>;
+int dispatchWith(arcturus_engine_cb* cb, const std::shared_ptr<CompiledKernel>& kernel, const GridWords* grid, arcturus_engine_buffer* const* buffers, const uint64_t* offsets, unsigned count,
                  arcturus_engine_texture* const* textures, unsigned textureCount, arcturus_engine_sampler* const* samplers, unsigned samplerCount,
                  const std::function<bool(const Bindings&)>& dispatch) {
     Bindings b;
@@ -1273,43 +1286,48 @@ int dispatchWith(arcturus_engine_cb* cb, arcturus_engine_kernel* k, arcturus_eng
         if (samplers[i] != nullptr) b.samplers[i] = &samplers[i]->sampler;
     }
     // the kernel's own constexpr samplers at the indices the front end gave them (past the API's)
-    for (const auto& [index, sampler] : k->kernel->inlineSamplers) {
+    for (const auto& [index, sampler] : kernel->inlineSamplers) {
         if (b.samplers.size() <= index) b.samplers.resize(index + 1, nullptr);
         b.samplers[index] = &sampler;
     }
     // the encoder's threadgroup memory goes past the kernel's static arrays, where the front end put the argument
-    if (k->kernel->hasThreadgroupArg) {
+    if (kernel->hasThreadgroupArg) {
         // end to end from the base, in index order, each 16-aligned (Metal's own rule for the lengths)
-        uint32_t at = k->kernel->threadgroupArgBase;
-        const uint32_t args = std::max(k->kernel->numThreadgroupArgs, 1u);
+        uint32_t at = kernel->threadgroupArgBase;
+        const uint32_t args = std::max(kernel->numThreadgroupArgs, 1u);
         for (uint32_t i = 0; i < args && i < 8; i++) {
             if (i != 0) b.threadgroupBases.push_back(at);
             const uint32_t length = i == 0 ? cb->threadgroupLength : cb->threadgroupLengths[i];
             at += (length + 15) / 16 * 16;
         }
         b.sharedBytes = at;
-        b.threadgroupBasesUbo = k->kernel->threadgroupBasesUbo;
+        b.threadgroupBasesUbo = kernel->threadgroupBasesUbo;
     }
     // the members of its argument buffers, from what the sets hold, at the indices the front end gave them
     std::vector<std::shared_ptr<const void>> members;
     std::string whyMembers;
-    if (!bindArgumentBuffers(k->kernel->resources, &b, &members, &whyMembers)) {
+    if (!bindArgumentBuffers(kernel->resources, &b, &members, &whyMembers)) {
         failed(whyMembers);
         cb->cb->refuse(whyMembers);
         return -1;
     }
     for (auto& m : members) cb->cb->keepAlive(std::move(m));
     // the addresses of the buffers the kernel compares, after the sets' members are bound (one of them may be one)
-    if (!k->kernel->runtimeAddressBindings.empty()) {
-        b.threadgroupBasesUbo = k->kernel->threadgroupBasesUbo;
-        b.threadgroupBases.resize(8 + 2 * k->kernel->runtimeAddressBindings.size(), 0u);
-        for (size_t i = 0; i < k->kernel->runtimeAddressBindings.size(); i++) {
-            const uint32_t at = k->kernel->runtimeAddressBindings[i];
+    if (!kernel->runtimeAddressBindings.empty()) {
+        b.threadgroupBasesUbo = kernel->threadgroupBasesUbo;
+        b.threadgroupBases.resize(8 + 2 * kernel->runtimeAddressBindings.size(), 0u);
+        for (size_t i = 0; i < kernel->runtimeAddressBindings.size(); i++) {
+            const uint32_t at = kernel->runtimeAddressBindings[i];
             const uint64_t address = at < b.buffers.size() && b.buffers[at].buffer != nullptr
                                          ? b.buffers[at].buffer->gpuAddress() + b.buffers[at].offset : 0;
             b.threadgroupBases[8 + 2 * i] = uint32_t(address);
             b.threadgroupBases[9 + 2 * i] = uint32_t(address >> 32);
         }
+    }
+    if (grid != nullptr && kernel->threadgroupBasesUbo != 0) {
+        b.threadgroupBasesUbo = kernel->threadgroupBasesUbo;
+        b.threadgroupBases.resize(kRuntimeWords, 0u);
+        std::copy(grid->begin(), grid->end(), b.threadgroupBases.begin() + kGridWordsAt);
     }
     if (!dispatch(b)) {
         failed(cb->cb->error().empty() ? cb->cb->lastSkipped() : cb->cb->error());
@@ -1326,8 +1344,20 @@ int dispatchWith(arcturus_engine_cb* cb, arcturus_engine_kernel* k, arcturus_eng
             cb->cb->keepAlive(textures[i]->texture);
         }
     }
-    cb->cb->keepAlive(k->kernel);   // the words the dispatch names live until the GPU is done with them
+    cb->cb->keepAlive(kernel);   // the words the dispatch names live until the GPU is done with them
     return 0;
+}
+
+// K's function compiled for grids run in pieces; null, the reason said, when it does not compile
+CompiledKernel* unevenOf(arcturus_engine_kernel* k) {
+    std::lock_guard<std::mutex> lock(k->mu);
+    if (k->uneven == nullptr) {
+        StageInScope scope(k->stageIn ? &*k->stageIn : nullptr);
+        std::string why;
+        k->uneven = compileAir(k->bitcode.data(), k->bitcode.size(), &why, k->constants, true);
+        if (k->uneven == nullptr) failed(why);
+    }
+    return k->uneven.get();   // (never replaced once there)
 }
 }  // namespace
 
@@ -1337,7 +1367,7 @@ int arcturus_engine_cb_dispatch2(arcturus_engine_cb* cb, arcturus_engine_kernel*
                               arcturus_engine_sampler* const* samplers, unsigned samplerCount) {
     syncAll(cb);
     const uint32_t g[3] = {groups[0], groups[1], groups[2]}, t[3] = {threads[0], threads[1], threads[2]};
-    return dispatchWith(cb, k, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
+    return dispatchWith(cb, k->kernel, nullptr, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
                         [&](const Bindings& b) { return cb->cb->dispatch(k->kernel->kernel, g, t, b); });
 }
 
@@ -1347,23 +1377,52 @@ int arcturus_engine_cb_dispatch_indirect(arcturus_engine_cb* cb, arcturus_engine
                                       arcturus_engine_sampler* const* samplers, unsigned samplerCount) {
     syncAll(cb);
     const uint32_t t[3] = {threads[0], threads[1], threads[2]};
-    const int r = dispatchWith(cb, k, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
+    const int r = dispatchWith(cb, k->kernel, nullptr, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
                                [&](const Bindings& b) { return cb->cb->dispatchIndirect(k->kernel->kernel, *args->buffer, argsOffset, t, b); });
     if (r == 0) cb->cb->keep(args->buffer);   // the GPU reads the counts out of it as it runs
     return r;
 }
 
-int arcturus_engine_grid(const uint64_t threads[3], const uint64_t size[3], unsigned groups[3], unsigned local[3]) {
+int arcturus_engine_cb_dispatch_threads(arcturus_engine_cb* cb, arcturus_engine_kernel* k, const uint64_t threads[3], const uint64_t size[3],
+                                     arcturus_engine_buffer* const* buffers, const uint64_t* offsets, unsigned count,
+                                     arcturus_engine_texture* const* textures, unsigned textureCount,
+                                     arcturus_engine_sampler* const* samplers, unsigned samplerCount) {
+    // along each axis the whole groups, then the partial one: at most two runs of groups of one size
+    struct Run { uint32_t firstGroup, groups, threads; };
+    Run runs[3][2];
+    uint32_t numRuns[3] = {}, inGrid[3];
+    bool uneven = false;
     for (int i = 0; i < 3; i++) {
         const std::string axis(1, "xyz"[i]);
         if (threads[i] == 0 || size[i] == 0) return failed("a grid of " + std::to_string(threads[i]) + " threads in groups of " + std::to_string(size[i]) + " along " + axis), -1;
         if (threads[i] > UINT32_MAX) return failed("a grid of " + std::to_string(threads[i]) + " threads along " + axis + ": the GPU counts to " + std::to_string(UINT32_MAX)), -1;
-        const uint64_t l = std::min(threads[i], size[i]);
-        if (threads[i] % l != 0) {
-            return failed("a grid of " + std::to_string(threads[i]) + " threads along " + axis + " in groups of " + std::to_string(l) + ": its last group would be partial"), -1;
+        const uint32_t whole = uint32_t(threads[i] / size[i]), rest = uint32_t(threads[i] % size[i]);
+        if (whole != 0) runs[i][numRuns[i]++] = {0, whole, uint32_t(size[i])};
+        if (rest != 0) runs[i][numRuns[i]++] = {whole, 1, rest};
+        inGrid[i] = whole + (rest != 0 ? 1 : 0);
+        uneven |= numRuns[i] == 2 || (rest != 0 && k->kernel->asksDispatchSize);
+    }
+    if (!uneven) {
+        const unsigned g[3] = {runs[0][0].groups, runs[1][0].groups, runs[2][0].groups}, t[3] = {runs[0][0].threads, runs[1][0].threads, runs[2][0].threads};
+        return arcturus_engine_cb_dispatch2(cb, k, g, t, buffers, offsets, count, textures, textureCount, samplers, samplerCount);
+    }
+    if (unevenOf(k) == nullptr) return -1;
+    const std::shared_ptr<CompiledKernel> kernel = k->uneven;
+    syncAll(cb);
+    for (uint32_t piece = 0; piece < numRuns[0] * numRuns[1] * numRuns[2]; piece++) {
+        const Run* at[3] = {&runs[0][piece % numRuns[0]], &runs[1][piece / numRuns[0] % numRuns[1]], &runs[2][piece / numRuns[0] / numRuns[1]]};
+        GridWords words{};
+        uint32_t g[3], t[3];
+        for (int i = 0; i < 3; i++) {
+            g[i] = at[i]->groups, t[i] = at[i]->threads;
+            words[i] = uint32_t(at[i]->firstGroup * size[i]);
+            words[3 + i] = at[i]->firstGroup;
+            words[6 + i] = uint32_t(threads[i]);
+            words[9 + i] = inGrid[i];
+            words[12 + i] = uint32_t(std::min<uint64_t>(size[i], UINT32_MAX));
         }
-        local[i] = unsigned(l);
-        groups[i] = unsigned(threads[i] / l);
+        if (dispatchWith(cb, kernel, &words, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
+                         [&](const Bindings& b) { return cb->cb->dispatch(kernel->kernel, g, t, b); }) != 0) return -1;
     }
     return 0;
 }

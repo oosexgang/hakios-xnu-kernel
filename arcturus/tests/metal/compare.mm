@@ -195,7 +195,8 @@ void arithmetic() {
 }
 
 // a kernel over one buffer of words in and one out, N words a thread
-void program(const char* name, const std::string& source, uint32_t words, const unsigned (&groups)[3], const unsigned (&local)[3], double tolerance = -1) {
+// (IN_THREADS: GROUPS counts threads, the last group along an axis partial)
+void program(const char* name, const std::string& source, uint32_t words, const unsigned (&groups)[3], const unsigned (&local)[3], double tolerance = -1, bool inThreads = false) {
     if (!wanted(name)) return;
     const Kernel k = kernel(source, name);
     if (k.ours == nullptr) return;
@@ -204,12 +205,16 @@ void program(const char* name, const std::string& source, uint32_t words, const 
     id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
     [e setComputePipelineState:k.metal];
     [e setBuffer:in.metal offset:0 atIndex:0], [e setBuffer:out.metal offset:0 atIndex:1];
-    [e dispatchThreadgroups:MTLSizeMake(groups[0], groups[1], groups[2]) threadsPerThreadgroup:MTLSizeMake(local[0], local[1], local[2])];
+    const MTLSize all = MTLSizeMake(groups[0], groups[1], groups[2]), size = MTLSizeMake(local[0], local[1], local[2]);
+    if (inThreads) [e dispatchThreads:all threadsPerThreadgroup:size];
+    else [e dispatchThreadgroups:all threadsPerThreadgroup:size];
     [e endEncoding], [cb commit], [cb waitUntilCompleted];
     arcturus_engine_cb* mine = arcturus_engine_cb_new(gQueue);
     arcturus_engine_buffer* buffers[2] = {in.ours, out.ours};
     const uint64_t offsets[2] = {0, 0};
-    if (arcturus_engine_cb_dispatch(mine, k.ours, groups, local, buffers, offsets, 2) != 0) return refused(name, "dispatch");
+    const uint64_t threads[3] = {groups[0], groups[1], groups[2]}, each[3] = {local[0], local[1], local[2]};
+    if ((inThreads ? arcturus_engine_cb_dispatch_threads(mine, k.ours, threads, each, buffers, offsets, 2, nullptr, 0, nullptr, 0)
+                   : arcturus_engine_cb_dispatch(mine, k.ours, groups, local, buffers, offsets, 2)) != 0) return refused(name, "dispatch");
     arcturus_engine_cb_commit(mine, nullptr, nullptr);
     arcturus_engine_cb_wait(mine);
     size_t wrong = 0;
@@ -242,6 +247,13 @@ void programs() {
     program("quads", K ") { uint v = w[t] & 0xffff; o[t * 4 + 1] = quad_broadcast(v, 2); o[t * 4 + 2] = quad_shuffle_xor(v, 1); }", 2048 * 4, {32, 1, 1}, {64, 1, 1});
     program("divergent-barrier-loop", K ", uint l [[thread_index_in_threadgroup]]) { threadgroup uint g[64]; uint v = w[t]; for (uint r = 0; r < 6; r++) { g[l] = v; threadgroup_barrier(mem_flags::mem_threadgroup); v = v * 17 + g[(l + (1u << r)) & 63]; threadgroup_barrier(mem_flags::mem_threadgroup); } o[t] = v; }", 2048, {32, 1, 1}, {64, 1, 1});
 #undef K
+    // grids counted in threads: everything a kernel can ask about where it is, in whole groups, one short group and every
+    // way of having partial ones; and a sum over a group's memory, which has a partial group's threads and no others
+    const std::string places = "kernel void k(device const uint *w [[buffer(0)]], device uint *o [[buffer(1)]], uint3 g [[threadgroup_position_in_grid]], uint3 l [[thread_position_in_threadgroup]], uint3 t [[thread_position_in_grid]], uint3 s [[threads_per_threadgroup]], uint3 n [[threadgroups_per_grid]], uint li [[thread_index_in_threadgroup]], uint3 all [[threads_per_grid]], uint3 d [[dispatch_threads_per_threadgroup]]) { threadgroup atomic_uint sum; if (li == 0) atomic_store_explicit(&sum, 0, memory_order_relaxed); threadgroup_barrier(mem_flags::mem_threadgroup); device uint *p = o + ((t.z * all.y + t.y) * all.x + t.x) * 24; atomic_fetch_add_explicit(&sum, w[(t.z * 31 + t.y * 7 + t.x) & 1023] & 0xffff, memory_order_relaxed); threadgroup_barrier(mem_flags::mem_threadgroup); uint3 v[7] = {g, l, t, s, n, all, d}; for (uint i = 0; i < 7; i++) for (uint a = 0; a < 3; a++) p[i * 3 + a] = v[i][a]; p[21] = li; p[22] = atomic_load_explicit(&sum, memory_order_relaxed); p[23] = w[t.x]; }";
+    const unsigned grids[][2][3] = {{{16, 8, 4}, {8, 4, 2}}, {{5, 3, 1}, {8, 8, 1}}, {{33, 1, 1}, {32, 1, 1}}, {{19, 8, 2}, {8, 4, 2}}, {{16, 7, 1}, {8, 4, 1}}, {{8, 4, 5}, {8, 4, 2}}, {{13, 11, 7}, {4, 4, 4}}, {{3, 9, 1}, {8, 4, 1}}};
+    for (const auto& x : grids) {
+        program(("grid-in-threads-" + std::to_string(x[0][0]) + "x" + std::to_string(x[0][1]) + "x" + std::to_string(x[0][2])).c_str(), places, x[0][0] * x[0][1] * x[0][2] * 24, x[0], x[1], -1, true);
+    }
 }
 
 // --- textures: the same texels on both sides, read at the same places -------------------------------------------------------

@@ -1009,6 +1009,7 @@ key (of 456), so the order of work follows it.
 | `air.thread_position_in_threadgroup` | `load_local_invocation_id` |
 | `air.threadgroup_position_in_grid` | `load_workgroup_id` |
 | `air.threads_per_threadgroup` | `load_workgroup_size` |
+| `air.dispatch_threads_per_threadgroup` | `load_workgroup_size`, or the size asked for out of the runtime constants when the kernel is compiled for a grid run in pieces (`air_to_nir_options::uneven_grid`: the places in the grid and its size come from there too) |
 | `air.threadgroups_per_grid` | `load_num_workgroups` |
 | `air.threads_per_grid` | `load_num_workgroups × load_workgroup_size` |
 | `air.thread_index_in_threadgroup` | `load_local_invocation_index` |

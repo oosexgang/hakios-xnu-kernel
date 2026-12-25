@@ -39,6 +39,11 @@ tags yet, so the current work is one section.
   tiles, a draw could read the buffers of the one before it, or run a program whose words had since changed. **Not on a phone
   yet.**
 
+- **Compute over a picture whose sides its groups do not divide.** `-dispatchThreads:` with a partial last group failed its
+  command buffer; image filters do it at every size that is not a multiple of theirs. Such a grid runs as up to eight
+  dispatches now, and each thread is told its place in the whole. Eight grids answer as the Mac's own GPU does. **Not run
+  on a phone yet.**
+
 - **A pass that starts with a clear costs one trip to memory less on an Adreno, whatever its format.** Drawn in tiles, a target
   is cleared in the memory inside the GPU. Only RGBA8, BGRA8 and RGBA16Float were: the 10- and 11-bit formats games draw HDR
   into, the 16-bit ones and the 32-bit floats were filled in the phone's memory first and read back tile by tile. **Not seen on

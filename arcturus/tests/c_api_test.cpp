@@ -1167,21 +1167,39 @@ TEST(c_api_the_device_counts_what_it_has_allocated) {
     arcturus_engine_close(d);
 }
 
-// a grid counted in threads: whole groups, or one short group along an axis; what the GPU cannot run is refused by name
-TEST(c_api_a_grid_in_threads_is_whole_groups_or_one_short_one) {
-    unsigned g[3] = {}, l[3] = {};
-    auto grid = [&](std::array<uint64_t, 3> threads, std::array<uint64_t, 3> size) { return arcturus_engine_grid(threads.data(), size.data(), g, l); };
+// a grid counted in threads: whole groups and one short group are the kernel as compiled, one dispatch; a partial last
+// group is up to eight, each thread told its place in the whole grid; a grid of no threads and one past 32 bits refused
+TEST(c_api_a_grid_in_threads_may_end_in_partial_groups) {
+    if (!arcturus_engine_has_compiler()) return;
+    arcturus_engine_device* d = arcturus_engine_open_fake();
+    arcturus_engine_queue* q = arcturus_engine_queue_new(d);
+    std::vector<uint8_t> bc = readFile("out/host/kernels/fill_id.bc");
+    arcturus_engine_kernel* k = arcturus_engine_kernel_compile_bitcode(bc.data(), bc.size());
+    CHECK(k != nullptr);
+    if (k == nullptr) return;
+    arcturus_engine_buffer* both[2] = {arcturus_engine_buffer_new(d, 4 * 4096), arcturus_engine_buffer_new(d, 64)};
+    const uint64_t offsets[2] = {0, 0};
+    auto grid = [&](std::array<uint64_t, 3> threads, std::array<uint64_t, 3> size) {
+        arcturus_engine_cb* cb = arcturus_engine_cb_new(q);
+        const int r = arcturus_engine_cb_dispatch_threads(cb, k, threads.data(), size.data(), both, offsets, 2, nullptr, 0, nullptr, 0);
+        if (r == 0) {
+            arcturus_engine_cb_commit(cb, nullptr, nullptr);
+            arcturus_engine_cb_wait(cb);
+            CHECK(arcturus_engine_cb_status(cb) == ARCTURUS_ENGINE_COMPLETED);
+        }
+        arcturus_engine_cb_free(cb);
+        return r;
+    };
     CHECK_EQ(grid({64, 32, 1}, {8, 8, 1}), 0);
-    CHECK(g[0] == 8 && g[1] == 4 && g[2] == 1 && l[0] == 8 && l[1] == 8 && l[2] == 1);
-    // fewer threads than a group has: the group is as short, and the other axes are as they were
     CHECK_EQ(grid({5, 32, 1}, {32, 8, 1}), 0);
-    CHECK(g[0] == 1 && g[1] == 4 && g[2] == 1 && l[0] == 5 && l[1] == 8 && l[2] == 1);
-    CHECK_EQ(grid({1, 1, 1}, {64, 4, 4}), 0);
-    CHECK(g[0] == 1 && g[1] == 1 && g[2] == 1 && l[0] == 1 && l[1] == 1 && l[2] == 1);
-    // several groups with a partial last, none at all, more than 32 bits hold (2^32 + 8 would have run as 8)
-    CHECK_EQ(grid({33, 1, 1}, {32, 1, 1}), -1);
-    CHECK(std::strstr(arcturus_engine_error(), "partial") != nullptr);
+    CHECK_EQ(grid({33, 1, 1}, {32, 1, 1}), 0);
+    CHECK_EQ(grid({13, 11, 7}, {4, 4, 4}), 0);
     CHECK_EQ(grid({8, 0, 1}, {8, 8, 1}), -1);
     CHECK_EQ(grid({8, 8, 1}, {8, 8, 0}), -1);
-    CHECK_EQ(grid({(1ull << 32) + 8, 1, 1}, {8, 1, 1}), -1);
+    CHECK_EQ(grid({(1ull << 32) + 8, 1, 1}, {8, 1, 1}), -1);   // (would have run as 8)
+    CHECK(std::strstr(arcturus_engine_error(), "counts to") != nullptr);
+    for (arcturus_engine_buffer* b : both) arcturus_engine_buffer_free(b);
+    arcturus_engine_kernel_free(k);
+    arcturus_engine_queue_free(q);
+    arcturus_engine_close(d);
 }

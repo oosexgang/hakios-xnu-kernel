@@ -38,7 +38,7 @@ void aKernel(CompiledKernel& k) {
     k.words.assign(32, 7);
     k.resources = {texture(), texture()};
     k.threadgroupBytes = 64, k.hasThreadgroupArg = true, k.threadgroupArgBase = 48, k.numThreadgroupArgs = 2, k.threadgroupBasesUbo = 5;
-    k.runtimeAddressBindings = {1, 9};
+    k.runtimeAddressBindings = {1, 9}, k.asksDispatchSize = true;
     k.name = "a_kernel";
     ownKernel(k);
 }
@@ -75,6 +75,7 @@ TEST(shader_cache_gives_back_what_it_was_given) {
         CHECK(l->words == k.words && l->runtimeAddressBindings == k.runtimeAddressBindings && l->resources.size() == 2);
         CHECK(l->threadgroupBytes == 64 && l->hasThreadgroupArg && l->threadgroupArgBase == 48 && l->numThreadgroupArgs == 2);
         CHECK_EQ(l->threadgroupBasesUbo, 5u);
+        CHECK(l->asksDispatchSize);
         CHECK(l->kernel.words == l->words.data() && l->kernel.immediates == nullptr && l->kernel.name == l->name.c_str());
     }
     CHECK(kernelOfCache(cacheBytes(s)) == nullptr);    // (a stage is no kernel)

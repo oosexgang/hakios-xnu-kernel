@@ -1718,7 +1718,8 @@ enum air_sysval {
    AIR_SV_THREAD_POS_GRID, AIR_SV_THREAD_POS_TG, AIR_SV_TG_POS_GRID,
    AIR_SV_THREADS_PER_TG, AIR_SV_TGS_PER_GRID, AIR_SV_THREAD_INDEX_TG,
    AIR_SV_THREADS_PER_GRID, AIR_SV_SIMD_LANE, AIR_SV_SIMD_INDEX, AIR_SV_SIMD_WIDTH,
-   AIR_SV_SIMDS_PER_TG, AIR_SV_POSITION_IN_PATCH, AIR_SV_PATCH_ID,
+   AIR_SV_SIMDS_PER_TG, AIR_SV_DISPATCH_THREADS_PER_TG,
+   AIR_SV_POSITION_IN_PATCH, AIR_SV_PATCH_ID,
 };
 
 static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
@@ -1734,6 +1735,7 @@ static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
    { "air.thread_position_in_threadgroup", AIR_SV_THREAD_POS_TG },
    { "air.threadgroup_position_in_grid", AIR_SV_TG_POS_GRID },
    { "air.threads_per_threadgroup", AIR_SV_THREADS_PER_TG },
+   { "air.dispatch_threads_per_threadgroup", AIR_SV_DISPATCH_THREADS_PER_TG },
    { "air.threadgroups_per_grid", AIR_SV_TGS_PER_GRID },
    { "air.thread_index_in_threadgroup", AIR_SV_THREAD_INDEX_TG },
    { "air.threads_per_grid", AIR_SV_THREADS_PER_GRID },
@@ -1751,6 +1753,50 @@ static const struct { const char *key; enum air_sysval sv; } sysvals[] = {
    { "air.patch_id", AIR_SV_PATCH_ID },
 };
 
+/* Word WORD of the metal constants (nir_air.h, threadgroup_bases_ubo), read
+ * here: the block's index is set once the bindings are all known. */
+static nir_def *
+runtime_word(struct air_ctx *c, unsigned word)
+{
+   if (c->num_rt_block_uses >= ARRAY_SIZE(c->rt_block_uses)) {
+      air_error(c, "instruction: more than %u reads of the metal constants",
+                (unsigned)ARRAY_SIZE(c->rt_block_uses));
+      return NULL;
+   }
+   nir_def *blk = nir_imm_int(&c->b, 0);
+   c->rt_block_uses[c->num_rt_block_uses++] = nir_instr_as_load_const(blk->parent_instr);
+   return nir_load_ubo(&c->b, 1, 32, blk, nir_imm_int(&c->b, 4 * word), .align_mul = 4,
+                       .align_offset = 0, .range_base = 4 * word, .range = 4);
+}
+
+/* DEF, a place in the dispatch, as a place in the grid it is a piece of: words
+ * FIRST to FIRST + 2 of the runtime constants on top; with DEF NULL those words */
+static nir_def *
+grid_words(struct air_ctx *c, nir_def *def, enum air_grid_word first)
+{
+   nir_def *w[3];
+   for (unsigned i = 0; i < 3; i++) {
+      w[i] = runtime_word(c, first + i);
+      if (!w[i])
+         return NULL;
+   }
+   nir_def *v = nir_vec(&c->b, w, 3);
+   return def ? nir_iadd(&c->b, def, v) : v;
+}
+
+static bool
+uneven_grid(const struct air_ctx *c)
+{
+   return c->options && c->options->uneven_grid;
+}
+
+static nir_def *
+thread_in_grid(struct air_ctx *c)
+{
+   nir_def *id = nir_load_global_invocation_id(&c->b, 32);
+   return uneven_grid(c) ? grid_words(c, id, AIR_GRID_BASE_THREAD) : id;
+}
+
 static nir_def *
 load_sysval(struct air_ctx *c, enum air_sysval sv)
 {
@@ -1765,13 +1811,22 @@ load_sysval(struct air_ctx *c, enum air_sysval sv)
    case AIR_SV_SAMPLE_ID: return nir_load_sample_id(&c->b);
    case AIR_SV_SAMPLE_MASK_IN: return nir_load_sample_mask_in(&c->b);
    case AIR_SV_POINT_COORD: return nir_load_point_coord(&c->b);
-   case AIR_SV_THREAD_POS_GRID: return nir_load_global_invocation_id(&c->b, 32);
+   case AIR_SV_THREAD_POS_GRID: return thread_in_grid(c);
    case AIR_SV_THREAD_POS_TG: return nir_load_local_invocation_id(&c->b);
-   case AIR_SV_TG_POS_GRID: return nir_load_workgroup_id(&c->b);
+   case AIR_SV_TG_POS_GRID: {
+      nir_def *id = nir_load_workgroup_id(&c->b);
+      return uneven_grid(c) ? grid_words(c, id, AIR_GRID_BASE_GROUP) : id;
+   }
    case AIR_SV_THREADS_PER_TG: return nir_load_workgroup_size(&c->b);
-   case AIR_SV_TGS_PER_GRID: return nir_load_num_workgroups(&c->b);
+   case AIR_SV_TGS_PER_GRID:
+      return uneven_grid(c) ? grid_words(c, NULL, AIR_GRID_GROUPS) : nir_load_num_workgroups(&c->b);
+   case AIR_SV_DISPATCH_THREADS_PER_TG:
+      c->info->asks_dispatch_size = true;
+      return uneven_grid(c) ? grid_words(c, NULL, AIR_GRID_SIZE) : nir_load_workgroup_size(&c->b);
    case AIR_SV_THREAD_INDEX_TG: return nir_load_local_invocation_index(&c->b);
    case AIR_SV_THREADS_PER_GRID:
+      if (uneven_grid(c))
+         return grid_words(c, NULL, AIR_GRID_THREADS);
       return nir_imul(&c->b, nir_load_num_workgroups(&c->b), nir_load_workgroup_size(&c->b));
    case AIR_SV_SIMD_LANE: return nir_load_subgroup_invocation(&c->b);
    case AIR_SV_SIMD_INDEX: return nir_load_subgroup_id(&c->b);
@@ -2964,7 +3019,9 @@ translate_kernel_stage_in(struct air_ctx *c, const struct air_md *node, unsigned
                           "this fetch does not decode", (unsigned)loc, a->format);
 
    /* (at the top of the entry point, where the parameters are read) */
-   nir_def *gid = nir_load_global_invocation_id(&c->b, 32);
+   nir_def *gid = thread_in_grid(c);
+   if (!gid)
+      return false;
    nir_def *index;
    switch (l->step_function) {
    case 0: index = nir_imm_int(&c->b, 0); break;                        /* constant */
@@ -4116,22 +4173,6 @@ translate_cast(struct air_ctx *c, const struct air_inst *in)
  * size; a bound one is never 0 bytes. A constant buffer has no size to ask, and
  * a draw does not reach this with one unbound, so it is not null. Anything else
  * compared with a pointer is left to the refusal below. */
-/* Word WORD of the metal constants (nir_air.h, threadgroup_bases_ubo), read
- * here: the block's index is set once the bindings are all known. */
-static nir_def *
-runtime_word(struct air_ctx *c, unsigned word)
-{
-   if (c->num_rt_block_uses >= ARRAY_SIZE(c->rt_block_uses)) {
-      air_error(c, "instruction: more than %u reads of the metal constants",
-                (unsigned)ARRAY_SIZE(c->rt_block_uses));
-      return NULL;
-   }
-   nir_def *blk = nir_imm_int(&c->b, 0);
-   c->rt_block_uses[c->num_rt_block_uses++] = nir_instr_as_load_const(blk->parent_instr);
-   return nir_load_ubo(&c->b, 1, 32, blk, nir_imm_int(&c->b, 4 * word), .align_mul = 4,
-                       .align_offset = 0, .range_base = 4 * word, .range = 4);
-}
-
 /* the bound address of buffer BINDING, 64 bits, out of the metal constants */
 static nir_def *
 runtime_buffer_address(struct air_ctx *c, unsigned binding)

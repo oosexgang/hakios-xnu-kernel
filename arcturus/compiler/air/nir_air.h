@@ -443,6 +443,21 @@ struct air_shader_info {
     * runtime_address_bindings[k], 0 when nothing is bound there. */
    unsigned num_runtime_addresses;
    unsigned runtime_address_bindings[8];
+
+   /* The kernel reads [[dispatch_threads_per_threadgroup]], the group size the
+    * program asked for, which a grid shorter than one group does not run in. */
+   bool asks_dispatch_size;
+};
+
+/* The runtime constants' last words, for a kernel translated with
+ * air_to_nir_options::uneven_grid: three words each. */
+enum air_grid_word {
+   AIR_GRID_BASE_THREAD = 24,   /* the grid position of the piece's first thread */
+   AIR_GRID_BASE_GROUP = 27,    /* ... and of its first threadgroup */
+   AIR_GRID_THREADS = 30,       /* the whole grid's threads */
+   AIR_GRID_GROUPS = 33,        /* ... and threadgroups, partial ones counted */
+   AIR_GRID_SIZE = 36,          /* the group size asked for */
+   AIR_GRID_WORDS = 40,         /* all the runtime constants, whole vec4 */
 };
 
 /* The word, field by field. A metal that holds only `sampler_state` can call
@@ -584,6 +599,12 @@ struct air_to_nir_options {
 
    /* a kernel's [[stage_in]]: NULL refuses one (the pipeline did not say) */
    const struct air_stage_in *stage_in;
+
+   /* The kernel runs a grid whose last groups are partial, as up to eight
+    * dispatches of whole groups each: a thread's and a group's place in the grid,
+    * and the grid's size, are read from the runtime constants (air_grid_word)
+    * instead of computed from the dispatch, which is only a piece of it. */
+   bool uneven_grid;
 
    /* Translate an air.visible library function by generating an entry point
     * that calls it: argument i read from device buffer 0 at byte 16*i, the

@@ -89,6 +89,8 @@ struct CompiledKernel {
     // the buffers whose bound addresses the kernel compares (two [[buffer]] arguments asked whether they are one): words
     // 8 + 2k, 9 + 2k of the same constant buffer, the address plus offset bound at runtimeAddressBindings[k]
     std::vector<uint32_t> runtimeAddressBindings;
+    // it reads [[dispatch_threads_per_threadgroup]]: a grid shorter than one group needs compileAir's UNEVEN_GRID too
+    bool asksDispatchSize = false;
 };
 
 // a vertex or fragment function compiled here (render.hpp's Stage), owning what its Stage points into
@@ -231,6 +233,11 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
 // One AIR module (the bitcode of one function, as metallib.hpp hands it out, or a .bc) compiled for this chip.
 // nullptr with *why: the front end's refusal, named by stage ("intrinsic: air.simd_sum not handled"), or ir3's, or
 // "not a compute kernel", or that no compiler is in this build.
-std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants = {});
+// UNEVEN_GRID: for a grid whose last groups are partial, run in pieces: where a thread is, and how large the grid, come
+// from the words kGridWordsAt and on of Bindings::threadgroupBases (nir_air.h, air_grid_word), five times x, y and z:
+// the piece's first thread, its first group, the grid's threads, its groups, the group size asked for
+constexpr uint32_t kGridWordsAt = 24, kRuntimeWords = 40;
+std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants = {},
+                                           bool unevenGrid = false);
 
 }  // namespace arcturus::engine

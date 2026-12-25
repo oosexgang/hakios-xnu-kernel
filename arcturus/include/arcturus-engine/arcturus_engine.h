@@ -696,11 +696,15 @@ void arcturus_engine_cb_set_indirect(arcturus_engine_cb *cb, arcturus_engine_buf
  * order they were made): OTHER is left empty, to be freed uncommitted. -1 with the reason, the error OTHER ended in
  * among them (CB ends in it too). */
 int arcturus_engine_cb_append(arcturus_engine_cb *cb, arcturus_engine_cb *other);
-/* dispatchThreads:threadsPerThreadgroup:'s THREADS and SIZE as the groups and threads a dispatch takes: 0, or -1 with the
- * reason. Along an axis with fewer threads than a group has, the one group there is as short as Metal makes it. A grid
- * of several groups whose last is partial is refused: the GPU runs groups of one size in a dispatch, and rounding up
- * would run threads the program did not ask for. */
-int arcturus_engine_grid(const uint64_t threads[3], const uint64_t size[3], unsigned groups[3], unsigned local[3]);
+/* dispatchThreads:threadsPerThreadgroup:: as arcturus_engine_cb_dispatch2 over a grid of THREADS in groups of SIZE. Along
+ * an axis SIZE does not divide, the last group is as short as Metal makes it. The GPU runs groups of one size in a
+ * dispatch, so such a grid is up to eight of them, one after another, and the kernel is compiled a second time, at the
+ * first such grid, to be told where in the grid each of them lies. A grid of whole groups, or one short group along an
+ * axis, is one dispatch of the kernel as it was compiled. */
+int arcturus_engine_cb_dispatch_threads(arcturus_engine_cb *cb, arcturus_engine_kernel *kernel, const uint64_t threads[3], const uint64_t size[3],
+    arcturus_engine_buffer *const *buffers, const uint64_t *offsets, unsigned count,
+    arcturus_engine_texture *const *textures, unsigned texture_count,
+    arcturus_engine_sampler *const *samplers, unsigned sampler_count);
 /* setThreadgroupMemoryLength:atIndex: 0 for the dispatches that follow on CB: LENGTH bytes for a kernel's
  * [[threadgroup(0)]] argument, given past its static threadgroup arrays (a kernel without the argument ignores it) */
 void arcturus_engine_cb_set_threadgroup_length(arcturus_engine_cb *cb, unsigned length);
