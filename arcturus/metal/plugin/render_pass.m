@@ -582,7 +582,7 @@ hm_binning_on(void)
  * ordering alone; 128: every draw of a GMEM pass in that ordering, no barrier (27.11: the Control Center 0.8 ms of GPU a
  * frame less, its pictures the same, but no frame more, and Maps' pan 62 -> 50); 256: CoreAnimation's path_blit and path_clear
  * as it asks for them, as metal_paths=0 does; 512: a pass's fetching draws counted as any other against metal_gmem_draws,
- * not weighted; 1024: a tile's fetch barrier with a wait for idle before its CACHE_INVALIDATE too, as before; 2048: the path
+ * not weighted; 1024: a tile's fetch barrier waited for by every tile, reached by the draw or not, as before; 2048: the path
  * renderer's draws left out, a wrong picture, to time what they cost; 4096: a memoryless colour attachment stored when its
  * pass asks for that, as before; 16384: a fetching draw in sysmem with the barrier alone, its own primitives unordered,
  * as before -- RenderBox's icons then lose rows; 32768: a pass whose like cleared metal_gmem_draws last time recorded

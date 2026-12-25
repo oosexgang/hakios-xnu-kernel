@@ -597,7 +597,7 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
            when(draw.depthClamp, Is::kDepthClamp) | when(st.enabled, Is::kStencil) | when(draw.bias.any(), Is::kBias) | when(draw.outlined, Is::kOutlined) |
            when(!program.rasterizes, Is::kDiscarded) | when(dual, Is::kDual) | when(toCoverage, Is::kToCoverage) | when(toOne, Is::kToOne) |
            when(o.visCullUse, Is::kByVisibility) | when(o.renderCntlZero, Is::kNoCacheLines) | when(draw.visibilityReset, Is::kCountFromZero);
-    d.barrier = !barrier ? Is::kNoBarrier : gmem == nullptr ? Is::kMemory : o.fbReadBarrierLight ? Is::kTile : Is::kTileHeavy;
+    d.barrier = !barrier ? Is::kNoBarrier : gmem == nullptr ? Is::kMemory : o.fbReadBarrierInGroup ? Is::kInGroup : o.fbReadBarrierLight ? Is::kTile : Is::kTileHeavy;
     d.order = ordered ? Is::kOrderInTile : orderedSysmem ? Is::kOrderInMemory : Is::kNoOrder;
     d.samples = samples;
     d.targets = numRt;

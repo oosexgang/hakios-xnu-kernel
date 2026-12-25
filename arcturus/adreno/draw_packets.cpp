@@ -66,7 +66,7 @@ void writeCpp(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) {
         eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, flushed, render::kFbReadFlushValue, false);
         waitForWord(stream, flushed, render::kFbReadFlushValue);
     }
-    if (d.barrier != Draw::kNoBarrier) {
+    if (d.barrier != Draw::kNoBarrier && d.barrier != Draw::kInGroup) {
         event(stream, CACHE_INVALIDATE);
         stream.waitForIdle();
     }

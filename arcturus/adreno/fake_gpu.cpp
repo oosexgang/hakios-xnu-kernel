@@ -1466,6 +1466,11 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
         fault(text("CP_DRAW_INDX_OFFSET of %llu words: the 3-word auto-indexed form and the 7-word indexed one are what this GPU model runs", count));
         return false;
     }
+    if (inTile_ && !binning_) {
+        const bool ordered = (reg(REG_A6XX_GRAS_SC_CNTL) & A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE__MASK) != 0;
+        if (ordered && unorderedInTile_) stats_.unwaitedReads++;
+        unorderedInTile_ = unorderedInTile_ || !ordered;
+    }
     Draw d;
     d.primType = fieldOf(p[0], CP_DRAW_INDX_OFFSET_0_PRIM_TYPE__MASK, CP_DRAW_INDX_OFFSET_0_PRIM_TYPE__SHIFT);
     d.sourceSelect = fieldOf(p[0], CP_DRAW_INDX_OFFSET_0_SOURCE_SELECT__MASK, CP_DRAW_INDX_OFFSET_0_SOURCE_SELECT__SHIFT);
@@ -2264,7 +2269,8 @@ std::vector<FakeGpu::DrawSeen> FakeGpu::drawsSeen() {
 }
 
 // the draw-state groups set since they last ran, in the mode the draw is in (the binning pass, a tile, sysmem), run before it
-// in the order of their ids: register writes and loads only, which is all a group may hold here
+// in the order of their ids: register writes and loads, and the barrier of a draw that reads its tile, which is all a group
+// may hold here
 bool FakeGpu::runGroups(int depth) {
     using namespace a6xx;
     const uint32_t mode = binning_ ? CP_SET_DRAW_STATE__0_BINNING : inTile_ ? CP_SET_DRAW_STATE__0_GMEM : CP_SET_DRAW_STATE__0_SYSMEM;
@@ -2274,9 +2280,10 @@ bool FakeGpu::runGroups(int depth) {
         for (uint32_t i = 0; w != nullptr && i < g.words;) {
             const pm4::Header h = readHeader(w[i]);
             const bool ok = h.kind == pm4::Header::kRegisters ||
-                            (h.kind != pm4::Header::kBad && (h.opcode == CP_LOAD_STATE6 || h.opcode == CP_LOAD_STATE6_GEOM || h.opcode == CP_LOAD_STATE6_FRAG));
+                            (h.kind != pm4::Header::kBad && (h.opcode == CP_LOAD_STATE6 || h.opcode == CP_LOAD_STATE6_GEOM || h.opcode == CP_LOAD_STATE6_FRAG ||
+                                                             h.opcode == CP_WAIT_FOR_IDLE || (h.opcode == CP_EVENT_WRITE && h.count == 1 && w[i + 1] == CACHE_INVALIDATE)));
             if (!ok) {
-                fault("a draw-state group with more than register writes and loads in it");
+                fault("a draw-state group with more than register writes, loads and a barrier in it");
                 return false;
             }
             i += 1 + h.count;
@@ -2420,6 +2427,7 @@ bool FakeGpu::execute(uint64_t address, uint32_t words, int depth) {
                     binning_ = false;
                     stats_.tiles++;
                     tileDraws_ = 0;
+                    unorderedInTile_ = false;
                     // (GMEM holds whatever the last tile left; a pattern no target here holds, so a store without its load shows)
                     std::fill(gmem_.begin(), gmem_.end(), uint8_t(0xcd));
                 }
@@ -2612,6 +2620,7 @@ bool FakeGpu::execute(uint64_t address, uint32_t words, int depth) {
                     fault(text("CP_EVENT_WRITE of %llu words, not 1 or 4", h.count));
                     return false;
                 }
+                if (inTile_ && !binning_ && h.count == 1 && p[0] == CACHE_INVALIDATE) stats_.tileInvalidates++, unorderedInTile_ = false;
                 // ZPASS_DONE: the running sample count, 64 bits, where RB_SAMPLE_COUNT_ADDR points, when
                 // RB_SAMPLE_COUNT_CONTROL.COPY asks for it (turnip's occlusion query, A6XX path)
                 if (h.count == 1 && fieldOf(p[0], CP_EVENT_WRITE_0_EVENT__MASK, CP_EVENT_WRITE_0_EVENT__SHIFT) == BLIT && !eventBlit()) {

@@ -175,6 +175,8 @@ public:
         uint32_t binningPasses = 0, binnedDraws = 0, binData = 0;   // binning passes, the draws in them, tiles told their streams
         uint32_t condSkipped = 0;   // CP_COND_REG_EXEC bodies left out, their predicate false (a tile's conditional load or store)
         uint32_t groupsSet = 0, groupsRun = 0;   // draw-state groups set (CP_SET_DRAW_STATE), and run before a draw
+        uint32_t tileInvalidates = 0;   // CACHE_INVALIDATE events in tiles
+        uint32_t unwaitedReads = 0;     // draws in raster order in a tile (those that read it) behind one that is not, none of those between
         uint32_t skippedDraws = 0;   // draws of tiles left out (setSkipInTiles)
         uint64_t storedPixels = 0;  // pixels the stores wrote: the whole target once, granule padding included, when the tiles tile it
     };
@@ -361,6 +363,7 @@ private:
     DrawGroup groups_[32];
     bool runGroups(int depth);
     uint32_t skipInTiles_ = 0, tileDraws_ = 0;   // setSkipInTiles; the draws met in this tile so far
+    bool unorderedInTile_ = false;   // a draw not in raster order ran in this tile since its last CACHE_INVALIDATE
     std::vector<DrawSeen> seen_;
     uint64_t stateHash() const;
     bool tileDraw(int depth);   // a draw in a tile: false when it is skipped (setSkipInTiles), with its groups

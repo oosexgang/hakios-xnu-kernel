@@ -205,9 +205,9 @@ public:
     // kGmemFetchNoBarrier leaves a tile's fetch to the rasterizer's ordering alone, kGmemOrderAll puts every draw of a
     // GMEM pass in that ordering and leaves the barrier out (both measurements: their pictures may be wrong)
     // kGmemFetchWeight: a pass's fetching draws count once, as any other draw, against setGmemMinDraws (gmemWeight)
-    // kGmemHeavyBarrier: a tile's fetch barrier with a wait for idle before its CACHE_INVALIDATE as well
+    // kGmemInlineBarrier: a tile's fetch barrier among the draws' packets, waited for by every tile, as before -- not in a
+    // draw-state group, which only the tiles the draw reaches run (CommandBuffer::appendGrouped)
     // kGmemLoadUndefined: a Load of GPU-only memory a pass in tiles left undefined loads it all the same (Buffer::discarded)
-    // (render::Options::fbReadBarrierLight off)
     // kGmemSysmemUnordered: a fetching draw in sysmem with the barrier alone, its own primitives unordered
     // (render::Options::fbReadOrderedSysmem off: a wrong picture wherever one draw's primitives overlap)
     // kGmemAlwaysDual: a pass whose like cleared the bar last time recorded both ways all the same, as before
@@ -220,7 +220,7 @@ public:
     // kGmemInlineState: a pass in tiles with each draw's state inline in its draws' words, deduplicated, as before -- not in
     // draw-state groups (CommandBuffer::appendGrouped)
     enum : uint32_t { kGmemWholeArea = 1, kGmemEveryAttachment = 2, kGmemFetchBarrier = 4, kGmemFetchNoBarrier = 64, kGmemOrderAll = 128,
-                      kGmemFetchWeight = 512, kGmemHeavyBarrier = 1024, kGmemNoShare = 8192, kGmemSysmemUnordered = 16384,
+                      kGmemFetchWeight = 512, kGmemInlineBarrier = 1024, kGmemNoShare = 8192, kGmemSysmemUnordered = 16384,
                       kGmemAlwaysDual = 32768, kGmemNoLikely = 65536, kGmemLoadUndefined = 262144, kGmemUncondLoadStore = 524288,
                       kGmemByDrawsAlone = 131072, kGmemInlineState = 1048576,
                       // (a bisect of the draw-state groups on the phone: the program in the resources' group, every group
@@ -401,6 +401,8 @@ private:
         };
         std::vector<StaticGroup> statics;
         int lastStaticIdx = -1;
+        uint64_t barrierGpu = 0;    // (grouped) where the fetch barrier's words are, once a draw needed them
+        uint32_t barrierWords = 0;
         bool nonStatic = false;     // a draw of the pass went into the groups by register: no static group after it (command_render.cpp)
         bool lastFetched = false;   // the last draw read its attachments (render::encodeInPass's AFTER_FETCH for the next)
         bool stores = false;        // a draw's stage writes device buffers or textures: a barrier ends the pass (barrier)
@@ -415,6 +417,7 @@ private:
         const std::vector<uint8_t>* key;
         uint64_t hash;
     };
+    bool setBarrierGroup(pm4::Stream& to);
     bool appendGrouped(pm4::Stream& to, const draw_packets::Draw& d, const StaticUse* statics);
     // A pass's record, the one closed last kept with its streams' and shadows' memory for the next pass of this buffer:
     // made anew for every pass, its streams grew from nothing to a pass's size each time, and the frees of the large ones
