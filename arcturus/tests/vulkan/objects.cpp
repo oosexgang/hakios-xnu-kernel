@@ -274,9 +274,9 @@ VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice, VkPhys
     for (auto* x = static_cast<VkBaseOutStructure*>(p->pNext); x != nullptr; x = x->pNext) {
         if (x->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES) {
             auto& s = *reinterpret_cast<VkPhysicalDeviceSubgroupProperties*>(x);
-            s.subgroupSize = gDevice.subgroups ? 128 : 16;
+            s.subgroupSize = gDevice.lanes;
             s.supportedStages = VK_SHADER_STAGE_COMPUTE_BIT;
-            s.supportedOperations = 0xff;
+            s.supportedOperations = gDevice.operations;
         } else if (x->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES) {
             auto& s = *reinterpret_cast<VkPhysicalDeviceSubgroupSizeControlProperties*>(x);
             s.minSubgroupSize = 32, s.maxSubgroupSize = 128, s.requiredSubgroupSizeStages = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -323,7 +323,7 @@ VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties(VkPhysicalDevice, V
     if (i->blockW > 1) return;
     p->optimalTilingFeatures |= VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
     if (i->depth) p->optimalTilingFeatures |= VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    else p->optimalTilingFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | (i->srgb ? 0 : VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
+    else p->optimalTilingFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | (i->srgb || (!gDevice.storesBgra && f == VK_FORMAT_B8G8R8A8_UNORM) ? 0 : VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
 }
 VKAPI_ATTR VkResult VKAPI_CALL EnumerateDeviceExtensionProperties(VkPhysicalDevice, const char*, uint32_t* count, VkExtensionProperties* out) {
     const std::vector<const char*> all = extensions();
@@ -489,7 +489,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice, const VkImageCreateInfo* c,
     const VkFormatFeatureFlags has = can.optimalTilingFeatures;
     const VkImageUsageFlags u = c->usage;
     const bool target = u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
-    if ((u & VK_IMAGE_USAGE_STORAGE_BIT && !(has & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) || (u & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT && !(has & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) ||
+    const bool other = (c->flags & VK_IMAGE_CREATE_EXTENDED_USAGE_BIT) != 0 && (c->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0;
+    if ((u & VK_IMAGE_USAGE_STORAGE_BIT && !other && !(has & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) || (u & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT && !(has & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) ||
         (u & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT && !(has & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))) {
         complain("an image of a use its format has not");
     }
@@ -630,7 +631,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice d, const VkShaderModu
             const VkPhysicalDeviceFeatures& f = d->features;
             bool can = true;
             switch (w[at + 1]) {
-            case 1: case 40: case 43: case 44: case 50: case 52: case 61: case 62: case 63: case 64: case 65: case 67: break;
+            case 1: case 40: case 43: case 44: case 50: case 52: break;
+            case 61: case 62: case 63: case 64: case 65: case 67: case 68: can = gDevice.operations >> (w[at + 1] - 61) & 1; break;
             case 2: can = f.geometryShader; break;
             case 32: can = f.shaderClipDistance; break;
             case 34: case 45: can = f.imageCubeArray; break;
@@ -790,7 +792,7 @@ bool takeStage(VkPipeline_T* p, uint32_t slot, const VkPipelineShaderStageCreate
         if (s->module->pushes && std::none_of(p->layout.pushes.begin(), p->layout.pushes.end(), [&](const VkPushConstantRange& r) { return r.stageFlags & bit; })) complain("push constants the layout has not");
     }
     std::string why;
-    p->stages[slot] = compileSpirv(s != nullptr ? s->module->words : kNothing, stage, p->local, samples, &why);
+    p->stages[slot] = compileSpirv(s != nullptr ? s->module->words : kNothing, stage, p->local, samples, stage == kKernel ? p->lanes : 32, &why);
     if (p->stages[slot] == nullptr) complain("a shader: " + why);
     return p->stages[slot] != nullptr;
 }
@@ -919,11 +921,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice d, VkPipelineCach
     }
     const std::vector<uint32_t>& w = c->stage.module->words;
     for (size_t at = 5; at < w.size(); at += w[at] >> 16) {
-        if (w[at] == (2u << 16 | 17) && w[at + 1] == 61 && !asked) {
+        if (w[at] == (2u << 16 | 17) && w[at + 1] == 61 && d->sizes && !asked) {
             complain("a kernel of SIMD-groups that did not say how large");
             break;
         }
     }
+    p->lanes = asked ? 32 : gDevice.lanes;
     if (!takeStage(p, 0, &c->stage, kKernel, 1)) return delete p, VK_ERROR_UNKNOWN;
     return *out = born(p, "pipeline"), VK_SUCCESS;
 }

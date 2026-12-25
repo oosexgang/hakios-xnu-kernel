@@ -44,7 +44,7 @@ constexpr uint32_t kLanes = 32;
 constexpr uint32_t kQuads = kLanes / 4;
 constexpr uint32_t kNoSlot = ~0u;
 constexpr uint32_t kMagic = 0x55504341;   // "ACPU"
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 
 struct ProgramHeader {
     uint32_t magic, version;
@@ -105,6 +105,8 @@ enum : uint32_t {
     /* across the lanes (a SIMD-group is the 32 of them) */                                                                  \
     X(kVoteAny, "ds") X(kVoteAll, "ds") X(kBallot, "ds") X(kElect, "d") X(kReadFirst, "ds") X(kShuffle, "dss")               \
     X(kReduce, "dsiii")                                                                                                      \
+    /* of a quad's four: from the one 1 (across), 2 (down) or 3 (both) away; from the one said */                             \
+    X(kQuadSwap, "dsi") X(kQuadRead, "dss")                                                                                  \
     /* textures: four results, texture, sampler, TexFlags, then x y z, layer, lod or bias, reference, ddx, ddy, offset, sample */ \
     X(kTex, "eeeeiiioooooooooooooooo") X(kTexSize, "eeeio") X(kTexLevels, "di") X(kTexSamples, "di") X(kTexLod, "eeiiiooo")       \
     X(kImageLoad, "eeeeioooo") X(kImageStore, "iooooooo") X(kImageSize, "eeei")
@@ -141,6 +143,7 @@ enum System : uint32_t {
     kSysBaryX, kSysBaryY, kSysBaryZ,
     kSysLocalX, kSysLocalY, kSysLocalZ, kSysLocalIndex, kSysGroupX, kSysGroupY, kSysGroupZ, kSysGroupsX, kSysGroupsY, kSysGroupsZ,
     kSysSizeX, kSysSizeY, kSysSizeZ, kSysSubgroupId, kSysNumSubgroups, kSysLane, kSysLayer,
+    kSysLanes,   // how wide a SIMD-group is: kLanes here, and what a GPU has where the program goes on to one (vulkan/)
     kSystemCount
 };
 // kVarying's way of interpolating

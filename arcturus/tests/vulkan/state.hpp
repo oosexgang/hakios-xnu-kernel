@@ -150,6 +150,7 @@ struct VkPipeline_T {
     std::vector<VkShaderModule_T::Binding> bindings;
     bool pushes = false;
     uint32_t local[3] = {};
+    uint32_t lanes = 32;   // of a kernel's SIMD-group
     arcturus::engine::Program program{};
     arcturus::engine::Draw draw{};                                // what of it the pipeline has
     VkRenderPass_T pass;

@@ -88,6 +88,10 @@ public:
     void textureWritten(const Texture& root, uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t slice, uint32_t slices) override;
 
     const char* driverName() const override { return link_->device(); }
+    uint32_t lanes() const override { return caps().lanes; }
+    uint32_t threads() const override { return caps().threads; }
+    // whether a shader writes this format as another
+    bool turned(PixelFormat f) const { return f == PixelFormat::kBGRA8Unorm && (caps().features & kStoresBgra) == 0; }
     const Caps& caps() const { return link_->caps(); }
 
     // the image of T's root, of use for USAGE (ImageUsage) from here on; nullptr with *WHY

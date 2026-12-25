@@ -332,6 +332,7 @@ bool verify(const uint32_t* w, size_t count, std::string* why) {
         case kVarying: case kVaryingAt: ok = a[1] < kMaxVaryings * 4 && a[2] <= kFlat; break;
         case kOutput: ok = a[0] < kMaxOutputs; break;
         case kTarget: ok = a[1] < kMaxColorOutputs && a[2] < 4; break;
+        case kQuadSwap: ok = a[2] >= 1 && a[2] <= 3; break;
         case kReduce: ok = a[2] <= kScanExclusive && a[3] <= kRedXor; break;
         case kTex: ok = a[4] < kMaxTextureSlots && a[5] < kMaxTextureSlots && placed(a[6], &a[7]); break;
         case kTexSize: case kTexLod: ok = a[op == kTexSize ? 3 : 2] < kMaxTextureSlots && (op == kTexSize || (a[3] < kMaxTextureSlots && placed(a[4], &a[5]))); break;
@@ -732,6 +733,8 @@ bool run(Batch& b) {
         case kElect: { uint32_t* d = D(1); const uint32_t first = mask ? uint32_t(__builtin_ctz(mask)) : 0; LANES d[i] = i == first ? ~0u : 0u; break; }
         case kReadFirst: { uint32_t* d = D(1); const uint32_t v = D(2)[mask ? __builtin_ctz(mask) : 0]; LANES d[i] = v; break; }
         case kShuffle: { uint32_t* __restrict d = D(1); const uint32_t *a = D(2), *c = D(3); LANES d[i] = a[c[i] & (kLanes - 1)]; break; }
+        case kQuadSwap: { uint32_t* __restrict d = D(1); const uint32_t *a = D(2), by = pc[3]; LANES d[i] = a[i ^ by]; break; }
+        case kQuadRead: { uint32_t* __restrict d = D(1); const uint32_t *a = D(2), *c = D(3); LANES d[i] = a[(i & ~3u) | (c[i] & 3)]; break; }
         case kReduce: {
             uint32_t* __restrict d = D(1);
             const uint32_t* a = D(2);

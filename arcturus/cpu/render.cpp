@@ -400,6 +400,7 @@ void Dispatch::run() {
                 }
                 LANES s[kSysNumSubgroups][i] = (threads + kLanes - 1) / kLanes;
                 LANES s[kSysLane][i] = i;
+                LANES s[kSysLanes][i] = kLanes;
                 x.system = s;
                 runPreamble(x);
             }
@@ -635,6 +636,7 @@ void DrawJob::shade(uint32_t instances, const std::vector<uint32_t>& vertices, u
             LANES systems[kSysFirstVertex][i] = baseVertex;
             LANES systems[kSysBaseInstance][i] = baseInstance;
             LANES systems[kSysLane][i] = i;
+            LANES systems[kSysLanes][i] = kLanes;
             runPreamble(x);
             room.serial = serial;
         }
@@ -1357,6 +1359,7 @@ public:
         memset(outputs_, 0, sizeof outputs_);
         memset(targets_, 0, sizeof targets_);
         LANES systems_[kSysLane][i] = i;
+        LANES systems_[kSysLanes][i] = kLanes;
     }
     void tile(uint32_t tx, uint32_t ty, const std::pair<const DrawJob*, const Tri*>* list, size_t count) {
         x0_ = int32_t(tx * kTile), y0_ = int32_t(ty * kTile);

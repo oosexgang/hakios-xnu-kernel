@@ -64,7 +64,7 @@ pub struct Texture {
     pub array: u8,
     /// `KernelElement`
     pub element: u8,
-    /// a storage image's format, by SPIR-V's numbers; 0: whatever is bound
+    /// a storage image's format, by SPIR-V's numbers; 0: whatever is bound. With [`TURNED`] red and blue change places
     pub format: u8,
 }
 
@@ -145,10 +145,12 @@ pub struct Interface {
     /// [`needs`]
     pub needs: u32,
 }
+/// In a [`Texture::format`]: BGRA's texels, seen as RGBA's.
+pub const TURNED: u8 = 0x80;
 /// [`Interface::needs`].
 pub mod needs {
-    /// A SIMD-group of 32, as the program was made for.
-    pub const LANES_32: u32 = 1;
+    /// SIMD-groups of 32 lanes at the most in kernels: a ballot is one word.
+    pub const NARROW: u32 = 1;
     /// `shaderDrawParameters`
     pub const DRAW_PARAMETERS: u32 = 2;
     /// `dualSrcBlend`
@@ -169,6 +171,14 @@ pub mod needs {
     pub const CUBE_ARRAY: u32 = 256;
     /// `fragmentStoresAndAtomics`, or `vertexPipelineStoresAndAtomics`
     pub const STORES: u32 = 512;
+    /// SIMD-groups asked about in a fragment stage, in a vertex stage, and the ballot's limit there
+    pub const GROUPS_IN_FRAGMENT: u32 = 2048;
+    /// (see above)
+    pub const GROUPS_IN_VERTEX: u32 = 4096;
+    /// (see above)
+    pub const NARROW_IN_DRAWS: u32 = 8192;
+    /// from this bit on, `VkSubgroupFeatureFlagBits`: SPIR-V's capabilities from `GroupNonUniform` on, in their order
+    pub const GROUP_OPERATIONS: u32 = 16;
 }
 
 /// Why a program is not written down.
@@ -294,8 +304,9 @@ enum Given {
     Subgroups,
     Lane,
     Layer,
+    Lanes,
 }
-const GIVEN: usize = 20;
+const GIVEN: usize = 21;
 
 /// What the first way through finds out, for the others.
 #[derive(Clone, Copy, Default)]

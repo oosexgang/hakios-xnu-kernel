@@ -117,7 +117,7 @@ enum {
 #define GSI_GPU_KIND_VULKAN     4               /* any GPU through the phone's Vulkan driver, for Arcturus Engine */
 #define GSI_GPU_KIND_LAST       GSI_GPU_KIND_VULKAN
 #define GSI_GPU_VULKAN_CLIENT   0x4152564bu     /* 'ARVK': the client type of a process that draws (wire.hpp, kWireClient) */
-#define GSI_GPU_VULKAN_VERSION  1               /* what gpud's hello says of it (wire.hpp, kWireVersion) */
+#define GSI_GPU_VULKAN_VERSION  2               /* what gpud's hello says of it (wire.hpp, kWireVersion) */
 
 /*
  * GSI_GPU_KIND_KGSL: the kernel's calls (GSI_GPU_CALL, client 0, `selector` one of these); each answered GSI_GPU_RETURN

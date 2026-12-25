@@ -34,6 +34,7 @@ mod system {
     pub const SUBGROUPS: u32 = 34;
     pub const LANE: u32 = 35;
     pub const LAYER: u32 = 36;
+    pub const LANES: u32 = 37;
 }
 
 /// What a variable of a stage's is.
@@ -178,6 +179,10 @@ impl Writer<'_, '_> {
         let (variable, uint) = (self.builtin(which, number, Element::Uint, 1), self.m.uint());
         self.m.value(op::LOAD, uint, &[variable])
     }
+    /// How many lanes a SIMD-group has.
+    pub(super) fn lanes(&mut self) -> u32 {
+        self.builtin_word(Given::Lanes, 36)
+    }
     fn builtin_truth(&mut self, which: Given, number: u32) -> u32 {
         let bool = self.m.bool();
         if self.given[which as usize] == 0 {
@@ -289,6 +294,10 @@ impl Writer<'_, '_> {
             s::SUBGROUPS => {
                 self.group(capability::GROUP);
                 self.builtin_word(Given::Subgroups, 38)
+            }
+            s::LANES => {
+                self.group(capability::GROUP);
+                self.lanes()
             }
             s::LANE => {
                 self.group(capability::GROUP);

@@ -315,7 +315,7 @@ bool Recorder::bindTexture(const Kernel& k, const Bindings& b, uint32_t slot, ui
     if (i == nullptr) return false;
     ViewRecord v{};
     v.type = typeOf(t);
-    v.format = uint32_t(x->format());
+    v.format = uint32_t(stored && device_.turned(x->format()) ? PixelFormat::kRGBA8Unorm : x->format());
     memcpy(v.swizzle, stored ? kPlain : x->swizzle(), 4);
     v.level = x->rootLevel() + (one ? t.level : 0);
     v.levels = stored ? 1 : x->levels();
@@ -340,9 +340,13 @@ const Shader* Recorder::stage(const Kernel& k, const Bindings& b, ShaderOptions*
     for (uint32_t i = 0; i < kMaxTextureSlots; i++) {
         if ((k.samplerMask >> i & 1) && i < b.samplers.size() && b.samplers[i] != nullptr && !b.samplers[i]->desc.normalizedCoordinates) o->texels |= 1u << i;
         const KernelTexture& t = k.textures[i];
+        const uint32_t of = t.levelOf != 0 ? t.levelOf - 1u : i;
+        if (t.kind == kTexImage && of < b.textures.size() && b.textures[of] != nullptr && device_.turned(b.textures[of]->format())) {
+            o->textures[i].format = imageFormatOf(PixelFormat::kRGBA8Unorm) | kTurned;
+            continue;
+        }
         const uint32_t any = (t.read ? kNeedsAnyFormatRead : 0) | (t.write ? kNeedsAnyFormatWritten : 0);
         if (t.kind != kTexImage || (any & ~caps.has) == 0) continue;
-        const uint32_t of = t.levelOf != 0 ? t.levelOf - 1u : i;
         if (of < b.textures.size() && b.textures[of] != nullptr) o->textures[i].format = imageFormatOf(b.textures[of]->format());
     }
     const Shader* s = device_.shader(k, *o, why);

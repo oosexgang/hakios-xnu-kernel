@@ -235,7 +235,8 @@ private:
     VkPhysicalDeviceLimits limits_{};
     VkPhysicalDeviceMemoryProperties memories_{};
     uint32_t family_ = 0;
-    bool namesFormats_ = false, asks32_ = false, mirrorsOnce_ = false, preciseCounts_ = false;
+    uint32_t lanesAsked_ = 0;   // of a kernel's SIMD-groups, where a pipeline may ask
+    bool namesFormats_ = false, mirrorsOnce_ = false, preciseCounts_ = false;
     std::string name_;
     Caps caps_;
 

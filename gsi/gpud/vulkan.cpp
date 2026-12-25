@@ -470,7 +470,7 @@ vulkan_try(const char *path)
 {
 	std::vector<uint8_t> file;
 	std::string why;
-	unsigned scenes = 0, same = 0, near = 0, wrong = 0, refused = 0;
+	unsigned scenes = 0, same = 0, near = 0, wrong = 0, refused = 0, others = 0;
 
 	FILE *f = fopen(path, "re");
 	if (f == nullptr) {
@@ -492,13 +492,16 @@ vulkan_try(const char *path)
 		return 1;
 	}
 	const vk::Caps &c = link->caps();
-	printf("%s: has %#x, shaders %#x, features %#x, samples %#x, aligned to %u and %u\n", link->device(), c.has, c.shaders, c.features,
-	    c.samples, c.uniformAlign, c.storageAlign);
+	printf("%s: has %#x, shaders %#x, features %#x, samples %#x, aligned to %u and %u, SIMD-groups of %u\n", link->device(), c.has, c.shaders, c.features,
+	    c.samples, c.uniformAlign, c.storageAlign, c.lanes);
 	const bool whole = vk::replay(file, *link, [&](const vk::Verdict &v) {
 		scenes++;
 		if (!v.refused.empty()) {
 			refused++;
 			printf("not drawn  %s: %s\n", v.scene.c_str(), v.refused.c_str());
+		} else if (v.lanes != 0) {
+			others++;
+			printf("drawn      %s: for SIMD-groups of %u to compare, and these are of %u\n", v.scene.c_str(), v.lanes, c.lanes);
 		} else if (v.far != 0) {
 			/* (where an edge falls and how a filter rounds is a GPU's own affair, up to a point) */
 			const bool few = v.far * 100 <= v.words;
@@ -513,6 +516,6 @@ vulkan_try(const char *path)
 	if (!whole) {
 		printf("%s\n", why.c_str());
 	}
-	printf("%u scenes: %u the same, %u nearly, %u wrong, %u not drawn\n", scenes, same, near, wrong, refused);
+	printf("%u scenes: %u the same, %u nearly, %u wrong, %u not drawn, %u not compared\n", scenes, same, near, wrong, refused, others);
 	return whole && scenes != 0 && wrong == 0 && refused == 0 ? 0 : 1;
 }

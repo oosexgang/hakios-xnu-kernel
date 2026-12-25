@@ -29,6 +29,8 @@ tags yet, so the current work is one section.
   Android has. See [gsi-internals.md](gsi/gsi-internals.md#arcturus-engine-over-vulkan).
   `gsi/try-gpu.sh` has any phone with Android 11 draw the engine's test scenes with nothing installed on it, and says which
   came out wrong.
+- Arcturus Engine over Vulkan runs programs that use SIMD-groups on GPUs whose groups are not of 32 lanes, a Mali's of 16
+  among them, and writes BGRA8 images on drivers that have no storage images of that format.
 
 - **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
   compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it

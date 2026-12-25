@@ -198,6 +198,7 @@ impl Writer<'_, '_> {
             }
             Op::Ballot => {
                 self.group(capability::GROUP_BALLOT);
+                self.facts.used.needs |= if self.stage == Stage::Kernel { needs::NARROW } else { needs::NARROW_IN_DRAWS };
                 let (scope, v, uint) = (self.m.number(SUBGROUP), self.truth(a[1]), self.m.uint());
                 let four = self.m.vector(uint, 4);
                 let all = self.m.value(op::GROUP_BALLOT, four, &[scope, v]);
@@ -216,12 +217,20 @@ impl Writer<'_, '_> {
             }
             Op::Shuffle => {
                 self.group(capability::GROUP_SHUFFLE);
-                let (last, uint, from) = (self.m.number(31), self.m.uint(), self.word(a[2]));
+                let (lanes, uint, from) = (self.lanes(), self.m.uint(), self.word(a[2]));
+                let one = self.m.number(1);
+                let last = self.m.value(op::I_SUB, uint, &[lanes, one]);
                 let from = self.m.value(op::BITWISE_AND, uint, &[from, last]);
                 let of = [self.m.number(SUBGROUP), self.word(a[1]), from];
                 self.whole(a[0], op::GROUP_SHUFFLE, &of);
             }
             Op::Reduce => self.reduce(a),
+            Op::QuadSwap => {
+                self.group(capability::GROUP_QUAD);
+                let of = [self.m.number(SUBGROUP), self.word(a[1]), self.m.number(a[2] - 1)];
+                self.whole(a[0], op::GROUP_QUAD_SWAP, &of);
+            }
+            Op::QuadRead => self.quad_read(a),
 
             _ if self.memory(i) => {}
             _ if self.of_stage(i)? => {}
@@ -462,11 +471,33 @@ impl Writer<'_, '_> {
 
     // --- the other lanes ---
 
-    /// The program counts on 32 lanes: the numbers it has for them are made of that.
+    /// An operation of the capability `which` is used, as wide as the GPU's SIMD-groups are: Metal promises no width.
     pub(super) fn group(&mut self, which: u32) {
-        self.m.capability(capability::GROUP);
-        self.m.capability(which);
-        self.facts.used.needs |= needs::LANES_32;
+        for c in [capability::GROUP, which] {
+            self.m.capability(c);
+            self.facts.used.needs |= 1 << (needs::GROUP_OPERATIONS + c - capability::GROUP);
+        }
+        self.facts.used.needs |= match self.stage {
+            Stage::Kernel => 0,
+            Stage::Fragment => needs::GROUPS_IN_FRAGMENT,
+            Stage::Vertex => needs::GROUPS_IN_VERTEX,
+        };
+    }
+    /// The value of one of the quad's four. Which one has to be a constant to SPIR-V 1.3, so all four are asked.
+    fn quad_read(&mut self, a: &[u32]) {
+        self.group(capability::GROUP_QUAD);
+        let (scope, uint, bool) = (self.m.number(SUBGROUP), self.m.uint(), self.m.bool());
+        let (v, which, three) = (self.word(a[1]), self.word(a[2]), self.m.number(3));
+        let which = self.m.value(op::BITWISE_AND, uint, &[which, three]);
+        let zero = self.m.number(0);
+        let mut found = self.m.value(op::GROUP_QUAD_BROADCAST, uint, &[scope, v, zero]);
+        for n in 1..4 {
+            let n = self.m.number(n);
+            let other = self.m.value(op::GROUP_QUAD_BROADCAST, uint, &[scope, v, n]);
+            let this = self.m.value(op::I_EQUAL, bool, &[which, n]);
+            found = self.m.value(op::SELECT, uint, &[this, other, found]);
+        }
+        self.define(a[0], Form::Word(found));
     }
     fn reduce(&mut self, a: &[u32]) {
         /// `cpu.hpp`'s operations: SPIR-V's, counted from `OpGroupNonUniformIAdd`, and whether it is one of floats.

@@ -48,6 +48,58 @@ bool descriptors(nir_builder* b, nir_instr* instr, void*) {
     }
 }
 
+// A GPU whose SIMD-groups have fewer lanes than the processor's 32, DATA of them: each of the processor's is some of the GPU's
+bool narrower(nir_builder* b, nir_instr* instr, void* data) {
+    if (instr->type != nir_instr_type_intrinsic) return false;
+    const uint32_t lanes = *static_cast<const uint32_t*>(data), all = (1u << lanes) - 1;
+    nir_intrinsic_instr* in = nir_instr_as_intrinsic(instr);
+    b->cursor = nir_before_instr(instr);
+    nir_def* const lane = nir_load_subgroup_invocation(b);
+    nir_def* const first = nir_iand_imm(b, lane, ~uint64_t(lanes - 1));
+    nir_def* const own = nir_iand_imm(b, lane, lanes - 1);
+    // the lanes of this one's group where the truth V is, as a ballot of the narrow group
+    auto ballot = [&](nir_def* v) { return nir_iand_imm(b, nir_ushr(b, nir_ballot(b, 1, 32, v), first), all); };
+    auto from = [&](nir_def* v, nir_def* which) { return nir_shuffle(b, v, nir_ior(b, first, which)); };
+    auto active = [&] { return ballot(nir_imm_true(b)); };
+    nir_def* v = nullptr;
+    switch (in->intrinsic) {
+    case nir_intrinsic_load_subgroup_size: v = nir_imm_int(b, int(lanes)); break;
+    case nir_intrinsic_load_subgroup_invocation: v = own; break;
+    case nir_intrinsic_load_subgroup_id: v = nir_udiv_imm(b, nir_load_local_invocation_index(b), lanes); break;
+    case nir_intrinsic_load_num_subgroups: {
+        nir_def* const size = nir_load_workgroup_size(b);
+        nir_def* const threads = nir_imul(b, nir_imul(b, nir_channel(b, size, 0), nir_channel(b, size, 1)), nir_channel(b, size, 2));
+        v = nir_udiv_imm(b, nir_iadd_imm(b, threads, lanes - 1), lanes);
+        break;
+    }
+    case nir_intrinsic_vote_any: v = nir_ine_imm(b, ballot(in->src[0].ssa), 0); break;
+    case nir_intrinsic_vote_all: v = nir_ieq_imm(b, ballot(nir_inot(b, in->src[0].ssa)), 0); break;
+    case nir_intrinsic_elect: v = nir_ieq(b, own, nir_find_lsb(b, active())); break;
+    case nir_intrinsic_read_first_invocation: v = from(in->src[0].ssa, nir_find_lsb(b, active())); break;
+    case nir_intrinsic_shuffle: v = from(in->src[0].ssa, in->src[1].ssa); break;
+    case nir_intrinsic_ballot: v = nir_pad_vector_imm_int(b, ballot(in->src[0].ssa), 0, in->def.num_components); break;
+    case nir_intrinsic_reduce:
+        if (nir_intrinsic_cluster_size(in) != 0) return false;
+        v = nir_reduce(b, in->src[0].ssa, .reduction_op = nir_intrinsic_reduction_op(in), .cluster_size = lanes);
+        break;
+    case nir_intrinsic_inclusive_scan: case nir_intrinsic_exclusive_scan: {
+        const nir_op op = nir_op(nir_intrinsic_reduction_op(in));
+        const nir_const_value none = nir_alu_binop_identity(op, in->def.bit_size);
+        nir_def* const here = active();
+        nir_def* const past = in->intrinsic == nir_intrinsic_inclusive_scan ? nir_iadd_imm(b, own, 1) : own;
+        v = nir_build_imm(b, 1, in->def.bit_size, &none);
+        for (uint32_t n = 0; n < lanes; n++) {
+            nir_def* const counts = nir_iand(b, nir_ult(b, nir_imm_int(b, int(n)), past), nir_ine_imm(b, nir_iand_imm(b, here, 1u << n), 0));
+            v = nir_bcsel(b, counts, nir_build_alu2(b, op, v, from(in->src[0].ssa, nir_imm_int(b, int(n)))), v);
+        }
+        break;
+    }
+    default: return false;
+    }
+    nir_def_replace(&in->def, v);
+    return true;
+}
+
 bool blockOf(nir_src* s, uint32_t* n) {
     if (!nir_src_is_const(*s)) return false;
     *n = uint32_t(nir_src_as_uint(*s));
@@ -218,7 +270,7 @@ nir_shader* again(gl_shader_stage stage, const Kernel& k, const nir_shader_compi
 void readBack(bool on) { cpu::secondWay() = on ? again : nullptr; }
 ReadBack readSoFar() { return {gRead, gRefused}; }
 
-std::shared_ptr<CompiledStage> compileSpirv(const std::vector<uint32_t>& spirv, ShaderStage stage, const uint32_t local[3], uint32_t samples, std::string* why) {
+std::shared_ptr<CompiledStage> compileSpirv(const std::vector<uint32_t>& spirv, ShaderStage stage, const uint32_t local[3], uint32_t samples, uint32_t lanes, std::string* why) {
     Backend* to = processorBackend();
     const nir_shader_compiler_options* options = to->options(why);
     auto out = std::make_shared<CompiledStage>();
@@ -230,6 +282,10 @@ std::shared_ptr<CompiledStage> compileSpirv(const std::vector<uint32_t>& spirv, 
     } else if ((nir = fromSpirv(spirv, kind, local, options, &out->stage.k)) == nullptr) {
         *why = "Mesa does not read this SPIR-V";
         return nullptr;
+    }
+    if (lanes < 32) {
+        NIR_PASS(_, nir, nir_lower_system_values);
+        NIR_PASS(_, nir, nir_shader_instructions_pass, narrower, nir_metadata_control_flow, &lanes);
     }
     Translation t;
     t.mem = ralloc_context(nullptr);

@@ -153,7 +153,7 @@ void optimize(nir_shader* nir) {
 bool drawConstant(nir_intrinsic_op op) {
     switch (op) {
     case nir_intrinsic_load_base_vertex: case nir_intrinsic_load_first_vertex: case nir_intrinsic_load_base_instance: case nir_intrinsic_load_draw_id:
-    case nir_intrinsic_load_num_workgroups: case nir_intrinsic_load_workgroup_size: case nir_intrinsic_load_num_subgroups:
+    case nir_intrinsic_load_num_workgroups: case nir_intrinsic_load_workgroup_size: case nir_intrinsic_load_num_subgroups: case nir_intrinsic_load_subgroup_size:
         return true;
     default: return false;
     }
@@ -1110,7 +1110,7 @@ struct Selector {
         case nir_intrinsic_load_subgroup_id: return systems(d, kSysSubgroupId);
         case nir_intrinsic_load_num_subgroups: return systems(d, kSysNumSubgroups);
         case nir_intrinsic_load_subgroup_invocation: return systems(d, kSysLane);
-        case nir_intrinsic_load_subgroup_size: return setBits(d, 0, constant(kLanes));
+        case nir_intrinsic_load_subgroup_size: return systems(d, kSysLanes);
         case nir_intrinsic_load_global_invocation_id:
             for (uint32_t c = 0; c < d->num_components; c++) {
                 if (needs[indexOf(d, c)] == 0) continue;
@@ -1156,14 +1156,12 @@ struct Selector {
             return;
         }
         case nir_intrinsic_quad_broadcast: {
-            const uint32_t from = binary(kIor, withNumber(kIandI, system(kSysLane), ~3u), withNumber(kIandI, bits(in->src[1]), 3));
-            for (uint32_t c = 0; c < d->num_components; c++) setBits(d, c, binary(kShuffle, bits(in->src[0], c), from));
+            for (uint32_t c = 0; c < d->num_components; c++) setBits(d, c, binary(kQuadRead, bits(in->src[0], c), bits(in->src[1])));
             return;
         }
         case nir_intrinsic_quad_swap_horizontal: case nir_intrinsic_quad_swap_vertical: case nir_intrinsic_quad_swap_diagonal: {
             const uint32_t by = in->intrinsic == nir_intrinsic_quad_swap_horizontal ? 1 : in->intrinsic == nir_intrinsic_quad_swap_vertical ? 2 : 3;
-            const uint32_t from = binary(kIxor, system(kSysLane), constant(by));
-            for (uint32_t c = 0; c < d->num_components; c++) setBits(d, c, binary(kShuffle, bits(in->src[0], c), from));
+            for (uint32_t c = 0; c < d->num_components; c++) setBits(d, c, withNumber(kQuadSwap, bits(in->src[0], c), by));
             return;
         }
         case nir_intrinsic_reduce: case nir_intrinsic_inclusive_scan: case nir_intrinsic_exclusive_scan: {
@@ -1411,7 +1409,7 @@ bool compileNir(nir_shader* nir, uint32_t samples, std::vector<uint32_t>* words,
     NIR_PASS(_, nir, nir_lower_vars_to_scratch, nir_var_function_temp, 0, scratchLayout, scratchLayout);
     NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_function_temp, nir_address_format_32bit_offset);
     nir_lower_subgroups_options groups{};
-    groups.subgroup_size = kLanes;
+    groups.subgroup_size = 0;   // (asked when it runs: a GPU the program goes on to has its own, 32 at the most where there are ballots)
     groups.ballot_bit_size = 32;
     groups.ballot_components = 1;
     groups.lower_to_scalar = true;

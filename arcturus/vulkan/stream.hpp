@@ -233,8 +233,10 @@ struct Caps {
     uint32_t features = 0;             // CapsFeature
     uint32_t threads = 128, side[3] = {128, 128, 64};   // of a threadgroup
     uint32_t sharedBytes = 16384;
+    uint32_t lanes = 32;               // of a kernel's SIMD-group
 };
-enum CapsFeature : uint32_t { kDepthClamp = 1, kOutlines = 2, kPreciseCounts = 4, kInstanceRates = 8, kAnisotropy = 16, kAlphaToOne = 32, kDepthBiasClamp = 64 };
+enum CapsFeature : uint32_t { kDepthClamp = 1, kOutlines = 2, kPreciseCounts = 4, kInstanceRates = 8, kAnisotropy = 16, kAlphaToOne = 32, kDepthBiasClamp = 64,
+                              kStoresBgra = 128 };   // (a shader writes BGRA8 as such; else as RGBA8, shader.hpp: kTurned)
 
 class Link {
 public:

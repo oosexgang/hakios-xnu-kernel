@@ -17,7 +17,7 @@
 
 namespace arcturus::engine::vulkan {
 
-constexpr uint32_t kWireVersion = 1;
+constexpr uint32_t kWireVersion = 2;
 // The type of the kernel's client the calls go through (gsi/kernel/gsi_gpu.h: GSI_GPU_VULKAN_CLIENT), 'ARVK'
 constexpr uint32_t kWireClient = 0x4152564bu;
 constexpr size_t kWireMost = 60 * 1024;   // bytes that go with a call; the kernel carries 64 KB

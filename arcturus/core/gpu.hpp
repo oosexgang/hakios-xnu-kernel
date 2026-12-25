@@ -127,6 +127,9 @@ public:
     virtual bool takesJobs() const { return false; }
     // the GPU's name where a driver of the phone's own system has it; nullptr for any other device
     virtual const char* driverName() const { return nullptr; }
+    // of one that takes jobs: the lanes of a SIMD-group and the threads of a threadgroup at the most; 0: the engine's own
+    virtual uint32_t lanes() const { return 0; }
+    virtual uint32_t threads() const { return 0; }
     virtual std::shared_ptr<Recorder> newRecorder() { return nullptr; }
     virtual int runJob(std::function<void()> job, const std::vector<std::pair<uint32_t, bool>>& uses, uint32_t* fence) {
         (void)job, (void)uses, (void)fence;

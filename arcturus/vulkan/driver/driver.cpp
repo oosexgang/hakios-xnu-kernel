@@ -237,7 +237,12 @@ bool Driver::addImage(const ImageRecord& r) {
     if (r.usage & kUsedInput) c.usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
     if ((r.usage & kUsedInput) != 0 && !target) return failed("an image read back that is not drawn into");
     VkFormatFeatureFlags no = 0;
-    if (!does(i.format, r.usage, &no)) {
+    does(i.format, r.usage, &no);
+    if (color && no == VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT && i.format.blockW == 1) {
+        // (a view in another format may be stored into; whether one is, is seen when it is made)
+        no = 0, c.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+    }
+    if (no != 0) {
         return failed("a texture of pixel format " + std::to_string(r.format) + " " +
                       (no & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT ? "sampled" : no & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT ? "stored into" : "drawn into") + ", which this GPU does not do");
     }
@@ -521,7 +526,7 @@ bool Driver::addPipeline(const PipelineRecord& r) {
 
 namespace {
 struct Subgroup {
-    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo size{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO, nullptr, 32};
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo size{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO, nullptr, 0};
 };
 }  // namespace
 
@@ -537,10 +542,11 @@ bool Driver::addKernel(const KernelRecord& r) {
     if (ok) {
         const VkSpecializationMapEntry entries[3] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}};
         const VkSpecializationInfo local{3, entries, sizeof r.local, r.local};
-        const Subgroup subgroup;
+        Subgroup subgroup;
+        subgroup.size.requiredSubgroupSize = lanesAsked_;
         VkComputePipelineCreateInfo c{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         c.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-        if (asks32_ && (s->uses.needs & kNeedsLanes32)) c.stage.pNext = &subgroup.size;
+        if (lanesAsked_ != 0 && (s->uses.needs & kNeedsGroupOperations) != 0) c.stage.pNext = &subgroup.size;
         c.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT, c.stage.module = s->module, c.stage.pName = "main", c.stage.pSpecializationInfo = &local;
         c.layout = p.layout;
         ok = failed("a kernel's pipeline", f_.CreateComputePipelines(device_, cache_, 1, &c, nullptr, &p.whole));
@@ -830,11 +836,19 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
     if (!core.robustBufferAccess) return bad(name_ + " reads outside its buffers: a driver without robustBufferAccess");
     auto need = [&](VkBool32 yes, uint32_t bit) { caps_.has |= yes ? bit : 0; };
     auto feature = [&](VkBool32 yes, uint32_t bit) { caps_.features |= yes ? bit : 0; };
-    constexpr VkSubgroupFeatureFlags kGroups = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_VOTE_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT |
-                                               VK_SUBGROUP_FEATURE_BALLOT_BIT | VK_SUBGROUP_FEATURE_SHUFFLE_BIT | VK_SUBGROUP_FEATURE_CLUSTERED_BIT;
-    asks32_ = sizes.subgroupSizeControl && sizeLimits.minSubgroupSize <= 32 && sizeLimits.maxSubgroupSize >= 32 &&
-              (sizeLimits.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
-    need((asks32_ || group.subgroupSize == 32) && (group.supportedOperations & kGroups) == kGroups, kNeedsLanes32);
+    // Metal does not say how wide a SIMD-group is, and every GPU it runs on has 32: that, or as near as this one comes
+    caps_.lanes = group.subgroupSize;
+    if (sizes.subgroupSizeControl && (sizeLimits.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0) {
+        caps_.lanes = lanesAsked_ = std::clamp(32u, sizeLimits.minSubgroupSize, sizeLimits.maxSubgroupSize);
+    }
+    // (a quad is of 4)
+    if (caps_.lanes >= 4 && group.subgroupSize >= 4 && (group.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0) {
+        caps_.has |= uint32_t(group.supportedOperations & 0xff) << 16;
+        need(caps_.lanes <= 32, kNeedsNarrow);
+        need(group.subgroupSize <= 32, kNeedsNarrowInDraws);
+        need((group.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0, kNeedsGroupsInFragment);
+        need((group.supportedStages & VK_SHADER_STAGE_VERTEX_BIT) != 0 && (group.quadOperationsInAllStages || (group.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT) == 0), kNeedsGroupsInVertex);
+    }
     need(parameters.shaderDrawParameters, kNeedsDrawParameters);
     need(core.dualSrcBlend, kNeedsDualSource);
     need(core.sampleRateShading, kNeedsPerSample);
@@ -853,6 +867,7 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
     feature(core.samplerAnisotropy, kAnisotropy);
     feature(core.alphaToOne, kAlphaToOne);
     feature(core.depthBiasClamp, kDepthBiasClamp);
+    feature(core.shaderStorageImageWriteWithoutFormat && core.shaderStorageImageReadWithoutFormat && does(formatOf(80), kUsedStorage), kStoresBgra);
     preciseCounts_ = core.occlusionQueryPrecise;
     caps_.uniformAlign = std::max<uint32_t>(4, uint32_t(limits_.minUniformBufferOffsetAlignment));
     caps_.storageAlign = std::max<uint32_t>(4, uint32_t(limits_.minStorageBufferOffsetAlignment));

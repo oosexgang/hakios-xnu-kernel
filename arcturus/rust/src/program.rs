@@ -8,7 +8,7 @@ pub const HEADER: usize = 10;
 pub const NONE: u32 = u32::MAX;
 /// "ACPU".
 const MAGIC: u32 = 0x5550_4341;
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// The branches and loops one inside another (`Batch::frames`).
 pub const DEPTH: usize = 64;
 /// The textures of a stage, its samplers, its vertex attributes, the locations between two stages and its colours.
@@ -72,6 +72,7 @@ instructions! {
     LoadConstData = "dsii", SsboSize = "di", SsboAtomic = "eiisiso", SharedAtomic = "eisiso", System = "di",
     Attribute = "di", Varying = "dii", VaryingAt = "diiss", Output = "is", Target = "dii", Ddx = "ds", Ddy = "ds",
     VoteAny = "ds", VoteAll = "ds", Ballot = "ds", Elect = "d", ReadFirst = "ds", Shuffle = "dss", Reduce = "dsiii",
+    QuadSwap = "dsi", QuadRead = "dss",
     Tex = "eeeeiiioooooooooooooooo", TexSize = "eeeio", TexLevels = "di", TexSamples = "di", TexLod = "eeiiiooo",
     ImageLoad = "eeeeioooo", ImageStore = "iooooooo", ImageSize = "eeei",}
 
@@ -200,7 +201,7 @@ fn placed(flags: u32, xyz: &[u32]) -> bool {
 fn numbers(op: Op, a: &[u32]) -> bool {
     const LAST_ATOMIC: u32 = 12;
     const LAST_REDUCTION: u32 = 12;
-    const SYSTEM: u32 = 37;
+    const SYSTEM: u32 = 38;
     const LAST_SCAN: u32 = 2;
     const FLAT: u32 = 2;
     match op {
@@ -217,6 +218,7 @@ fn numbers(op: Op, a: &[u32]) -> bool {
         Op::Varying | Op::VaryingAt => a[1] < VARYINGS * 4 && a[2] <= FLAT,
         Op::Output => a[0] < out::ALL,
         Op::Target => a[1] < COLORS && a[2] < 4,
+        Op::QuadSwap => (1..=3).contains(&a[2]),
         Op::Reduce => a[2] <= LAST_SCAN && a[3] <= LAST_REDUCTION,
         Op::Tex => a[4] < TEXTURES && a[5] < TEXTURES && placed(a[6], &a[7..]),
         Op::TexSize => a[3] < TEXTURES,

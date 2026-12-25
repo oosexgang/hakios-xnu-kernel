@@ -19,13 +19,14 @@ namespace arcturus::engine::vulkan {
 
 constexpr uint64_t kTryMagic = 0x3159525456524155ull;   // "UARVTRY1"
 struct Item {
-    enum What : uint32_t { kScene = 1, kAllocate, kRelease, kWrite, kPlay, kExpect };
-    uint32_t what, memory;
+    enum What : uint32_t { kScene = 1, kAllocate, kRelease, kWrite, kPlay, kExpect, kLanes };
+    uint32_t what, memory;    // (kLanes: what is expected of this scene holds for SIMD-groups of MEMORY lanes)
     uint64_t offset, bytes;   // (of an allocation there are no bytes after it, only its size)
 };
 
 struct Verdict {
     std::string scene, refused;            // why the driver did not do all of it
+    uint32_t lanes = 0;                    // not 0: it cannot be compared, for it was drawn with SIMD-groups of so many
     uint64_t words = 0, near = 0, far = 0; // of 4 bytes that the GPU wrote: all, a rounding away, and wrong
     std::string first;                     // the first of the wrong ones
 };

@@ -49,6 +49,7 @@ public:
         Stream all;
         for (const Stream* s : streams) all.append(*s);
         changes(Item::kWrite);
+        if (countsLanes(all)) put({Item::kLanes, caps().lanes, 0, 0}, nullptr);
         put({Item::kPlay, 0, 0, 8 * all.size()}, all.words().data());
         const bool ok = to_->play(streams, why);
         changes(Item::kExpect);
@@ -64,6 +65,23 @@ private:
         uint8_t* at;
         std::vector<uint8_t> was;   // as the file has it so far
     };
+    // whether what comes of a kernel here depends on how many lanes a SIMD-group has: any operation of one but a quad's
+    bool countsLanes(const Stream& s) {
+        for (size_t at = 0; at < s.size();) {
+            Record r;
+            memcpy(&r, &s.words()[at], sizeof r);
+            if (r.op == Op::kShader) {
+                ShaderRecord shader;
+                ShaderUses uses;
+                memcpy(&shader, &s.words()[at + 1], sizeof shader);
+                memcpy(&uses, shader.uses, sizeof uses);
+                const uint32_t operations = uses.needs >> 16;
+                if (operations == 1 || (operations & ~0x81u) != 0) return true;
+            }
+            at += r.bytes / 8;
+        }
+        return false;
+    }
     void put(const Item& i, const void* data) {
         static const uint64_t zero = 0;
         fwrite(&i, sizeof i, 1, file_);
@@ -103,7 +121,8 @@ private:
 std::unique_ptr<Transport> openCapture(const char* path, std::string* why) {
     Device least;
     least.uniformAlign = least.storageAlign = 256;
-    least.anyFormat = least.demote = least.subgroups = least.extras = false;
+    least.anyFormat = least.demote = least.subgroups = least.extras = least.storesBgra = false;
+    least.lanes = 16;
     setDevice(least);
     FILE* f = std::fopen(path, "wb");
     if (f == nullptr) return *why = std::string(path) + " cannot be written", nullptr;

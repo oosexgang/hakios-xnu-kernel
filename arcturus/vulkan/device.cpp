@@ -103,6 +103,7 @@ std::shared_ptr<Image> Device::image(const Texture& t, uint32_t usage, std::stri
     const Texture& root = t.root();
     if (root.contents() == nullptr) return refuse(why, "a texture whose memory is mapped nowhere in this process"), nullptr;
     if (root.viewedAnew()) usage |= kUsedAnew;
+    if ((usage & kUsedStorage || root.usage() & kTextureUsageWrite) && turned(root.format())) usage |= kUsedAnew;
     {
         std::lock_guard<std::mutex> g(lock_);
         if (root.twin() != nullptr) {
@@ -192,9 +193,13 @@ const Shader* Device::shader(const Kernel& k, const ShaderOptions& o, std::strin
         else if (toSpirv(k, o, &spirv, &p->shader.uses, &p->refused)) {
             // (what has no bit in Caps::has: Vulkan 1.1 itself)
             if (const uint32_t missing = p->shader.uses.needs & ~caps().has) {
-                static const char* const kNames[] = {"SIMD-groups of 32", "the draw's parameters", "blending with two sources", "shading by the sample", "clip distances",
+                static const char* const kNames[] = {"SIMD-groups of 32 lanes or fewer", "the draw's parameters", "blending with two sources", "shading by the sample", "clip distances",
                                                      "reads of an image of any format", "writes to an image of any format", "a primitive's number", "arrays of cubes",
-                                                     "writes to memory from a draw's stages", "images of the less common formats to write to"};
+                                                     "writes to memory from a draw's stages", "images of the less common formats to write to", "SIMD-groups in a fragment stage",
+                                                     "SIMD-groups in a vertex stage", "SIMD-groups of 32 lanes or fewer in a draw", "", "", "SIMD-groups", "votes of a SIMD-group",
+                                                     "sums of a SIMD-group", "ballots of a SIMD-group", "shuffles of a SIMD-group", "shuffles of a SIMD-group", "sums of a part of a SIMD-group",
+                                                     "quads of a SIMD-group", "", "", "", "", "", "", "", ""};
+                static_assert(std::size(kNames) == 32);
                 p->refused = name + " needs what this GPU's driver does not do: " + kNames[__builtin_ctz(missing)];
             }
         }

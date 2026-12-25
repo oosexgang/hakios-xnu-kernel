@@ -18,8 +18,9 @@ namespace arcturus::engine::vulkan {
 
 struct ShaderTexture {
     uint8_t dim, array, element;   // KernelTexture's
-    uint8_t format;                // a storage image's, by SPIR-V's numbers; 0: whatever is bound
+    uint8_t format;                // a storage image's, by SPIR-V's numbers; 0: whatever is bound; and kTurned
 };
+constexpr uint8_t kTurned = 0x80;  // it is BGRA, seen as RGBA: red and blue change places in the shader
 enum ShaderStage : uint32_t { kVertex, kFragment, kKernel };
 // what the device has beyond Vulkan 1.1 (and kPoints: the vertices are drawn as points)
 enum DeviceHas : uint32_t { kHasDemote = 1, kHasStencilExport = 2, kHasLayerFromVertex = 4, kPoints = 8 };
@@ -44,8 +45,10 @@ struct ShaderOptions {
 static_assert(sizeof(ShaderOptions) == 196, "rust/src/to_spirv.rs");
 
 enum ShaderNeeds : uint32_t {
-    kNeedsLanes32 = 1, kNeedsDrawParameters = 2, kNeedsDualSource = 4, kNeedsPerSample = 8, kNeedsClipDistance = 16, kNeedsAnyFormatRead = 32,
+    kNeedsNarrow = 1, kNeedsDrawParameters = 2, kNeedsDualSource = 4, kNeedsPerSample = 8, kNeedsClipDistance = 16, kNeedsAnyFormatRead = 32,
     kNeedsAnyFormatWritten = 64, kNeedsGeometry = 128, kNeedsCubeArray = 256, kNeedsStores = 512, kNeedsMoreFormats = 1024,
+    // SIMD-groups in a draw's stages; kNeedsNarrow is of 32 lanes at the most, in kernels; and the operations, VkSubgroupFeatureFlags
+    kNeedsGroupsInFragment = 2048, kNeedsGroupsInVertex = 4096, kNeedsNarrowInDraws = 8192, kNeedsGroupOperations = 0xffu << 16,
 };
 // what a module uses, a bit for each number (to_spirv.rs: Interface)
 struct ShaderUses {

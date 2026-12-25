@@ -121,13 +121,103 @@ struct Looks {
 
 TEST(vulkan_asks_for_nothing_it_may_not) {
     complaints(true);
-    for (const vulkan::test::Device& kind : {vulkan::test::Device{}, vulkan::test::Device{256, 256}, vulkan::test::Device{4, 4}, vulkan::test::Device{64, 16, false, false, false}}) {
+    for (const vulkan::test::Device& kind : {vulkan::test::Device{}, vulkan::test::Device{256, 256}, vulkan::test::Device{4, 4}, vulkan::test::Device{64, 16, false, false, false, false}}) {
         As as(kind);
         std::string why;
         Device d(vulkan::test::openDevice(&why));
         drawAll(d);
     }
     // (closed with nothing of its own left behind)
+    CHECK_EQ(complaints(true), 0u);
+}
+
+// A GPU's SIMD-groups have the lanes they have: every operation across them, on groups of 32 that were asked for and of
+// what a phone has where none may be, the last group with only some of its lanes
+TEST(vulkan_groups_are_as_wide_as_the_gpus) {
+    using namespace cpu;
+    constexpr uint32_t kThreads = 40, kResults = 20;
+    struct Groups {
+        Asm code;
+        Kernel k{};
+        uint32_t next = 0;
+        uint32_t slot() { return next++; }
+        uint32_t number(uint32_t v) { const uint32_t s = slot(); return code.op(kConst, {s, v}), s; }
+        uint32_t system(uint32_t which) { const uint32_t s = slot(); return code.op(kSystem, {s, which}), s; }
+        uint32_t of(Op op, std::vector<uint32_t> a) { const uint32_t s = slot(); a.insert(a.begin(), s); return code.op(op, a), s; }
+        explicit Groups(bool ballots, bool shuffles) {
+            const uint32_t i = system(kSysLocalIndex), v = of(kIadd, {of(kImul, {i, i}), number(3)}), none = number(0);
+            const uint32_t third = of(kIeq, {of(kUmod, {i, number(3)}), none}), all = of(kIeq, {none, none}), few = of(kIlt, {i, number(8)});
+            uint32_t one = number(1);
+            const uint32_t results[kResults] = {
+                system(kSysLane), system(kSysSubgroupId), system(kSysNumSubgroups), system(kSysLanes),
+                of(kReduce, {v, kReduceAll, kRedIadd, 0}), of(kReduce, {v, kScanInclusive, kRedIadd, 0}), of(kReduce, {v, kScanExclusive, kRedIadd, 0}),
+                of(kReduce, {v, kReduceAll, kRedUmax, 0}), of(kReduce, {v, kReduceAll, kRedIadd, 4}), of(kReduce, {v, kScanExclusive, kRedUmin, 0}),
+                of(kIand, {of(kVoteAny, {few}), one}), of(kIand, {of(kVoteAll, {few}), one}), of(kIand, {of(kElect, {}), one}), of(kReadFirst, {v}),
+                of(kQuadSwap, {v, 1}), of(kQuadSwap, {v, 2}), of(kQuadSwap, {v, 3}), of(kQuadRead, {v, number(2)}),
+                ballots ? of(kIadd, {of(kBallot, {third}), of(kBitCount, {of(kBallot, {all})})}) : none, shuffles ? of(kShuffle, {v, number(37)}) : none,
+            };
+            const uint32_t to = of(kImul, {i, number(4 * kResults)});
+            for (uint32_t n = 0; n < kResults; n++) code.op(kStoreSsbo, {0, to, 4 * n, 4, results[n]});
+            const std::vector<uint32_t>& w = code.done();
+            k.words = w.data(), k.numWords = uint32_t(w.size()), k.name = "groups";
+            k.localSizeVariable = true, k.numSsbos = 1;
+        }
+    };
+    auto run = [&](const vulkan::test::Device& kind, const Groups& g, uint32_t expected, std::vector<uint32_t>* out, std::string* said) {
+        As as(kind);
+        std::string why;
+        Device d(vulkan::test::openDevice(&why));
+        CHECK_EQ(d.gpu.transport().lanes(), expected);
+        auto to = d.buffer(nullptr, 4 * kThreads * kResults);
+        Bindings b;
+        b.buffers.push_back(Binding{to.get(), 0});
+        auto cb = d.queue->commandBuffer();
+        const uint32_t one[3] = {1, 1, 1}, local[3] = {kThreads, 1, 1};
+        const bool ok = cb->dispatch(g.k, one, local, b);
+        *said = cb->error();
+        if (!ok) return false;
+        finished(cb);
+        const auto* w = static_cast<const uint32_t*>(to->contents());
+        out->assign(w, w + kThreads * kResults);
+        return true;
+    };
+    complaints(true);
+    std::vector<uint32_t> got;
+    std::string said;
+    const Groups whole(true, true);
+    for (uint32_t lanes : {32u, 16u, 8u, 4u}) {
+        vulkan::test::Device kind;
+        kind.subgroups = lanes == 32;
+        if (lanes != 32) kind.lanes = lanes;
+        CHECK(run(kind, whole, lanes, &got, &said));
+        if (!said.empty()) std::fprintf(stderr, "  %u lanes: %s\n", lanes, said.c_str());
+        if (got.size() != kThreads * kResults) continue;
+        auto v = [](uint32_t t) { return t * t + 3; };
+        for (uint32_t t = 0; t < kThreads; t++) {
+            const uint32_t own = t % lanes, first = t - own, end = std::min(kThreads, first + lanes), quad = t & ~3u;
+            uint32_t sum = 0, upTo = 0, before = 0, most = 0, least = ~0u, thirds = 0;
+            for (uint32_t o = first; o < end; o++) {
+                if (o < t) before += v(o), least = std::min(least, v(o));
+                if (o <= t) upTo += v(o);
+                sum += v(o), most = std::max(most, v(o)), thirds |= uint32_t(o % 3 == 0) << (o - first);
+            }
+            const uint32_t expected[kResults] = {
+                own, t / lanes, (kThreads + lanes - 1) / lanes, lanes, sum, upTo, before, most, v(quad) + v(quad + 1) + v(quad + 2) + v(quad + 3), least,
+                first < 8, end <= 8, own == 0, v(first), v(t ^ 1), v(t ^ 2), v(t ^ 3), v(quad + 2), thirds + (end - first), v(first + (37 & (lanes - 1))),
+            };
+            for (uint32_t n = 0; n < kResults; n++) {
+                if (got[t * kResults + n] != expected[n]) std::fprintf(stderr, "  %u lanes, thread %u, result %u: %u, not %u\n", lanes, t, n, got[t * kResults + n], expected[n]);
+                CHECK_EQ(got[t * kResults + n], expected[n]);
+            }
+        }
+    }
+    // what a GPU has not is refused, and only that
+    vulkan::test::Device wide, still;
+    wide.subgroups = false, wide.lanes = 64;
+    still.subgroups = false, still.lanes = 16, still.operations = 0xff & ~0x30u;
+    CHECK(!run(wide, whole, 64, &got, &said) && said.find("32 lanes or fewer") != std::string::npos);
+    CHECK(!run(still, whole, 16, &got, &said) && said.find("shuffles") != std::string::npos);
+    CHECK(run(still, Groups(true, false), 16, &got, &said));
     CHECK_EQ(complaints(true), 0u);
 }
 
@@ -490,6 +580,7 @@ TEST(vulkan_does_it_again) {
     CHECK(again(file, &all, &why) && all.size() == 1 && all[0].far == 1 && !all[0].first.empty());
     if (const char* given = getenv("ARCTURUS_ENGINE_TRY")) {
         all.clear();
+        why.clear();
         CHECK(again(read(given), &all, &why));
         uint32_t same = 0;
         for (const vulkan::Verdict& v : all) {

@@ -155,7 +155,8 @@ impl Writer<'_, '_> {
                 let kind = self.element(k.element);
                 let four = self.m.vector(kind, 4);
                 let all = self.m.value(op::IMAGE_READ, four, &[image, at]);
-                self.four(&a[..4], all, k.element);
+                let to = if self.turned(a[4]) { [a[2], a[1], a[0], a[3]] } else { [a[0], a[1], a[2], a[3]] };
+                self.four(&to, all, k.element);
             }
             Op::ImageStore => {
                 let k = self.declared(a[0]);
@@ -163,7 +164,8 @@ impl Writer<'_, '_> {
                 self.facts.used.needs |= needs::STORES;
                 let at = self.texel(&a[1..4], k);
                 let mut ids = [0; 4];
-                for (id, &slot) in ids.iter_mut().zip(&a[4..8]) {
+                let from = if self.turned(a[0]) { [a[6], a[5], a[4], a[7]] } else { [a[4], a[5], a[6], a[7]] };
+                for (id, &slot) in ids.iter_mut().zip(&from) {
                     let kind = self.element(k.element);
                     *id = if slot == NONE { self.m.constant(kind, 0) } else { self.as_element(slot, k.element) };
                 }
@@ -196,7 +198,7 @@ impl Writer<'_, '_> {
         self.m.value(op::LOAD, kind, &[variable])
     }
     fn image_type(&mut self, n: u32, k: Kind, sampled: bool) -> u32 {
-        let format = if sampled { 0 } else { u32::from(self.o.textures[n as usize].format) };
+        let format = if sampled { 0 } else { u32::from(self.o.textures[n as usize].format & !TURNED) };
         let element = self.element(k.element);
         let of = [k.dim.number(), 0, u32::from(k.array), u32::from(k.dim == Dim::Many), if sampled { 1 } else { 2 }, format];
         self.m.kind(op::TYPE_IMAGE, &[element, of[0], of[1], of[2], of[3], of[4], of[5]])
@@ -233,7 +235,7 @@ impl Writer<'_, '_> {
             return (variable, kind);
         }
         self.facts.used.images |= 1 << n;
-        let format = self.o.textures[n as usize].format;
+        let format = self.o.textures[n as usize].format & !TURNED;
         let any = format == 0;
         // (what every Vulkan device stores into; the others are a capability of their own)
         if !matches!(format, 0..=5 | 21..=24 | 30..=33) {
@@ -254,6 +256,9 @@ impl Writer<'_, '_> {
             self.facts.used.needs |= needs::ANY_FORMAT_READ;
         }
         (variable, kind)
+    }
+    fn turned(&self, n: u32) -> bool {
+        self.o.textures[n as usize].format & TURNED != 0
     }
     fn reads_image(&self, n: u32) -> bool {
         self.p.instructions().any(|i| i.op == Op::ImageLoad && i.args[4] == n)

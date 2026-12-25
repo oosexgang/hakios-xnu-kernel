@@ -22,5 +22,5 @@ ReadBack readSoFar();
 // it for, the push constants constant buffer kPushBlock. LOCAL: a kernel's threadgroup. No words: a fragment stage that does
 // nothing. nullptr with *WHY
 constexpr uint32_t kPushBlock = 31;
-std::shared_ptr<CompiledStage> compileSpirv(const std::vector<uint32_t>& spirv, ShaderStage stage, const uint32_t local[3], uint32_t samples, std::string* why);
+std::shared_ptr<CompiledStage> compileSpirv(const std::vector<uint32_t>& spirv, ShaderStage stage, const uint32_t local[3], uint32_t samples, uint32_t lanes, std::string* why);
 }  // namespace arcturus::engine::vulkan

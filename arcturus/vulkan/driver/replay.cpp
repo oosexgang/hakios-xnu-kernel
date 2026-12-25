@@ -97,7 +97,7 @@ bool replay(const std::vector<uint8_t>& file, Link& link, const std::function<vo
         if (file.size() - at < sizeof i) return bad("the file ends in the middle");
         memcpy(&i, file.data() + at, sizeof i);
         at += sizeof i;
-        const uint64_t bytes = i.what == Item::kAllocate || i.what == Item::kRelease ? 0 : i.bytes;
+        const uint64_t bytes = i.what == Item::kAllocate || i.what == Item::kRelease || i.what == Item::kLanes ? 0 : i.bytes;
         if (bytes > file.size() - at || (bytes + 7) / 8 * 8 > file.size() - at) return bad("the file ends in the middle");
         const uint8_t* data = file.data() + at;
         at += size_t((bytes + 7) / 8 * 8);
@@ -107,6 +107,9 @@ bool replay(const std::vector<uint8_t>& file, Link& link, const std::function<vo
         case Item::kScene:
             tell();
             v.scene.assign(reinterpret_cast<const char*>(data), size_t(bytes));
+            break;
+        case Item::kLanes:
+            if (i.memory != link.caps().lanes) v.lanes = i.memory;
             break;
         case Item::kAllocate: {
             Memory m{nullptr, i.bytes, 0};
@@ -139,7 +142,7 @@ bool replay(const std::vector<uint8_t>& file, Link& link, const std::function<vo
                 uint32_t a, b;
                 memcpy(&a, got + n, 4), memcpy(&b, data + n, 4);
                 v.words++;
-                if (a == b) continue;
+                if (a == b || v.lanes != 0) continue;
                 if (near(a, b)) {
                     v.near++;
                 } else if (v.far++ == 0) {

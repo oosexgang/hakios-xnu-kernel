@@ -133,6 +133,8 @@ pub mod op {
     pub const GROUP_BALLOT: u32 = 339;
     pub const GROUP_SHUFFLE: u32 = 345;
     pub const GROUP_I_ADD: u32 = 349;
+    pub const GROUP_QUAD_BROADCAST: u32 = 365;
+    pub const GROUP_QUAD_SWAP: u32 = 366;
     pub const DEMOTE: u32 = 5380;
 }
 /// `GLSL.std.450`'s instructions.
@@ -190,6 +192,7 @@ pub mod capability {
     pub const GROUP_BALLOT: u32 = 64;
     pub const GROUP_SHUFFLE: u32 = 65;
     pub const GROUP_CLUSTERED: u32 = 67;
+    pub const GROUP_QUAD: u32 = 68;
     pub const DRAW_PARAMETERS: u32 = 4427;
     pub const STENCIL_EXPORT: u32 = 5013;
     pub const LAYER_FROM_VERTEX: u32 = 5254;

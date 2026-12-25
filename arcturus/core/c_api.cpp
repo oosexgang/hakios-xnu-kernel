@@ -271,8 +271,11 @@ void arcturus_engine_draw_group_stats(uint64_t built[8], uint64_t words[8], uint
 bool arcturus_engine_chip_known(uint32_t chip) { return chip == 0 || adrenoServed(chip); }
 [[maybe_unused]] static bool chipKnown(uint32_t chip) { return arcturus_engine_chip_known(chip); }
 
+// (a kernel is compiled for the process's device, and is not told which that is)
+static std::atomic<uint32_t> gLanes{0}, gThreads{0};
 static arcturus_engine_device* deviceOn(std::unique_ptr<Transport> t) {
     auto* d = new arcturus_engine_device;
+    gLanes = t->lanes(), gThreads = t->threads();
     d->gpu = std::make_unique<Gpu>(std::move(t));
     return d;
 }
@@ -565,9 +568,12 @@ void arcturus_engine_kernel_threadgroup_size(arcturus_engine_kernel* k, unsigned
     for (int i = 0; i < 3; i++) size[i] = k->kernel->kernel.localSizeVariable ? 0 : k->kernel->kernel.localSize[i];
 }
 
-unsigned arcturus_engine_kernel_max_threads(arcturus_engine_kernel*) { return compute::kMaxLocalThreads; }
+unsigned arcturus_engine_kernel_max_threads(arcturus_engine_kernel* k) {
+    const uint32_t has = cpu::isProgram(k->kernel->kernel) ? gThreads.load() : 0;
+    return has != 0 ? std::min<uint32_t>(has, compute::kMaxLocalThreads) : compute::kMaxLocalThreads;
+}
 unsigned arcturus_engine_kernel_execution_width(arcturus_engine_kernel* k) {
-    if (cpu::isProgram(k->kernel->kernel)) return cpu::kLanes;
+    if (cpu::isProgram(k->kernel->kernel)) return gLanes != 0 ? gLanes.load() : cpu::kLanes;
     return k->kernel->kernel.doubleThreadsize ? 128 : 64;
 }
 unsigned arcturus_engine_kernel_threadgroup_memory(arcturus_engine_kernel* k) { return k->kernel->threadgroupBytes; }
