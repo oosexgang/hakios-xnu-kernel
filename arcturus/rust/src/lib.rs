@@ -50,6 +50,7 @@ pub mod spirv;
 pub mod stage_state;
 pub mod texture_state;
 mod tile;
+pub mod tile_choice;
 pub mod tile_packets;
 mod vertices;
 pub mod tiles;

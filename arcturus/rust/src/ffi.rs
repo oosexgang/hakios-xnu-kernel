@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{assemble, attributes, blend, blit, clears, copy_state, cover, depth, descriptors, dispatch_packets, dispatch_state, draw_buffers, draw_groups, draw_packets, draw_state, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pass_state, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, stage_state, texture_state, tile_packets, tiles, to_spirv, target, tile, vertices};
+use crate::{assemble, attributes, blend, blit, clears, copy_state, cover, depth, descriptors, dispatch_packets, dispatch_state, draw_buffers, draw_groups, draw_packets, draw_state, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pass_state, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, stage_state, texture_state, tile_choice, tile_packets, tiles, to_spirv, target, tile, vertices};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -929,6 +929,98 @@ pub unsafe extern "C" fn arcturus_rs_texture_check_target(asked: *const texture_
 pub unsafe extern "C" fn arcturus_rs_dispatch_check(s: *const dispatch_state::State, refused: *mut dispatch_state::Refusal) {
     // SAFETY: the caller's word.
     unsafe { refused.write(dispatch_state::check(&*s).err().unwrap_or(dispatch_state::Refusal::NONE)) }
+}
+
+/// [`tile_choice::weight`].
+#[no_mangle]
+pub extern "C" fn arcturus_rs_tile_weight(draws: u32, reading: u32, bar: u32) -> u32 {
+    tile_choice::weight(draws, reading, bar)
+}
+
+/// [`tile_choice::Pass::own_bar`].
+///
+/// # Safety
+/// `p` is there.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_bar(p: *const tile_choice::Pass) -> u32 {
+    // SAFETY: the caller's word.
+    unsafe { (*p).own_bar() }
+}
+
+/// [`tile_choice::Pass::may_promote`].
+///
+/// # Safety
+/// `p` is there.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_may_promote(p: *const tile_choice::Pass) -> bool {
+    // SAFETY: the caller's word.
+    unsafe { (*p).may_promote() }
+}
+
+/// [`tile_choice::Pass::way`].
+///
+/// # Safety
+/// `p` is there.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_way(p: *const tile_choice::Pass) -> u32 {
+    // SAFETY: the caller's word.
+    unsafe { (*p).way() as u32 }
+}
+
+/// [`tile_choice::Pass::tiles`].
+///
+/// # Safety
+/// `p` is there.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_tiles(p: *const tile_choice::Pass, weight: u32) -> bool {
+    // SAFETY: the caller's word.
+    unsafe { (*p).tiles(weight) }
+}
+
+/// [`tile_choice::like_key`].
+#[no_mangle]
+pub extern "C" fn arcturus_rs_tile_like_key(kind: u64, ordinal: u32, weight: u32) -> u64 {
+    tile_choice::like_key(kind, ordinal, weight)
+}
+
+/// [`tile_choice::Times::verdict`].
+///
+/// # Safety
+/// `t` is the caller's alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_verdict(t: *mut tile_choice::Times) -> bool {
+    // SAFETY: the caller's word.
+    unsafe { (*t).verdict() }
+}
+
+/// [`tile_choice::Times::prefers_tiles`].
+///
+/// # Safety
+/// `t` is the caller's alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_prefers(t: *mut tile_choice::Times) -> bool {
+    // SAFETY: the caller's word.
+    unsafe { (*t).prefers_tiles() }
+}
+
+/// [`tile_choice::Times::timed`].
+///
+/// # Safety
+/// `t` is the caller's alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_timed(t: *mut tile_choice::Times, tiles: bool, us: f64) {
+    // SAFETY: the caller's word.
+    unsafe { (*t).timed(tiles, us) }
+}
+
+/// [`tile_choice::Peak::weighed`].
+///
+/// # Safety
+/// `p` is the caller's alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile_weighed(p: *mut tile_choice::Peak, weight: u32) {
+    // SAFETY: the caller's word.
+    unsafe { (*p).weighed(weight) }
 }
 
 /// [`draw_state::check`]: what refused it, [`draw_state::Refusal::NONE`] where nothing did.
@@ -2698,6 +2790,8 @@ mod tests {
         assert_eq!((size_of::<crate::texture_state::Asked>(), size_of::<crate::texture_state::Bound>(), size_of::<crate::texture_state::Refusal>()), (11, 16, 56));
         assert_eq!(crate::texture_state::What::Unmapped as u32, 6);
         assert_eq!((size_of::<crate::dispatch_state::State>(), size_of::<crate::dispatch_state::Refusal>(), crate::dispatch_state::What::Shared as u32), (44, 56, 6));
+        assert_eq!((size_of::<crate::tile_choice::Pass>(), size_of::<crate::tile_choice::Times>(), size_of::<crate::tile_choice::Peak>()), (32, 32, 8));
+        assert_eq!(crate::tile_choice::Way::Both as u32, 3);
         assert_eq!((size_of::<crate::draw_state::State>(), size_of::<crate::draw_state::Window>(), size_of::<crate::draw_state::Refusal>()), (200, 40, 56));
         assert_eq!((size_of::<crate::draw_state::Blend>(), crate::draw_state::What::Other as u32), (32, 26));
         assert_eq!((size_of::<crate::draw_buffers::Bound>(), size_of::<crate::draw_buffers::Stage>(), size_of::<crate::draw_buffers::Vertices>()), (40, 104, 64));

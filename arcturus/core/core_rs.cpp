@@ -27,6 +27,7 @@
 #include "core/draw_state.hpp"
 #include "core/pass_state.hpp"
 #include "core/texture_state.hpp"
+#include "core/tile_choice.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
 #include "adreno/draw_groups.hpp"
@@ -633,6 +634,25 @@ Refusal checkRust(const State& s) {
 }
 
 }  // namespace dispatch_state
+
+namespace tile_choice {
+
+static_assert(sizeof(Pass) == 32 && offsetof(Pass, peak) == 20 && sizeof(Times) == 32 && offsetof(Times, runs) == 16 && sizeof(Peak) == 8 && kBoth == 3 &&
+                  kRetryEvery == 32 && kHeavyUs == 2000,
+              "rust/src/tile_choice.rs");
+
+uint32_t weightRust(uint32_t draws, uint32_t reading, uint32_t bar) { return arcturus_rs_tile_weight(draws, reading, bar); }
+uint32_t barRust(const Pass& p) { return arcturus_rs_tile_bar(&p); }
+bool mayPromoteRust(const Pass& p) { return arcturus_rs_tile_may_promote(&p); }
+Way wayRust(const Pass& p) { return Way(arcturus_rs_tile_way(&p)); }
+bool tilesRust(const Pass& p, uint32_t weight) { return arcturus_rs_tile_tiles(&p, weight); }
+uint64_t likeKeyRust(uint64_t kind, uint32_t ordinal, uint32_t weight) { return arcturus_rs_tile_like_key(kind, ordinal, weight); }
+bool verdictRust(Times& t) { return arcturus_rs_tile_verdict(&t); }
+bool prefersTilesRust(Times& t) { return arcturus_rs_tile_prefers(&t); }
+void timedRust(Times& t, bool tiles, double us) { arcturus_rs_tile_timed(&t, tiles, us); }
+void weighedRust(Peak& p, uint32_t weight) { arcturus_rs_tile_weighed(&p, weight); }
+
+}  // namespace tile_choice
 
 namespace draw_state {
 

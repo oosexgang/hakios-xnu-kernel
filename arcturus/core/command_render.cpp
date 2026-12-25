@@ -23,11 +23,14 @@
 namespace arcturus::engine {
 
 namespace {
-// The draws from which a large target's pass is worth its tiles' loads and stores, of BAR for any other. Up to 64 bins and
-// not 38: a pass is planned among all its attachments until its like has been seen in tiles (CommandQueue::likelyTouched),
-// CoreAnimation's main one in 56 bins and not 38, and held to the full bar by that one of 22 draws stayed in sysmem at 18 to
-// 20 ms -- and so was never seen in tiles. 88 draws in 56 bins take 4.3 ms, 93 in 38 of them 4.1.
-uint32_t largeTargetBar(uint32_t tiles, uint32_t bar) { return tiles <= 16 ? std::min(bar, 10u) : tiles <= 64 ? std::min(bar, 12u) : bar; }
+// PASS as tile_choice.hpp has it, all but what its like was
+tile_choice::Pass choiceOf(const RenderPass& pass, const render::GmemPlan& plan, uint32_t bar, bool bothAlways) {
+    tile_choice::Pass p{};
+    p.bar = bar, p.tiles = plan.tiles(), p.samples = plan.samples;
+    if (pass.color0 != nullptr) p.width = pass.color0->width(), p.height = pass.color0->height();
+    if (bothAlways) p.is |= tile_choice::Pass::kBothAlways;
+    return p;
+}
 }  // namespace
 
 using registers::appendChanged;
@@ -366,46 +369,19 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             kind = render::tuneKeyOf(pass);
             ordinal = ordinals_[kind]++;
         } else if (gmem && gmemMinDraws_ != 0) {
-            // Both ways, unless this pass's like has had few draws for a while: then it is sysmem and recorded only so
-            // (a light pass is most of CoreAnimation's, and recording each of its draws twice was 7.5 us a draw on the
-            // phone). By the peak of its recent times, not the last: an animation's heavy passes come between light
-            // ones of the same place, and judged by the last time, passes of 80 to 92 draws went to sysmem (the tour's
-            // GPU time 2.98 s to 4.42). One that grows past the bar after all stays in sysmem this once.
+            // (tile_choice.hpp says by what)
             kind = render::tuneKeyOf(pass);
             ordinal = ordinals_[kind]++;
-            const bool largeTarget = pass.color0 != nullptr && pass.color0->width() >= 512 && pass.color0->height() >= 512 &&
-                                     !(gmemOff_ & kGmemAlwaysDual);
-            const uint32_t effMin = largeTarget ? largeTargetBar(plan.tiles(), gmemMinDraws_) : gmemMinDraws_;
-            const uint32_t peak = queue_.peakDraws(kind, ordinal), last = queue_.lastDraws(kind, ordinal);
-            // (and by what the GPU took for its like, either way: CommandQueue::likeVerdict; keyed by draw-count tier
-            // as well as ordinal so heavy multi-draw passes don't trap 1-5 draw passes in 38 GMEM tiles)
-            const uint32_t tier = last <= 2 ? 0 : last < 12 ? 1 : last < 36 ? 2 : 3;
-            const uint64_t like = (kind * 0x100000001b3ull ^ (uint64_t(ordinal) << 10 | uint64_t(tier) << 8 | 0xa5)) | 1;
-            if (tuning_ && !(gmemOff_ & kGmemByDrawsAlone)) tuneKey = like;
-            promoted = tuneKey != 0 && plan.samples <= 1 && last >= std::min(gmemMinDraws_, 4u) &&
-                       (peak == 0 || peak >= std::min(gmemMinDraws_, 4u)) && queue_.likeVerdict(like) > 0;
-            if (promoted) {
-                // tiles alone: its like's times say so whatever its draws (the bar's other side, as below)
-            } else if (peak != 0 && (largeTarget ? peak <= 1 : peak < effMin / 2)) {
-                gmem = false;
-                gmemWhy_ = "its like weighed " + std::to_string(peak) + " at most lately (draws, fetching ones weighted)";
-            } else if (last >= effMin && !(gmemOff_ & kGmemAlwaysDual)) {
-                // ...and tiles alone for one whose like cleared the bar last time (and so at its peak): the home screen's
-                // main pass, some 100 draws every frame, was recorded twice for the one recording closePass then took --
-                // the second the window server's processor time in the frame's chain, which waits for the GPU and then
-                // encodes. One that comes out light after all is drawn in tiles this once, as the bar's other side of
-                // the same guess.
-            } else if (peak != 0 && peak < effMin && !largeTarget && !(gmemOff_ & kGmemAlwaysDual)) {
-                // Passes whose peak never cleared effMin should encode once in sysmem rather than paying 2x CPU
-                // double-encoding on every frame; likeVerdict will promote them if sysmem turns out slow.
-                // (not a large target's: an application opening has passes of 2 to 13 draws grow to 25 and to 109 from one
-                // frame to the next, and held to sysmem by their like they took 18 to 20 ms of a frame's 8.3, where 93
-                // draws in tiles take 4. A few draws recorded twice are some 40 us of the recording thread's)
-                gmem = false;
-                gmemWhy_ = "its like weighed " + std::to_string(last) + " lately (draws, fetching ones weighted)";
-            } else {
-                dual = true;
-            }
+            tile_choice::Pass choice = choiceOf(pass, plan, gmemMinDraws_, (gmemOff_ & kGmemAlwaysDual) != 0);
+            choice.peak = queue_.peakDraws(kind, ordinal), choice.last = queue_.lastDraws(kind, ordinal);
+            if (tuning_ && !(gmemOff_ & kGmemByDrawsAlone)) tuneKey = tile_choice::likeKey(kind, ordinal, choice.last);
+            promoted = tuneKey != 0 && tile_choice::mayPromote(choice) && queue_.likeVerdict(tuneKey);
+            if (promoted) choice.is |= tile_choice::Pass::kPromoted;
+            const tile_choice::Way way = tile_choice::way(choice);
+            dual = way == tile_choice::kBoth;
+            gmem = dual || way == tile_choice::kTiles;
+            if (way == tile_choice::kLight) gmemWhy_ = "its like weighed " + std::to_string(choice.peak) + " at most lately (draws, fetching ones weighted)";
+            if (way == tile_choice::kHeld) gmemWhy_ = "its like weighed " + std::to_string(choice.last) + " lately (draws, fetching ones weighted)";
         } else if (gmem && tuning_) {
             // (by what the pass draws into, not where: the plug-in draws into a fresh copy of a surface each frame; and by
             // its place in the buffer and how many draws it had last time, as a class of 1, 2-15, 16-63, 64-127, more:
@@ -959,22 +935,18 @@ void CommandBuffer::closePass(bool flushCache) {
     // Tag completion timing under the pass's actual closed draw tier instead of the previous frame's tier guess.
     if (open_->kind != 0 && open_->tuneIdx < profiled_.size() && profiled_[open_->tuneIdx].tuneKey != 0 &&
         gmemMinDraws_ != 0 && !(gmemOff_ & kGmemByDrawsAlone)) {
-        const uint32_t actualTier = weight <= 2 ? 0 : weight < 12 ? 1 : weight < 36 ? 2 : 3;
-        profiled_[open_->tuneIdx].tuneKey =
-            (open_->kind * 0x100000001b3ull ^ (uint64_t(open_->ordinal) << 10 | uint64_t(actualTier) << 8 | 0xa5)) | 1;
+        profiled_[open_->tuneIdx].tuneKey = tile_choice::likeKey(open_->kind, open_->ordinal, weight);
     }
     // what it touched, for its like's GMEM next time (gmemPlan's LIKELY): known of a pass drawn for tiles, either way
     if (open_->kind != 0 && open_->gmem) {
         queue_.noteTouched(open_->kind, open_->ordinal, open_->written | open_->read | open_->clears | open_->missed);
         if (open_->read != 0) queue_.noteRead(open_->kind, open_->ordinal, open_->read);
     }
-    const uint32_t effMinClose = (open_->pass.color0 != nullptr && open_->pass.color0->width() >= 512 &&
-                                  open_->pass.color0->height() >= 512 && !(gmemOff_ & kGmemAlwaysDual))
-                                     ? largeTargetBar(open_->plan.tiles(), gmemMinDraws_)
-                                     : gmemMinDraws_;
     if (open_->dual) {
         // recorded both ways: tiles for a pass of enough draws (gmemWeight), else the sysmem words, head and all
-        if (weight >= effMinClose || open_->plan.samples > 1 || open_->promoted) {
+        tile_choice::Pass choice = choiceOf(open_->pass, open_->plan, gmemMinDraws_, (gmemOff_ & kGmemAlwaysDual) != 0);
+        if (open_->promoted) choice.is |= tile_choice::Pass::kPromoted;
+        if (tile_choice::tiles(choice, weight)) {
             appendStream(stream_, open_->headGmem);
         } else {
             appendStream(stream_, open_->sysStream);

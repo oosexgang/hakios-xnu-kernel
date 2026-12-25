@@ -28,6 +28,7 @@
 #include "core/compute.hpp"
 #include "core/render.hpp"
 #include "core/gpu.hpp"
+#include "core/tile_choice.hpp"
 #include "adreno/draw_groups.hpp"
 #include "adreno/pm4.hpp"
 #include "adreno/registers.hpp"
@@ -252,17 +253,9 @@ public:
     // against 0.13.
     void setGmemMinDraws(uint32_t draws) { gmemMinDraws_ = draws; }
     void setGmemMaxTiles(uint32_t tiles) { gmemMaxTiles_ = tiles; }
-    // what a pass weighs against that bar: its draws, and kFetchWeight more for each that reads its attachments -- in
-    // sysmem each such draw waits for the colour cache's flush and reads the target from memory (render::encodeInPass's
-    // barrier), in GMEM it reads the tile. CoreAnimation's paths, path_blit cut to its mask (ca_paths.h), left 47 draws
-    // and 12 fetches in the home screen's main pass: 19 ms in sysmem while the page moved. And a
-    // pass with any fetch weighs the bar at least: the rasterized wallpaper drawn again into its 896x1856 texture as an
-    // app opened, its stripes by the path renderer -- 9 draws, 2 of them fetches, weighing 25 -- took 293 ms in sysmem,
-    // a frame of a third of a second.
-    static constexpr uint32_t kFetchWeight = 8;
+    // what a pass weighs against that bar (tile_choice::weight)
     uint32_t gmemWeight(uint32_t draws, uint32_t fetches) const {
-        if ((gmemOff_ & kGmemFetchWeight) || fetches == 0) return draws;
-        return std::max(draws + kFetchWeight * fetches, gmemMinDraws_);
+        return tile_choice::weight(draws, (gmemOff_ & kGmemFetchWeight) ? 0 : fetches, gmemMinDraws_);
     }
     // render::Options::gmemBinning for this buffer's draws besides each draw's own (either asks for it)
     void setGmemBinning(bool on) { gmemBinning_ = on; }
@@ -561,14 +554,11 @@ public:
     void checkVsc();
     bool preferGmem(uint64_t key);
     void tuned(uint64_t key, bool gmem, double us);
-    // What the GPU's times of a pass's like say beyond its draws (setGmemMinDraws' bar): +1 GMEM -- its like measured
-    // cheaper in tiles, or heavy in sysmem (kHeavySysmemUs on average) and never tried in tiles, which this time does;
-    // 0 nothing: the draws decide. The bar counts draws, not what they cover: backboardd's passes over Maps, a handful of
+    // Whether the GPU's times of a pass's like say tiles whatever its draws (tile_choice::verdict): its like measured
+    // cheaper in tiles, or heavy in sysmem (tile_choice::kHeavyUs on average) and never tried in tiles, which this time does. The bar counts draws, not what they cover: backboardd's passes over Maps, a handful of
     // full-screen layers each, took 7 to 9 ms in sysmem (every layer read and written through memory) and stayed there.
-    // The dearer mode is tried again every kLikeRetry-th time, what a pass costs drifting.
-    int likeVerdict(uint64_t key);
-    static constexpr double kHeavySysmemUs = 2000;
-    static constexpr uint32_t kLikeRetry = 32;
+    // The dearer mode is tried again every kRetryEvery-th time, what a pass costs drifting.
+    bool likeVerdict(uint64_t key);
     // What tells passes into one kind of target apart: the draws the pass at that place in a command buffer (the Nth into
     // this kind of target) had the last time, which preferGmem's key takes in as a class (a frame of CoreAnimation is
     // the same passes in the same order as the one before it, light or heavy). 0 when not seen yet.
@@ -622,11 +612,9 @@ private:
         if (m.size() >= kMostKinds && m.find(key) == m.end()) m.clear();
         return m[key];
     }
-    struct Tune { double us[2] = {0, 0}; uint32_t runs[2] = {0, 0}; uint32_t passes = 0; };
-    std::unordered_map<uint64_t, Tune> tune_;   // (under lock_) preferGmem's, by target
+    std::unordered_map<uint64_t, tile_choice::Times> tune_;   // (under lock_) preferGmem's, by target
     std::unordered_map<uint64_t, uint32_t> lastDraws_;   // (under lock_) noteDraws', by kind and ordinal
-    struct Peak { uint32_t draws = 0, below = 0; };
-    std::unordered_map<uint64_t, Peak> peakDraws_;        // (under lock_) noteDraws' too: peakDraws'
+    std::unordered_map<uint64_t, tile_choice::Peak> peakDraws_;        // (under lock_) noteDraws' too: peakDraws'
     // (under lock_) noteTouched's, by kind and ordinal: how many times noted, and for each attachment the count at the
     // last time it was touched (0: never)
     struct Touched { uint32_t times = 0; uint32_t at[kMaxColorOutputs] = {}; uint32_t everRead = 0; };

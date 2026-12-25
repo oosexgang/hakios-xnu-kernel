@@ -29,6 +29,7 @@
 #include "core/draw_state.hpp"
 #include "core/pass_state.hpp"
 #include "core/texture_state.hpp"
+#include "core/tile_choice.hpp"
 #include "core/gpu_lists.hpp"
 #include "core/layout.hpp"
 #include "compiler/link.hpp"
@@ -857,6 +858,46 @@ TEST(rust_checks_a_dispatchs_state_as_cpp_does) {
     }
     CHECK_EQ(wrong, 0u);
     for (uint32_t times : refused) CHECK(times > 100);
+}
+
+// passes of every size about the bars, and their likes' times and peaks over many frames: the same way chosen by the two
+TEST(rust_chooses_between_tiles_and_memory_as_cpp_does) {
+    using namespace tile_choice;
+    std::mt19937 random(53);
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    uint32_t wrong = 0, ways[kBoth + 1] = {}, yes[4] = {};
+    auto same = [&](auto a, auto b) { wrong += a != b; return a; };
+    for (int round = 0; round < 200000; round++) {
+        Pass p{};
+        p.bar = one(8) ? random() % 6 : 8 + random() % 40, p.tiles = random() % 80, p.samples = one(6) ? 4 : 1;
+        p.width = 500 + random() % 30, p.height = one(3) ? 100 : 500 + random() % 30;
+        p.last = random() % 50, p.peak = one(4) ? 0 : one(4) ? random() % 4 : p.last + random() % 10;
+        p.is = one(6) ? random() % 4 : 0;
+        const uint32_t draws = one(100) ? uint32_t(random()) : random() % 60, reading = one(2) ? 0 : random() % 5;
+        const uint32_t weight = same(weightCpp(draws, reading, p.bar), weightRust(draws, reading, p.bar));
+        const uint64_t kind = uint64_t(random()) << 32 | random();
+        same(barCpp(p), barRust(p)), same(likeKeyCpp(kind, draws, p.last), likeKeyRust(kind, draws, p.last));
+        ways[same(wayCpp(p), wayRust(p))]++;
+        yes[0] += same(mayPromoteCpp(p), mayPromoteRust(p)), yes[1] += same(tilesCpp(p, weight), tilesRust(p, weight));
+    }
+    CHECK_EQ(wrong, 0u);
+    for (uint32_t times : ways) CHECK(times > 100);
+    for (int like = 0; like < 500; like++) {
+        Times a, b;
+        Peak p, q;
+        const double cost[2] = {double(random() % 6000), double(random() % 6000)};
+        for (int frame = 0; frame < 200; frame++) {
+            const bool inTiles = one(3) ? same(prefersTilesCpp(a), prefersTilesRust(b)) : same(verdictCpp(a), verdictRust(b));
+            yes[2] += inTiles, yes[3] += !inTiles;
+            const double us = one(50) ? 0 : one(50) ? NAN : cost[inTiles] * (0.3 + random() % 1000 / 700.0);
+            timedCpp(a, inTiles, us), timedRust(b, inTiles, us);
+            const uint32_t weight = one(20) ? 90 : random() % 40;
+            weighedCpp(p, weight), weighedRust(q, weight);
+            wrong += memcmp(&a, &b, sizeof a) != 0 || memcmp(&p, &q, sizeof p) != 0;
+        }
+    }
+    CHECK_EQ(wrong, 0u);
+    for (uint32_t times : yes) CHECK(times > 1000);
 }
 
 // draws of a few buffers, attributes and ranges, most of them sound and each kind of fault now and then: the two give the same

@@ -397,30 +397,12 @@ void CommandQueue::checkVsc() {
 
 bool CommandQueue::preferGmem(uint64_t key) {
     std::lock_guard<std::mutex> g(lock_);
-    Tune& t = noted(tune_, key);
-    t.passes++;
-    // (sysmem first: a kind of pass seen once may not come again, and an untried GMEM pass is the dearer gamble -- 5 ms
-    // against 0.13 for a light one)
-    if (t.runs[0] == 0) return false;
-    if (t.runs[1] == 0) return true;
-    const bool better = t.us[1] < t.us[0];
-    // (the other mode again now and then, what a pass costs drifting: every 16th pass, or every 64th when the one is
-    // dearer by half -- a light pass of CoreAnimation took 5 ms in GMEM against 0.13 in sysmem)
-    const double ratio = better ? t.us[0] / t.us[1] : t.us[1] / t.us[0];
-    return t.passes % (ratio > 1.5 ? 64 : 16) == 0 ? !better : better;
+    return tile_choice::prefersTiles(noted(tune_, key));
 }
 
-int CommandQueue::likeVerdict(uint64_t key) {
+bool CommandQueue::likeVerdict(uint64_t key) {
     std::lock_guard<std::mutex> g(lock_);
-    Tune& t = noted(tune_, key);
-    // (two sysmem times first; count probe passes only once those two exist so async completion never skips the first probe)
-    if (t.runs[0] < 2) return 0;
-    t.passes++;
-    if (t.runs[1] == 0) return t.us[0] >= kHeavySysmemUs && t.passes % 8 == 1 ? 1 : 0;
-    const bool heavy = t.us[0] >= kHeavySysmemUs;
-    const bool tiles = t.us[1] < (heavy ? 0.95 : 0.85) * t.us[0];
-    if (t.passes % kLikeRetry == 0) return tiles ? 0 : (heavy ? 1 : 0);
-    return tiles ? 1 : 0;
+    return tile_choice::verdict(noted(tune_, key));
 }
 
 namespace {
@@ -436,9 +418,7 @@ uint32_t CommandQueue::lastDraws(uint64_t kind, uint32_t ordinal) {
 void CommandQueue::noteDraws(uint64_t kind, uint32_t ordinal, uint32_t draws) {
     std::lock_guard<std::mutex> g(lock_);
     noted(lastDraws_, kindKey(kind, ordinal)) = draws;
-    Peak& p = noted(peakDraws_, kindKey(kind, ordinal));
-    // Hold peak through brief idle pauses (e.g. between Control Center / folder / app transitions) before decaying.
-    if (draws >= p.draws || ++p.below >= 24) p.draws = draws, p.below = 0;
+    tile_choice::weighed(noted(peakDraws_, kindKey(kind, ordinal)), draws);
 }
 
 uint32_t CommandQueue::likelyTouched(uint64_t kind, uint32_t ordinal) {
@@ -480,19 +460,13 @@ size_t CommandQueue::kindsKnown() {
 uint32_t CommandQueue::peakDraws(uint64_t kind, uint32_t ordinal) {
     std::lock_guard<std::mutex> g(lock_);
     auto it = peakDraws_.find(kindKey(kind, ordinal));
-    return it == peakDraws_.end() ? 0 : it->second.draws;
+    return it == peakDraws_.end() ? 0 : it->second.weight;
 }
 
 void CommandQueue::tuned(uint64_t key, bool gmem, double us) {
     if (!(us > 0)) return;
     std::lock_guard<std::mutex> g(lock_);
-    Tune& t = noted(tune_, key);
-    double& avg = t.us[gmem ? 1 : 0];
-    // (a time under half the average takes its place: what a pass costs has a floor and its odd times lie above it --
-    // the wallpaper's 11 draws into 832x1856 took 173 ms their one time in tiles, against 10.5 in sysmem, and a quarter's
-    // weight on the next times would have kept them in sysmem for good, every app opened)
-    const bool first = t.runs[gmem ? 1 : 0]++ == 0;
-    avg = first || us < 0.5 * avg ? us : 0.75 * avg + 0.25 * us;
+    tile_choice::timed(noted(tune_, key), gmem, us);
 }
 
 void CommandBuffer::stampStart(PassKind kind, uint32_t width, uint32_t height) {

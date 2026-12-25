@@ -64,6 +64,11 @@ namespace dispatch_state {
 struct State;         // (dispatch_state.hpp)
 struct Refusal;
 }
+namespace tile_choice {
+struct Pass;          // (tile_choice.hpp)
+struct Times;
+struct Peak;
+}
 namespace draw_state {
 struct State;         // (draw_state.hpp)
 struct Window;
@@ -298,6 +303,17 @@ void arcturus_rs_texture_check(const arcturus::engine::KernelTexture* asked, uin
                                arcturus::engine::texture_state::Refusal* refused);
 // dispatch_state.hpp's, the answer in REFUSED
 void arcturus_rs_dispatch_check(const arcturus::engine::dispatch_state::State* s, arcturus::engine::dispatch_state::Refusal* refused);
+// tile_choice.hpp's, one for one
+uint32_t arcturus_rs_tile_weight(uint32_t draws, uint32_t reading, uint32_t bar);
+uint32_t arcturus_rs_tile_bar(const arcturus::engine::tile_choice::Pass* p);
+bool arcturus_rs_tile_may_promote(const arcturus::engine::tile_choice::Pass* p);
+uint32_t arcturus_rs_tile_way(const arcturus::engine::tile_choice::Pass* p);
+bool arcturus_rs_tile_tiles(const arcturus::engine::tile_choice::Pass* p, uint32_t weight);
+uint64_t arcturus_rs_tile_like_key(uint64_t kind, uint32_t ordinal, uint32_t weight);
+bool arcturus_rs_tile_verdict(arcturus::engine::tile_choice::Times* t);
+bool arcturus_rs_tile_prefers(arcturus::engine::tile_choice::Times* t);
+void arcturus_rs_tile_timed(arcturus::engine::tile_choice::Times* t, bool tiles, double us);
+void arcturus_rs_tile_weighed(arcturus::engine::tile_choice::Peak* p, uint32_t weight);
 // draw_state.hpp's, one for one, the answer in REFUSED
 void arcturus_rs_draw_check(const arcturus::engine::draw_state::State* s, arcturus::engine::draw_state::Window* window, arcturus::engine::draw_state::Refusal* refused);
 void arcturus_rs_blend_check(const arcturus::engine::ColorBlend* b, bool floats, bool given, bool second, arcturus::engine::draw_state::Refusal* refused);

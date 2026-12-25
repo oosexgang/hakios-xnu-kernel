@@ -7025,26 +7025,26 @@ TEST(what_is_known_of_passes_does_not_grow_without_end) {
 }
 
 // What a pass's like cost beyond its draws (CommandQueue::likeVerdict): nothing said until it has been timed in sysmem a
-// few times; a heavy one (kHeavySysmemUs) never tried in tiles is tried there, now and then until timed; then tiles while
-// they are the cheaper by some margin, the dearer mode again every kLikeRetry-th time; a light one is left to its draws.
+// few times; a heavy one (kHeavyUs) never tried in tiles is tried there, now and then until timed; then tiles while
+// they are the cheaper by some margin, the dearer mode again every kRetryEvery-th time; a light one is left to its draws.
 TEST(a_pass_heavy_in_sysmem_for_few_draws_is_tried_in_tiles_and_kept_there_if_cheaper) {
     Rig r;
     const uint64_t heavy = 0x1001, light = 0x2001;
-    CHECK_EQ(r.queue->likeVerdict(heavy), 0);   // nothing known
+    CHECK(!r.queue->likeVerdict(heavy));   // nothing known
     for (int i = 0; i < 4; i++) r.queue->tuned(heavy, false, 8000);
     for (int i = 0; i < 4; i++) r.queue->tuned(light, false, 300);
     uint32_t tries = 0, lightTries = 0;
-    for (int i = 0; i < 32; i++) tries += r.queue->likeVerdict(heavy) > 0, lightTries += r.queue->likeVerdict(light) > 0;
+    for (int i = 0; i < 32; i++) tries += r.queue->likeVerdict(heavy), lightTries += r.queue->likeVerdict(light);
     CHECK_EQ(tries, 4u);       // tried in tiles every eighth time until a time comes back
     CHECK_EQ(lightTries, 0u);  // a light pass: its draws decide
     r.queue->tuned(heavy, true, 2500);
     uint32_t tiles = 0;
-    for (uint32_t i = 0; i < CommandQueue::kLikeRetry; i++) tiles += r.queue->likeVerdict(heavy) > 0;
-    CHECK_EQ(tiles, CommandQueue::kLikeRetry - 1);   // tiles, sysmem again once in kLikeRetry
+    for (uint32_t i = 0; i < tile_choice::kRetryEvery; i++) tiles += r.queue->likeVerdict(heavy);
+    CHECK_EQ(tiles, tile_choice::kRetryEvery - 1);   // tiles, sysmem again once in kRetryEvery
     for (int i = 0; i < 8; i++) r.queue->tuned(heavy, true, 12000);   // (tiles grew dear: their average follows)
     tiles = 0;
-    for (uint32_t i = 0; i < CommandQueue::kLikeRetry; i++) tiles += r.queue->likeVerdict(heavy) > 0;
-    CHECK_EQ(tiles, 1u);       // sysmem by the draws, tiles again once in kLikeRetry
+    for (uint32_t i = 0; i < tile_choice::kRetryEvery; i++) tiles += r.queue->likeVerdict(heavy);
+    CHECK_EQ(tiles, 1u);       // sysmem by the draws, tiles again once in kRetryEvery
 }
 
 // ...and an odd time in tiles, far above its like's in sysmem, keeps it out of tiles only until a time of the floor comes
@@ -7056,12 +7056,12 @@ TEST(an_odd_dear_time_in_tiles_is_forgotten_at_the_next_cheap_one) {
     for (int i = 0; i < 4; i++) r.queue->tuned(key, false, 10500);
     r.queue->tuned(key, true, 173000);
     uint32_t tiles = 0;
-    for (uint32_t i = 0; i < CommandQueue::kLikeRetry; i++) tiles += r.queue->likeVerdict(key) > 0;
-    CHECK_EQ(tiles, 1u);       // sysmem, tiles again once in kLikeRetry
+    for (uint32_t i = 0; i < tile_choice::kRetryEvery; i++) tiles += r.queue->likeVerdict(key);
+    CHECK_EQ(tiles, 1u);       // sysmem, tiles again once in kRetryEvery
     r.queue->tuned(key, true, 3000);
     tiles = 0;
-    for (uint32_t i = 0; i < CommandQueue::kLikeRetry; i++) tiles += r.queue->likeVerdict(key) > 0;
-    CHECK_EQ(tiles, CommandQueue::kLikeRetry - 1);   // tiles from the one cheap time on
+    for (uint32_t i = 0; i < tile_choice::kRetryEvery; i++) tiles += r.queue->likeVerdict(key);
+    CHECK_EQ(tiles, tile_choice::kRetryEvery - 1);   // tiles from the one cheap time on
 }
 
 TEST(the_queue_picks_gmem_or_sysmem_by_what_each_cost_a_target) {
