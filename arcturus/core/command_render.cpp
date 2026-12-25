@@ -724,23 +724,25 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     encodeOptions.deadMrt = gmem ? uint8_t(plan.dead) : uint8_t(0);
     encodeOptions.staticsExcludeLo = uint8_t(staticsExclude_);
     encodeOptions.staticsExcludeHi = uint8_t(staticsExclude_ >> 8);
-    // The state a draw's program and pass alone decide (render::Options' zsNone, mrt, msaaOff, renderCntl, lrzOff, vpc,
-    // fsInputs, fsOutputs: register writes and nothing else) is not encoded again for a draw whose program, blending,
-    // sample count and options are the last draw's in this pass: deduplication dropped every word of it anyway, and
-    // making the words was most of a draw's encoding (some 190 of its 350). Not after a packet that made the
-    // deduplication forget what the registers hold (staticKey emptied then).
+    // The state a draw's program and pass alone decide (draw_packets::kShareable) is neither encoded nor checked again for a
+    // draw whose program, blending, sample count, private memory and options are the last draw's in this pass: what the
+    // registers hold already was dropped from it anyway, and the immediates its code has in it lie where that draw loaded
+    // them, as a static group's do between two draws of it. Not after a packet that made the shadow forget what the
+    // registers hold (staticKey emptied then).
     // (its bytes in the vector the pass's previous key had: a new one was an allocation every draw)
     static thread_local std::vector<uint8_t> keySpare;
     std::vector<uint8_t> staticKey = std::move(keySpare);
     staticKey.clear();
     if (options.dedupRegs) {
-        const size_t baseLen = 2 * sizeof(void*) + 3 * sizeof(uint32_t) + sizeof program.blend + sizeof program.moreBlend + sizeof encodeOptions;
+        const size_t baseLen = 2 * sizeof(void*) + 2 * sizeof(uint64_t) + 3 * sizeof(uint32_t) + sizeof program.blend + sizeof program.moreBlend + sizeof encodeOptions;
         staticKey.resize(baseLen);
         const void* ptrs[2] = {program.vs.k.words, program.fs.k.words};
+        const uint64_t uploaded[2] = {vsProgram, fsProgram};   // (the same pointer with other words in it is another program)
         const uint32_t sizes[3] = {program.vs.k.numWords, program.fs.k.numWords,
                                    program.samples | (program.alphaToCoverage ? 0x100u : 0u) | (program.alphaToOne ? 0x200u : 0u)};
         uint8_t* dst = staticKey.data();
         std::memcpy(dst, ptrs, sizeof ptrs); dst += sizeof ptrs;
+        std::memcpy(dst, uploaded, sizeof uploaded); dst += sizeof uploaded;
         std::memcpy(dst, sizes, sizeof sizes); dst += sizeof sizes;
         std::memcpy(dst, &program.blend, sizeof program.blend); dst += sizeof program.blend;
         std::memcpy(dst, program.moreBlend, sizeof program.moreBlend); dst += sizeof program.moreBlend;
@@ -767,7 +769,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
      */
     const bool staticsOk = groupedNow && !dual && !staticKey.empty() && !(joins && open_->nonStatic) &&
                            !(gmemOff_ & (kGmemGroupsOneProgram | kGmemGroupsAllDirty | kGmemNoStatics));
-    if (staticsOk) {
+    if (!staticKey.empty()) {
         for (const auto& [stage, b] : {std::pair<const Stage*, const Bindings*>{&program.vs, vsb}, {&program.fs, fsb}}) {
             if (stage->k.pvtmemSize == 0) continue;
             const PrivateMemory& pm = b->privateMemory;
@@ -808,11 +810,9 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             }
         }
         if (staticFound >= 0) drawstats::joined.fetch_add(1, std::memory_order_relaxed);
-    } else if (options.dedupRegs && joins && !open_->staticKey.empty() && open_->staticKey == staticKey) {
-        drawstats::joined.fetch_add(1, std::memory_order_relaxed);
-        encodeOptions.zsNone = encodeOptions.mrt = encodeOptions.msaaOff = encodeOptions.renderCntl = encodeOptions.lrzOff = false;
-        encodeOptions.vpc = encodeOptions.fsInputs = encodeOptions.fsOutputs = false;
     }
+    const bool likeTheLast = !staticsOk && options.dedupRegs && joins && !open_->staticKey.empty() && open_->staticKey == staticKey;
+    if (likeTheLast) drawstats::joined.fetch_add(1, std::memory_order_relaxed);
     if (gmemOff_ & kGmemFetchBarrier) encodeOptions.fbReadOrdered = false;
     if (gmemOff_ & kGmemSysmemUnordered) encodeOptions.fbReadOrderedSysmem = false;
     if (gmem && (gmemOff_ & (kGmemFetchNoBarrier | kGmemOrderAll))) encodeOptions.fbReadBarrier = false;
@@ -865,7 +865,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         }
     }
     if (!render::encodeInPass(body, program, pass, d, *vsb, *fsb, vsProgram, fsProgram, table.gpuAddress(), table.contents(), &why, encodeOptions,
-                              gmem ? &plan : nullptr, afterFetch, staticsOk && staticFound < 0 ? &staticWords : nullptr, staticFound >= 0)) {
+                              gmem ? &plan : nullptr, afterFetch, staticsOk && staticFound < 0 ? &staticWords : nullptr, staticFound >= 0 || likeTheLast)) {
         gmemClears_ = 0;
         return refuseWork(why);
     }
@@ -882,7 +882,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         sysOptions.fbReadOrderAll = false;
         sysOptions.fbReadBarrierLight = options.fbReadBarrierLight;
         if (!render::encodeInPass(bodySys, program, pass, d, *vsb, *fsb, vsProgram, fsProgram, sysTable.gpuAddress(), sysTable.contents(), &why,
-                                  sysOptions, nullptr, joins && open_->lastFetched)) {
+                                  sysOptions, nullptr, joins && open_->lastFetched, nullptr, likeTheLast)) {
             gmemClears_ = 0;
             return refuseWork(why);
         }

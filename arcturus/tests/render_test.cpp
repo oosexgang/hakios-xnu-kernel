@@ -4838,6 +4838,24 @@ TEST(draws_take_their_tables_and_programs_from_a_few_buffers_and_upload_changed_
     const auto at = r.fake->memory(r.fake->stats().lastDraw.vsProgram, 4ull * words.size());
     CHECK_EQ(at.size(), 4ull * words.size());
     CHECK(at.size() == 4ull * words.size() && std::memcmp(at.data(), words.data(), at.size()) == 0);
+    // ...and in tiles, where the program's state is a group kept for the pass
+    {
+        auto big = target(r, 828, 1792);
+        RenderPass tiled;
+        tiled.color0 = big.get();
+        render::Options o;
+        o.gmem = true;
+        auto cb3 = r.queue->commandBuffer();
+        CHECK(cb3->draw(p, tiled, wholeDraw(6, 828, 1792), Bindings{}, Bindings{}, o));
+        words.back() ^= 0x3c3c3c3cu;
+        CHECK(cb3->draw(p, tiled, wholeDraw(6, 828, 1792), Bindings{}, Bindings{}, o));
+        cb3->commit();
+        cb3->waitUntilCompleted();
+        CHECK(cb3->status() == CommandBuffer::kCompleted);
+        CHECK(r.fake->stats().tiles > 8u);
+        const auto now = r.fake->memory(r.fake->stats().lastDraw.vsProgram, 4ull * words.size());
+        CHECK(now.size() == 4ull * words.size() && std::memcmp(now.data(), words.data(), now.size()) == 0);
+    }
     // and the unchanged FS was uploaded once: the same address in both draws is all one submission shows, so this
     // compares the last draw's FS words with the program's
     const auto fs = r.fake->memory(r.fake->stats().lastDraw.fsProgram, 4ull * base.fs.k.numWords);
