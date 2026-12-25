@@ -70,6 +70,116 @@ prof_count(uint64_t pc)
 }
 
 /*
+ * Boot-arg darwin_prof_stacks=1 beside darwin_prof=NAME: of each sample in user code also who called whom, the return
+ * address in LR and those of the PROF_FRAMES innermost frames up the frame pointers, the same ones counted together; each
+ * report then has the commonest ("dprof: s COUNT LR FRAME..."). LR alone names operator new for a sample in malloc, not what
+ * asks for the memory. The stack is read in the interrupt, on the processor the thread runs on: each address is translated by
+ * the MMU as the thread itself would read it (AT S1E0R) and read through the kernel's own map of memory, so nothing faults
+ * and no lock of the pmap is taken; a page that is not there ends the walk.
+ */
+#define PROF_FRAMES     7
+#define PROF_STACKS     4096u
+static uint32_t prof_stacks_on;
+static struct prof_stack {
+	uint64_t at[1 + PROF_FRAMES];
+	uint32_t count;
+} *prof_stacks;
+static uint64_t prof_stacks_lost;
+
+static bool
+prof_user_read(uint64_t va, uint64_t *value)
+{
+	const uint64_t before = __builtin_arm_rsr64("PAR_EL1");
+	uint64_t par, pa;
+
+	if ((va & 7) != 0 || va == 0 || (va >> 47) != 0) {
+		return false;
+	}
+	__asm__ volatile ("at s1e0r, %0\n\tisb" : : "r"(va));
+	par = __builtin_arm_rsr64("PAR_EL1");
+	__builtin_arm_wsr64("PAR_EL1", before);         /* (what this interrupted may have been between the same two) */
+	pa = (par & 0x0000fffffffff000ull) | (va & 0xfff);
+	if ((par & 1) != 0 || pa < gPhysBase || pa >= gPhysBase + gPhysSize) {
+		return false;
+	}
+	*value = *(volatile uint64_t *)phystokv((pmap_paddr_t)pa);
+	return true;
+}
+
+static void
+prof_stack_count(const arm_saved_state_t *st)
+{
+	uint64_t at[1 + PROF_FRAMES] = { get_saved_state_lr(st) & 0x7fffffffffull }, fp = get_saved_state_fp(st) & 0x0000ffffffffffffull, h = at[0];
+
+	for (unsigned i = 1; i <= PROF_FRAMES; i++) {
+		uint64_t next, back;
+
+		if (!prof_user_read(fp, &next) || !prof_user_read(fp + 8, &back)) {
+			break;
+		}
+		at[i] = back & 0x7fffffffffull;
+		h = (h ^ at[i]) * 0x9e3779b97f4a7c15ull;
+		next &= 0x0000ffffffffffffull;
+		if (next <= fp) {
+			break;
+		}
+		fp = next;
+	}
+	lck_spin_lock(&prof_lock);
+	for (uint32_t i = 0; i < 16; i++) {
+		struct prof_stack *s = &prof_stacks[((uint32_t)(h >> 40) + i) % PROF_STACKS];
+
+		if (s->count == 0 || memcmp(s->at, at, sizeof(at)) == 0) {
+			memcpy(s->at, at, sizeof(at));
+			s->count++;
+			lck_spin_unlock(&prof_lock);
+			return;
+		}
+	}
+	prof_stacks_lost++;
+	lck_spin_unlock(&prof_lock);
+}
+
+static void
+prof_stacks_report(void)
+{
+	uint64_t lost;
+	boolean_t istate;
+
+	for (unsigned n = 0; n < 160; n++) {
+		struct prof_stack best = { .count = 0 };
+		uint32_t place = 0;
+
+		istate = ml_set_interrupts_enabled(FALSE);
+		lck_spin_lock(&prof_lock);
+		for (uint32_t k = 0; k < PROF_STACKS; k++) {
+			if (prof_stacks[k].count > best.count) {
+				best = prof_stacks[k];
+				place = k;
+			}
+		}
+		if (best.count != 0) {
+			prof_stacks[place].count = 0;
+		}
+		lck_spin_unlock(&prof_lock);
+		ml_set_interrupts_enabled(istate);
+		if (best.count < 2) {
+			break;
+		}
+		darwin_tl("dprof: s %u %#llx %#llx %#llx %#llx %#llx %#llx %#llx %#llx\n", best.count, best.at[0], best.at[1], best.at[2],
+		    best.at[3], best.at[4], best.at[5], best.at[6], best.at[7]);
+	}
+	istate = ml_set_interrupts_enabled(FALSE);
+	lck_spin_lock(&prof_lock);
+	bzero(prof_stacks, PROF_STACKS * sizeof(prof_stacks[0]));
+	lost = prof_stacks_lost;
+	prof_stacks_lost = 0;
+	lck_spin_unlock(&prof_lock);
+	ml_set_interrupts_enabled(istate);
+	darwin_tl("dprof: %llu stacks past the table\n", lost);
+}
+
+/*
  * Boot-arg darwin_pmu=1 (or 2) beside darwin_prof=NAME: the core's own counters (the ARMv8 PMU, as Linux's perf reads
  * them) read at each sample as well, and what they counted since the last sample of the same CPU added to the thread
  * found there both times -- when it has not been switched out between them (its c_switch the same) and the samples are
@@ -226,6 +336,9 @@ prof_sample_cpu(void *arg __unused)
 		/* ... and who called the leaf it is in (its return address, LR): marked 2 */
 		prof_count((get_saved_state_lr(st) & 0x0000fffffffffffcull) | 2);
 		prof_user++;
+		if (prof_stacks != NULL) {
+			prof_stack_count(st);
+		}
 	} else {
 		prof_count(get_saved_state_pc(st) | 1);                         /* (odd: a kernel PC) */
 		/* ... and its caller's return address, marked 3: a leaf's own PC (current_thread(), a lock's
@@ -368,6 +481,9 @@ prof_thread(__unused void *arg, __unused wait_result_t wr)
 		if (tick % (secs * 1000ull) == 0) {
 			prof_images(prof_task);
 			prof_report();
+			if (prof_stacks != NULL) {
+				prof_stacks_report();
+			}
 			if (pmu_set != 0) {
 				pmu_report();
 			}
@@ -615,6 +731,9 @@ darwin_prof_start(void)
 		return;
 	}
 	prof_pcs = kalloc_data(PROF_SLOTS * sizeof(prof_pcs[0]), Z_WAITOK | Z_ZERO);
+	if (PE_parse_boot_argn("darwin_prof_stacks", &prof_stacks_on, sizeof(prof_stacks_on)) && prof_stacks_on != 0) {
+		prof_stacks = kalloc_data(PROF_STACKS * sizeof(prof_stacks[0]), Z_WAITOK | Z_ZERO);
+	}
 	if (prof_pcs != NULL && kernel_thread_start_priority(prof_thread, NULL, BASEPRI_KERNEL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	}
