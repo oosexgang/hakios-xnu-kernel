@@ -1422,7 +1422,7 @@ TEST(rust_does_each_instruction_as_cpp_does) {
         for (uint32_t round = 0; round < rounds; round++) {
             Writer p(random);
             const uint32_t mainAt = p.op(cpu::kEnd, {}) + 1;
-            p.plain = bench;
+            p.plain = bench || (Writer::samples(o) && round % 2 != 0);   // (as a layer reads its picture)
             p.any(o);
             p.done(mainAt);
             std::string why;

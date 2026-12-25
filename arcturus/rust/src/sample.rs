@@ -471,10 +471,7 @@ fn plain(t: &Texture, s: &Sampler, [across, down]: [&Lanes; 2], layer: Option<&L
         Plain::Alpha => [4, 4, 4, 0],
         _ => [0, 1, 2, 3],
     };
-    let mut to = Channels { to, from: t.swizzle.map(|c| match c { 0 => 4, 1 => 5, c => own[usize::from(c - 2) % 4] }) };
-    if to.from == [2, 1, 0, 3] {
-        (to.from, to.to) = ([0, 1, 2, 3], [to.to[2], to.to[1], to.to[0], to.to[3]]);
-    }
+    let to = Channels { to, from: t.swizzle.map(|c| match c { 0 => 4, 1 => 5, c => own[usize::from(c - 2) % 4] }) };
     let mut at = Four::of(t);
     let four = matches!(t.plain, Plain::Rgba | Plain::Bgra);
     if let Some(rows) = if whole && four { block(t, &layer, &x0, &y0) } else { None } {
@@ -525,7 +522,8 @@ impl Channels<'_> {
             }
             sum
         };
-        let straight = self.from == [0, 1, 2, 3];
+        // (the two orders a screen's textures have are not looked up)
+        let (straight, turned) = (self.from == [0, 1, 2, 3], self.from == [2, 1, 0, 3]);
         for eight in 0..LANES / 8 {
             let (low, high) = (sum(2 * eight), sum(2 * eight + 1));
             let put = |to: &Option<&Lanes>, [a, b, c, d]: [f32; 4], [e, f, g, h]: [f32; 4]| {
@@ -535,6 +533,13 @@ impl Channels<'_> {
             };
             if straight {
                 self.to.iter().zip(low).zip(high).for_each(|((to, low), high)| put(to, low, high));
+                continue;
+            }
+            if turned {
+                put(&self.to[0], low[2], high[2]);
+                put(&self.to[1], low[1], high[1]);
+                put(&self.to[2], low[0], high[0]);
+                put(&self.to[3], low[3], high[3]);
                 continue;
             }
             for (to, from) in self.to.iter().zip(self.from) {
