@@ -107,6 +107,18 @@ bool everyBlockReached(nir_function_impl* impl) {
     return true;
 }
 
+// Constants out of the loops they were first used in: used after one as well they would leave it through a phi, and what
+// has to be a constant (a buffer's number) would be a value.
+void constantsFirst(nir_shader* nir) {
+    nir_function_impl* impl = nir_shader_get_entrypoint(nir);
+    nir_foreach_block(block, impl) {
+        nir_foreach_instr_safe(instr, block) {
+            if (instr->type == nir_instr_type_load_const) nir_instr_move(nir_before_impl(impl), instr);
+        }
+    }
+    nir_metadata_preserve(impl, nir_metadata_control_flow);
+}
+
 void optimize(nir_shader* nir) {
     bool progress;
     uint32_t turns = 0;
@@ -1435,6 +1447,7 @@ bool compileNir(nir_shader* nir, uint32_t samples, std::vector<uint32_t>* words,
     const nir_move_options moves = nir_move_options(nir_move_const_undef | nir_move_comparisons | nir_move_copies | nir_move_load_ubo);
     // (nir_opt_sink looks for the nearest block over two others, and never ends when control does not reach one of them)
     if (everyBlockReached(nir_shader_get_entrypoint(nir))) NIR_PASS(_, nir, nir_opt_sink, moves);
+    constantsFirst(nir);
     NIR_PASS(_, nir, nir_convert_to_lcssa, false, false);
     NIR_PASS(_, nir, nir_convert_from_ssa, true, false);
     NIR_PASS(_, nir, nir_opt_dce);
