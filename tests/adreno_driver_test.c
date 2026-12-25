@@ -165,7 +165,7 @@ test_scm_call(uint64_t function __unused, uint64_t arguments __unused, uint64_t 
  * out (to_memory()). A page never written out holds, for the SMMU, whatever it held before.
  */
 #include "board/cache.h"
-#define SNAPSHOTS       64
+#define SNAPSHOTS       2100    /* (every table a space can have, and some) */
 static struct {
 	vm_offset_t address;
 	uint8_t bytes[4096];
@@ -321,6 +321,48 @@ map_fails_between_levels(void)
 	CHECK(tables_not_in_memory(&space) == 0, "what the SMMU can reach is in memory or goes there with the next commit");
 	adreno_space_commit(&space);
 	CHECK(tables_not_in_memory(&space) == 0 && in_memory(space.tables[3].table), "and after that commit, in memory");
+}
+
+/*
+ * Every address there is to give can have its page: there were tables for 2 GB of the 3.5, and what was asked for past
+ * them was refused for good. Each page is found by walking from the root, as the SMMU does.
+ */
+static void
+every_address_has_its_table(void)
+{
+	unsigned refused = 0, astray = 0;
+
+	phone();
+	for (int pass = 0; pass < 2; pass++) {
+		for (uint64_t at = 0; at < GPU_ADDRESSES_SIZE; at += 0x200000) {
+			const uint64_t address = GPU_ADDRESSES_START + at + (pass != 0 ? 0x1ff000 : 0), phys = 0x80000000 + at + (pass != 0 ? 0x1000 : 0);
+
+			refused += !darwin_gpu_map(address, phys, false);
+		}
+	}
+	for (uint64_t at = 0; at < GPU_ADDRESSES_SIZE; at += 0x200000) {
+		for (int pass = 0; pass < 2; pass++) {
+			const uint64_t address = GPU_ADDRESSES_START + at + (pass != 0 ? 0x1ff000 : 0), phys = 0x80000000 + at + (pass != 0 ? 0x1000 : 0);
+			const uint64_t *table = adreno_core_space.root;
+
+			for (int level = 1; level < 3 && table != NULL; level++) {
+				const uint64_t entry = table[address >> (39 - 9 * level) & 0x1ff];
+
+				table = NULL;
+				for (uint32_t i = 0; i < adreno_core_space.table_count && (entry & 1); i++) {
+					table = adreno_core_space.tables[i].phys == (entry & PTE_ADDRESS) ? adreno_core_space.tables[i].table : table;
+				}
+			}
+			astray += table == NULL || (table[address >> 12 & 0x1ff] & PTE_ADDRESS) != phys;
+		}
+	}
+	CHECK(refused == 0 && astray == 0, "%u refused, %u not where the SMMU looks", refused, astray);
+	darwin_gpu_mapped();
+	unsigned missing = 0;
+	for (uint32_t i = 0; i < adreno_core_space.table_count; i++) {
+		missing += !in_memory(adreno_core_space.tables[i].table);
+	}
+	CHECK(missing == 0, "%u of the tables not out to memory", missing);
 }
 
 /* darwin_gpu_unmap() of addresses nothing was mapped at: no tables are made for them */
@@ -602,6 +644,7 @@ main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "quiesce_second_stream", quiesce_second_stream }, { "map_fails_between_levels", map_fails_between_levels },
+		{ "every_address_has_its_table", every_address_has_its_table },
 		{ "unmap_makes_no_tables", unmap_makes_no_tables }, { "stale_stop_measures_ahb", stale_stop_measures_ahb },
 		{ "stale_stop_without_ahb", stale_stop_without_ahb }, { "stop_after_cx", stop_after_cx },
 		{ "stop_as_asked_keeps_cx", stop_as_asked_keeps_cx },

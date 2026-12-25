@@ -159,7 +159,13 @@ bool adreno_step_clocks(void);
 #define PTE_ADDRESS             0x0000fffffffff000ull
 #define PTE_GMU                 (PTE_SHARED | PTE_ACCESSED | PTE_NOT_GLOBAL)
 
-#define SPACE_TABLES            1024            /* 2 GB of addresses, were they all in use */
+/*
+ * The most tables a space has: enough for every address below 4 GB, where all of them are (GPU_ADDRESSES_START and _SIZE):
+ * the root, one a gigabyte and one every 2 MB. There were 1024, for 2 GB: once more was in use, whatever a program asked
+ * for next was refused, and the window server with it (seen on the POCO X5 Pro, iOS 27 with a gallery of wallpapers open).
+ */
+#define SPACE_LAST_TABLES       2048u
+#define SPACE_TABLES            (1 + 4 + SPACE_LAST_TABLES)
 
 /* Addresses of the GPU block's own, behind one context of the SMMU: page tables of ours. */
 struct gpu_space {
@@ -173,8 +179,7 @@ struct gpu_space {
 		uint64_t *table;
 		bool changed;           /* since it was last written out of this processor's cache (space_commit()) */
 	} tables[SPACE_TABLES];
-	uint64_t *last_entry, *last_table;      /* the level 2 entry looked up last, and its table */
-	uint32_t last_changed;                  /* the table an entry was written in last */
+	uint16_t last_level[SPACE_LAST_TABLES]; /* the table of the pages of each 2 MB below 4 GB: its place in tables[]; 0 is the root's: none */
 };
 
 /* Memory of ours that the GPU block sees at an address of its own. */

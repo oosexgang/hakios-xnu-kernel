@@ -146,14 +146,9 @@ adreno_space_new_table(struct gpu_space *space)
 static void
 space_changed(struct gpu_space *space, const uint64_t *entry)
 {
-	if ((uintptr_t)entry - (uintptr_t)space->tables[space->last_changed].table < 4096) {
-		space->tables[space->last_changed].changed = true;      /* page after page of one buffer */
-		return;
-	}
 	for (uint32_t i = space->table_count; i-- > 0;) {
 		if ((uintptr_t)entry - (uintptr_t)space->tables[i].table < 4096) {
 			space->tables[i].changed = true;
-			space->last_changed = i;
 			return;
 		}
 	}
@@ -201,10 +196,18 @@ bool
 adreno_space_map(struct gpu_space *space, uint64_t address, uint64_t phys, uint64_t attributes)
 {
 	bool unmap = phys == 0 && attributes == 0;
+	const uint64_t place = address >> 21;
 	uint64_t *level2, *level3;
 
 	if (address >> 39) {
 		return false;
+	}
+	if (place < SPACE_LAST_TABLES && space->last_level[place] != 0) {
+		const uint32_t i = space->last_level[place];
+
+		space->tables[i].table[address >> 12 & 0x1ff] = unmap ? 0 : phys | attributes | PTE_PAGE;
+		space->tables[i].changed = true;
+		return true;
 	}
 	if (space->root == NULL && (unmap || (space->root = adreno_space_new_table(space)) == NULL)) {
 		return unmap;
@@ -213,16 +216,13 @@ adreno_space_map(struct gpu_space *space, uint64_t address, uint64_t phys, uint6
 	if (level2 == NULL) {
 		return unmap;
 	}
-	if (space->last_entry == &level2[address >> 21 & 0x1ff]) {
-		level3 = space->last_table;             /* page after page of one buffer: the same table */
-	} else {
-		level3 = space_next(space, &level2[address >> 21 & 0x1ff], !unmap);
-		space->last_entry = &level2[address >> 21 & 0x1ff];
-		space->last_table = level3;
-	}
+	level3 = space_next(space, &level2[address >> 21 & 0x1ff], !unmap);
 	if (level3 == NULL) {
-		space->last_entry = NULL;
 		return unmap;
+	}
+	/* (one made just now is the last there is; its place is kept, as no table is ever given back) */
+	if (place < SPACE_LAST_TABLES && space->tables[space->table_count - 1].table == level3) {
+		space->last_level[place] = (uint16_t)(space->table_count - 1);
 	}
 	level3[address >> 12 & 0x1ff] = unmap ? 0 : phys | attributes | PTE_PAGE;
 	space_changed(space, level3);
