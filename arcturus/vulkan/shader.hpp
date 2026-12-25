@@ -45,7 +45,7 @@ static_assert(sizeof(ShaderOptions) == 196, "rust/src/to_spirv.rs");
 
 enum ShaderNeeds : uint32_t {
     kNeedsLanes32 = 1, kNeedsDrawParameters = 2, kNeedsDualSource = 4, kNeedsPerSample = 8, kNeedsClipDistance = 16, kNeedsAnyFormatRead = 32,
-    kNeedsAnyFormatWritten = 64, kNeedsGeometry = 128, kNeedsCubeArray = 256, kNeedsStores = 512,
+    kNeedsAnyFormatWritten = 64, kNeedsGeometry = 128, kNeedsCubeArray = 256, kNeedsStores = 512, kNeedsMoreFormats = 1024,
 };
 // what a module uses, a bit for each number (to_spirv.rs: Interface)
 struct ShaderUses {

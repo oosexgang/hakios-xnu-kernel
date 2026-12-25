@@ -233,7 +233,13 @@ impl Writer<'_, '_> {
             return (variable, kind);
         }
         self.facts.used.images |= 1 << n;
-        let any = self.o.textures[n as usize].format == 0;
+        let format = self.o.textures[n as usize].format;
+        let any = format == 0;
+        // (what every Vulkan device stores into; the others are a capability of their own)
+        if !matches!(format, 0..=5 | 21..=24 | 30..=33) {
+            self.m.capability(capability::MORE_IMAGE_FORMATS);
+            self.facts.used.needs |= needs::MORE_FORMATS;
+        }
         let (stored, read) = (self.facts.used.stored >> n & 1 != 0, self.reads_image(n));
         if !stored {
             self.m.decorate(variable, decoration::NON_WRITABLE, &[]);

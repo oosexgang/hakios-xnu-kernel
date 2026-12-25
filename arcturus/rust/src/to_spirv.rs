@@ -161,6 +161,8 @@ pub mod needs {
     pub const ANY_FORMAT_READ: u32 = 32;
     /// `shaderStorageImageWriteWithoutFormat`
     pub const ANY_FORMAT_WRITTEN: u32 = 64;
+    /// `shaderStorageImageExtendedFormats`
+    pub const MORE_FORMATS: u32 = 1024;
     /// `geometryShader`, for `gl_PrimitiveID` and the layer read
     pub const GEOMETRY: u32 = 128;
     /// `imageCubeArray`

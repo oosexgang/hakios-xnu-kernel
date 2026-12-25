@@ -179,6 +179,7 @@ pub mod capability {
     pub const SAMPLED_1D: u32 = 43;
     pub const IMAGE_1D: u32 = 44;
     pub const SAMPLED_CUBE_ARRAY: u32 = 45;
+    pub const MORE_IMAGE_FORMATS: u32 = 49;
     pub const IMAGE_QUERY: u32 = 50;
     pub const INTERPOLATION_FUNCTION: u32 = 52;
     pub const READ_WITHOUT_FORMAT: u32 = 55;
