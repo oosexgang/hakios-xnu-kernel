@@ -31,6 +31,7 @@
 #include "cpu/cover.hpp"
 #include "cpu/cpu.hpp"
 #include "cpu/depth.hpp"
+#include "cpu/attributes.hpp"
 #include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
 #include "adreno/a6xx.hpp"
@@ -1108,6 +1109,52 @@ TEST(rust_blends_as_cpp_does) {
     CHECK_EQ(wrongWords, 0u);
     CHECK_EQ(unlike, 0u);
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  a block's floats: %.0f ns by C++, %.0f by Rust; its words: %.0f and %.0f\n", cpp[0], rust[0], cpp[1], rust[1]);
+}
+
+TEST(rust_fetches_attributes_as_cpp_does) {
+    using namespace cpu;
+    using Clock = std::chrono::steady_clock;
+    std::mt19937 random(27);
+    std::vector<uint8_t> bytes(4096);
+    for (uint8_t& b : bytes) b = uint8_t(random());
+    uint32_t served = 0;
+    for (uint32_t format = 0; format < 64; format++) {
+        attributes::Attribute f{};
+        if (!attributes::describe(VertexFormat(format), &f)) continue;
+        served++;
+        uint32_t wrong = 0;
+        double took[2] = {};
+        for (uint32_t round = 0; round < 4000; round++) {
+            const uint32_t from = random() % 64;
+            // (short ones too, which end in the middle of an element, and none at all)
+            f.from = BufferView{random() % 64 ? bytes.data() + from : nullptr, 0};
+            if (f.from.data != nullptr) f.from.bytes = random() % 2 ? bytes.size() - from : random() % 128;
+            f.stride = random() % 8 ? random() % 64 : 0, f.offset = random() % 4 ? random() % 32 : uint32_t(random());
+            uint32_t element[kLanes], count = random() % 2 ? kLanes : 1 + random() % kLanes, a[4][kLanes] = {}, b[4][kLanes] = {};
+            const bool far = random() % 16 == 0;
+            for (uint32_t i = 0; i < kLanes; i++) element[i] = far ? uint32_t(random()) : random() % 80;
+            const auto t0 = Clock::now();
+            attributes::fetchCpp(f, element, count, a);
+            const auto t1 = Clock::now();
+            attributes::fetchRust(f, element, count, b);
+            took[0] += std::chrono::duration<double, std::nano>(t1 - t0).count(), took[1] += std::chrono::duration<double, std::nano>(Clock::now() - t1).count();
+            for (uint32_t c = 0; c < 4; c++) {
+                for (uint32_t i = 0; i < count; i++) {
+                    float x, y;
+                    memcpy(&x, &a[c][i], 4), memcpy(&y, &b[c][i], 4);
+                    if (a[c][i] != b[c][i] && !(f.number == attributes::Number::kFloat && std::isnan(x) && std::isnan(y))) {
+                        wrong++;
+                        c = 4;
+                        break;
+                    }
+                }
+            }
+        }
+        if (wrong != 0) printf("  MTLVertexFormat %u: %u of 4000 differ\n", format, wrong);
+        CHECK_EQ(wrong, 0u);
+        if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  MTLVertexFormat %2u: %5.1f ns by C++, %5.1f by Rust\n", format, took[0] / 4000, took[1] / 4000);
+    }
+    CHECK(served > 40);
 }
 
 TEST(rust_gives_pixels_what_cpp_does) {

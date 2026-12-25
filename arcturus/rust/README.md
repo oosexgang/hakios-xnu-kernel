@@ -15,6 +15,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/blend.rs`, `src/float.rs` | `cpu/blend.cpp`, `core/texel.hpp` in part | 32 colours laid on what a target holds, as an attachment's blend has it |
 | `src/cover.rs` | `cpu/cover.cpp` | The pixels of a tile that a triangle covers, eight by four at a time or as runs of a row |
 | `src/pixels.rs` | `cpu/pixels.cpp` | What a pixel is given by its triangle: its vertices' shares, their change, the depth |
+| `src/attributes.rs` | `cpu/attributes.cpp` | What a vertex stage is given of each vertex, out of its buffers |
 | `src/exec.rs` | `cpu/exec.cpp` | The shader core: a program's instructions over 32 lanes at a time |
 | `src/sample.rs` | `cpu/sample.cpp` | What a texture is asked for: filters, levels, cubes, gathers, loads and stores. The formats in memory stay C++, called by name |
 | `src/depth.rs` | `cpu/depth.cpp` | The depth and the stencil test of 32 pixels at once |

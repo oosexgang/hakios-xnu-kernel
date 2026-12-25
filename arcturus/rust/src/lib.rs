@@ -10,6 +10,7 @@
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn, missing_docs)]
 
 pub mod a6xx;
+pub mod attributes;
 pub mod blend;
 pub mod cover;
 pub mod depth;

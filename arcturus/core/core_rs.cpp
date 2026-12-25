@@ -30,6 +30,7 @@
 #include "cpu/cover.hpp"
 #include "cpu/cpu.hpp"
 #include "cpu/depth.hpp"
+#include "cpu/attributes.hpp"
 #include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
 
@@ -398,6 +399,15 @@ void colours(const How& h, const uint32_t color[4][32], const uint32_t (*second)
 void words(const How& h, bool bgra, const uint32_t color[4][32], const uint32_t (*second)[32], uint32_t raw[32]) { wordsRust(h, bgra, color, second, raw); }
 
 }  // namespace cpu::blend
+
+namespace cpu::attributes {
+
+static_assert(sizeof(Attribute) == 40 && offsetof(Attribute, stride) == 16 && offsetof(Attribute, number) == 32 && offsetof(Attribute, perInstance) == 36, "rust/src/ffi.rs: Attribute");
+
+void fetchRust(const Attribute& f, const uint32_t element[kLanes], uint32_t count, uint32_t out[4][kLanes]) { arcturus_rs_attribute(&f, element, count, out); }
+void fetch(const Attribute& f, const uint32_t element[kLanes], uint32_t count, uint32_t out[4][kLanes]) { fetchRust(f, element, count, out); }
+
+}  // namespace cpu::attributes
 
 namespace cpu::pixels {
 

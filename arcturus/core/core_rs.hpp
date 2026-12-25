@@ -65,6 +65,9 @@ struct Run;
 namespace cpu::blend {
 struct How;           // (cpu/blend.hpp)
 }
+namespace cpu::attributes {
+struct Attribute;     // (cpu/attributes.hpp)
+}  // namespace cpu::attributes
 namespace cpu::pixels {
 struct Quads;         // (cpu/pixels.hpp)
 struct Values;
@@ -172,6 +175,8 @@ uint32_t arcturus_rs_run(arcturus::engine::cpu::Batch* b);
 void arcturus_cpp_decode(const arcturus::engine::cpu::TextureView* t, const uint64_t* at, uint32_t mask, uint32_t (*out)[32]);
 void arcturus_cpp_encode(const arcturus::engine::cpu::TextureView* t, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[32]);
 void arcturus_cpp_planes(const arcturus::engine::cpu::TextureView* t, arcturus::engine::cpu::TextureView* two);
+// attributes.hpp's
+void arcturus_rs_attribute(const arcturus::engine::cpu::attributes::Attribute* f, const uint32_t* element, uint32_t count, uint32_t (*out)[32]);
 // pixels.hpp's, one for one
 void arcturus_rs_pixels_lines(const arcturus::engine::cpu::pixels::Quads* q, float sx, float sy, arcturus::engine::cpu::pixels::Values* v);
 void arcturus_rs_pixels_depths(const arcturus::engine::cpu::pixels::Quads* q, const arcturus::engine::cpu::pixels::Values* v, float low, float high, float* z);

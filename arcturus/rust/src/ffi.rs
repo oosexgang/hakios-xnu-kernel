@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{blend, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
+use crate::{attributes, blend, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -843,6 +843,23 @@ impl<'a> Memory<'a> {
     pub fn singles(self) -> &'a [AtomicU8] {
         self.things()
     }
+    /// The `WORDS` words from byte `at` on, wherever a word begins, of which `bytes` are asked for: all 0 where one of those is
+    /// not inside, and any that was not asked for may be.
+    #[inline(always)]
+    pub(crate) fn element<const WORDS: usize>(self, at: u64, bytes: u32) -> [u32; WORDS] {
+        if at.checked_add(4 * WORDS as u64).is_some_and(|end| end <= self.bytes) {
+            // SAFETY: inside what is there. (Of whoever writes it at the same time it holds what either made of it.)
+            return unsafe { self.data.add(at as usize).cast::<[u32; WORDS]>().read_unaligned() };
+        }
+        let mut to = [0; WORDS];
+        let end = at.saturating_add(u64::from(bytes));
+        if let Some(from) = self.singles().get(at as usize..end as usize) {
+            for (k, v) in from.iter().enumerate().take(4 * WORDS) {
+                to[k / 4] |= u32::from(v.load(core::sync::atomic::Ordering::Relaxed)) << (8 * (k % 4));
+            }
+        }
+        to
+    }
 }
 
 /// How a format is read by a short way of its own, or that it is in two planes (cpu.hpp: `Plain`).
@@ -1224,6 +1241,16 @@ pub unsafe extern "C" fn arcturus_rs_run(b: *mut Batch) -> u32 {
     unsafe { exec::run(&mut *b) as u32 }
 }
 
+/// [`attributes::fetch`].
+///
+/// # Safety
+/// `f` is there with the memory it names, `element` is 32, and nobody else reads or writes the four rows of `out`.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_attribute(f: *const attributes::Attribute, element: *const [u32; 32], count: u32, out: *mut [[u32; 32]; 4]) {
+    // SAFETY: the caller's word.
+    unsafe { attributes::fetch(&*f, &*element, count, &mut *out) }
+}
+
 /// [`pixels::lines`].
 ///
 /// # Safety
@@ -1538,6 +1565,7 @@ mod tests {
         assert_eq!(size_of::<crate::blend::How>(), 52);
         assert_eq!((size_of::<super::Texture>(), core::mem::offset_of!(super::Texture, plain), size_of::<super::Sampler>()), (464, 460, 48));
         assert_eq!((size_of::<super::Batch>(), core::mem::offset_of!(super::Batch, frames)), (1280, 468));
+        assert_eq!((size_of::<crate::attributes::Attribute>(), core::mem::offset_of!(crate::attributes::Attribute, number)), (40, 32));
         assert_eq!((size_of::<super::RsQuads>(), size_of::<crate::pixels::Values>()), (136, 1664));
         assert_eq!((size_of::<crate::depth::Face>(), size_of::<crate::depth::Tests>()), (28, 64));
         assert_eq!((size_of::<crate::cover::Rect>(), size_of::<crate::cover::Block>(), size_of::<crate::cover::Run>()), (16, 24, 8));

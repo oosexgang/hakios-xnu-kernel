@@ -22,6 +22,7 @@
 #include <unordered_map>
 
 #include "core/compute.hpp"
+#include "cpu/attributes.hpp"
 #include "cpu/cpu.hpp"
 #include "cpu/blend.hpp"
 #include "cpu/cover.hpp"
@@ -460,73 +461,6 @@ void Dispatch::run() {
     });
 }
 
-// --- vertices --------------------------------------------------------------------------------------------------------------------------
-
-enum class Number : uint8_t { kUint, kSint, kUnorm, kSnorm, kFloat };
-struct Fetch {
-    uint32_t location;
-    Number number;
-    uint8_t bits, channels;
-    bool bgra, perInstance;
-    uint32_t stride, offset, rate;
-    BufferView from;
-};
-bool describe(VertexFormat f, Fetch* out) {
-    using V = VertexFormat;
-    auto is = [&](Number number, uint32_t bits, uint32_t channels) { out->number = number, out->bits = uint8_t(bits), out->channels = uint8_t(channels); return true; };
-    const uint32_t v = uint32_t(f);
-    // (MTLVertexFormat counts in runs: 2 to 4 channels of each kind, then the single ones)
-    static const struct { V first; Number number; uint8_t bits; } kRuns[] = {
-        {V::kUChar2, Number::kUint, 8}, {V::kChar2, Number::kSint, 8}, {V::kUChar2Normalized, Number::kUnorm, 8}, {V::kChar2Normalized, Number::kSnorm, 8},
-        {V::kUShort2, Number::kUint, 16}, {V::kShort2, Number::kSint, 16}, {V::kUShort2Normalized, Number::kUnorm, 16}, {V::kShort2Normalized, Number::kSnorm, 16},
-        {V::kHalf2, Number::kFloat, 16}, {V::kFloat2, Number::kFloat, 32}, {V::kInt2, Number::kSint, 32}, {V::kUInt2, Number::kUint, 32}};
-    for (const auto& r : kRuns) {
-        if (v >= uint32_t(r.first) && v < uint32_t(r.first) + 3) return is(r.number, r.bits, 2 + v - uint32_t(r.first));
-    }
-    switch (f) {
-    case V::kUChar4Normalized_BGRA: out->bgra = true; return is(Number::kUnorm, 8, 4);
-    case V::kUChar: return is(Number::kUint, 8, 1);
-    case V::kChar: return is(Number::kSint, 8, 1);
-    case V::kUCharNormalized: return is(Number::kUnorm, 8, 1);
-    case V::kCharNormalized: return is(Number::kSnorm, 8, 1);
-    case V::kUShort: return is(Number::kUint, 16, 1);
-    case V::kShort: return is(Number::kSint, 16, 1);
-    case V::kUShortNormalized: return is(Number::kUnorm, 16, 1);
-    case V::kShortNormalized: return is(Number::kSnorm, 16, 1);
-    case V::kHalf: return is(Number::kFloat, 16, 1);
-    case V::kFloat: return is(Number::kFloat, 32, 1);
-    case V::kInt: return is(Number::kSint, 32, 1);
-    case V::kUInt: return is(Number::kUint, 32, 1);
-    default: return false;
-    }
-}
-void fetchAttribute(const Fetch& f, const uint32_t* element, uint32_t count, uint32_t (*out)[kLanes]) {
-    const bool whole = f.number == Number::kUint || f.number == Number::kSint;
-    const uint32_t width = f.bits / 8u, bytes = width * f.channels;
-    for (uint32_t c = f.channels; c < 4; c++) {
-        const uint32_t v = c < 3 ? 0 : whole ? 1 : bitsOf(1.0f);
-        LANES out[c][i] = v;
-    }
-    for (uint32_t i = 0; i < count; i++) {
-        uint8_t raw[16] = {};
-        const uint64_t at = uint64_t(element[i]) * f.stride + f.offset;
-        if (at <= f.from.bytes && bytes <= f.from.bytes - at) memcpy(raw, f.from.data + at, bytes);   // (past the end: zeros)
-        for (uint32_t c = 0; c < f.channels; c++) {
-            uint32_t v = 0;
-            memcpy(&v, raw + c * width, width);
-            const int32_t s = f.bits == 32 ? int32_t(v) : int32_t(v << (32 - f.bits)) >> (32 - f.bits);
-            switch (f.number) {
-            case Number::kUint: break;
-            case Number::kSint: v = uint32_t(s); break;
-            case Number::kUnorm: v = bitsOf(float(v) / float((1u << f.bits) - 1)); break;
-            case Number::kSnorm: v = bitsOf(std::max(float(s) / float((1u << (f.bits - 1)) - 1), -1.0f)); break;
-            case Number::kFloat: if (f.bits == 16) v = bitsOf(half::toFloat(v)); break;
-            }
-            out[f.bgra && c < 3 ? 2 - c : c][i] = v;
-        }
-    }
-}
-
 // --- a draw ------------------------------------------------------------------------------------------------------------------------------
 
 using blend::How;
@@ -547,7 +481,7 @@ struct DrawJob {
     std::shared_ptr<const Code> vs, fs;
     const char* name = nullptr;    // the program's, kept with its code (State::names)
     Environment vsEnv, fsEnv;
-    std::vector<Fetch> fetches;
+    std::vector<attributes::Attribute> fetches;
     Draw d;
     BufferView indices, arguments;
     uint8_t* counter = nullptr;    // the visibility result's 64-bit word
@@ -598,7 +532,7 @@ void DrawJob::shade(uint32_t instances, const std::vector<uint32_t>& vertices, u
         VertexRoom& room = vertexRoom();
         uint32_t* slots = room.slots.take(size_t(h.slots) * kLanes);
         auto* systems = reinterpret_cast<uint32_t (*)[kLanes]>(room.systems.take(size_t(kSystemCount) * kLanes));
-        auto* attributes = reinterpret_cast<uint32_t (*)[kLanes]>(room.attributes.take(size_t(kAttributeLanes) * kLanes));
+        auto* given = reinterpret_cast<uint32_t (*)[kLanes]>(room.attributes.take(size_t(kAttributeLanes) * kLanes));
         auto* outputs = reinterpret_cast<uint32_t (*)[kLanes]>(room.outputs.take(size_t(kMaxOutputs) * kLanes));
         Batch x;
         x.words = vs->words.data();
@@ -606,7 +540,7 @@ void DrawJob::shade(uint32_t instances, const std::vector<uint32_t>& vertices, u
         x.env = &vsEnv;
         x.scratch = room.scratch.take(size_t(h.scratchBytes) * kLanes + 64);
         x.system = systems;
-        x.attributes = attributes;
+        x.attributes = given;
         x.outputs = outputs;
         if (room.serial != serial) {
             memset(systems, 0, sizeof(uint32_t) * kSystemCount * kLanes);
@@ -631,14 +565,14 @@ void DrawJob::shade(uint32_t instances, const std::vector<uint32_t>& vertices, u
             }
             memcpy(systems[kSysVertexId], vertex, sizeof vertex);
             memcpy(systems[kSysInstanceId], instance, sizeof instance);
-            for (const Fetch& f : fetches) {
+            for (const attributes::Attribute& f : fetches) {
                 if (!f.perInstance) {
-                    fetchAttribute(f, vertex, count, attributes + 4 * f.location);
+                    attributes::fetch(f, vertex, count, given + 4 * f.location);
                     continue;
                 }
                 uint32_t step[kLanes] = {};
                 for (uint32_t i = 0; i < count; i++) step[i] = baseInstance + instance[i] / f.rate;
-                fetchAttribute(f, step, count, attributes + 4 * f.location);
+                attributes::fetch(f, step, count, given + 4 * f.location);
             }
             x.active = x.covered = count == kLanes ? ~0u : (1u << count) - 1;
             start(x);
@@ -1764,11 +1698,11 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
     for (uint32_t i = 0; i < vs.numInputs; i++) {
         constexpr uint32_t kGeneric0 = 15;   // VERT_ATTRIB_GENERIC0
         if (vs.inputs[i].sysval || vs.inputs[i].slot < kGeneric0) continue;
-        Fetch f{};
+        attributes::Attribute f{};
         f.location = vs.inputs[i].slot - kGeneric0;
         const VertexAttribute& a = program.vertexDescriptor.attributes[f.location];
         const VertexLayout& l = program.vertexDescriptor.layouts[a.bufferIndex];
-        if (!describe(a.format, &f)) return refuse(why, "[[attribute(" + n(f.location) + ")]] is MTLVertexFormat " + n(uint32_t(a.format)) + ", which the processor does not read");
+        if (!attributes::describe(a.format, &f)) return refuse(why, "[[attribute(" + n(f.location) + ")]] is MTLVertexFormat " + n(uint32_t(a.format)) + ", which the processor does not read");
         const Binding& x = vsb.buffers[a.bufferIndex];
         f.from = BufferView{static_cast<uint8_t*>(x.buffer->contents()) + x.offset, x.buffer->length() - x.offset};
         f.stride = l.step == VertexStep::kConstant ? 0 : l.stride, f.offset = a.offset, f.rate = std::max(1u, l.stepRate);
