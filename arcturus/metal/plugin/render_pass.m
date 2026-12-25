@@ -602,7 +602,10 @@ hm_gmem_off(void)
 	if (bits < 0) {
 		char val[128] = "";
 
-		bits = strcmp(getprogname(), "backboardd") == 0 ? (512 | 128) : 512;
+		/* (fetching draws weighted, not 512 as it was for a while: one draw over the screen that reads what is under it --
+		 * the glass, a dimming -- took 23 ms of the GPU in sysmem on a POCO X5 Pro, a pass of 27 with 23 of them
+		 * 164, one of 512x224 with 8 of them 37; in tiles it reads the tile) */
+		bits = strcmp(getprogname(), "backboardd") == 0 ? 128 : 0;
 		if (hm_boot_arg_value("metal_gmem_off=", val, sizeof(val))) {
 			bits = atoi(val);
 		}
