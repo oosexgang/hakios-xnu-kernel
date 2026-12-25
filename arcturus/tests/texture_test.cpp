@@ -84,6 +84,11 @@ TEST(texture_pitch_is_mesas_layout_rule) {
     CHECK(formatInfo(PixelFormat::kR32Float)->fmt6 == a6xx::FMT6_32_FLOAT && formatInfo(PixelFormat::kRGBA32Float)->fmt6 == a6xx::FMT6_32_32_32_32_FLOAT);
     CHECK(formatInfo(PixelFormat::kRGBA8UnormSrgb)->srgb && !formatInfo(PixelFormat::kRGBA8Unorm)->srgb);
     CHECK(formatInfo(PixelFormat::kBGRA8Unorm)->swap == a6xx::WXYZ && formatInfo(PixelFormat::kRGBA8Unorm)->swap == a6xx::WZYX);
+    // (KaleidoscopePoster, a wallpaper of iOS 27, asks for these two)
+    for (const auto& [plain, curved] : {std::pair{PixelFormat::kR8Unorm, PixelFormat::kR8UnormSrgb}, {PixelFormat::kRG8Unorm, PixelFormat::kRG8UnormSrgb}}) {
+        const FormatInfo *a = formatInfo(plain), *b = formatInfo(curved);
+        CHECK(b != nullptr && b->srgb && !a->srgb && a->fmt6 == b->fmt6 && a->bytesPerPixel == b->bytesPerPixel && a->swap == b->swap && !b->hasAlpha);
+    }
     // a format outside them is nobody's
     CHECK(formatInfo(PixelFormat(93)) == nullptr);   // RGB9E5Float
     // the integer ones, each its FMT and class: what tex_copy's lanes measured on the phone (probe 7g) rests on these

@@ -257,6 +257,31 @@ TEST(processor_normalizes_to_the_nearest_float) {
     }
 }
 
+// The sRGB formats of one and of two channels hold what RGBA8Unorm_sRGB's first ones do, there and back, and read 0, 0, 1 after them.
+TEST(processor_curves_one_and_two_channels_as_four) {
+    uint32_t wrong = 0;
+    for (uint32_t first = 0; first < 256; first += kLanes) {
+        uint8_t four[kLanes][4], two[kLanes][2], one[kLanes];
+        uint64_t at4[kLanes], at2[kLanes], at1[kLanes];
+        for (uint32_t i = 0; i < kLanes; i++) {
+            const uint8_t r = uint8_t(first + i), g = uint8_t(255 - r);
+            four[i][0] = two[i][0] = one[i] = r, four[i][1] = two[i][1] = g, four[i][2] = 0, four[i][3] = 255;
+            at4[i] = 4 * i, at2[i] = 2 * i, at1[i] = i;
+        }
+        uint32_t a[4][kLanes], b[4][kLanes], c[4][kLanes];
+        cpu::decodeTexels(PixelFormat::kRGBA8UnormSrgb, four[0], at4, ~0u, a);
+        cpu::decodeTexels(PixelFormat::kRG8UnormSrgb, two[0], at2, ~0u, b);
+        cpu::decodeTexels(PixelFormat::kR8UnormSrgb, one, at1, ~0u, c);
+        wrong += memcmp(a, b, sizeof a) != 0 || memcmp(a[0], c[0], sizeof a[0]) != 0 || memcmp(a[2], c[1], sizeof a[2]) != 0 || memcmp(a[2], c[2], sizeof a[2]) != 0 ||
+                 memcmp(a[3], c[3], sizeof a[3]) != 0;
+        uint8_t back2[kLanes][2] = {}, back1[kLanes] = {};
+        cpu::encodeTexels(PixelFormat::kRG8UnormSrgb, back2[0], at2, ~0u, b);
+        cpu::encodeTexels(PixelFormat::kR8UnormSrgb, back1, at1, ~0u, c);
+        wrong += memcmp(two, back2, sizeof two) != 0 || memcmp(one, back1, sizeof one) != 0;
+    }
+    CHECK_EQ(wrong, 0u);
+}
+
 // RG11B10Float's components are cut off towards 0, as an Apple GPU cuts them (tests/metal/texels.mm): on either side of
 // every value there is, by the smallest step a float has.
 TEST(processor_cuts_the_short_floats_off) {

@@ -104,6 +104,7 @@ PixelFormat pixelOf(VkFormat f) {
     }
     switch (f) {
     case VK_FORMAT_R8_UNORM: return PixelFormat::kR8Unorm;
+    case VK_FORMAT_R8_SRGB: return PixelFormat::kR8UnormSrgb;
     case VK_FORMAT_R8_SNORM: return PixelFormat::kR8Snorm;
     case VK_FORMAT_R8_UINT: return PixelFormat::kR8Uint;
     case VK_FORMAT_R8_SINT: return PixelFormat::kR8Sint;
@@ -113,6 +114,7 @@ PixelFormat pixelOf(VkFormat f) {
     case VK_FORMAT_R16_SINT: return PixelFormat::kR16Sint;
     case VK_FORMAT_R16_SFLOAT: return PixelFormat::kR16Float;
     case VK_FORMAT_R8G8_UNORM: return PixelFormat::kRG8Unorm;
+    case VK_FORMAT_R8G8_SRGB: return PixelFormat::kRG8UnormSrgb;
     case VK_FORMAT_R8G8_SNORM: return PixelFormat::kRG8Snorm;
     case VK_FORMAT_R8G8_UINT: return PixelFormat::kRG8Uint;
     case VK_FORMAT_R8G8_SINT: return PixelFormat::kRG8Sint;

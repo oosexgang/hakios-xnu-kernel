@@ -45,7 +45,8 @@ Format formatOf(uint32_t f) {
         r.alpha = true;
         return r;
     }
-    case 10: return plain(VK_FORMAT_R8_UNORM, 1);
+    case 10: return plain(VK_FORMAT_R8_UNORM, 1, VK_FORMAT_R8_SRGB);
+    case 11: return plain(VK_FORMAT_R8_SRGB, 1, VK_FORMAT_R8_UNORM);
     case 12: return plain(VK_FORMAT_R8_SNORM, 1);
     case 13: return plain(VK_FORMAT_R8_UINT, 1);
     case 14: return plain(VK_FORMAT_R8_SINT, 1);
@@ -54,7 +55,8 @@ Format formatOf(uint32_t f) {
     case 23: return plain(VK_FORMAT_R16_UINT, 2);
     case 24: return plain(VK_FORMAT_R16_SINT, 2);
     case 25: return plain(VK_FORMAT_R16_SFLOAT, 2);
-    case 30: return plain(VK_FORMAT_R8G8_UNORM, 2);
+    case 30: return plain(VK_FORMAT_R8G8_UNORM, 2, VK_FORMAT_R8G8_SRGB);
+    case 31: return plain(VK_FORMAT_R8G8_SRGB, 2, VK_FORMAT_R8G8_UNORM);
     case 32: return plain(VK_FORMAT_R8G8_SNORM, 2);
     case 33: return plain(VK_FORMAT_R8G8_UINT, 2);
     case 34: return plain(VK_FORMAT_R8G8_SINT, 2);

@@ -32,13 +32,14 @@ using refusal::refuse;
 // The formats served, each with what fd6_format_table.c says of it: the .tex column (which is also the .rb one
 // for every format here, so one FMT serves the sampled and the storage descriptor), the swap (fd6_pipe2swap: WXYZ for
 // the BGRA pair at :174, :176; WZYX for the rest), and whether it has alpha (fdl6_format_swiz reads W as ONE without
-// one, fd6_view.c:117-120). The sRGB pair is the UNORM format plus TEX_CONST_0_SRGB (:165, :176). The element class
+// one, fd6_view.c:117-120). An sRGB format is the UNORM one plus TEX_CONST_0_SRGB (:50, :101, :165, :176). The element class
 // is Metal's rule for texture2d<T>: unorm, float and sRGB formats are read as float (or half), *Uint as uint.
 constexpr FormatInfo kFormats[] = {
     // A8: a format of its own to the TP and the RB, which put the one channel in alpha themselves, so the identity
     // swizzle reads (0, 0, 0, a) as Metal's A8Unorm does (fd6_format_table.c:53 _TC(A8_UNORM, A8_UNORM, WZYX))
     {PixelFormat::kA8Unorm, FMT6_A8_UNORM, 1, WZYX, true, false, kElemFloat, "A8Unorm"},
     {PixelFormat::kR8Unorm, FMT6_8_UNORM, 1, WZYX, false, false, kElemFloat, "R8Unorm"},
+    {PixelFormat::kR8UnormSrgb, FMT6_8_UNORM, 1, WZYX, false, true, kElemFloat, "R8Unorm_sRGB"},
     {PixelFormat::kR8Snorm, FMT6_8_SNORM, 1, WZYX, false, false, kElemFloat, "R8Snorm"},
     {PixelFormat::kR8Uint, FMT6_8_UINT, 1, WZYX, false, false, kElemUint, "R8Uint"},
     {PixelFormat::kR8Sint, FMT6_8_SINT, 1, WZYX, false, false, kElemInt, "R8Sint"},
@@ -70,6 +71,7 @@ constexpr FormatInfo kFormats[] = {
     {PixelFormat::kR16Uint, FMT6_16_UINT, 2, WZYX, false, false, kElemUint, "R16Uint"},
     {PixelFormat::kR16Sint, FMT6_16_SINT, 2, WZYX, false, false, kElemInt, "R16Sint"},
     {PixelFormat::kRG8Unorm, FMT6_8_8_UNORM, 2, WZYX, false, false, kElemFloat, "RG8Unorm"},
+    {PixelFormat::kRG8UnormSrgb, FMT6_8_8_UNORM, 2, WZYX, false, true, kElemFloat, "RG8Unorm_sRGB"},
     {PixelFormat::kRG16Float, FMT6_16_16_FLOAT, 4, WZYX, false, false, kElemFloat, "RG16Float"},
     {PixelFormat::kRG32Float, FMT6_32_32_FLOAT, 8, WZYX, false, false, kElemFloat, "RG32Float"},
     {PixelFormat::kR32Uint, FMT6_32_UINT, 4, WZYX, false, false, kElemUint, "R32Uint"},

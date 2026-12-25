@@ -247,6 +247,10 @@ bool Driver::addImage(const ImageRecord& r) {
                       (no & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT ? "sampled" : no & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT ? "stored into" : "drawn into") + ", which this GPU does not do");
     }
     // views of it in other formats cost it the GPU's compression, so the driver is told of the one pair there is where it can be
+    // (and where the GPU has it: R8 in sRGB is not everywhere, and R8 without is)
+    Format pair = i.format;
+    pair.vk = pair.pair;
+    if (pair.vk != VK_FORMAT_UNDEFINED && !does(pair, kUsedSampled, nullptr)) i.format.pair = VK_FORMAT_UNDEFINED;
     const VkFormat both[2] = {i.format.vk, i.format.pair};
     VkImageFormatListCreateInfo list{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
     list.viewFormatCount = 2, list.pViewFormats = both;

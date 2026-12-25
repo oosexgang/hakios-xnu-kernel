@@ -97,8 +97,8 @@ struct Codec {
 bool codecOf(PixelFormat f, Codec* c) {
     using P = PixelFormat;
     switch (f) {
-    case P::kR8Unorm: *c = {kUnorm, 1, 8, false}; return true;
-    case P::kRG8Unorm: *c = {kUnorm, 2, 8, false}; return true;
+    case P::kR8Unorm: case P::kR8UnormSrgb: *c = {kUnorm, 1, 8, false}; return true;
+    case P::kRG8Unorm: case P::kRG8UnormSrgb: *c = {kUnorm, 2, 8, false}; return true;
     case P::kRGBA8Unorm: case P::kRGBA8UnormSrgb: *c = {kUnorm, 4, 8, false}; return true;
     case P::kBGRA8Unorm: case P::kBGRA8UnormSrgb: case P::kBGR10A8_2P_XR: case P::kBGR10A8_2P_XR_sRGB: case P::kBGR10_XR: case P::kBGR10_XR_sRGB:
         *c = {kUnorm, 4, 8, true};
@@ -322,17 +322,21 @@ void decodeTexels(PixelFormat format, const uint8_t* data, const uint64_t* at, u
     }
     if (c.kind == kOdd) return decodeOdd(format, data, at, mask, out);
     const bool integer = c.kind == kUint || c.kind == kSint;
-    const bool curve = c.bits == 8 && c.channels == 4 && c.kind == kUnorm && isSrgb(format);
+    const bool curve = c.bits == 8 && c.kind == kUnorm && isSrgb(format);
     if (curve) {
         uint8_t raw[4][kLanes];
-        gather<uint8_t, 4>(data, at, mask, raw);
+        if (c.channels == 1) gather<uint8_t, 1>(data, at, mask, raw);
+        else if (c.channels == 2) gather<uint8_t, 2>(data, at, mask, raw);
+        else gather<uint8_t, 4>(data, at, mask, raw);
         const float* t = srgb().toLinear;
-        for (uint32_t k = 0; k < 3; k++) {
+        for (uint32_t k = 0; k < std::min<uint32_t>(c.channels, 3); k++) {
             f32* o = reinterpret_cast<f32*>(out[c.bgra ? 2 - k : k]);
             LANES o[i] = t[raw[k][i]];
         }
-        f32* a = reinterpret_cast<f32*>(out[3]);
-        LANES a[i] = texel::fraction<255>(float(raw[3][i]));
+        if (c.channels == 4) {
+            f32* a = reinterpret_cast<f32*>(out[3]);
+            LANES a[i] = texel::fraction<255>(float(raw[3][i]));
+        }
     } else {
         if (c.bits == 8) decodeWidth<uint8_t>(c, data, at, mask, out);
         else if (c.bits == 16) decodeWidth<uint16_t>(c, data, at, mask, out);
@@ -358,7 +362,7 @@ void encodeTexels(PixelFormat format, uint8_t* data, const uint64_t* at, uint32_
     if (c.kind != kOdd) {
         const uint32_t (*from)[kLanes] = in;
         uint32_t turned[4][kLanes];
-        const bool curve = c.bits == 8 && c.channels == 4 && c.kind == kUnorm && isSrgb(format);
+        const bool curve = c.bits == 8 && c.kind == kUnorm && isSrgb(format);
         if (c.bgra || curve || !hasAlpha(format)) {
             for (uint32_t k = 0; k < 4; k++) memcpy(turned[c.bgra && k < 3 ? 2 - k : k], in[k], sizeof turned[k]);
             if (c.bgra) channels = (channels & 10) | (channels >> 2 & 1) | (channels & 1) << 2;
