@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Darwin GSI: darwin-gpud, the GPU's host, into OUT (default gsi/gpud/build): gpud.cpp, which takes one of the ways to the
 # phone's GPU; kgsl.cpp, its Adreno through kgsl for Arcturus Engine, with Linux's msm_kgsl.h; kbase.cpp, its Mali through
-# kbase, with kbase/mali_kbase_uapi.h; gles.cpp, its OpenGL ES.
+# kbase, with kbase/mali_kbase_uapi.h; vulkan.cpp, any GPU through its Vulkan driver, with the engine's side of that
+# (arcturus/vulkan/driver); gles.cpp, its OpenGL ES.
 #
 #   gsi/gpud/build.sh [OUT]
 #   REIMS=~/darwin/reims-vgpu gsi/gpud/build.sh [OUT]
@@ -17,6 +18,7 @@ OUT=$(mkdir -p "${1:-$HERE/build}" && cd "${1:-$HERE/build}" && pwd)
 # shellcheck source=../sdk.sh
 source "$HERE/../sdk.sh"
 gsi_ndk
+ENGINE=$(cd "$HERE/../../arcturus" && pwd)
 TC=$(dirname "$NDK_BIN")
 reims=()
 if [ -n "${REIMS:-}" ]; then
@@ -31,6 +33,7 @@ fi
 # kgsl.cpp decides by)
 "$TC/bin/clang++" --target=aarch64-linux-android30 -std=c++17 -O2 -g -Wall -Wextra \
 	-I "$HERE" -I "$HERE/../kernel" -static-libstdc++ -o "$OUT/darwin-gpud" \
-	"$HERE/gpud.cpp" "$HERE/kgsl.cpp" "$HERE/kbase.cpp" "$HERE/gles.cpp" ${reims[0]+"${reims[@]}"} -lm -ldl -llog -landroid \
+	-I "$ENGINE" "$HERE/gpud.cpp" "$HERE/kgsl.cpp" "$HERE/kbase.cpp" "$HERE/gles.cpp" "$HERE/vulkan.cpp" \
+	"$ENGINE"/vulkan/driver/*.cpp ${reims[0]+"${reims[@]}"} -lm -ldl -llog -landroid \
 	-lEGL -lGLESv3 -lnativewindow -Wl,--gc-sections
 "$TC/bin/llvm-strip" -o "$OUT/darwin-gpud.stripped" "$OUT/darwin-gpud"

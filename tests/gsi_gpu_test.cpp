@@ -988,6 +988,32 @@ written_surfaces(void)
 	MiniIOSurfaceDrop(b);
 }
 
+/* Arcturus Engine over the phone's Vulkan: its clients alone, whose surfaces the display waits for too */
+static void
+vulkan_clients(void)
+{
+	task_t task = fake_program();
+	MiniIOSurface * a = surface(8, 8);
+
+	CHECK(metal(task, GSI_GPU_VULKAN_CLIENT) == NULL, "none where the GPU is reims-vgpu's");
+	kind = GSI_GPU_KIND_VULKAN;
+	IOUserClient * client = NULL;
+	CHECK(GsiGpuNewUserClient(IOService::getPlatform(), task, NULL, kUmGpuTypeAccelerator, NULL, &client) == kIOReturnUnsupported &&
+	    GsiGpuNewUserClient(IOService::getPlatform(), task, NULL, kUmGpuTypeDevice, NULL, &client) == kIOReturnUnsupported, "reims-vgpu's here");
+	CHECK(GsiGpuNewUserClient(IOService::getPlatform(), task, NULL, GSI_GPU_VULKAN_CLIENT, NULL, &client) == kIOReturnSuccess &&
+	    open_there.size() == 1, "its own");
+	if (client == NULL) {
+		return;
+	}
+	CHECK(names(client, { 0, 5, 1, 0, a->sid }) == kIOReturnSuccess && !GsiGpuSurfaceWritten(a, 0), "being drawn");
+	CHECK(retires(client, 0, 5) == kIOReturnSuccess && GsiGpuSurfaceWritten(a, 0), "drawn");
+	CHECK(names(client, { 0, 6, 1, 0, a->sid }) == kIOReturnSuccess, "once more");
+	closed(client);
+	CHECK(a->gpuWrites == 0 && open_there.empty(), "gone with it");
+	fake_program_gone(task);
+	MiniIOSurfaceDrop(a);
+}
+
 /* what gpud asks of the calling thread: a window in the program, and the region's blocks in it */
 static uint64_t asked[4], answer[GSI_GPU_SCALARS];
 static uint32_t asked_kind, asked_count;
@@ -1050,7 +1076,7 @@ main(int argc, char ** argv)
 	static const struct { const char * name; void (* run)(void); } scenarios[] = {
 		{ "buffers", buffers }, { "window", window }, { "in_use", in_use }, { "surface_buffers", surface_buffers },
 		{ "user_memory", user_memory }, { "waits", waits }, { "handed_on", handed_on }, { "after_the_end", after_the_end },
-		{ "written_surfaces", written_surfaces }, { "windows", windows },
+		{ "written_surfaces", written_surfaces }, { "vulkan_clients", vulkan_clients }, { "windows", windows },
 	};
 
 	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {

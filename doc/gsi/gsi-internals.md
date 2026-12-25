@@ -514,6 +514,8 @@ where the linker gives it the system's libraries. It says HELLO on the launcher'
   (`kgsl.cpp`, from darwin-quest2's `q2gpud`).
 - **The phone's OpenGL ES** (`GSI_GPU_KIND_GLES`), where there is neither: no Metal, but CoreAnimation's OpenGL ES
   renderer, whose calls gpud runs on the vendor's driver ([OpenGL ES](#opengl-es)).
+- **Whatever GPU there is, through the phone's Vulkan driver** (`GSI_GPU_KIND_VULKAN`), for Arcturus Engine: the engine
+  records streams, gpud plays them (`vulkan.cpp`, [Arcturus Engine over Vulkan](#arcturus-engine-over-vulkan)).
 - **The phone's Mali through kbase** (`GSI_GPU_KIND_KBASE`), Arcturus Engine's way for Arm's GPUs: gpud only puts memory
   into the GPU's address space and runs the job chains it is given (`kbase.cpp`); the kernel's side is
   `gsi/drivers/gsi_mali.c`. No Metal plug-in of this tree draws on it: Arcturus Engine's Mali backend is
@@ -815,6 +817,33 @@ and later) and the Xclipses under drivers of Vulkan 1.3 are what can meet the fl
 (the Mali-G720 of a Dimensity 9300+ phone is being tried). The picture of such a phone goes through SurfaceFlinger ([The
 display](#the-display)). Where Metal cannot be had, CoreAnimation draws with OpenGL ES on the GPU all the same ([OpenGL
 ES](#opengl-es)): the Galaxy M21's Mali-G72 draws its lock screen.
+
+### Arcturus Engine over Vulkan
+
+Asked for with `adb shell touch /data/local/tmp/darwin/vulkan` (as root; `start.sh` then sets `DARWIN_GPU=vulkan`), in an image
+built with `RUST=1`, and never taken otherwise: **no phone has run it yet**. It is for the GPUs the engine has no packets for, a Pixel's Mali first
+of all, and it asks less of a driver than reims-vgpu does: Vulkan 1.1.
+
+A process that draws opens a client of the accelerator (`GSI_GPU_VULKAN_CLIENT`), and the kernel takes its calls to gpud as
+they are. What they say is `arcturus/vulkan/wire.hpp`: open, allocate, release, play a stream. Each process has a `VkDevice`
+of its own, so one that hangs or is refused takes nobody with it. A GPU that has not answered for 5 seconds is given up on,
+for that process alone.
+
+The memory of all of them is the region: one `AHardwareBuffer` of 384 MB (`DARWIN_VULKAN_REGION_MB`), which gpud gives out in
+pieces of 64 KB and has the kernel map into the process that asked. A process has half of it at most and finds zeros in it.
+Before anybody draws, gpud has the GPU copy in that memory and reads the copy, eight times over, to see whether the GPU and
+the processors see each other's writes. Where they do not, it tries a buffer the processors do not cache, then a file of
+memory taken by its address (`VK_EXT_external_memory_host`), and then gives up with a line in `console.log`.
+
+An IOSurface is not in the region. Its rows are copied into it before a drawing that reads them and out of it after one that
+wrote them, on the processor. The display and anybody who locks the surface wait for that: the engine names the surfaces as
+it commits the work and says when they are drawn (`GsiGpu.cpp`, as for reims-vgpu's bundle).
+
+What to look for in `console.log`: `darwin-gpud: vulkan:` with the GPU's name and the kind of memory, then a line for each
+process that draws. A call that was refused says why, the first eight of each process.
+
+Known limits: a shader that counts on 32 lanes is refused where the GPU has 16 (Mali's Valhall); a play waits for the GPU
+before the next one is recorded into Vulkan; textures are not in the region and are not counted against a process.
 
 ### OpenGL ES
 

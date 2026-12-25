@@ -40,6 +40,11 @@
  * The region is the contexts' spans then; the kernel's part is the accelerator's clients of type GSI_GPU_GLES_CLIENT,
  * whose calls go to gpud whole as reims-vgpu's do.
  *
+ * Or the GPU is whatever the phone's own Vulkan driver draws with (GSI_GPU_KIND_VULKAN), for Arcturus Engine: a client of
+ * type GSI_GPU_VULKAN_CLIENT for each process that draws, whose calls go to gpud whole (arcturus/vulkan/wire.hpp says what
+ * they are) and are carried out on a device of the process's own (gsi/gpud/vulkan.cpp). The region is the memory of all of
+ * them. Nothing here is a GPU's in particular: an Adreno's, a Mali's and a PowerVR's drivers are asked the same.
+ *
  * Or the GPU is the phone's own Mali through Arm's kbase (GSI_GPU_KIND_KBASE below), the Arcturus way: gpud only puts
  * memory into the GPU's address space and runs the job chains the kernel gives it, and the region is memory the GPU and
  * every process of the machine see, uncached.
@@ -109,6 +114,10 @@ enum {
 #define GSI_GPU_KIND_KGSL       1               /* the phone's Adreno through kgsl, for Arcturus Engine */
 #define GSI_GPU_KIND_GLES       2               /* the phone's OpenGL ES, for CoreAnimation's renderer of it (gsi_gles.h) */
 #define GSI_GPU_KIND_KBASE      3               /* the phone's Mali through Arm's kbase (below) */
+#define GSI_GPU_KIND_VULKAN     4               /* any GPU through the phone's Vulkan driver, for Arcturus Engine */
+#define GSI_GPU_KIND_LAST       GSI_GPU_KIND_VULKAN
+#define GSI_GPU_VULKAN_CLIENT   0x4152564bu     /* 'ARVK': the client type of a process that draws (wire.hpp, kWireClient) */
+#define GSI_GPU_VULKAN_VERSION  1               /* what gpud's hello says of it (wire.hpp, kWireVersion) */
 
 /*
  * GSI_GPU_KIND_KGSL: the kernel's calls (GSI_GPU_CALL, client 0, `selector` one of these); each answered GSI_GPU_RETURN

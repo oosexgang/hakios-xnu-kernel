@@ -66,6 +66,7 @@ static bool gAcceleratorArcturus;               /* so: darwin_gsi_kgsl_start() s
 #define kAcceleratorMaliName           "DarwinMetal.bundle/ArcturusMali"
 static bool gAcceleratorMali;                   /* so: darwin_gsi_mali_start() said the GPU is kbase's */
 extern "C" uint64_t gsi_gpu_region_size(void);  /* osfmk/gsi/gsi_gpu.c */
+static bool gAcceleratorVulkan;                 /* gpud's GPU is the phone's Vulkan driver, for Arcturus Engine */
 static bool gAcceleratorGLES;                   /* gpud's GPU is the phone's OpenGL ES: no Metal (gsi_gles.h) */
 extern "C" void darwin_gsi_gpu_init(void);
 extern "C" bool darwin_gsi_kgsl_start(void);    /* bsd/dev/gsi/gsi_kgsl.c */
@@ -82,7 +83,7 @@ static const char *
 acceleratorPluginName(void)
 {
 #if DARWIN_GSI
-	return gAcceleratorArcturus ? kAcceleratorArcturusName : gAcceleratorMali ? kAcceleratorMaliName : kAcceleratorPluginName;
+	return gAcceleratorArcturus || gAcceleratorVulkan ? kAcceleratorArcturusName : gAcceleratorMali ? kAcceleratorMaliName : kAcceleratorPluginName;
 #else
 	return kAcceleratorPluginName;
 #endif
@@ -92,7 +93,7 @@ static const char *
 acceleratorPluginClassName(void)
 {
 #if DARWIN_GSI
-	return gAcceleratorArcturus || gAcceleratorMali ? kAcceleratorArcturusClassName : kAcceleratorPluginClassName;
+	return gAcceleratorArcturus || gAcceleratorVulkan || gAcceleratorMali ? kAcceleratorArcturusClassName : kAcceleratorPluginClassName;
 #else
 	return kAcceleratorPluginClassName;
 #endif
@@ -286,7 +287,9 @@ MiniIOAcceleratorStart(IOService * provider)
 		gAcceleratorTakesProperties = false;
 		gAcceleratorArcturus = false;
 	}
-	renderer = gAcceleratorArcturus ? "Adreno through kgsl" : gAcceleratorMali ? "Mali through kbase" : gAcceleratorGLES ?
+	/* gpud's GPU the phone's Vulkan driver: the plug-in finds it by itself, on this service (GSI_GPU_VULKAN_CLIENT) */
+	gAcceleratorVulkan = gAcceleratorTakesProperties && gsi_gpu_kind() == GSI_GPU_KIND_VULKAN;
+	renderer = gAcceleratorVulkan ? "Vulkan" : gAcceleratorArcturus ? "Adreno through kgsl" : gAcceleratorMali ? "Mali through kbase" : gAcceleratorGLES ?
 	    "Android's OpenGL ES" : gAcceleratorTakesProperties ? "Vulkan through reims-vgpu" : "processor";
 #endif
 	if (accelerator != NULL && accelerator->init() && accelerator->attach(provider)) {

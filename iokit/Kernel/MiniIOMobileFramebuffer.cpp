@@ -889,16 +889,17 @@ IOMobileFramebuffer::flipStart(void)
 	/*
 	 * ... or reims-vgpu's (darwin-gpud's device over the phone's Vulkan): its bundle copies each frame the GPU drew back
 	 * from the frame's block into the frame's own pages, which are then the display's memory -- neither drawn here nor
-	 * copied on by the launcher and the layer.
+	 * copied on by the launcher and the layer. Arcturus Engine over the phone's Vulkan does the same (arcturus/vulkan/).
 	 */
 	uint64_t displayBase = 0;
-	bool reims = false;
+	bool copied = false;
 
 	if (gScanout && !darwin_gsi_kgsl_scanout()) {
 		darwin_gsi_gpu_init();  /* (the device tree's /gsi-gpu read, where the accelerator has not yet) */
-		reims = gsi_gpu_region_size() != 0 && gsi_gpu_kind() == GSI_GPU_KIND_REIMS && gsi_display_memory(&displayBase) != 0;
+		copied = gsi_gpu_region_size() != 0 && gsi_display_memory(&displayBase) != 0 &&
+		    (gsi_gpu_kind() == GSI_GPU_KIND_REIMS || gsi_gpu_kind() == GSI_GPU_KIND_VULKAN);
 	}
-	if (!gScanout || !(darwin_gsi_kgsl_scanout() || reims)) {
+	if (!gScanout || !(darwin_gsi_kgsl_scanout() || copied)) {
 		IOLog("MiniIOMobileFramebuffer: scanout: %s: the frames are drawn into the framebuffer\n",
 		    !gScanout ? "fb_scanout=0" : "no display's memory the GPU's frames can be made in (darwin-launcher -S, or no GPU)");
 		return;
@@ -911,7 +912,7 @@ IOMobileFramebuffer::flipStart(void)
 	fFlipCount = 1;
 	fScanoutOK = true;
 	IOLog("MiniIOMobileFramebuffer: scanout: the window server's %ux%u frames shown from the display's memory by the "
-	    "launcher's plane%s\n", fWidth, fHeight, reims ? ", written there by reims-vgpu's bundle" : "");
+	    "launcher's plane%s\n", fWidth, fHeight, copied ? ", written there by Metal's plug-in" : "");
 	return;
 #endif
 	if (!gFlip || board == NULL || board->display.scanout_pipe == 0 || board->display.ctl0 == 0 || board->display.flip_region == 0 ||

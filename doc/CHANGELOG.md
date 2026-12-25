@@ -25,6 +25,8 @@ tags yet, so the current work is one section.
 - **Metal over Vulkan.** The graphics engine can turn Metal's shaders into SPIR-V and its commands into Vulkan's, for GPUs it
   has no packets for: Mali, PowerVR, Xclipse. On a Mac, through a Vulkan driver written for the tests, 177 scenes come out as
   the Mac's own GPU draws them. **No real Vulkan driver and no phone has run it yet**, and nothing chooses it by itself.
+  In the GSI it can be asked for: `touch /data/local/tmp/darwin/vulkan` on the phone, and `darwin-gpud` draws with the driver
+  Android has. See [gsi-internals.md](gsi/gsi-internals.md#arcturus-engine-over-vulkan).
 
 - **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
   compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it

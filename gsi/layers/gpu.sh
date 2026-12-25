@@ -4,8 +4,10 @@
 #
 #   GSI_GPU=arcturus  darwin-gpud on the Adreno's own kgsl, and this tree's Metal engine (arcturus,
 #                   userland/darwin/userland/arcturus.sh), for the Adreno it knows: the A635 family (gsi/gpud/kgsl.cpp asks
-#                   chip.hpp). Another phone's GPU: its OpenGL ES, for CoreAnimation alone. Nothing but this repository
+#                   chip.hpp). Another phone's GPU: its OpenGL ES, for CoreAnimation alone, or, asked for on the phone
+#                   (start.sh, the file "vulkan"), the same engine over its Vulkan driver. Nothing but this repository
 #                   and Mesa's shader compiler, which arcturus/tools/mk-mesa.sh gets
+#                   RUST=1: the engine with its core in Rust, without which there is no Vulkan in it (cargo and rustc)
 #   GSI_GPU=gpud    darwin-gpud over reims-vgpu (REIMS=its checkout, built for aarch64-linux-android; not part of this
 #                   repository) on the phone's Vulkan, with its Metal plug-in (MACOS_SDK=a macOS 26.5 SDK)
 #   MESA_SRC=DIR    Mesa 26.3's Turnip too, for an Adreno whose own driver lacks what reims-vgpu wants
@@ -50,6 +52,8 @@ layer_build() {
 	mv "$D/darwin-gpud.stripped" "$D/darwin-gpud"
 	if with_arcturus; then
 		(export OBJ=$D/arcturus-engine && "$DARWIN_TREE/userland/darwin/userland/arcturus.sh") || return 1
+		# (start.sh reads the second line: only the engine with its Rust core can draw through Vulkan)
 		echo "Arcturus Engine's plug-in is in root26-ios.apfs" > "$D/arcturus"
+		if [ -n "${RUST:-}" ]; then echo vulkan >> "$D/arcturus"; fi
 	fi
 }

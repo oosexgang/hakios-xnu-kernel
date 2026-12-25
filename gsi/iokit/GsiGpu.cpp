@@ -142,6 +142,7 @@ class GsiGpuUserClient : public IOUserClient
 	int                             fPid;
 	char                            fName[32];
 	bool                            fOpen;
+	bool                            fNames;
 	IOLock *                        fWindowLock;
 	IOBufferMemoryDescriptor *      fWindowMemory;
 	IOMemoryMap *                   fWindowMap;
@@ -173,7 +174,10 @@ GsiGpuUserClient::initWithTask(task_t owningTask, void * securityID, UInt32 type
 	}
 	fTask = owningTask;
 	task_reference(fTask);                  /* (tell() at the end, and the window, are its: it may have ended before) */
-	fType = type == kUmGpuTypeAccelerator || type == kUmGpuTypeSurfaces || type == GSI_GPU_GLES_CLIENT ? type : (type & 0xffff);
+	fType = type == kUmGpuTypeAccelerator || type == kUmGpuTypeSurfaces || type == GSI_GPU_GLES_CLIENT ||
+	    type == GSI_GPU_VULKAN_CLIENT ? type : (type & 0xffff);
+	/* (whose writes of surfaces are named and retired: reims-vgpu's bundle, and Arcturus Engine over Vulkan) */
+	fNames = fType == kUmGpuTypeAccelerator || fType == GSI_GPU_VULKAN_CLIENT;
 	fId = __atomic_add_fetch(&gUmGpuNextClient, 1, __ATOMIC_RELAXED);
 	fPid = proc_selfpid();
 	proc_selfname(fName, sizeof(fName));
@@ -393,10 +397,10 @@ GsiGpuUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments * 
 	if (!fOpen) {
 		return kIOReturnNotOpen;
 	}
-	if (fType == kUmGpuTypeAccelerator && selector == kUmGpuRgfxSurfaceWrites) {
+	if (fNames && selector == kUmGpuRgfxSurfaceWrites) {
 		return surfaceWrites(args);
 	}
-	if (fType == kUmGpuTypeAccelerator && selector == kUmGpuRgfxSurfaceRetire) {
+	if (fNames && selector == kUmGpuRgfxSurfaceRetire) {
 		if (args->scalarInputCount != 2) {
 			return kIOReturnBadArgument;
 		}
@@ -600,7 +604,8 @@ GsiGpuUserClient::surfaceWrites(IOExternalMethodArguments * args)
 
 /*
  * (IOAcceleratorES::newUserClient) one of the three, opened in gpud; kIOReturnUnsupported for another type. Where gpud's
- * GPU is the phone's OpenGL ES (gsi_gles.h), a context of it (GSI_GPU_GLES_CLIENT) and nothing of reims-vgpu's.
+ * GPU is the phone's OpenGL ES (gsi_gles.h), a context of it (GSI_GPU_GLES_CLIENT) and nothing of reims-vgpu's; where it
+ * is the phone's Vulkan driver, a process of Arcturus Engine's (GSI_GPU_VULKAN_CLIENT) alone.
  */
 IOReturn
 GsiGpuNewUserClient(IOService * provider, task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties,
@@ -610,6 +615,7 @@ GsiGpuNewUserClient(IOService * provider, task_t owningTask, void * securityID, 
 		return kIOReturnUnsupported;
 	}
 	if (gsi_gpu_kind() == GSI_GPU_KIND_GLES ? type != GSI_GPU_GLES_CLIENT :
+	    gsi_gpu_kind() == GSI_GPU_KIND_VULKAN ? type != GSI_GPU_VULKAN_CLIENT :
 	    type != kUmGpuTypeAccelerator && type != kUmGpuTypeSurfaces && (type & 0xffff) != kUmGpuTypeDevice) {
 		return kIOReturnUnsupported;
 	}

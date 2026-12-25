@@ -4,10 +4,11 @@
  *
  *   darwin-gpud RAM-FD RAM-PHYS RAM-BYTES CHANNELS PANEL-WIDTH PANEL-HEIGHT [SCANOUT-FD]
  *
- * There are four ways to the GPU, a file each; here is which is taken. DARWIN_GPU (gsi/image/start.sh) asks for one:
+ * There are five ways to the GPU, a file each; here is which is taken. DARWIN_GPU (gsi/image/start.sh) asks for one:
  *
  *   arcturus   kgsl.cpp    an Adreno through kgsl, for Arcturus Engine
  *   mali       kbase.cpp   a Mali through kbase, the same way
+ *   vulkan     vulkan.cpp  whatever GPU it is through the phone's Vulkan driver, for Arcturus Engine
  *   gles       gles.cpp    the phone's OpenGL ES, for CoreAnimation's own renderer of it
  *   reims      reims.cpp   reims-vgpu's device over the phone's Vulkan, and nothing where that is not to be had
  *
@@ -158,6 +159,19 @@ main(int argc, char **argv)
 	}
 	if (scan_fd >= 0) {
 		close(scan_fd);
+	}
+	/* each process's streams of Arcturus Engine's played on a device of its own (vulkan.cpp) */
+	if (wanted("vulkan")) {
+		uint64_t region_size = 0;
+		const int fd = vulkan_start(channels, &region_size);
+
+		if (fd >= 0) {
+			gpud_tell(GSI_GPU_HELLO, region_size, GSI_GPU_VULKAN_VERSION, fd, GSI_GPU_KIND_VULKAN);
+			wait_for_the_end();
+			fflush(nullptr);
+			_exit(0);
+		}
+		say("Arcturus Engine cannot draw with the phone's Vulkan driver\n");
 	}
 	if (wanted("gles")) {
 		gpud_gles_or_fail(channels);

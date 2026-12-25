@@ -223,6 +223,9 @@ fi
 # A635 family of redwood's 642L verified, the others experimental -- gpud's log (console.log) says which the phone's
 # is. On an experimental one, three hangs of the GPU in a run have gpud make $LOG/arcturus-hangs, and the next runs
 # are reims-vgpu's until it goes as $LOG/arcturus-failed does. A chip of no row, or of the A7XX's, is reims-vgpu's.
+# $LOG/vulkan there (adb shell touch /data/local/tmp/darwin/vulkan): the same engine through the phone's own Vulkan driver
+# instead, whatever its GPU is (gsi/gpud/vulkan.cpp). Nobody has seen it draw on a phone yet, so nothing here takes it by
+# itself. Its runs that failed are counted as Arcturus Engine's are.
 ARC_FAILS=$LOG/arcturus-failed
 ARC_HANGS=$LOG/arcturus-hangs
 if [ -e $LOG/arcturus-anew ]; then
@@ -249,10 +252,19 @@ gpu_mode() {
 		export DARWIN_GPU=arcturus DARWIN_ARCTURUS_MARK=$ARC_HANGS
 		# ($LOG/kgsl-uncoherent: the GPU's memory without I/O coherence, the A610's, on any Adreno: doc/gsi/gsi-internals.md)
 		[ -e $LOG/kgsl-uncoherent ] && export DARWIN_KGSL_UNCOHERENT=1
+		vulkan=
+		if [ -e $LOG/vulkan ] && ! grep -q '^vulkan' $H/arcturus; then
+			echo "start.sh: $LOG/vulkan: this image's engine was built without Vulkan (RUST=1)" >> $LOG/start.log
+		elif [ -e $LOG/vulkan ]; then
+			vulkan=1
+			export DARWIN_GPU=vulkan
+			unset DARWIN_ARCTURUS_MARK
+		fi
 		# (the Shader Cache sheet that has the window server read the compiled stages in at the start is not in this
 		# SpringBoard: they are read in at once)
 		arc_args=arcturus_hud=0
-		echo "start.sh: the GPU: Arcturus Engine through kgsl, where kgsl has it and gpud's table the chip (the A635 family:" \
+		[ -n "$vulkan" ] && echo "start.sh: the GPU: Arcturus Engine through the phone's Vulkan driver ($LOG/vulkan)" >> $LOG/start.log
+		[ -n "$vulkan" ] || echo "start.sh: the GPU: Arcturus Engine through kgsl, where kgsl has it and gpud's table the chip (the A635 family:" \
 		    "console.log's \"kgsl: chip\"; $LOG/noarcturus: reims-vgpu's)" >> $LOG/start.log
 	fi
 }

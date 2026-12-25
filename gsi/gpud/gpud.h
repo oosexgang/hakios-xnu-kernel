@@ -15,6 +15,8 @@ void kbase_end();
 /* gles.cpp: the phone's OpenGL ES, for CoreAnimation's renderer of it (gsi_gles.h, GSI_GPU_KIND_GLES) */
 int gles_start(int channels);
 uint64_t gles_region_bytes();
+/* vulkan.cpp: any GPU through the phone's Vulkan driver, for Arcturus Engine (GSI_GPU_KIND_VULKAN) */
+int vulkan_start(int channels, uint64_t *region_size);
 /* reims.cpp: reims-vgpu's device over the phone's Vulkan (GSI_GPU_KIND_REIMS), in a gpud built with it */
 int reims_run(int ram_fd, void *ram, uint64_t ram_phys, uint64_t ram_bytes, int channels, unsigned width,
     unsigned height);

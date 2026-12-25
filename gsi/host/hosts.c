@@ -224,7 +224,7 @@ gpu_start(struct machine *machine, const char *gpud, uint32_t width, uint32_t he
 		memcpy(&rfd, CMSG_DATA(h), sizeof(int));
 	}
 	if (m.op != GSI_GPU_HELLO || rfd < 0 || m.a[0] == 0 || m.a[0] > GSI_GPU_REGION_MAX || m.a[0] % LAUNCHER_PAGE != 0 ||
-	    m.a[2] > GSI_GPU_KIND_KBASE) {
+	    m.a[2] > GSI_GPU_KIND_LAST) {
 		say("darwin-launcher: no GPU: darwin-gpud made no device (its log says why)\n");
 		goto none;
 	}
@@ -243,7 +243,8 @@ gpu_start(struct machine *machine, const char *gpud, uint32_t width, uint32_t he
 	say("darwin-launcher: GPU: darwin-gpud %d, %s, region %llu KB at 0x%llx, wire %llu, %d channels\n", pid,
 	    machine->gpu_kind == GSI_GPU_KIND_KGSL ? "the phone's Adreno through kgsl" :
 	    machine->gpu_kind == GSI_GPU_KIND_GLES ? "the phone's OpenGL ES" :
-	    machine->gpu_kind == GSI_GPU_KIND_KBASE ? "the phone's Mali through kbase" : "reims-vgpu's device",
+	    machine->gpu_kind == GSI_GPU_KIND_KBASE ? "the phone's Mali through kbase" :
+	    machine->gpu_kind == GSI_GPU_KIND_VULKAN ? "the phone's Vulkan driver" : "reims-vgpu's device",
 	    (unsigned long long)(machine->gpu_region_size >> 10), (unsigned long long)GSI_GPU_REGION_PHYS, (unsigned long long)m.a[1],
 	    GSI_GPU_CHANNELS);
 	return;

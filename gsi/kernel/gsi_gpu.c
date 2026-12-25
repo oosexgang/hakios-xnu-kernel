@@ -505,5 +505,6 @@ gsi_gpu_init_locked(void)
 	printf("gsi-gpu: darwin-gpud's GPU (%s): region %llu KB at 0x%llx, %u channels from descriptor %llu\n",
 	    kind == GSI_GPU_KIND_KGSL ? "the phone's Adreno through kgsl" : kind == GSI_GPU_KIND_GLES ? "the phone's OpenGL ES" :
 	    kind == GSI_GPU_KIND_KBASE ? "the phone's Mali through kbase" :
+	    kind == GSI_GPU_KIND_VULKAN ? "the phone's Vulkan driver" :
 	    "reims-vgpu's", size >> 10, phys, gsi_gpu_count, first);
 }
