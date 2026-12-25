@@ -30,6 +30,7 @@
 #include "cpu/blend.hpp"
 #include "cpu/cover.hpp"
 #include "cpu/depth.hpp"
+#include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
 #include "adreno/a6xx.hpp"
 #include "core/metallib.hpp"
@@ -1106,6 +1107,70 @@ TEST(rust_blends_as_cpp_does) {
     CHECK_EQ(wrongWords, 0u);
     CHECK_EQ(unlike, 0u);
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  a block's floats: %.0f ns by C++, %.0f by Rust; its words: %.0f and %.0f\n", cpp[0], rust[0], cpp[1], rust[1]);
+}
+
+TEST(rust_gives_pixels_what_cpp_does) {
+    using namespace cpu;
+    std::mt19937 random(23);
+    const float some[] = {0.0f, -0.0f, 1e-30f, 3e38f, INFINITY, NAN};
+    uint64_t wrong = 0;
+    double took[2][2][3] = {};         // of a block and of quads, by each, each of the three
+    uint64_t rounds[2] = {};
+    for (int round = 0; round < 100000; round++) {
+        setup::Tri tris[8] = {};
+        const bool spoiled = random() % 8 == 0;
+        auto number = [&](float most) { return spoiled && random() % 8 == 0 ? some[random() % 6] : most * (float(random() % 65536) / 32768.0f - 1); };
+        for (setup::Tri& t : tris) {
+            t.ox = number(2000), t.oy = number(2000), t.l1x = number(0.01f), t.l1y = number(0.01f), t.l2x = number(0.01f), t.l2y = number(0.01f);
+            for (int k = 0; k < 3; k++) t.z[k] = number(1), t.w[k] = spoiled ? number(1) : 1 + number(0.9f);
+            t.level = random() % 3 == 0;
+            if (t.level) t.w[1] = t.w[2] = t.w[0];
+        }
+        pixels::Quads q{};
+        q.whole = random() % 2, q.count = q.whole ? 8 : 1 + random() % 8;
+        const int32_t x = int32_t(random() % 256) * 8, y = int32_t(random() % 512) * 4;
+        for (uint32_t k = 0; k < q.count; k++) {
+            q.tri[k] = &tris[q.whole ? 0 : random() % 8];
+            q.x[k] = q.whole ? x + int32_t(k & 3) * 2 : int32_t(random() % 1024) * 2, q.y[k] = q.whole ? y + int32_t(k >> 2) * 2 : int32_t(random() % 1024) * 2;
+        }
+        const float sx = float(random() % 16) / 16, sy = float(random() % 16) / 16, low = random() % 2 ? 0 : 0.25f, high = random() % 2 ? 1 : 0.5f;
+        const bool moves = random() % 2;
+        pixels::Values a = {}, b = {};
+        float za[32] = {}, zb[32] = {};
+        using Clock = std::chrono::steady_clock;
+        const auto t0 = Clock::now();
+        pixels::linesCpp(q, sx, sy, &a);
+        const auto t1 = Clock::now();
+        pixels::depthsCpp(q, a, low, high, za);
+        const auto t2 = Clock::now();
+        pixels::correctCpp(q, moves, &a);
+        const auto t3 = Clock::now();
+        pixels::linesRust(q, sx, sy, &b);
+        const auto t4 = Clock::now();
+        pixels::depthsRust(q, b, low, high, zb);
+        const auto t5 = Clock::now();
+        pixels::correctRust(q, moves, &b);
+        const auto t6 = Clock::now();
+        const auto of = [](auto from, auto to) { return std::chrono::duration<double, std::nano>(to - from).count(); };
+        double(&t)[2][3] = took[q.whole ? 0 : 1];
+        t[0][0] += of(t0, t1), t[0][1] += of(t1, t2), t[0][2] += of(t2, t3), t[1][0] += of(t3, t4), t[1][1] += of(t4, t5), t[1][2] += of(t5, t6);
+        rounds[q.whole ? 0 : 1]++;
+        auto same = [&](const float* m, const float* n) {
+            for (uint32_t i = 0; i < 4 * q.count; i++) {
+                if (memcmp(&m[i], &n[i], 4) != 0 && !(std::isnan(m[i]) && std::isnan(n[i]))) return false;
+            }
+            return true;
+        };
+        for (uint32_t k = 0; k < sizeof a / 128; k++) wrong += !same(&a.line[0][0] + 32 * k, &b.line[0][0] + 32 * k);
+        wrong += !same(za, zb);
+    }
+    CHECK_EQ(wrong, 0u);
+    if (getenv("ARCTURUS_ENGINE_BENCH") == nullptr) return;
+    for (int k = 0; k < 2; k++) {
+        const double n = double(rounds[k]);
+        printf("  %s: lines %.0f ns by C++ and %.0f by Rust, depths %.0f and %.0f, the perspective %.0f and %.0f\n", k ? "quads" : "a block", took[k][0][0] / n, took[k][1][0] / n,
+               took[k][0][1] / n, took[k][1][1] / n, took[k][0][2] / n, took[k][1][2] / n);
+    }
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

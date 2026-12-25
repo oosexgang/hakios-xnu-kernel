@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{blend, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
+use crate::{blend, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::slice;
@@ -554,6 +554,58 @@ pub unsafe extern "C" fn arcturus_rs_blend_words(
     unsafe { blend::words(&*h, bgra, &*color, second.as_ref(), &mut *raw) }
 }
 
+/// What waits for a fragment stage (pixels.hpp: `Quads`).
+#[repr(C)]
+pub struct RsQuads {
+    tri: [*const setup::Tri; 8],
+    x: [i32; 8],
+    y: [i32; 8],
+    count: u32,
+    whole: u32,
+}
+impl RsQuads {
+    /// # Safety
+    /// The first `count` triangles are there.
+    unsafe fn read(&self) -> pixels::Quads<'_> {
+        let mut tri = [None; 8];
+        for (to, tri) in tri.iter_mut().zip(self.tri).take(self.count as usize) {
+            // SAFETY: the caller's word; the pointers past them may be to what is gone, and are not looked at.
+            *to = unsafe { tri.as_ref() };
+        }
+        pixels::Quads { tri, x: &self.x, y: &self.y, whole: self.whole != 0 }
+    }
+}
+
+/// [`pixels::lines`].
+///
+/// # Safety
+/// `q` and its triangles are there, and nobody else reads or writes `v`.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pixels_lines(q: *const RsQuads, sx: f32, sy: f32, v: *mut pixels::Values) {
+    // SAFETY: the caller's word.
+    unsafe { pixels::lines(&(*q).read(), sx, sy, &mut *v) }
+}
+
+/// [`pixels::depths`].
+///
+/// # Safety
+/// As [`arcturus_rs_pixels_lines`]; `z` is 32.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pixels_depths(q: *const RsQuads, v: *const pixels::Values, low: f32, high: f32, z: *mut [f32; 32]) {
+    // SAFETY: the caller's word.
+    unsafe { pixels::depths(&(*q).read(), &*v, low, high, &mut *z) }
+}
+
+/// [`pixels::correct`].
+///
+/// # Safety
+/// As [`arcturus_rs_pixels_lines`].
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pixels_correct(q: *const RsQuads, moves: bool, v: *mut pixels::Values) {
+    // SAFETY: the caller's word.
+    unsafe { pixels::correct(&(*q).read(), moves, &mut *v) }
+}
+
 /// [`depth::run`]: the lanes that pass.
 ///
 /// # Safety
@@ -836,6 +888,7 @@ mod tests {
         assert_eq!((size_of::<crate::setup::Tri>(), size_of::<crate::setup::Draw>(), size_of::<super::RsRoom>()), (160, 144, 32));
         assert_eq!(core::mem::offset_of!(crate::setup::Tri, at), 112);
         assert_eq!(size_of::<crate::blend::How>(), 52);
+        assert_eq!((size_of::<super::RsQuads>(), size_of::<crate::pixels::Values>()), (136, 1664));
         assert_eq!((size_of::<crate::depth::Face>(), size_of::<crate::depth::Tests>()), (28, 64));
         assert_eq!((size_of::<crate::cover::Rect>(), size_of::<crate::cover::Block>(), size_of::<crate::cover::Run>()), (16, 24, 8));
         assert_eq!(core::mem::offset_of!(crate::setup::Draw, seen), 108);

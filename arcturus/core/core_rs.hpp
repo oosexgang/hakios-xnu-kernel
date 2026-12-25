@@ -61,6 +61,10 @@ struct Run;
 namespace cpu::blend {
 struct How;           // (cpu/blend.hpp)
 }
+namespace cpu::pixels {
+struct Quads;         // (cpu/pixels.hpp)
+struct Values;
+}  // namespace cpu::pixels
 namespace cpu::depth {
 struct Tests;         // (cpu/depth.hpp)
 }
@@ -159,6 +163,10 @@ void arcturus_rs_link(const arcturus_rs_stages* stages, arcturus::engine::Linkag
 void arcturus_rs_blend_colours(const arcturus::engine::cpu::blend::How* h, const uint32_t (*color)[32], const uint32_t (*second)[32], const uint32_t (*dst)[32],
                                uint32_t (*out)[32]);
 void arcturus_rs_blend_words(const arcturus::engine::cpu::blend::How* h, bool bgra, const uint32_t (*color)[32], const uint32_t (*second)[32], uint32_t* raw);
+// pixels.hpp's, one for one
+void arcturus_rs_pixels_lines(const arcturus::engine::cpu::pixels::Quads* q, float sx, float sy, arcturus::engine::cpu::pixels::Values* v);
+void arcturus_rs_pixels_depths(const arcturus::engine::cpu::pixels::Quads* q, const arcturus::engine::cpu::pixels::Values* v, float low, float high, float* z);
+void arcturus_rs_pixels_correct(const arcturus::engine::cpu::pixels::Quads* q, bool moves, arcturus::engine::cpu::pixels::Values* v);
 // depth.hpp's
 uint32_t arcturus_rs_depth(const arcturus::engine::cpu::depth::Tests* t, uint32_t mask, uint32_t front, const float* z, const float* was, uint8_t* stencil);
 // cover.hpp's, one for one

@@ -29,6 +29,7 @@
 #include "cpu/blend.hpp"
 #include "cpu/cover.hpp"
 #include "cpu/depth.hpp"
+#include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
 
 namespace arcturus::engine {
@@ -371,6 +372,19 @@ void colours(const How& h, const uint32_t color[4][32], const uint32_t (*second)
 void words(const How& h, bool bgra, const uint32_t color[4][32], const uint32_t (*second)[32], uint32_t raw[32]) { wordsRust(h, bgra, color, second, raw); }
 
 }  // namespace cpu::blend
+
+namespace cpu::pixels {
+
+static_assert(sizeof(Quads) == 136 && sizeof(Values) == 1664 && offsetof(Values, w) == 512 && offsetof(Values, down) == 1152, "rust/src/pixels.rs");
+
+void linesRust(const Quads& q, float sx, float sy, Values* v) { arcturus_rs_pixels_lines(&q, sx, sy, v); }
+void depthsRust(const Quads& q, const Values& v, float low, float high, float z[32]) { arcturus_rs_pixels_depths(&q, &v, low, high, z); }
+void correctRust(const Quads& q, bool moves, Values* v) { arcturus_rs_pixels_correct(&q, moves, v); }
+void lines(const Quads& q, float sx, float sy, Values* v) { linesRust(q, sx, sy, v); }
+void depths(const Quads& q, const Values& v, float low, float high, float z[32]) { depthsRust(q, v, low, high, z); }
+void correct(const Quads& q, bool moves, Values* v) { correctRust(q, moves, v); }
+
+}  // namespace cpu::pixels
 
 namespace cpu::cover {
 

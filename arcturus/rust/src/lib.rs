@@ -25,6 +25,7 @@ pub mod link;
 pub mod metallib;
 pub mod packets;
 pub mod pass_packets;
+pub mod pixels;
 pub mod pm4;
 pub mod program;
 pub mod pvrtc;

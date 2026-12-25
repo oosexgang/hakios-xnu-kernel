@@ -813,7 +813,7 @@ void pictures() {
 
 void speed() {
     const uint32_t W = 1080, H = 2400;
-    struct Case { const char *name, *body; bool blend, halves = false; int tests = 0; } cases[] = {   // (TESTS: a depth test, and a stencil's with it)
+    struct Case { const char *name, *body; bool blend, halves = false; int tests = 0; bool leans = false; } cases[] = {   // (TESTS: a depth test, and a stencil's with it; LEANS: seen in perspective)
         {"one colour", "return u;", false},
         {"a colour blended", "return u;", true},
         {"a gradient", "return in.color;", false},
@@ -826,6 +826,8 @@ void speed() {
         {"nine samples in half floats", "float4 c = 0; for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) c += t.sample(s, in.uv + float2(x, y) * 0.002f); return c / 9;", false, true},
         {"a gradient, depth tested", "return in.color;", false, false, 1},
         {"a gradient, stencil too", "return in.color;", false, false, 2},
+        {"a gradient in perspective", "return in.color;", false, false, 0, true},
+        {"an image in perspective, by its slope", "return t.sample(s, in.uv + dfdx(in.uv)) * in.color;", false, false, 0, true},
     };
     std::mt19937 rng(1);
     const Image t = image(formatNamed("BGRA8Unorm"), MTLTextureType2D, W, H, 1, 1, rng);
@@ -839,7 +841,7 @@ void speed() {
     for (const Case& c : cases) {
         if (getenv("CASE") != nullptr && strcmp(getenv("CASE"), c.name) != 0) continue;
         id<MTLLibrary> l = library(std::string("struct In { float4 position [[position]]; float4 color; float2 uv; };\n"
-            "vertex In v(uint i [[vertex_id]]) { float2 p = float2(i & 1, i >> 1); In o; o.position = float4(p * 2 - 1, 0, 1); o.position.y = -o.position.y; o.uv = p; o.color = float4(p, 0.5f, 1); return o; }\n"
+            "vertex In v(uint i [[vertex_id]]) { float2 p = float2(i & 1, i >> 1); In o; o.position = float4(p * 2 - 1, 0, 1); o.position.y = -o.position.y; o.uv = p; o.color = float4(p, 0.5f, 1); " + std::string(c.leans ? "o.position *= 1 + i * 0.5f; " : "") + "return o; }\n"
             "fragment float4 f(In in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant float4 &u [[buffer(0)]]) { ") + c.body + " }", c.name);
         NSData *va = airOf([l newFunctionWithName:@"v"]), *fa = airOf([l newFunctionWithName:@"f"]);
         arcturus_engine_program* p = arcturus_engine_program_new_bitcode(va.bytes, va.length, fa.bytes, fa.length, c.halves ? 115 : 80);

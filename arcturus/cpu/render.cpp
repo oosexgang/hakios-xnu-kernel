@@ -26,6 +26,7 @@
 #include "cpu/blend.hpp"
 #include "cpu/cover.hpp"
 #include "cpu/depth.hpp"
+#include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
 #include "core/half.hpp"
 #include "core/job_checks.hpp"
@@ -1055,9 +1056,9 @@ private:
         batch_.system = systems_;
         batch_.outputs = outputs_;
         batch_.targets = targets_;
-        batch_.bary1 = persp_[0], batch_.bary2 = persp_[1];
-        batch_.line1 = line_[0], batch_.line2 = line_[1];
-        for (uint32_t i = 0; i < 4; i++) batch_.baryDx[i] = dx_[i], batch_.baryDy[i] = dy_[i];
+        batch_.bary1 = v_.correct[0], batch_.bary2 = v_.correct[1];
+        batch_.line1 = v_.line[0], batch_.line2 = v_.line[1];
+        for (uint32_t i = 0; i < 4; i++) batch_.baryDx[i] = v_.right[i], batch_.baryDy[i] = v_.down[i];
         runPreamble(batch_);
 
         // whether a triangle of one colour may be laid down as one: nothing is asked of a pixel but that it is covered
@@ -1084,8 +1085,8 @@ private:
         flush();
         if (!ran_ || !d_->fs->varyings.empty()) {
             for (uint32_t q = 0; q < kQuads; q++) batch_.quads[q] = VaryingSource{t.at[0], t.at[1], t.at[2], t.flat};
-            memset(line_, 0, sizeof line_);
-            memset(persp_, 0, sizeof persp_);
+            memset(v_.line, 0, sizeof v_.line);
+            memset(v_.correct, 0, sizeof v_.correct);
             batch_.active = batch_.covered = ~0u;
             batch_.one = true;
             start(batch_);
@@ -1138,19 +1139,19 @@ private:
                     blocks_[left++] = blocks_[i];
                     continue;
                 }
-                if (quads_ != 0) flush();
+                if (q_.count != 0) flush();
                 block(t, blocks_[i].x, blocks_[i].y);
             }
         }
         for (uint32_t i = 0; i < left; i++) push(t, blocks_[i]);
     }
     void block(const Tri& t, int32_t bx, int32_t by) {
-        for (uint32_t q = 0; q < kQuads; q++) qx_[q] = bx + int32_t(q & 3) * 2, qy_[q] = by + int32_t(q >> 2) * 2, tri_[q] = &t;
-        quads_ = kQuads;
+        for (uint32_t q = 0; q < kQuads; q++) q_.x[q] = bx + int32_t(q & 3) * 2, q_.y[q] = by + int32_t(q >> 2) * 2, q_.tri[q] = &t;
+        q_.count = kQuads;
         cover_[0] = ~0u;
-        whole_ = true;
+        q_.whole = 1;
         flush();
-        whole_ = false;
+        q_.whole = 0;
     }
     void push(const Tri& t, const cover::Block& b) {
         const uint32_t any = b.hit[0] | b.hit[1] | b.hit[2] | b.hit[3];
@@ -1158,68 +1159,33 @@ private:
             if ((any >> (4 * q) & 15) == 0) continue;
             const int32_t x = b.x + int32_t(q & 3) * 2, y = b.y + int32_t(q >> 2) * 2;
             // (the same pixels again: what is waiting goes first, or the blend would take both against the old value)
-            for (uint32_t k = 0; k < quads_; k++) {
-                if (qx_[k] == x && qy_[k] == y) {
+            for (uint32_t k = 0; k < q_.count; k++) {
+                if (q_.x[k] == x && q_.y[k] == y) {
                     flush();
                     break;
                 }
             }
-            qx_[quads_] = x, qy_[quads_] = y, tri_[quads_] = &t;
-            for (uint32_t s = 0; s < p_.samples; s++) cover_[s] |= (b.hit[s] >> (4 * q) & 15) << (4 * quads_);
-            if (++quads_ == kQuads) flush();
+            q_.x[q_.count] = x, q_.y[q_.count] = y, q_.tri[q_.count] = &t;
+            for (uint32_t s = 0; s < p_.samples; s++) cover_[s] |= (b.hit[s] >> (4 * q) & 15) << (4 * q_.count);
+            if (++q_.count == kQuads) flush();
         }
     }
 
-    // the planes at every lane, at the place (SX, SY) of its pixel
-    void planes(float sx, float sy, float* __restrict l1, float* __restrict l2) const {
-        if (whole_) {
-            alignas(64) static constexpr int32_t kX[kLanes] = {0, 1, 0, 1, 2, 3, 2, 3, 4, 5, 4, 5, 6, 7, 6, 7, 0, 1, 0, 1, 2, 3, 2, 3, 4, 5, 4, 5, 6, 7, 6, 7};
-            alignas(64) static constexpr int32_t kY[kLanes] = {0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3, 2, 2, 3, 3, 2, 2, 3, 3};
-            const Tri& t = *tri_[0];
-            const int32_t bx = qx_[0], by = qy_[0];
-            const float ox = t.ox, oy = t.oy, l1x = t.l1x, l1y = t.l1y, l2x = t.l2x, l2y = t.l2y;
-            LANES {
-                const float x = float(bx + kX[i]) + sx - ox, y = float(by + kY[i]) + sy - oy;
-                l1[i] = __builtin_fmaf(l1x, x, l1y * y);
-                l2[i] = __builtin_fmaf(l2x, x, l2y * y);
-            }
-            return;
-        }
-        for (uint32_t q = 0; q < quads_; q++) {
-            const Tri& t = *tri_[q];
-            for (uint32_t k = 0; k < 4; k++) {
-                const float x = float(qx_[q] + int32_t(k & 1)) + sx - t.ox, y = float(qy_[q] + int32_t(k >> 1)) + sy - t.oy;
-                // (how it is rounded is written out, here and above: a compiler left to choose does not choose the same twice)
-                l1[4 * q + k] = __builtin_fmaf(t.l1x, x, t.l1y * y);
-                l2[4 * q + k] = __builtin_fmaf(t.l2x, x, t.l2y * y);
-            }
-        }
-    }
-    // the same into line_, where they may be from the test of the depth, or are for the stage that runs next
+    // the lines at SX, SY of each pixel, where they may be from the test of the depth, or are for the stage that runs next
     void lines(float sx, float sy) {
         if (lined_ && lineX_ == sx && lineY_ == sy) return;
-        planes(sx, sy, line_[0], line_[1]);
+        pixels::lines(q_, sx, sy, &v_);
         lined_ = true, lineX_ = sx, lineY_ = sy;
     }
     void depthsAt(float sx, float sy, float* z) {
         lines(sx, sy);
-        const float *l1 = line_[0], *l2 = line_[1];
         const Viewport& v = d_->d.viewport;
-        const float lo = float(std::min(v.znear, v.zfar)), hi = float(std::max(v.znear, v.zfar));
-        if (whole_) {
-            const float z0 = tri_[0]->z[0], z1 = tri_[0]->z[1] - z0, z2 = tri_[0]->z[2] - z0;
-            LANES z[i] = std::min(std::max(z0 + z1 * l1[i] + z2 * l2[i], lo), hi);
-            return;
-        }
-        for (uint32_t q = 0; q < quads_; q++) {
-            const Tri& t = *tri_[q];
-            for (uint32_t i = 4 * q; i < 4 * q + 4; i++) z[i] = std::min(std::max(t.z[0] + (t.z[1] - t.z[0]) * l1[i] + (t.z[2] - t.z[0]) * l2[i], lo), hi);
-        }
+        pixels::depths(q_, v_, float(std::min(v.znear, v.zfar)), float(std::max(v.znear, v.zfar)), z);
     }
 
     uint64_t offsetOf(const Target& t, uint32_t lane, uint32_t s) const {
         const uint32_t q = lane >> 2;
-        return uint64_t(qy_[q] + int32_t(lane >> 1 & 1)) * t.pitch + (uint64_t(qx_[q] + int32_t(lane & 1)) * p_.samples + s) * t.bpp;
+        return uint64_t(q_.y[q] + int32_t(lane >> 1 & 1)) * t.pitch + (uint64_t(q_.x[q] + int32_t(lane & 1)) * p_.samples + s) * t.bpp;
     }
 
     // the depth and the stencil test of sample S at the lanes of MASK: those that pass, and what is written meanwhile
@@ -1227,7 +1193,7 @@ private:
         if (asked_.is == 0) return mask;
         const bool depth = asked_.is & depth::Tests::kDepth, stencil = asked_.is & depth::Tests::kStencil;
         // (a block whole is rows of pixels, else each lane has a place of its own)
-        const bool rows = whole_ && p_.samples == 1;
+        const bool rows = q_.whole && p_.samples == 1;
         alignas(64) uint32_t was[kLanes] = {};
         alignas(64) float there[kLanes];
         alignas(64) uint8_t held[kLanes] = {}, now[kLanes];
@@ -1244,7 +1210,7 @@ private:
         memcpy(there, was, sizeof there);
         uint32_t front = 0;
         if (stencil) {
-            for (uint32_t q = 0; q < quads_; q++) front |= tri_[q]->front ? 15u << (4 * q) : 0;
+            for (uint32_t q = 0; q < q_.count; q++) front |= q_.tri[q]->front ? 15u << (4 * q) : 0;
             for (uint32_t m = rows ? 0 : mask; m != 0; m &= m - 1) {
                 const uint32_t i = uint32_t(__builtin_ctz(m));
                 held[i] = p_.stencil.data[offsetOf(p_.stencil, i, s)];
@@ -1287,7 +1253,7 @@ private:
     }
 
     void flush() {
-        if (quads_ == 0) return;
+        if (q_.count == 0) return;
         const DrawJob& d = *d_;
         uint32_t cover[4];
         memcpy(cover, cover_, sizeof cover);
@@ -1309,7 +1275,7 @@ private:
                 shade(one, s, s + 1);
             }
         }
-        quads_ = 0;
+        q_.count = 0;
         lined_ = false;
         memset(cover_, 0, sizeof cover_);
     }
@@ -1334,44 +1300,28 @@ private:
         quads = (quads | (quads >> 2 & 0x33333333)) & 0x11111111;
         const uint32_t active = quads * 15;
         lines(px, py);
-        batch_.one = whole_;
+        batch_.one = q_.whole != 0;
         // (nothing to correct for, and nobody who asks for 1 / w)
-        const bool level = whole_ && tri_[0]->level && !d.fs->moves && !d.fs->reads(kSysFragW);
+        const bool level = q_.whole != 0 && q_.tri[0]->level != 0 && !d.fs->moves && !d.fs->reads(kSysFragW);
         if (level) {
-            memcpy(persp_, line_, sizeof persp_);
-            for (uint32_t q = 0; q < kQuads; q++) batch_.quads[q] = VaryingSource{tri_[0]->at[0], tri_[0]->at[1], tri_[0]->at[2], tri_[0]->flat};
+            memcpy(v_.correct, v_.line, sizeof v_.correct);
+        } else {
+            pixels::correct(q_, d.fs->moves, &v_);
         }
-        for (uint32_t q = 0; q < quads_ && !level; q++) {
-            const Tri& t = *tri_[q];
+        for (uint32_t q = 0; q < q_.count; q++) {
+            const Tri& t = *q_.tri[q];
             batch_.quads[q] = VaryingSource{t.at[0], t.at[1], t.at[2], t.flat};
-            const float w1 = t.w[1] - t.w[0], w2 = t.w[2] - t.w[0];
-            for (uint32_t i = 4 * q; i < 4 * q + 4; i++) {
-                const float w = t.w[0] + w1 * line_[0][i] + w2 * line_[1][i];
-                w_[i] = w;
-                persp_[0][i] = t.level ? line_[0][i] : line_[0][i] * t.w[1] / w;
-                persp_[1][i] = t.level ? line_[1][i] : line_[1][i] * t.w[2] / w;
-            }
-            if (d.fs->moves) {
-                const float wx = w1 * t.l1x + w2 * t.l2x, wy = w1 * t.l1y + w2 * t.l2y;
-                for (uint32_t i = 4 * q; i < 4 * q + 4; i++) {
-                    dx_[2][i] = t.l1x, dx_[3][i] = t.l2x, dy_[2][i] = t.l1y, dy_[3][i] = t.l2y;
-                    dx_[0][i] = t.level ? t.l1x : (t.l1x * t.w[1] - persp_[0][i] * wx) / w_[i];
-                    dx_[1][i] = t.level ? t.l2x : (t.l2x * t.w[2] - persp_[1][i] * wx) / w_[i];
-                    dy_[0][i] = t.level ? t.l1y : (t.l1y * t.w[1] - persp_[0][i] * wy) / w_[i];
-                    dy_[1][i] = t.level ? t.l2y : (t.l2y * t.w[2] - persp_[1][i] * wy) / w_[i];
-                }
-            }
         }
         if (d.fs->systems != 0) systems(px, py, cover, from, to, any);
         if (d.fetchesTarget) {
             for (uint32_t k = 0; k < kMaxColorOutputs; k++) {
                 if (p_.color[k].data == nullptr) continue;
-                if (whole_ && p_.color[k].format == PixelFormat::kRGBA16Float) {
-                    loadHalves(p_.color[k].data + uint64_t(qy_[0]) * p_.color[k].pitch + uint64_t(qx_[0]) * 8, p_.color[k].pitch, &targets_[4 * k]);
+                if (q_.whole && p_.color[k].format == PixelFormat::kRGBA16Float) {
+                    loadHalves(p_.color[k].data + uint64_t(q_.y[0]) * p_.color[k].pitch + uint64_t(q_.x[0]) * 8, p_.color[k].pitch, &targets_[4 * k]);
                     continue;
                 }
                 uint64_t at[kLanes] = {};
-                for (uint32_t i = 0; i < 4 * quads_; i++) at[i] = offsetOf(p_.color[k], i, from);
+                for (uint32_t i = 0; i < 4 * q_.count; i++) at[i] = offsetOf(p_.color[k], i, from);
                 decodeTexels(p_.color[k].format, p_.color[k].data, at, inside(active), &targets_[4 * k]);
             }
         }
@@ -1427,21 +1377,21 @@ private:
     // of the lanes of MASK, those whose pixel the window has: a quad at the edge of an odd window has helpers outside it
     uint32_t inside(uint32_t mask) const {
         uint32_t in = 0;
-        for (uint32_t i = 0; i < 4 * quads_; i++) {
-            in |= uint32_t(qx_[i >> 2] + int32_t(i & 1) < int32_t(p_.width) && qy_[i >> 2] + int32_t(i >> 1 & 1) < int32_t(p_.height)) << i;
+        for (uint32_t i = 0; i < 4 * q_.count; i++) {
+            in |= uint32_t(q_.x[i >> 2] + int32_t(i & 1) < int32_t(p_.width) && q_.y[i >> 2] + int32_t(i >> 1 & 1) < int32_t(p_.height)) << i;
         }
         return mask & in;
     }
     void systems(float px, float py, const uint32_t* cover, uint32_t from, uint32_t to, uint32_t any) {
         const Code& c = *d_->fs;
         auto floats = [&](System s) { return reinterpret_cast<f32*>(systems_[s]); };
-        const uint32_t count = 4 * quads_;
-        if (c.reads(kSysFragX)) for (uint32_t i = 0; i < count; i++) floats(kSysFragX)[i] = float(qx_[i >> 2] + int32_t(i & 1)) + px;
-        if (c.reads(kSysFragY)) for (uint32_t i = 0; i < count; i++) floats(kSysFragY)[i] = float(qy_[i >> 2] + int32_t(i >> 1 & 1)) + py;
+        const uint32_t count = 4 * q_.count;
+        if (c.reads(kSysFragX)) for (uint32_t i = 0; i < count; i++) floats(kSysFragX)[i] = float(q_.x[i >> 2] + int32_t(i & 1)) + px;
+        if (c.reads(kSysFragY)) for (uint32_t i = 0; i < count; i++) floats(kSysFragY)[i] = float(q_.y[i >> 2] + int32_t(i >> 1 & 1)) + py;
         if (c.reads(kSysFragZ)) depthsAt(px, py, reinterpret_cast<float*>(systems_[kSysFragZ]));
-        if (c.reads(kSysFragW)) memcpy(systems_[kSysFragW], w_, sizeof w_);
-        if (c.reads(kSysFrontFace)) for (uint32_t i = 0; i < count; i++) systems_[kSysFrontFace][i] = tri_[i >> 2]->front ? ~0u : 0;
-        if (c.reads(kSysPrimitiveId)) for (uint32_t i = 0; i < count; i++) systems_[kSysPrimitiveId][i] = tri_[i >> 2]->primitive;
+        if (c.reads(kSysFragW)) memcpy(systems_[kSysFragW], v_.w, sizeof v_.w);
+        if (c.reads(kSysFrontFace)) for (uint32_t i = 0; i < count; i++) systems_[kSysFrontFace][i] = q_.tri[i >> 2]->front ? ~0u : 0;
+        if (c.reads(kSysPrimitiveId)) for (uint32_t i = 0; i < count; i++) systems_[kSysPrimitiveId][i] = q_.tri[i >> 2]->primitive;
         if (c.reads(kSysSampleId)) LANES systems_[kSysSampleId][i] = from;
         if (c.reads(kSysSampleMaskIn)) {
             LANES {
@@ -1453,19 +1403,19 @@ private:
         if (c.reads(kSysHelper)) LANES systems_[kSysHelper][i] = any >> i & 1 ? 0 : ~0u;
         if (c.reads(kSysPointX) || c.reads(kSysPointY)) {
             for (uint32_t i = 0; i < count; i++) {
-                const Tri& t = *tri_[i >> 2];
+                const Tri& t = *q_.tri[i >> 2];
                 const float side = t.square != 0 ? t.square : 1.0f;
-                floats(kSysPointX)[i] = t.square == 0 ? 0 : (float(qx_[i >> 2] + int32_t(i & 1)) + px - t.ox) / side;
-                floats(kSysPointY)[i] = t.square == 0 ? 0 : (float(qy_[i >> 2] + int32_t(i >> 1 & 1)) + py - t.oy) / side;
+                floats(kSysPointX)[i] = t.square == 0 ? 0 : (float(q_.x[i >> 2] + int32_t(i & 1)) + px - t.ox) / side;
+                floats(kSysPointY)[i] = t.square == 0 ? 0 : (float(q_.y[i >> 2] + int32_t(i >> 1 & 1)) + py - t.oy) / side;
             }
         }
-        if (c.reads(kSysBaryX)) for (uint32_t i = 0; i < count; i++) floats(kSysBaryX)[i] = 1 - persp_[0][i] - persp_[1][i];
-        if (c.reads(kSysBaryY)) memcpy(systems_[kSysBaryY], persp_[0], sizeof persp_[0]);
-        if (c.reads(kSysBaryZ)) memcpy(systems_[kSysBaryZ], persp_[1], sizeof persp_[1]);
+        if (c.reads(kSysBaryX)) for (uint32_t i = 0; i < count; i++) floats(kSysBaryX)[i] = 1 - v_.correct[0][i] - v_.correct[1][i];
+        if (c.reads(kSysBaryY)) memcpy(systems_[kSysBaryY], v_.correct[0], sizeof v_.correct[0]);
+        if (c.reads(kSysBaryZ)) memcpy(systems_[kSysBaryZ], v_.correct[1], sizeof v_.correct[1]);
     }
 
     void write(const Target& t, const How& h, const uint32_t (*color)[kLanes], uint32_t mask, uint32_t s) {
-        const bool all = h.channels == 0xf, rows = whole_ && mask == ~0u;
+        const bool all = h.channels == 0xf, rows = q_.whole && mask == ~0u;
         uint8_t* first = t.data + offsetOf(t, 0, 0);
         if (rows && t.format == PixelFormat::kR32Float && !h.on()) {
             if (h.channels & 1) storeBlock(first, t.pitch, color[0]);
@@ -1491,7 +1441,7 @@ private:
             return;
         }
         uint64_t at[kLanes] = {};
-        for (uint32_t i = 0; i < 4 * quads_; i++) at[i] = offsetOf(t, i, s);
+        for (uint32_t i = 0; i < 4 * q_.count; i++) at[i] = offsetOf(t, i, s);
         blendInto(t, h, color, second, at, mask);
     }
 
@@ -1499,23 +1449,20 @@ private:
     FragmentRoom& room_;
     const DrawJob* d_ = nullptr;
     int32_t x0_ = 0, y0_ = 0;
-    uint32_t quads_ = 0;
+    pixels::Quads q_ = {};          // what waits; `whole` when all of it is covered too
+    pixels::Values v_ = {};
     const bool short_ = shortWays();
-    bool whole_ = false;           // what waits is one block of one triangle, every pixel of it covered
     depth::Tests asked_ = {};      // the draw's depth and stencil test, or that it writes the depth
     bool washes_ = false, ran_ = false;
-    bool lined_ = false;           // line_ is of what waits, at lineX_ and lineY_ of a pixel
+    bool lined_ = false;           // v_.line is of what waits, at lineX_ and lineY_ of a pixel
     float lineX_ = 0, lineY_ = 0;
     Wash wash_[kMaxColorOutputs];
-    int32_t qx_[kQuads] = {}, qy_[kQuads] = {};
-    const Tri* tri_[kQuads] = {};
     uint32_t cover_[4] = {};
     cover::Block blocks_[cover::kMostBlocks] = {};
     Batch batch_;
     alignas(64) uint32_t systems_[kSystemCount][kLanes];
     alignas(64) uint32_t outputs_[kMaxFragmentOutputs][kLanes];
     alignas(64) uint32_t targets_[4 * kMaxColorOutputs][kLanes];
-    alignas(64) float line_[2][kLanes] = {}, persp_[2][kLanes] = {}, w_[kLanes] = {}, dx_[4][kLanes] = {}, dy_[4][kLanes] = {};
 };
 
 void PassJob::run() {
