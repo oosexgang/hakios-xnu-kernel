@@ -149,7 +149,7 @@ TEST(a_dispatch_gets_private_memory_and_the_threadgroup_memory_its_encoder_sets)
     {
         Encoded e(r, k, kGroups16, nullptr, b);
         CHECK(!e.ok);
-        CHECK(e.error.find("fill_id wants 64 bytes of private memory a fiber: the private memory bound has 0 at 0") != std::string::npos);
+        CHECK(e.error.find("fill_id wants 64 bytes of private memory a fiber and none is bound") != std::string::npos);
         Bindings small = b;
         small.privateMemory = PrivateMemory{0x100000, 32, 4096, false};
         Encoded f(r, k, kGroups16, nullptr, small);

@@ -20,6 +20,7 @@
 #include "adreno/descriptors.hpp"
 #include "adreno/dispatch_packets.hpp"
 #include "adreno/draw_buffers.hpp"
+#include "adreno/stage_state.hpp"
 #include "core/dispatch_state.hpp"
 #include "core/draw_state.hpp"
 #include "adreno/draw_packets.hpp"
@@ -543,6 +544,26 @@ uint32_t run(const Tests& t, uint32_t mask, uint32_t front, const float z[32], c
 }
 
 }  // namespace cpu::depth
+
+namespace stage_state {
+
+static_assert(sizeof(State) == 80 && offsetof(State, samplerMask) == 36 && offsetof(State, params) == 56 && offsetof(State, has) == 76 && sizeof(Private) == 24 &&
+                  sizeof(Refusal) == 56 && Refusal::kPrivate == 17 && compute::kMaxIbos == 64 && kMaxVertexBuffers == 31 && kMaxDrawTextureSlots == 16 &&
+                  kMaxTextureSlots == 32 && kMaxColorOutputs == 8,
+              "rust/src/stage_state.rs");
+
+Refusal checkRust(const State& s) {
+    Refusal refused;
+    arcturus_rs_stage_check(&s, &refused);
+    return refused;
+}
+Refusal checkPrivateRust(const Private& p) {
+    Refusal refused;
+    arcturus_rs_private_check(&p, &refused);
+    return refused;
+}
+
+}  // namespace stage_state
 
 namespace dispatch_state {
 

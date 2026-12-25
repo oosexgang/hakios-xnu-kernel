@@ -5,6 +5,7 @@
 
 #include "adreno/a6xx.hpp"
 #include "adreno/dispatch_packets.hpp"
+#include "adreno/stage_state.hpp"
 #include "core/command.hpp"
 #include "core/dispatch_state.hpp"
 #include "core/recorder.hpp"
@@ -63,30 +64,14 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
     const dispatch_state::State state = dispatch_state::stateOf(k, indirect == 0 ? groups : nullptr, local, bindings);
     if (const auto refused = dispatch_state::check(state); refused.what != 0) return refuse(why, dispatch_state::words(refused, k.name));
     const uint32_t shared = state.shared;
-    // --- the program ---
-    if (k.instrlen == 0 || uint64_t(k.numWords) * 4 < uint64_t(k.instrlen) * 128) {
-        return refuse(why, std::string(k.name) + ": " + n(k.numWords) + " words do not hold its instrlen of " + n(k.instrlen) + " units");
+    // --- the program, and the queue's private memory for what it spills ---
+    for (const auto& refused : {stage_state::check(stage_state::stateOf(k)), stage_state::checkPrivate(stage_state::privateOf(k, bindings.privateMemory))}) {
+        if (refused.what != 0) return refuse(why, stage_state::words(refused, k.name));
     }
-    if (k.constlen > 256) {
-        return refuse(why, std::string(k.name) + " wants " + n(k.constlen) + " vec4 of constants: compute has 256 on this GPU");
-    }
-    // private memory: the queue's (CommandBuffer::dispatch binds it), as large as the kernel's fibers want and in the
-    // layout it was compiled for -- a smaller one would have one fiber's spills land in the next one's
     const PrivateMemory& pm = bindings.privateMemory;
-    if (k.pvtmemSize != 0 && (pm.address == 0 || pm.perFiber < k.pvtmemSize || pm.perWave != k.pvtmemPerWave || pm.address % 32 != 0)) {
-        return refuse(why, std::string(k.name) + " wants " + n(k.pvtmemSize) + " bytes of private memory a fiber" + (k.pvtmemPerWave ? " laid out a wave" : "") +
-                               ": the private memory bound has " + n(pm.perFiber) + (pm.perWave ? " laid out a wave" : "") + " at " + n(pm.address));
-    }
-    if (k.numSamp > 255) {
-        // SP_CS_CONFIG.NTEX is 8 bits (a6xx.hpp: A6XX_SP_CS_CONFIG_NTEX__MASK) and field() masks silently
-        return refuse(why, std::string(k.name) + ": numSamp " + n(k.numSamp) + " does not fit SP_CS_CONFIG.NTEX's 8 bits (255 at most)");
-    }
     // an indexed `constant` load ir3 kept as an ldc reads UBO descriptor n, Metal's [[buffer(n)]]: one per UBO ir3 counts,
     // the bound buffer past its offset and its length in vec4 (fd6_emit_ubos, fd6_const.cc:266-296), each bound and
     // starting on a vec4 -- the ldc would otherwise read a descriptor nobody wrote
-    if (k.numUbos > 31) {
-        return refuse(why, std::string(k.name) + " indexes " + n(k.numUbos) + " constant buffers: Metal's buffer table has 31");
-    }
     for (uint32_t u = 0; u < k.numUbos; u++) {
         if (bindings.threadgroupBasesUbo != 0 && u == bindings.threadgroupBasesUbo - 1) {
             // the threadgroup bases: pushed into the constants below (the range must be there), no buffer behind them
@@ -121,14 +106,8 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
         ubos.push_back(d[0]);
         ubos.push_back(d[1]);
     }
-    if (k.numTextureSlots > kMaxTextureSlots || (uint64_t(k.samplerMask) >> kMaxTextureSlots) != 0) {
-        return refuse(why, std::string(k.name) + " names texture or sampler indices past " + n(kMaxTextureSlots - 1) + ": the tables hold " + n(kMaxTextureSlots));
-    }
     // --- the buffers: one descriptor per IBO slot, sized as the kernel declared or as the buffer is ---
     uint32_t nibo = std::max(k.numBufs, k.numIbos);
-    if (nibo > kMaxIbos) {
-        return refuse(why, n(nibo) + " buffer slots: the descriptor table holds " + n(kMaxIbos));
-    }
     // bytes: what the program bound (its length past the offset); mapped: what the GPU can read there without a
     // fault (the object's pages past the offset; the object is whole pages, so it is never less)
     auto bound = [&](uint32_t slot, uint64_t* address, uint64_t* bytes, uint64_t* mapped = nullptr) -> bool {
@@ -305,13 +284,6 @@ bool prepare(Scratch& scratch, const Kernel& k, const uint32_t groups[3], uint64
             return refuse(why, std::string(k.name) + ": its work group count is at c" + n(k.numwgConstRegid / 4) + "." + "xyzw"[k.numwgConstRegid % 4] +
                                    ", not a vec4's start: an indirect dispatch loads the counts a vec4 at a time");
         }
-    }
-    uint32_t immUnits = uint32_t(imm.size() / 4);
-    if (immUnits != 0 && k.immediatesOffsetVec4 + immUnits > k.constlen) {
-        return refuse(why, std::string(k.name) + ": " + n(immUnits) + " vec4 of constants at " + n(k.immediatesOffsetVec4) + " run past its constlen of " + n(k.constlen));
-    }
-    if (k.driverParamsOffsetVec4 >= 0 && uint32_t(k.driverParamsOffsetVec4) + 4 > k.constlen) {
-        return refuse(why, std::string(k.name) + ": its driver params at vec4 " + n(uint32_t(k.driverParamsOffsetVec4)) + " run past its constlen of " + n(k.constlen));
     }
     // (a source off 16 bytes is loaded direct from a snapshot of the words: render.cpp's PushedRange says why)
     auto pushed = [&](const KernelUboRange& r) {   // words in the packet, zeros so far

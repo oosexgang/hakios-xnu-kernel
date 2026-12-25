@@ -18,6 +18,7 @@
 #include "adreno/packets.hpp"
 #include "core/refusal.hpp"
 #include "adreno/render_pass.hpp"
+#include "adreno/stage_state.hpp"
 #include "adreno/tile_packets.hpp"
 
 namespace arcturus::engine::render {
@@ -89,54 +90,9 @@ MrtWords mrtWords(const Texture& t, uint32_t level, uint32_t slice = 0) {
     return m;
 }
 
-// what both stages share with a compute Kernel, refused as compute.cpp refuses it, plus what the first draw does not
-// serve in either stage (render.hpp's list)
 bool checkStage(const Stage& s, std::string* why) {
-    const Kernel& k = s.k;
-    auto name = [&s]() { return std::string(stageName(s)); };   // (built only for a refusal: a string a draw is an allocation a draw)
-    if (k.instrlen == 0 || uint64_t(k.numWords) * 4 < uint64_t(k.instrlen) * 128) {
-        return refuse(why, name() + ": " + n(k.numWords) + " words do not hold its instrlen of " + n(k.instrlen) + " units");
-    }
-    if (k.numSamp > 31) {
-        return refuse(why, name() + ": numSamp " + n(k.numSamp) + " does not fit SP_xS_CONFIG.NSAMP's 5 bits (31 at most)");
-    }
-    // A `constant` buffer is a range ir3 pushes or an ldc through a UBO descriptor (uboDescriptors); a `device` one an
-    // SSBO through the 3D pipeline's IBO table (gfxIbos), its slots the Metal buffer indices; images there are not served
-    if (k.numIbos > k.numSsbos || k.numSsbos > kMaxVertexBuffers) {
-        return refuse(why, name() + " has " + n(k.numIbos) + " IBO slots for " + n(k.numSsbos) + " device buffer(s): images in a draw are not served");
-    }
-    if (k.numUbos > kMaxVertexBuffers) {
-        return refuse(why, name() + " indexes " + n(k.numUbos) + " constant buffers: Metal's buffer table has " + n(kMaxVertexBuffers));
-    }
-    for (uint32_t i = 0; i < kMaxTextureSlots; i++) {
-        if (k.textures[i].kind == kTexImage) {
-            // an image is an IBO of the 3D pipe, the same table a device buffer needs (above)
-            return refuse(why, name() + " stores through texture " + n(i) + " as an image: images in a draw (the 3D IBO table) are not served");
-        }
-    }
-    if (k.numTextureSlots > kMaxDrawTextureSlots || (k.samplerMask >> kMaxDrawTextureSlots) != 0) {
-        return refuse(why, name() + " names texture or sampler indices past " + n(kMaxDrawTextureSlots - 1) + ": the tables hold " + n(kMaxDrawTextureSlots));
-    }
-    for (uint32_t i = k.numTextureSlots; i < kMaxTextureSlots; i++) {
-        if (k.textures[i].kind == kTexSampled) {
-            return refuse(why, name() + " samples texture " + n(i) + " past its numTextureSlots of " + n(k.numTextureSlots) + ": the stage's tables disagree");
-        }
-    }
-    if (k.driverParamsOffsetVec4 >= 0 && s.kind != kStageVertex) {
-        // an FS's driver params (subgroup size, the fragment density words) are not worked out here
-        return refuse(why, name() + " reads driver params at vec4 " + n(uint32_t(k.driverParamsOffsetVec4)) + ": only a vertex stage's are served");
-    }
-    if (k.driverParamsOffsetVec4 >= 0 && uint32_t(k.driverParamsOffsetVec4) + 1 > k.constlen) {
-        return refuse(why, name() + ": its driver params at vec4 " + n(uint32_t(k.driverParamsOffsetVec4)) + " run past its constlen of " + n(k.constlen));
-    }
-    if (k.constantDataSize != 0 && (k.constantDataUbo == 0 || uint64_t(k.constantDataOffset) + k.constantDataSize > 4ull * k.numWords)) {
-        return refuse(why, name() + " carries " + n(k.constantDataSize) + " bytes of constant data that no UBO of ir3's reads, or outside its words");
-    }
-    uint32_t immUnits = (k.numImmediates + 3) / 4;
-    if (immUnits != 0 && k.immediatesOffsetVec4 + immUnits > k.constlen) {
-        return refuse(why, name() + ": " + n(immUnits) + " vec4 of constants at " + n(k.immediatesOffsetVec4) + " run past its constlen of " + n(k.constlen));
-    }
-    return true;
+    const stage_state::Refusal r = stage_state::check(stage_state::stateOf(s));
+    return r.what == stage_state::Refusal::kNone || refuse(why, stage_state::words(r, stageName(s)));
 }
 
 // A stage's buffers as they are bound, as numbers: TO has kMaxVertexBuffers
@@ -476,57 +432,24 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
         }
     }
 
-    if (vs.clipMask != 0 || vs.cullMask != 0) {
-        return refuse(why, std::string(stageName(vs)) + " writes clip or cull distances: not served");
-    }
-    if (vs.writesLayer || vs.writesViewport) {
-        return refuse(why, std::string(stageName(vs)) + " writes a layer or viewport index: not served");
-    }
     // Up to eight colour outputs, with gaps: CoreAnimation's fixed_frag_lph_cph writes [[color(fc_dest_index)]] alone --
     // [[color(1)]] beside an attachment 0 it reads through framebuffer fetch. A slot below the highest that the FS does
     // not write is an RB_MRT entry with nothing to write (no register, no components, no write mask), as turnip leaves
     // an attachment a subpass does not write; each slot it writes goes into an attachment of its own.
     // A stage that writes no colour at all is CoreAnimation's path_edges_fragment, run for the stencil it leaves: it is
     // drawn as one slot nothing is written to, the same entry a gap gets, so attachment 0 keeps what it holds.
-    if (fs.numColorOutputs > kMaxColorOutputs) {
-        return refuse(why, std::string(stageName(fs)) + " writes " + n(fs.numColorOutputs) + " colour output(s): 8 at most are served");
-    }
     // (a stage that writes depth, [[depth(any)]]: its register is the depth the test and the attachment take -- LATE_Z,
     // as the depth is known only after the stage has run -- and with no depth attachment it is written nowhere, as
     // Metal drops it; Resident Evil 4's CopyDepthPS and its shadow passes write it)
-    if (fs.stencilRefRegid != kRegidNone || fs.writesStencilref) {
-        return refuse(why, std::string(stageName(fs)) + " writes a stencil reference: no stencil attachment is served");
-    }
-    if (fs.sampleMaskRegid != kRegidNone || fs.writesSmask) {
-        return refuse(why, std::string(stageName(fs)) + " writes a sample mask: no multisampling is served");
-    }
-    // (the sample id is served -- a stage that runs once a sample reads which; the coverage mask is not)
-    if (fs.sampleMaskInRegid != kRegidNone) {
-        return refuse(why, std::string(stageName(fs)) + " reads the sample mask: not served");
-    }
-    if (validReg(fs.ijRegid[IJ_PERSP_SAMPLE]) || validReg(fs.ijRegid[IJ_PERSP_CENTROID]) || validReg(fs.ijRegid[IJ_LINEAR_SAMPLE]) ||
-        validReg(fs.ijRegid[IJ_LINEAR_CENTROID])) {
-        return refuse(why, std::string(stageName(fs)) + " reads centroid or per-sample barycentrics: no multisampling is served");
-    }
     // (a stage that runs once a sample -- one that reads a multisample target, compiler.cpp lowerFbRead -- is drawn so:
     // PER_SAMP_MODE, the draw's fs inputs below)
     // (a dual-source stage, [[color(0), index(1)]]: ir3 gives its second colour FRAG_RESULT_DATA1, which is not an
     // attachment but the blend's second source -- one target, two output registers, DUAL_COLOR_IN_ENABLE in the four
     // places tu6_emit_fs_outputs and tu6_emit_blend set it)
-    if (fs.readsPrimid) {
-        return refuse(why, std::string(stageName(fs)) + " reads the primitive id: not served");
-    }
     // private memory: a stage that wants it gets the queue's, laid out at least as large and in the same layout
     for (const auto& [s, b] : {std::pair<const Stage*, const Bindings*>{&vs, &vsBindings}, {&fs, &fsBindings}}) {
-        if (s->k.pvtmemSize == 0) continue;
-        const PrivateMemory& pm = b->privateMemory;
-        if (pm.address == 0) {
-            return refuse(why, std::string(stageName(*s)) + " wants " + n(s->k.pvtmemSize) + " bytes of private memory a fiber and none is bound");
-        }
-        if (pm.perFiber < s->k.pvtmemSize || pm.perWave != s->k.pvtmemPerWave || pm.address % 32 != 0) {
-            return refuse(why, std::string(stageName(*s)) + " wants " + n(s->k.pvtmemSize) + " bytes a fiber" + (s->k.pvtmemPerWave ? " laid out a wave" : "") +
-                                   ": the private memory bound has " + n(pm.perFiber) + (pm.perWave ? " laid out a wave" : "") + " at " + n(pm.address));
-        }
+        const stage_state::Refusal r = stage_state::checkPrivate(stage_state::privateOf(s->k, b->privateMemory));
+        if (r.what != stage_state::Refusal::kNone) return refuse(why, stage_state::words(r, stageName(*s)));
     }
     // --- the target ---
     if (!staticsCached && !checkTarget(pass, why)) {

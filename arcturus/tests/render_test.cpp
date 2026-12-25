@@ -2233,7 +2233,7 @@ TEST(a_stage_that_wants_private_memory_gets_the_queues) {
         small.privateMemory = PrivateMemory{0x100000, 32, 4096, false};
         Encoded f(r, p, pass, wholeDraw(3), render::Options{}, Bindings{}, small);
         CHECK(!f.ok);
-        expectRefusal(f.error, "hand_fs wants 64 bytes a fiber: the private memory bound has 32 at 1048576");
+        expectRefusal(f.error, "hand_fs wants 64 bytes of private memory a fiber: the private memory bound has 32 at 1048576");
     }
     PrivateMemory pm;
     std::string why;

@@ -22,6 +22,7 @@
 #include "adreno/draw_packets.hpp"
 #include "adreno/draw_groups.hpp"
 #include "adreno/gmem_tiles.hpp"
+#include "adreno/stage_state.hpp"
 #include "core/dispatch_state.hpp"
 #include "core/draw_state.hpp"
 #include "core/gpu_lists.hpp"
@@ -660,6 +661,50 @@ TEST(rust_checks_a_draws_state_as_cpp_does) {
         if (refused[what] == 0) printf("  never refused with %u\n", what);
         CHECK(refused[what] != 0);
     }
+}
+
+// stages as a compiler leaves them, with a number or two at an edge or past it, and the private memory bound for them
+TEST(rust_checks_a_stage_as_cpp_does) {
+    using namespace stage_state;
+    std::mt19937 random(53);
+    auto upTo = [&](uint32_t n) { return uint32_t(random() % n); };
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    uint32_t wrong = 0, refused[Refusal::kPrivate + 1] = {}, had = 0;
+    auto agree = [&](const Refusal& a, const Refusal& b) {
+        refused[a.what]++;
+        if (a.what == Refusal::kHas) had |= uint32_t(a.n[0]);
+        if (memcmp(&a, &b, sizeof a) != 0 && wrong++ == 0) printf("  %s; %s\n", words(a, "s").c_str(), words(b, "s").c_str());
+    };
+    for (int round = 0; round < 400000; round++) {
+        State s{};
+        s.as = upTo(3);
+        const bool kernel = s.as == State::kKernel;
+        s.units = one(60) ? 0 : 1 + upTo(20), s.words = 32 * s.units + upTo(64) - (one(40) ? 1 : 0), s.constants = one(20) ? 255 + upTo(3) : 8 + upTo(200);
+        s.samplers = one(20) ? (kernel ? 254 : 30) + upTo(4) : upTo(20);
+        s.buffers = one(40) ? 30 + upTo(4) : upTo(20), s.stored = one(40) ? 63 + upTo(4) : one(30) ? s.buffers + upTo(3) : std::min(s.buffers, upTo(20)), s.ubos = one(30) ? 30 + upTo(4) : upTo(20);
+        s.slots = one(30) ? (kernel ? 31 : 15) + upTo(4) : upTo(16);
+        s.samplerMask = random() & 0xffff & (one(30) ? ~0u : random()) , s.sampled = s.slots < 32 ? random() & ((1u << s.slots) - 1) : random();
+        if (one(30)) s.samplerMask |= 1u << upTo(32);
+        if (one(30)) s.sampled |= 1u << upTo(32);
+        if (kernel || one(30)) s.images = 1u << upTo(32);
+        s.immediates = upTo(9), s.immediatesAt = one(30) ? ~0u - upTo(3) : upTo(s.constants + (one(10) ? 4 : 0));
+        if (!one(10)) s.immediatesAt = std::min(s.immediatesAt, s.constants - s.immediates);
+        s.params = one(s.as == State::kFragment ? 20 : 2) ? int32_t(one(20) ? INT32_MAX - upTo(2) : one(4) ? s.constants - upTo(6) : upTo(4)) : -1 - int32_t(upTo(3));
+        if (one(3)) s.dataUbo = one(20) ? 0 : 1 + upTo(4), s.dataBytes = upTo(65), s.dataAt = one(40) ? ~0u - upTo(80) : 4 * s.words - s.dataBytes + (one(20) ? 1 : 0);
+        if (s.as == State::kFragment) s.colours = upTo(one(20) ? 11 : 9);
+        if (one(12)) s.has = 1u << upTo(7) | (one(3) ? upTo(128) : 0);
+        agree(checkCpp(s), checkRust(s));
+        Private p{one(9) ? 0 : 0x100000000ull * upTo(3) + 32 * upTo(1000) + (one(20) ? upTo(32) : 0), one(4) ? 0 : 512u << upTo(4), 512u << upTo(5), upTo(2), 0};
+        p.waves = one(9) ? upTo(2) : p.wantsWaves;
+        agree(checkPrivateCpp(p), checkPrivateRust(p));
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK_EQ(had, 127u);
+    for (uint32_t what = 0; what <= Refusal::kPrivate; what++) {
+        if (refused[what] < 100) printf("  refused with %u %u times\n", what, refused[what]);
+        CHECK(refused[what] >= 100);
+    }
+    CHECK(refused[Refusal::kNone] > 200000);
 }
 
 // dispatches at the edges of what may be, and past them: the same refusal, or none, from the two
