@@ -67,6 +67,8 @@ checks their types, and leaves alone what is not as it expects.
 | `boot26.py` | Boots renoir from RAM through stock fastboot and darwin-renoir's resident loader. redwood boots with `bench` instead. | darwin-renoir (`recovery/payload.py`, `prebuilt/NAME/resident-usb.img`), a device package with `[boot]`, fastboot. |
 | `metal-cache-pull.sh` | Metal's compiled stages off a running phone (the server of `rc.jobs.ssh`), into `$OBJ/metal-cache-seed`; `root26-darwin.sh` puts them into the next small image, where the plug-in looks after its own cache, which starts empty at every boot. | `scp`, the key of `../ssh/`. |
 | `frames.py` | Frame pacing while something moves, from a run with `gpu_log=1 touch_lat=1` (and `rc.jobs.fps`): per phase of gestures, the frames a second, the share within 18 ms, the gaps over 50 ms and the GPU time, over the 0.7 s after each gesture. It reads the run's `.live` snapshots too (`BENCH_FOLLOW_KEEP=1`): the log itself keeps only the last minute or two of `tl:` lines. | Python. |
+| `sbtree.py` | What SpringBoard's main thread did in its long turns, as a call tree, from a run with `waitstack=sbfull` (an image made with `WAITSTACK_SB=1`). | Python; the system's shared cache (`DSC=`). |
+| `dscnames.py` | The name and image of addresses in a dyld shared cache, read from the cache's own files; `sbtree.py` uses it. | Python; the shared cache with its `.symbols` file. |
 | `ram-budget/` | The measurements behind [doc/vm/ram-budget.md](../../doc/vm/ram-budget.md). Their intermediate files go to `/tmp`; `rootfs_select.py` and the two after it take darwin-renoir's `ios165/select-system.py`. | Python, the IPSW. |
 
 ## What depends on the phone

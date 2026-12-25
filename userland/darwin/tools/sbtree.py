@@ -4,21 +4,22 @@ waitstack=sbfull (userland/src/inject.c: "darwin: sbstack TURN SAMPLE PART:" lin
 main thread, innermost first).
 
 The samples of every turn (or of the TURNs named) are put together; each function is named through the dyld shared
-cache (ipsw dyld a2s, its --cache file beside the names already found, sbtree.json), and frames are merged by function,
-not by address. Printed:
+cache (dscnames.py reads them from its files; those already found are kept in sbtree.json), and frames are merged by
+function, not by address. Printed:
 
   top down     the tree from where the samples part in (the frames all of them share, from the run loop in, said
                once on top), a function's samples (inclusive) as a share of all, those under MIN_PERCENT (3) left out
   self         where the samples stood, innermost function, the most first
 
 The snapshots bench keeps (BENCH_FOLLOW_KEEP=1) are read too, each line once, as frames.py does.
-Environment: DSC (default ~/ios27/dyld/dyld_shared_cache_arm64e), SBTREE_CACHE (default sbtree.a2s beside this
-tool's names file in $TMPDIR)."""
-import collections, concurrent.futures, glob, json, os, re, subprocess, sys
+Environment: DSC (default ~/ios27/dyld/dyld_shared_cache_arm64e)."""
+import collections, glob, json, os, re, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dscnames import Names
 
 DSC = os.environ.get('DSC', os.path.expanduser('~/ios27/dyld/dyld_shared_cache_arm64e'))
 TMP = os.environ.get('TMPDIR', '/tmp')
-A2S_CACHE = os.environ.get('SBTREE_CACHE', os.path.join(TMP, 'sbtree.a2s'))
 NAMES = os.path.join(TMP, 'sbtree.json')
 
 
@@ -33,30 +34,18 @@ def lines_of(path):
                     yield line
 
 
-def a2s(frame):
-    out = subprocess.run(['ipsw', 'dyld', 'a2s', DSC, '0x' + frame, '--cache', A2S_CACHE],
-                         capture_output=True, text=True).stdout
-    m = re.search(r'^0x[0-9a-f]+: (.*?)(?: \+ \d+)?$', out, re.M)
-    return m.group(1) if m else frame
-
-
 def name_all(frames, names):
-    """the cache's addresses not named yet, eight ipsw at a time (some 0.7 s each, with its cache file made)"""
+    """the cache's addresses not named yet"""
     todo = sorted({f for f in frames if re.fullmatch(r'[0-9a-f]+', f) and f not in names})
     if todo:
-        print(f'sbtree.py: naming {len(todo)} addresses', file=sys.stderr)
-        with concurrent.futures.ThreadPoolExecutor(8) as pool:
-            for f, n in zip(todo, pool.map(a2s, todo)):
-                names[f] = n
+        cache = Names(DSC)
+        for f in todo:
+            names[f] = ' in '.join(cache.name(int(f, 16)) or (f,))
 
 
 def name_of(frame, names):
-    """a frame's function: the cache's address named by ipsw, a library's own offset as it is"""
-    if not re.fullmatch(r'[0-9a-f]+', frame):
-        return re.sub(r'\+[0-9a-f]+$', '', frame)
-    if frame not in names:
-        names[frame] = a2s(frame)
-    return names[frame]
+    """a frame's function: the cache's address by its name, a library's own offset as it is"""
+    return names.get(frame) or re.sub(r'\+[0-9a-f]+$', '', frame)
 
 
 def main():
