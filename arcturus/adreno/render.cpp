@@ -1,8 +1,7 @@
-// A draw's packets (render.hpp's encode and encodeInPass), and a pass's draws run tile by tile (encodeGmem), as compute.cpp
-// encodes a dispatch: the refusals first, by name, then the table, then the stream group by group under render::Options'
-// switches. The register sequence is turnip's with fd6 as the second witness (render.hpp's file comment names the
-// functions); every value here cites the line it was read at. On this machine the fake GPU (fake_gpu.cpp) holds the
-// stream together; on a phone arcturus-engine-probe measures it.
+// A draw checked and made into numbers (render.hpp's encode and encodeInPass), and a pass's draws run tile by tile
+// (encodeGmem), as compute.cpp encodes a dispatch: the refusals first, by name, then the table, then what draw_packets.hpp
+// writes the packets from. On this machine the fake GPU (fake_gpu.cpp) holds the stream together; on a phone
+// arcturus-engine-probe measures it.
 //
 // SPDX-License-Identifier: MIT
 #include "core/render.hpp"
@@ -12,6 +11,7 @@
 #include <cstring>
 
 #include "adreno/a6xx.hpp"
+#include "adreno/draw_packets.hpp"
 #include "core/texture.hpp"
 #include "adreno/packets.hpp"
 #include "core/refusal.hpp"
@@ -23,6 +23,13 @@ namespace {
 
 using namespace a6xx;
 using namespace packets;
+using draw_packets::kCopiesAt;
+using draw_packets::kFsSamplersAt;
+using draw_packets::kFsTexturesAt;
+using draw_packets::kIbosAt;
+using draw_packets::kVsSamplersAt;
+using draw_packets::kVsTexturesAt;
+using draw_packets::VertexFetch;
 using refusal::n;
 using refusal::refuse;
 
@@ -38,29 +45,6 @@ struct StageNameOf {
 std::string operator+(StageNameOf a, const char* b) { return std::string(stageName(a.s)) + b; }
 std::string operator+(const std::string& a, StageNameOf b) { return a + stageName(b.s); }
 
-// CP_LOAD_STATE6_GEOM for the vertex stage's loads, _FRAG for the fragment stage's (tu6_stage2opcode, tu_shader.cc:1349;
-// fd6_stage2opcode, fd6_emit.h:331-334): the program from GPU memory (ST6_SHADER, 128-byte units) or constants in
-// the packet (ST6_CONSTANTS, vec4 units, the two address words zero as Mesa writes them)
-uint32_t loadOpcode(const Stage& s) { return s.kind == kStageVertex ? uint32_t(CP_LOAD_STATE6_GEOM) : uint32_t(CP_LOAD_STATE6_FRAG); }
-a6xx_state_block shaderBlock(const Stage& s) { return s.kind == kStageVertex ? SB6_VS_SHADER : SB6_FS_SHADER; }
-
-void loadIndirect(pm4::Stream& st, const Stage& s, a6xx_state_type type, uint32_t dstOff, uint32_t units, uint64_t from) {
-    uint32_t w[3] = {loadState6_0(dstOff, type, SS6_INDIRECT, shaderBlock(s), units), CP_LOAD_STATE6_1_EXT_SRC_ADDR(uint32_t(from)),
-                     CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(uint32_t(from >> 32))};
-    st.packet(loadOpcode(s), w, 3);
-}
-
-void loadDirect(pm4::Stream& st, const Stage& s, a6xx_state_type type, uint32_t dstOff, uint32_t units, const uint32_t* data, uint32_t dwords) {
-    static thread_local std::vector<uint32_t> w;   // (kept: a new one was an allocation for every load, several a draw)
-    w.clear();
-    w.reserve(3 + dwords);
-    w.push_back(loadState6_0(dstOff, type, SS6_DIRECT, shaderBlock(s), units));
-    w.push_back(0);
-    w.push_back(0);
-    w.insert(w.end(), data, data + dwords);
-    st.packet(loadOpcode(s), w.data(), uint32_t(w.size()));
-}
-
 // The colour target as RB_MRT[0], SP_FS_MRT_REG[0] and the sRGB registers name it, off the Texture's own fields: the
 // format's .rb column is its .tex one for every served format (fd6_format_table.c's VTC rows: RGBA8 :163, BGRA8 :174,
 // R32Uint :132, R32Float :136, RGBA16F :249, RGBA32F :284, so FormatInfo::fmt6 and swap are the colour ones too), the
@@ -69,15 +53,9 @@ void loadDirect(pm4::Stream& st, const Stage& s, a6xx_state_type type, uint32_t 
 // (r3d_dst, tu_clear_blit.cc:1400). COLOR_UINT/SINT for the pure-integer formats (fd6_view.c:415-418). (texture.hpp
 // declares no method for this; texture_test holds the same fields through the same encoders to the 64x64 literals.)
 struct MrtWords {
-    uint32_t bufInfo, pitch, arrayPitch, baseLo, baseHi, baseGmem, spFsMrtReg;
+    draw_packets::Colour words;
     bool srgb;
-    uint32_t flagLo = 0, flagHi = 0, flagPitch = 0;   // a compressed target's flag buffer (RB_MRT_FLAG_BUFFER), 0 for a linear one
 };
-
-// the format RB_MRT_BUF_INFO names (GRAS_LRZ_MRT_BUF_INFO_0 repeats attachment 0's)
-a6xx_format mrtFormatOf(uint32_t bufInfo) {
-    return a6xx_format((bufInfo & A6XX_RB_MRT_BUF_INFO_COLOR_FORMAT__MASK) >> A6XX_RB_MRT_BUF_INFO_COLOR_FORMAT__SHIFT);
-}
 
 // (at mip level LEVEL: its address and its pitch -- fdl6_view_init's base_miplevel, the RB told the level alone)
 MrtWords mrtWords(const Texture& t, uint32_t level, uint32_t slice = 0) {
@@ -88,21 +66,20 @@ MrtWords mrtWords(const Texture& t, uint32_t level, uint32_t slice = 0) {
     const uint64_t base = t.levelAddress(level) + (slice != 0 ? uint64_t(slice) * t.sliceBytes() : 0);
     // (a compressed one tiled, its components WZYX whatever the format's swap: "CCU ignores swap and always uses WZYX
     // when tiled", fd6_pipe2swap in fd6_format_table.c:370-375, which is what the sampled view reads it with)
-    m.bufInfo = rbMrtBufInfo(colorFmt(f), t.compressed() ? TILE6_3 : TILE6_LINEAR, t.compressed() ? WZYX : f.swap);
+    m.words.info = rbMrtBufInfo(colorFmt(f), t.compressed() ? TILE6_3 : TILE6_LINEAR, t.compressed() ? WZYX : f.swap);
     if (t.compressed()) {
         // its flag buffer, as tu6_emit_mrt / fd6 emit_mrt write it (fd6_view.c's FLAG_BUFFER_PITCH: the pitch, the layer
         // size over 4); RB_RENDER_CNTL.FLAG_MRTS turns its use on -- in a tile too, where turnip writes the same words
         // (tu6_emit_mrt and tu6_emit_render_cntl serve both modes)
-        m.flagLo = uint32_t(t.flagAddress());
-        m.flagHi = uint32_t(t.flagAddress() >> 32);
-        m.flagPitch = A6XX_RB_MRT_FLAG_BUFFER_PITCH_PITCH(t.flagPitch()) | A6XX_RB_MRT_FLAG_BUFFER_PITCH_ARRAY_PITCH(t.flagLayerSize() >> 2);
+        m.words.flagLo = uint32_t(t.flagAddress());
+        m.words.flagHi = uint32_t(t.flagAddress() >> 32);
+        m.words.flagPitch = A6XX_RB_MRT_FLAG_BUFFER_PITCH_PITCH(t.flagPitch()) | A6XX_RB_MRT_FLAG_BUFFER_PITCH_ARRAY_PITCH(t.flagLayerSize() >> 2);
     }
-    m.pitch = rbMrtPitch(uint32_t(L.pitch));
-    m.arrayPitch = rbMrtArrayPitch(uint32_t(t.buffer()->length()));
-    m.baseLo = uint32_t(base);
-    m.baseHi = uint32_t(base >> 32);
-    m.baseGmem = 0;
-    m.spFsMrtReg = spFsMrtReg(colorFmt(f), f.element == kElemInt, f.element == kElemUint);
+    m.words.pitch = rbMrtPitch(uint32_t(L.pitch));
+    m.words.layer = rbMrtArrayPitch(uint32_t(t.buffer()->length()));
+    m.words.lo = uint32_t(base);
+    m.words.hi = uint32_t(base >> 32);
+    m.words.shader = spFsMrtReg(colorFmt(f), f.element == kElemInt, f.element == kElemUint);
     m.srgb = f.srgb;
     return m;
 }
@@ -330,17 +307,6 @@ const VertexFormatInfo* vertexFormatInfo(VertexFormat f) {
 
 // What the vertex fetch registers get: decode entry n per [[attribute(n)]] up to the highest one the VS reads (holes
 // zero, as turnip writes them), fetch entry b per Metal buffer index used.
-struct VertexFetch {
-    uint32_t count = 0;            // VFD_CONTROL_0.FETCH_CNT = DECODE_CNT (turnip writes both as the attribute count)
-    uint32_t decode[kMaxVertexAttributes] = {};
-    uint32_t stepRate[kMaxVertexAttributes] = {};
-    uint32_t dest[kMaxVertexAttributes] = {};
-    uint32_t usedMask = 0;
-    uint64_t base[kMaxVertexBuffers] = {};
-    uint32_t size[kMaxVertexBuffers] = {};
-    uint32_t stride[kMaxVertexBuffers] = {};
-};
-
 bool vertexFetch(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, const Bindings& b, VertexFetch* f, std::string* why) {
     if (f->count != 0) {
         std::memset(f->decode, 0, f->count * sizeof(f->decode[0]));
@@ -448,24 +414,19 @@ namespace {
 // slot without a sampler zeros, dummy_sampler) -- compute's rule (compute.cpp), the table in the pass's kTableFsAt.
 // Every prefetch's slots must name a loaded texture and a bound sampler: the prefetch reads them before the FS's
 // first instruction, and a slot past the count would be a stale descriptor.
-constexpr uint32_t kFsTexConstAt = kTableFsAt;                       // kMaxDrawTextureSlots * 64 = 1024 bytes, 64-aligned
-constexpr uint32_t kFsTexSampAt = kTableFsAt + kMaxDrawTextureSlots * 64;  // kMaxDrawTextureSlots * 16 = 256 bytes
 // The VS's, the same group into SB6_VS_TEX by CP_LOAD_STATE6_GEOM with SP_VS_TEX_* (fd6_texture.cc's VS_TEX): past the
-// FS's, as the VS's own part of the table is the 3D IBO table's (kGfxIboAt) and full with it.
-constexpr uint32_t kVsTexConstAt = kFsTexSampAt + kMaxDrawTextureSlots * 16;
-constexpr uint32_t kVsTexSampAt = kVsTexConstAt + kMaxDrawTextureSlots * 64;
-static_assert(kVsTexConstAt % 64 == 0 && kVsTexSampAt + kMaxDrawTextureSlots * 16 <= kTableFsAt + 4096, "the two stages' tables fit the FS's part of the pass's table");
+// FS's, as the VS's own part of the table is the 3D IBO table's (kIbosAt) and full with it.
+static_assert(kVsTexturesAt % 64 == 0 && kVsSamplersAt + kMaxDrawTextureSlots * 16 <= kTableFsAt + 4096, "the two stages' tables fit the FS's part of the pass's table");
 // ...and past them the copies of the constant ranges bound where the command processor cannot load from (PushedRange::copy)
-constexpr uint32_t kConstCopyAt = kVsTexSampAt + kMaxDrawTextureSlots * 16;
-constexpr uint32_t kConstCopyEnd = kTableFsAt + 4096;
-static_assert(kConstCopyAt % 16 == 0 && kConstCopyAt < kConstCopyEnd, "room for the constant copies, 16-aligned");
+constexpr uint32_t kCopiesEnd = kTableFsAt + 4096;
+static_assert(kCopiesAt % 16 == 0 && kCopiesAt < kCopiesEnd, "room for the constant copies, 16-aligned");
 
 // Each range to be copied a place in the table's copy room, in order; one that does not fit is read here instead (its
 // buffer's pages are this processor's to read, slowly). False with *why when that buffer is mapped nowhere.
 bool placeCopies(std::vector<PushedRange>* ranges, uint32_t* at, const Stage& stage, std::string* why) {
     for (PushedRange& r : *ranges) {
         if (!r.copy) continue;
-        if (*at + r.units * 16 <= kConstCopyEnd) {
+        if (*at + r.units * 16 <= kCopiesEnd) {
             r.copyAt = *at;
             *at += r.units * 16;
             continue;
@@ -656,7 +617,6 @@ bool uboDescriptors(const Stage& s, const Bindings& b, uint64_t program, std::ve
 // all graphics stages", tu_pipeline.cc:180-185), so a device buffer the VS and the FS both address at a Metal index must
 // be the same binding in both. Each slot below the stages' SSBO counts is a buffer view over the bound buffer past its
 // offset (compute's bufferIbo, 32-bit elements), every one of them bound; the table sits in the pass's kTableVsAt part.
-constexpr uint32_t kGfxIboAt = kTableVsAt;
 constexpr uint32_t kMaxGfxIbos = (kTableFsAt - kTableVsAt) / 64;
 static_assert(kMaxGfxIbos >= kMaxVertexBuffers, "the table holds an IBO per Metal buffer index");
 
@@ -707,12 +667,7 @@ bool gfxIbos(const Stage& vs, const Bindings& vsb, const Stage& fs, const Bindin
 // (tu6_blend_op, tu_util.h:288-291); MTLBlendFactor goes through the table below onto adreno_rb_blend_factor, the
 // way tu6_blend_factor maps Vulkan's (tu_util.h:246-271); MTLColorWriteMask's bits run Red 8 .. Alpha 1, the
 // component enable's Red 1 .. Alpha 8.
-struct BlendWords {
-    bool enabled;
-    uint32_t mrtControl, mrtBlendControl;
-};
-
-bool blendWords(const ColorBlend& b, const FormatInfo& f, BlendWords* out, std::string* why) {
+bool blendWords(const ColorBlend& b, const FormatInfo& f, draw_packets::Blend* out, std::string* why) {
     static const adreno_rb_blend_factor kFactor[] = {
         FACTOR_ZERO, FACTOR_ONE, FACTOR_SRC_COLOR, FACTOR_ONE_MINUS_SRC_COLOR, FACTOR_SRC_ALPHA, FACTOR_ONE_MINUS_SRC_ALPHA,
         FACTOR_DST_COLOR, FACTOR_ONE_MINUS_DST_COLOR, FACTOR_DST_ALPHA, FACTOR_ONE_MINUS_DST_ALPHA, FACTOR_SRC_ALPHA_SATURATE,
@@ -727,9 +682,7 @@ bool blendWords(const ColorBlend& b, const FormatInfo& f, BlendWords* out, std::
     for (uint32_t c = 0; c < 4; c++) {
         if (b.writeMask & (8u >> c)) components |= 1u << c;
     }
-    *out = BlendWords{};
-    out->enabled = b.enabled;
-    out->mrtControl = rbMrtControl(components);
+    out->control = rbMrtControl(components);
     if (!b.enabled) {
         return true;   // RB_MRT_BLEND_CONTROL 0 as turnip writes it for an attachment that does not blend
     }
@@ -746,14 +699,45 @@ bool blendWords(const ColorBlend& b, const FormatInfo& f, BlendWords* out, std::
     if (b.rgbOp > 4 || b.alphaOp > 4) {
         return refuse(why, "blend operation " + n(b.rgbOp > 4 ? b.rgbOp : b.alphaOp) + ": MTLBlendOperation runs Add 0 to Max 4");
     }
-    out->mrtControl |= A6XX_RB_MRT_CONTROL_BLEND | A6XX_RB_MRT_CONTROL_BLEND2;
-    out->mrtBlendControl = A6XX_RB_MRT_BLEND_CONTROL_RGB_SRC_FACTOR(kFactor[b.srcRgb]) |
+    out->control |= A6XX_RB_MRT_CONTROL_BLEND | A6XX_RB_MRT_CONTROL_BLEND2;
+    out->factors = A6XX_RB_MRT_BLEND_CONTROL_RGB_SRC_FACTOR(kFactor[b.srcRgb]) |
                            A6XX_RB_MRT_BLEND_CONTROL_RGB_BLEND_OPCODE(a3xx_rb_blend_opcode(b.rgbOp)) |
                            A6XX_RB_MRT_BLEND_CONTROL_RGB_DEST_FACTOR(kFactor[b.dstRgb]) |
                            A6XX_RB_MRT_BLEND_CONTROL_ALPHA_SRC_FACTOR(kFactor[b.srcAlpha]) |
                            A6XX_RB_MRT_BLEND_CONTROL_ALPHA_BLEND_OPCODE(a3xx_rb_blend_opcode(b.alphaOp)) |
                            A6XX_RB_MRT_BLEND_CONTROL_ALPHA_DEST_FACTOR(kFactor[b.dstAlpha]);
     return true;
+}
+
+// A stage's numbers for the packets; PUSHED holds what its ranges are named by
+void shaderOf(const Stage& s, const Bindings& b, const std::vector<PushedRange>& ranges, const std::vector<uint32_t>& ubos, uint64_t code,
+              const StageTextures& textures, std::vector<draw_packets::Range>* pushed, draw_packets::Shader* out) {
+    using draw_packets::Shader;
+    pushed->clear();
+    for (const PushedRange& r : ranges) pushed->push_back({r.from, {r.words.data(), r.words.size()}, r.offsetVec4, r.units, r.copy ? r.copyAt : 0u});
+    out->code = code;
+    if (s.k.pvtmemSize != 0) {
+        const PrivateMemory& pm = b.privateMemory;
+        out->privateAt = pm.address;
+        out->privatePerFiber = pm.perFiber;
+        out->privatePerSp = pm.perSp;
+        out->privatePerWave = pm.perWave;
+    }
+    out->immediates = {s.k.immediates, s.k.numImmediates};
+    out->immediatesAt = s.k.immediatesOffsetVec4;
+    out->ranges = {pushed->data(), pushed->size()};
+    out->ubos = {ubos.data(), ubos.size()};
+    out->instructions = s.k.instrlen;
+    out->constants = s.k.constlen;
+    out->samplers = s.k.numSamp;
+    out->buffers = s.k.numSsbos;
+    out->full = uint32_t(s.k.maxReg + 1);
+    out->half = uint32_t(s.k.maxHalfReg + 1);
+    out->branches = s.k.branchstackHw;
+    out->is = (s.k.mergedRegs ? Shader::kMerged : 0u) | (s.k.earlyPreamble ? Shader::kEarlyPreamble : 0u) | (s.k.doubleThreadsize ? Shader::kDoubled : 0u) |
+              (s.needFullQuad ? Shader::kWholeQuads : 0u) | (s.needPixlod ? Shader::kLods : 0u);
+    out->textures = textures.numTex;
+    out->textureSamplers = textures.numSamp;
 }
 
 // A draw, either WHOLE (its own pass: the batch start, the pass begin, the clears, the draw, the tail) or inside a pass
@@ -763,33 +747,25 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
                 const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram, uint64_t table, uint8_t* tableCpu, std::string* why,
                 const Options& oIn, bool whole, const GmemPlan* gmem = nullptr, bool afterFetch = false, pm4::Stream* statics = nullptr,
                 bool staticsCached = false) {
-    // (the state the program and pass alone decide: into STATICS when given, not at all when it is a group already --
-    // encodeInPass)
-    Options o = oIn;
-    // (the static groups' bisect, 01.12: blocks taken out of them, written with the draw's own words instead)
-    const uint32_t ex = statics != nullptr || staticsCached ? uint32_t(oIn.staticsExcludeLo) | uint32_t(oIn.staticsExcludeHi) << 8 : 0u;
-    if (staticsCached) {
-        o.zsNone = o.zsNone && (ex & kStaticsZs);
-        o.mrt = o.mrt && (ex & kStaticsMrt);
-        o.msaaOff = o.msaaOff && (ex & kStaticsMsaa);
-        o.renderCntl = o.renderCntl && (ex & kStaticsRenderCntl);
-        o.lrzOff = o.lrzOff && (ex & kStaticsLrz);
-        o.programConfig = o.programConfig && (ex & kStaticsProgramConfig);
-        o.vpc = o.vpc && (ex & kStaticsVpc);
-        o.fsInputs = o.fsInputs && (ex & kStaticsFsInputs);
-        o.fsOutputs = o.fsOutputs && (ex & kStaticsFsOutputs);
-    }
-    pm4::Stream& stat = statics != nullptr ? *statics : stream;
-    pm4::Stream& sZs = (ex & kStaticsZs) ? stream : stat;
-    pm4::Stream& sMrt = (ex & kStaticsMrt) ? stream : stat;
-    pm4::Stream& sMsaa = (ex & kStaticsMsaa) ? stream : stat;
-    pm4::Stream& sRenderCntl = (ex & kStaticsRenderCntl) ? stream : stat;
-    pm4::Stream& sLrz = (ex & kStaticsLrz) ? stream : stat;
-    pm4::Stream& sProgramConfig = (ex & kStaticsProgramConfig) ? stream : stat;
-    pm4::Stream& sPrograms = (ex & kStaticsPrograms) ? stream : stat;
-    pm4::Stream& sVpc = (ex & kStaticsVpc) ? stream : stat;
-    pm4::Stream& sFsInputs = (ex & kStaticsFsInputs) ? stream : stat;
-    pm4::Stream& sFsOutputs = (ex & kStaticsFsOutputs) ? stream : stat;
+    const Options& o = oIn;
+    // The blocks this draw writes. What the program and pass alone decide goes into STATICS when given, and is not written
+    // at all when it is a group already (encodeInPass), but for the blocks the bisect took out of the static groups (01.12),
+    // which stay with the draw's own words
+    using namespace draw_packets;
+    constexpr uint32_t kShared = kDepth | kColours | kSamples | kRenderControl | kLrz | kConfig | kVsCode | kFsCode | kVaryings | kFsInputs | kFsOutputs;
+    static_assert(kDepth == kStaticsZs && kColours == kStaticsMrt && kSamples == kStaticsMsaa && kRenderControl == kStaticsRenderCntl && kLrz == kStaticsLrz &&
+                  kConfig == kStaticsProgramConfig && kVsCode == kStaticsPrograms && kVaryings == kStaticsVpc && kFsInputs == kStaticsFsInputs &&
+                  kFsOutputs == kStaticsFsOutputs);
+    uint32_t kept = uint32_t(oIn.staticsExcludeLo) | uint32_t(oIn.staticsExcludeHi) << 8;
+    if (kept & kVsCode) kept |= kFsCode;
+    const uint32_t apart = statics != nullptr ? kShared & ~kept : 0u;
+    const auto when = [](bool on, uint32_t bits) { return on ? bits : 0u; };
+    uint32_t blocks = when(o.zsNone || pass.depth != nullptr, kDepth) | when(o.mrt, kColours) | when(o.msaaOff, kSamples) | when(o.renderCntl, kRenderControl) |
+                      when(o.lrzOff, kLrz) | when(o.programConfig, kConfig | kBuffers) | when(o.programVs, kVsCode | kVsConstants) |
+                      when(o.programFs, kFsCode | kFsConstants) | when(o.fsTextures, kFsTextures) | when(o.vsTextures, kVsTextures) | when(o.vfd, kFetch) |
+                      when(o.vpc, kVaryings) | when(o.fsInputs, kFsInputs) | when(o.fsOutputs, kFsOutputs) | when(o.rast, kRaster) |
+                      when(o.viewportScissor, kViewport) | when(o.blendZsa, kBlending);
+    if (staticsCached) blocks &= ~(kShared & ~kept);
     const Stage& vs = program.vs;
     const Stage& fs = program.fs;
     // A [[color(n)]] the pass has no attachment n for is written nowhere: Metal leaves that pipeline slot's format Invalid
@@ -820,7 +796,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         return false;
     }
     {
-        uint32_t copyAt = kConstCopyAt;
+        uint32_t copyAt = kCopiesAt;
         if (!placeCopies(&vsRanges, &copyAt, vs, why) || !placeCopies(&fsRanges, &copyAt, fs, why)) return false;
     }
     if (vs.k.constlen + fs.k.constlen > kMaxConstPipeline) {
@@ -933,7 +909,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     }
     const bool toCoverage = program.alphaToCoverage && floats0, toOne = program.alphaToOne && floats0;
     const uint32_t handedMask = activeColorMask | (toCoverage ? 1u : 0u);
-    BlendWords blends[kMaxColorOutputs] = {};
+    draw_packets::Blend blends[kMaxColorOutputs] = {};
     uint32_t blendMask = 0;
     for (uint32_t i = 0; i < numRt; i++) {
         if ((activeColorMask & (1u << i)) == 0) continue;   // RB_MRT_CONTROL 0: no components written, no blend
@@ -952,7 +928,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         if (!blendWords(cb, attachmentOf(pass, i).texture->info(), &blends[i], why)) {
             return i == 0 ? false : refuse(why, "colour attachment " + n(i) + ": " + *why);
         }
-        if (blends[i].enabled) blendMask |= 1u << i;
+        if (cb.enabled) blendMask |= 1u << i;
     }
     static thread_local StageTextures vsTex, fsTex;
     if (!stageTextures(vs, vsBindings, pass, &vsTex, why, gmem) || !stageTextures(fs, fsBindings, pass, &fsTex, why, gmem)) {
@@ -1085,7 +1061,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // Program needs none and the one linkProgram stored cannot disagree with the registers
     // (only the static state reads it: the varyings, the FS's inputs and outputs)
     Linkage link{};
-    if (!staticsCached || (ex & (kStaticsVpc | kStaticsFsInputs | kStaticsFsOutputs))) {
+    if (!staticsCached || (blocks & (kVaryings | kFsInputs | kFsOutputs)) != 0) {
         if (!render::link(vs, fs, &link, why)) {
             return false;
         }
@@ -1099,7 +1075,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         tableStart(tableCpu);
     }
     memset(tableCpu + kTableFbReadFlushAt, 0, 4);   // (the draw's own table: zero before the flush below writes it)
-    memcpy(tableCpu + kGfxIboAt, ibos.words, size_t(ibos.count) * 64);
+    memcpy(tableCpu + kIbosAt, ibos.words, size_t(ibos.count) * 64);
     /*
      * The slots the stages use, and no more: the table is a piece of a slab, zeroed as the slab was taken
      * (CommandQueue::takeBuffer) and written by this draw alone, and a stage reads only as many descriptors as its
@@ -1109,38 +1085,35 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     auto slots = [](const StageTextures& t) { return std::min<uint32_t>(std::max(t.numTex, t.numSamp), kMaxDrawTextureSlots); };
     const uint32_t fsSlots = slots(fsTex), vsSlots = slots(vsTex);
     if (fsSlots != 0) {
-        memcpy(tableCpu + kFsTexConstAt, fsTex.texWords, size_t(fsSlots) * sizeof fsTex.texWords[0]);
-        memcpy(tableCpu + kFsTexSampAt, fsTex.sampWords, size_t(fsSlots) * sizeof fsTex.sampWords[0]);
+        memcpy(tableCpu + kFsTexturesAt, fsTex.texWords, size_t(fsSlots) * sizeof fsTex.texWords[0]);
+        memcpy(tableCpu + kFsSamplersAt, fsTex.sampWords, size_t(fsSlots) * sizeof fsTex.sampWords[0]);
     }
     if (vsSlots != 0) {
-        memcpy(tableCpu + kVsTexConstAt, vsTex.texWords, size_t(vsSlots) * sizeof vsTex.texWords[0]);
-        memcpy(tableCpu + kVsTexSampAt, vsTex.sampWords, size_t(vsSlots) * sizeof vsTex.sampWords[0]);
+        memcpy(tableCpu + kVsTexturesAt, vsTex.texWords, size_t(vsSlots) * sizeof vsTex.texWords[0]);
+        memcpy(tableCpu + kVsSamplersAt, vsTex.sampWords, size_t(vsSlots) * sizeof vsTex.sampWords[0]);
     }
-    MrtWords mrts[kMaxColorOutputs] = {};
+    Colour colours[kMaxColorOutputs];
     uint32_t srgbMask = 0;
-    if (o.mrt) {
+    if ((blocks & kColours) != 0) {
         for (uint32_t i = 0; i < numRt; i++) {
             const Attachment a = ((o.deadMrt >> i) & 1) ? Attachment{} : attachmentOf(pass, i);
             const Texture* named = a.texture != nullptr ? a.texture : firstAttachment(pass) != pass.depth ? firstAttachment(pass) : nullptr;
             if (named == nullptr) {
                 const FormatInfo& rgba = *formatInfo(PixelFormat::kRGBA8Unorm);
                 const Texture& d = *pass.depth;
-                mrts[i] = MrtWords{rbMrtBufInfo(rgba.fmt6, TILE6_LINEAR, rgba.swap), rbMrtPitch(uint32_t(d.bytesPerRow())), rbMrtArrayPitch(uint32_t(d.buffer()->length())),
-                                   uint32_t(d.gpuAddress()), uint32_t(d.gpuAddress() >> 32), 0, spFsMrtReg(rgba.fmt6, false, false), false};
+                colours[i] = Colour{rbMrtBufInfo(rgba.fmt6, TILE6_LINEAR, rgba.swap), rbMrtPitch(uint32_t(d.bytesPerRow())), rbMrtArrayPitch(uint32_t(d.buffer()->length())),
+                                    uint32_t(d.gpuAddress()), uint32_t(d.gpuAddress() >> 32), 0, spFsMrtReg(rgba.fmt6, false, false)};
                 continue;
             }
-            mrts[i] = a.texture != nullptr ? mrtWords(*named, a.level, a.slice)
-                                           : mrtWords(*named, named == attachmentOf(pass, 0).texture ? attachmentOf(pass, 0).level : 0,
-                                                      named == attachmentOf(pass, 0).texture ? attachmentOf(pass, 0).slice : 0);
-            if (mrts[i].srgb && (activeColorMask & (1u << i)) != 0) srgbMask |= 1u << i;
-        }
-        // each attachment's bin in a pass drawn in tiles
-        for (uint32_t i = 0; gmem != nullptr && i < numRt; i++) {
-            if (attachmentOf(pass, i).texture != nullptr && ((o.deadMrt >> i) & 1) == 0) mrts[i].baseGmem = gmem->base[i];
+            const MrtWords m = a.texture != nullptr ? mrtWords(*named, a.level, a.slice)
+                                                    : mrtWords(*named, named == attachmentOf(pass, 0).texture ? attachmentOf(pass, 0).level : 0,
+                                                               named == attachmentOf(pass, 0).texture ? attachmentOf(pass, 0).slice : 0);
+            colours[i] = m.words;
+            if (m.srgb && (activeColorMask & (1u << i)) != 0) srgbMask |= 1u << i;
+            // its bin in a pass drawn in tiles
+            if (gmem != nullptr && a.texture != nullptr) colours[i].bin = gmem->base[i];
         }
     }
-    const a6xx_threadsize fsThreads = fs.k.doubleThreadsize ? THREAD128 : THREAD64;
-    const uint32_t* ij = fs.ijRegid;
 
     if (whole) {
         passStart(stream, W, H, table, o);
@@ -1173,554 +1146,102 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     const bool ordered = (fs.fbRead || o.fbReadOrderAll) && o.fbReadOrdered && gmem != nullptr;
     const bool orderedSysmem = fs.fbRead && o.fbReadOrderedSysmem && gmem == nullptr;
     const bool barrier = fs.fbRead && o.fbReadBarrier && (!ordered || !afterFetch);
-    // (the CACHE_INVALIDATE event goes down the pipeline behind the draws before it, as turnip's barrier has it -- its
-    // events, then the one wait: the home screen's main pass, 117 draws in 56 tiles, 18.19 ms with a wait before it as
-    // well, 17.57 without, its paths the same to the pixel, metal_gmem_cycle=0,1024@20)
-    if (barrier && gmem != nullptr) {
-        if (!o.fbReadBarrierLight) stream.waitForIdle();
-        event(stream, CACHE_INVALIDATE);
-        stream.waitForIdle();
-    }
-    if (barrier && gmem == nullptr) {
-        stream.waitForIdle();
-        eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, table + kTableFbReadFlushAt, kFbReadFlushValue, false);
-        waitForWord(stream, table + kTableFbReadFlushAt, kFbReadFlushValue);
-        event(stream, CACHE_INVALIDATE);
-        stream.waitForIdle();
-    }
-    // 4. no depth attachment (tu6_emit_zs :415-433; fd6 emit_zs(NULL), fd6_gmem.cc:231-247): RB_DEPTH_BUFFER_INFO
-    // DEPTH6_NONE with its pitches and bases 0, GRAS_SU_DEPTH_BUFFER_INFO 0, RB_STENCIL_INFO 0
-    // With one (tu6_emit_zs :437-475; fd6 emit_zs, fd6_gmem.cc:180-229): DEPTH6_32, the texture's pitch and layer size,
-    // its base, BASE_GMEM 0 in sysmem, the same format in GRAS_SU_DEPTH_BUFFER_INFO, the flag buffer 0 (no UBWC), no
-    // stencil. A6XX's RB_DEPTH_BUFFER_INFO has no tile field: the RB reads and writes depth TILE6_3, the only layout the
-    // hardware has for it (fd6_layout.c:157-164), which is how texture.cpp lays a Depth32Float texture out.
-    if (o.zsNone && pass.depth == nullptr) {
-        regs(sZs, REG_A6XX_RB_DEPTH_BUFFER_INFO, {A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_NONE), 0, 0, 0, 0, 0});
-        reg(sZs, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_NONE));
-        reg(sZs, REG_A6XX_RB_STENCIL_INFO, 0);
-    }
-    if (pass.depth != nullptr && (!staticsCached || (ex & kStaticsZs))) {
-        const Texture& d = *pass.depth;
-        // (a depth array's layer: that many tiled planes on, sliceBytes apart)
-        const uint64_t depthAt = d.levelAddress(pass.depthLevel) + uint64_t(pass.depthSlice) * d.sliceBytes();
-        // (in a tile the depths are in their bin, BASE_GMEM the plan's: tu6_emit_zs's tu_attachment_gmem_offset)
-        regs(sZs, REG_A6XX_RB_DEPTH_BUFFER_INFO,
-             {A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_32), A6XX_RB_DEPTH_BUFFER_PITCH(uint32_t(d.level(pass.depthLevel).pitch)),
-              A6XX_RB_DEPTH_BUFFER_ARRAY_PITCH(uint32_t(d.depthPlaneBytes())), uint32_t(depthAt), uint32_t(depthAt >> 32), gmem != nullptr ? gmem->depthBase : 0u});
-        reg(sZs, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_32));
-        regs(sZs, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {0, 0, 0});
+
+    // --- the packets, from here on numbers alone (draw_packets.hpp) ---
+    draw_packets::Draw d;
+    d.blocks = blocks;
+    d.apart = apart;
+    d.table = table;
+    static thread_local std::vector<Range> vsPushed, fsPushed;
+    shaderOf(vs, vsBindings, vsRanges, vsUbos, vsProgram, vsTex, &vsPushed, &d.vs);
+    shaderOf(fs, fsBindings, fsRanges, fsUbos, fsProgram, fsTex, &fsPushed, &d.fs);
+    Fragment fragment;
+    std::copy_n(fs.ijRegid, kIjCount, fragment.ij);
+    fragment.face = fs.faceRegid;
+    fragment.sample = fs.sampleIdRegid;
+    fragment.sampleMask = fs.sampleMaskInRegid;
+    fragment.coordinate = fs.fragCoordRegid;
+    fragment.coordinateMask = fs.fragcoordCompmask;
+    fragment.varyings = fs.totalIn;
+    fragment.depth = fs.depthRegid;
+    std::copy_n(fs.colorRegid, kMaxColorOutputs, fragment.colours);
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) fragment.half |= when(fs.colorHalf[i] != 0, 1u << i);
+    fragment.is = when(fs.perSamp != 0, Fragment::kPerSample) | when(fs.earlyTests != 0, Fragment::kTestedEarly) | when(fs.hasKill != 0, Fragment::kDiscards) |
+                  when(fs.prefetchEndOfQuad != 0, Fragment::kQuadsEnd);
+    fragment.prefetches = std::min(fs.numSamplerPrefetch, kMaxSamplerPrefetch);
+    std::copy_n(fs.prefetch, fragment.prefetches, fragment.prefetch);
+    d.fragment = &fragment;
+    d.fetch = &fetch;
+    d.link = &link;
+    // With a depth attachment (tu6_emit_zs :437-475; fd6 emit_zs, fd6_gmem.cc:180-229): the texture's pitch and layer size,
+    // its base -- a depth array's layer: that many tiled planes on, sliceBytes apart --, and in a tile the depths in their
+    // bin, BASE_GMEM the plan's (tu6_emit_zs's tu_attachment_gmem_offset)
+    Depth depth;
+    if (pass.depth != nullptr && (blocks & kDepth) != 0) {
+        const Texture& t = *pass.depth;
+        depth.at = t.levelAddress(pass.depthLevel) + uint64_t(pass.depthSlice) * t.sliceBytes();
+        depth.pitch = uint32_t(t.level(pass.depthLevel).pitch);
+        depth.layer = uint32_t(t.depthPlaneBytes());
+        depth.bin = gmem != nullptr ? gmem->depthBase : 0u;
         if (pass.stencil != nullptr) {
-            // the S8 plane as a separate stencil buffer (tu6_emit_zs's D32_SFLOAT_S8_UINT branch): SEPARATE_STENCIL, its
-            // pitch and layer, its base, BASE_GMEM 0; A6XX's RB_STENCIL_INFO has no tile field -- stencil is TILE6_3, as laid out
-            const uint64_t sb = d.gpuAddress() + d.stencilOffset();
-            regs(sZs, REG_A6XX_RB_STENCIL_INFO, {A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL, uint32_t(d.stencilPitch() >> 6), uint32_t(d.stencilPlaneBytes() >> 6),
-                                                    uint32_t(sb), uint32_t(sb >> 32), gmem != nullptr ? gmem->stencilBase : 0u});
-        } else {
-            reg(sZs, REG_A6XX_RB_STENCIL_INFO, 0);
+            depth.stencilAt = t.gpuAddress() + t.stencilOffset();
+            depth.stencilPitch = uint32_t(t.stencilPitch());
+            depth.stencilLayer = uint32_t(t.stencilPlaneBytes());
+            depth.stencilBin = gmem != nullptr ? gmem->stencilBase : 0u;
         }
+        d.depth = &depth;
     }
-    // 5. the colour target (tu6_emit_mrt, tu_cmd_buffer.cc:482-576; r3d_dst, tu_clear_blit.cc:1380-1408; fd6 emit_mrt,
-    // fd6_gmem.cc:60-147): RB_MRT[0]'s six registers as one pkt4 (BUF_INFO, PITCH, ARRAY_PITCH, BASE lo/hi, BASE_GMEM;
-    // a seventh would land in RB_MRT_CONTROL[1]), SP_FS_MRT_REG[0], the flag buffer's three words 0 (no UBWC; inert
-    // while RB_RENDER_CNTL.FLAG_MRTS is clear), GRAS_LRZ_MRT_BUF_INFO_0 the format, dither off, the sRGB bit in both
-    // copies, GRAS_MAX_LAYER_INDEX 0
-    // ...and RB_MRT[i] / SP_FS_MRT_REG[i] / the flag buffer for each further target the FS writes, the sRGB bit of each
-    // in both copies (SRGB_MRTn is bit n in both registers)
-    if (o.mrt) {
-        for (uint32_t i = 0; i < numRt; i++) {
-            const MrtWords& m = mrts[i];
-            regs(sMrt, regRbMrt(REG_A6XX_RB_MRT_BUF_INFO, i), {m.bufInfo, m.pitch, m.arrayPitch, m.baseLo, m.baseHi, m.baseGmem});
-            reg(sMrt, regSpFsMrtReg(i), m.spFsMrtReg);
-            regs(sMrt, regRbMrtFlagBuffer(REG_A6XX_RB_MRT_FLAG_BUFFER_ADDR, i), {m.flagLo, m.flagHi, m.flagPitch});
-        }
-        reg(sMrt, REG_A6XX_GRAS_LRZ_MRT_BUF_INFO_0, A6XX_GRAS_LRZ_MRT_BUF_INFO_0_COLOR_FORMAT(mrtFormatOf(mrts[0].bufInfo)));
-        reg(sMrt, REG_A6XX_RB_DITHER_CNTL, 0);
-        reg(sMrt, REG_A6XX_RB_SRGB_CNTL, srgbMask);
-        reg(sMrt, REG_A6XX_SP_SRGB_CNTL, srgbMask);
-        reg(sMrt, REG_A6XX_GRAS_MAX_LAYER_INDEX, 0);
+    d.colours = {colours, (blocks & kColours) != 0 ? numRt : 0u};
+    d.blends = blends;
+    d.viewport = vp;
+    d.scissor = sc;
+    d.width = W;
+    d.height = H;
+    std::copy_n(draw.blendColor, 4, d.blendColour);
+    if (draw.bias.any()) {
+        d.biasSlope = draw.bias.slope;
+        d.bias = draw.bias.constant;
+        d.biasClamp = draw.bias.clamp;
     }
-    // 6. one sample (tu6_emit_msaa, tu_cmd_buffer.cc:892-910; fd6 emit_msaa, fd6_gmem.cc:1037-1061): RAS_MSAA_CNTL 0 and
-    // DEST_MSAA_CNTL MSAA_DISABLE in the three blocks, the sample-location configs 0 (fd6_context.cc:300-306),
-    // RB_BLIT_GMEM_MSAA_CNTL 0 (fd6's)
-    // ...or a multisample pass's count in all three blocks without MSAA_DISABLE, as tu6_emit_msaa writes it: the GRAS
-    // covers samples, the RB writes each covered one, the FS still runs once a pixel (no sample shading). The sample
-    // configs stay 0, the standard locations (tu6_emit_sample_locations without custom ones).
-    if (o.msaaOff) {
-        const a3xx_msaa_samples m = samples == 4 ? MSAA_FOUR : samples == 2 ? MSAA_TWO : MSAA_ONE;
-        regs(sMsaa, REG_A6XX_SP_TP_RAS_MSAA_CNTL, {A6XX_SP_TP_RAS_MSAA_CNTL_SAMPLES(m),
-                                                    m == MSAA_ONE ? A6XX_SP_TP_DEST_MSAA_CNTL_MSAA_DISABLE : A6XX_SP_TP_DEST_MSAA_CNTL_SAMPLES(m)});
-        reg(sMsaa, REG_A6XX_SP_TP_SAMPLE_CONFIG, 0);
-        regs(sMsaa, REG_A6XX_GRAS_RAS_MSAA_CNTL, {A6XX_GRAS_RAS_MSAA_CNTL_SAMPLES(m),
-                                                   m == MSAA_ONE ? A6XX_GRAS_DEST_MSAA_CNTL_MSAA_DISABLE : A6XX_GRAS_DEST_MSAA_CNTL_SAMPLES(m), 0});   // ..., GRAS_SAMPLE_CONFIG
-        regs(sMsaa, REG_A6XX_RB_RAS_MSAA_CNTL, {A6XX_RB_RAS_MSAA_CNTL_SAMPLES(m),
-                                                 m == MSAA_ONE ? A6XX_RB_DEST_MSAA_CNTL_MSAA_DISABLE : A6XX_RB_DEST_MSAA_CNTL_SAMPLES(m), 0});       // ..., RB_SAMPLE_CONFIG
-        reg(sMsaa, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, 0);
+    using Is = draw_packets::Draw;
+    d.is = when(pass.depth != nullptr, Is::kHasDepth) | when(depthTest, Is::kDepthTest) | when(draw.depth.write, Is::kDepthWrite) |
+           when(draw.depthClamp, Is::kDepthClamp) | when(st.enabled, Is::kStencil) | when(draw.bias.any(), Is::kBias) | when(draw.outlined, Is::kOutlined) |
+           when(!program.rasterizes, Is::kDiscarded) | when(dual, Is::kDual) | when(toCoverage, Is::kToCoverage) | when(toOne, Is::kToOne) |
+           when(o.visCullUse, Is::kByVisibility) | when(o.renderCntlZero, Is::kNoCacheLines) | when(draw.visibilityReset, Is::kCountFromZero);
+    d.barrier = !barrier ? Is::kNoBarrier : gmem == nullptr ? Is::kMemory : o.fbReadBarrierLight ? Is::kTile : Is::kTileHeavy;
+    d.order = ordered ? Is::kOrderInTile : orderedSysmem ? Is::kOrderInMemory : Is::kNoOrder;
+    d.samples = samples;
+    d.targets = numRt;
+    d.outputs = numOut;
+    d.srgb = srgbMask;
+    d.written = handedMask;
+    d.blended = blendMask;
+    d.ibos = ibos.count;
+    d.cull = draw.cullMode;
+    d.winding = draw.winding;
+    d.vertexId = vs.vertexIdRegid;
+    d.instanceId = vs.instanceIdRegid;
+    d.params = vs.k.driverParamsOffsetVec4;
+    d.primitive = prim;
+    d.count = draw.vertexCount;
+    d.instances = draw.instanceCount;
+    d.start = draw.indexBuffer != nullptr ? uint32_t(draw.baseVertex) : draw.vertexStart;
+    d.baseInstance = draw.baseInstance;
+    if (draw.indexBuffer != nullptr) {
+        d.indices = draw.indexBuffer->gpuAddress() + draw.indexOffset;
+        d.indexSize = indexSize;
+        d.maxIndices = uint32_t(maxIndices);
     }
-    // 7. RB_RENDER_CNTL: CCUSINGLECACHELINESIZE 2 in both pipelines (tu_cmd_buffer.cc:633-693; fd6_gmem.cc:531-552), 0 in
-    // r3d_dst (tu_clear_blit.cc:1408) -- renderCntlZero for the bisect. A plain type-4: has_cp_reg_write is false here.
-    if (o.renderCntl) {
-        uint32_t flagMrts = 0;
-        for (uint32_t i = 0; i < numRt; i++) flagMrts |= mrts[i].flagPitch != 0 ? 1u << i : 0u;
-        reg(sRenderCntl, REG_A6XX_RB_RENDER_CNTL, o.renderCntlZero ? 0u : rbRenderCntlSysmem() | A6XX_RB_RENDER_CNTL_FLAG_MRTS(flagMrts));
+    if (indirect) d.arguments = draw.indirect->gpuAddress() + draw.indirectOffset;
+    if (draw.visibilityMode != 0) d.counted = draw.visibility->gpuAddress() + draw.visibilityOffset;
+    d.compare = draw.depth.compare;
+    if (st.enabled) {
+        d.front = st.front;
+        d.back = st.back;
+        d.frontReference = st.frontReference;
+        d.backReference = st.backReference;
     }
-    // 8. LRZ off (tu_lrz.cc:936-944 via a zero state; r3d :1622-1623; fd6 build_lrz with no zsbuf, fd6_emit.cc:262-270)
-    // and fd6's zeroed LRZ buffer registers (emit_lrz, fd6_gmem.cc:250-260): BASE (2), PITCH, FAST_CLEAR_BUFFER_BASE (2)
-    if (o.lrzOff) {
-        reg(sLrz, REG_A6XX_GRAS_LRZ_CNTL, 0);
-        reg(sLrz, REG_A6XX_RB_LRZ_CNTL, 0);
-        regs(sLrz, REG_A6XX_GRAS_LRZ_BUFFER_BASE, {0, 0, 0, 0, 0});
-    }
-    // 9. program config (tu6_emit_program_config, tu_pipeline.cc:1272-1300; fd6 setup_config_stateobj, fd6_program.cc:
-    // 400-458): HLSQ_INVALIDATE_CMD for the five graphics stages and the 3D IBOs, then SP_xS_CONFIG / HLSQ_xS_CNTL per
-    // stage with HS, DS and GS off (NTEX = NSAMP = num_samp = 0; CONSTLEN in the field's units of 4 vec4, the FS's 0 is
-    // ENABLED alone), SP_IBO_COUNT 0 (fd6's nibo(fs))
-    if (o.programConfig) {
-        reg(sProgramConfig, REG_A6XX_HLSQ_INVALIDATE_CMD,
-            A6XX_HLSQ_INVALIDATE_CMD_VS_STATE | A6XX_HLSQ_INVALIDATE_CMD_HS_STATE | A6XX_HLSQ_INVALIDATE_CMD_DS_STATE |
-                A6XX_HLSQ_INVALIDATE_CMD_GS_STATE | A6XX_HLSQ_INVALIDATE_CMD_FS_STATE | A6XX_HLSQ_INVALIDATE_CMD_GFX_IBO);
-        reg(sProgramConfig, REG_A6XX_SP_VS_CONFIG, spXsConfig(vs.k.numSamp, vs.k.numSamp, vs.k.numSsbos));
-        reg(sProgramConfig, REG_A6XX_HLSQ_VS_CNTL, hlsqVsCntl(vs.k.constlen));
-        reg(sProgramConfig, REG_A6XX_SP_HS_CONFIG, 0);
-        reg(sProgramConfig, REG_A6XX_HLSQ_HS_CNTL, 0);
-        reg(sProgramConfig, REG_A6XX_SP_DS_CONFIG, 0);
-        reg(sProgramConfig, REG_A6XX_HLSQ_DS_CNTL, 0);
-        reg(sProgramConfig, REG_A6XX_SP_GS_CONFIG, 0);
-        reg(sProgramConfig, REG_A6XX_HLSQ_GS_CNTL, 0);
-        reg(sProgramConfig, REG_A6XX_SP_FS_CONFIG, spXsConfig(fs.k.numSamp, fs.k.numSamp, fs.k.numSsbos));
-        reg(sProgramConfig, REG_A6XX_HLSQ_FS_CNTL, hlsqFsCntl(fs.k.constlen));
-    }
-    // the 3D IBO table's count (fd6's nibo(fs); here the larger of the two stages', the table being one), and the table
-    // itself: CP_LOAD_STATE6 (the plain opcode) of ST6_SHADER into SB6_IBO, as both witnesses load it (tu_pipeline.cc:
-    // 183, fd6_image.cc:308-335 -- bindless there, from the table here, the SP_CS_IBO way), then SP_IBO at it
-    // (how many and where: the draw's bindings and its own table -- STREAM, never STATICS, and for a draw whose static
-    // state is a group already as well)
-    if (oIn.programConfig) {
-        reg(stream, REG_A6XX_SP_IBO_COUNT, ibos.count);
-        if (ibos.count != 0) {
-            uint32_t w[3] = {loadState6_0(0, ST6_SHADER, SS6_INDIRECT, SB6_IBO, ibos.count), CP_LOAD_STATE6_1_EXT_SRC_ADDR(uint32_t(table + kGfxIboAt)),
-                             CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(uint32_t((table + kGfxIboAt) >> 32))};
-            stream.packet(CP_LOAD_STATE6, w, 3);
-            reg64(stream, REG_A6XX_SP_IBO, table + kGfxIboAt);
-        }
-    }
-    // 10. the two programs (tu6_emit_xs, tu_shader.cc:1238-1356; fd6_emit_shader, fd6_program.cc:100-245): CTRL_REG0 (the
-    // VS's MERGEDREGS is bit 20 and it has no THREADSIZE; the FS's has THREADSIZE, VARYING, UNK24 always, MERGEDREGS bit
-    // 31), INSTRLEN, the 7-register OBJ_START block with the private memory's address and layout (zeros for a stage with
-    // none), HW_STACK_OFFSET the per-SP size as turnip writes it (tu_shader.cc:1328-1338), the ST6_SHADER
-    // preload of min(instrlen, 127) units from the 128-byte aligned program, the immediates as compute uploads them
-    // (ST6_CONSTANTS, direct, at immediatesOffsetVec4)
-    // ... then the pushed constant ranges, indirect, as compute uploads them (fd6_emit_user_consts / tu6_emit_xs's ranges,
-    // tu_shader.cc:1397-1421) into the stage's own block
-    auto programOf = [&](const Stage& s, const Bindings& b, const std::vector<PushedRange>& ranges, const std::vector<uint32_t>& ubos, uint64_t address,
-                         uint32_t ctrlReg0, uint32_t regCtrl0, uint32_t regInstrlen, uint32_t regObjFirstExec, uint32_t regHwStackOffset) {
-        if (!staticsCached || (ex & kStaticsPrograms)) {
-            reg(sPrograms, regCtrl0, ctrlReg0);
-            reg(sPrograms, regInstrlen, s.k.instrlen);
-            // (the CS's field helpers: the VS's and the FS's registers lay their fields out the same, and tu6_emit_xs writes
-            // every stage's through the VS's)
-            const PrivateMemory pm = s.k.pvtmemSize != 0 ? b.privateMemory : PrivateMemory{};
-            regs(sPrograms, regObjFirstExec,
-                 {0, uint32_t(address), uint32_t(address >> 32), A6XX_SP_CS_PVT_MEM_PARAM_MEMSIZEPERITEM(pm.perFiber), uint32_t(pm.address),
-                  uint32_t(pm.address >> 32), A6XX_SP_CS_PVT_MEM_SIZE_TOTALPVTMEMSIZE(pm.perSp) | (pm.perWave ? A6XX_SP_CS_PVT_MEM_SIZE_PERWAVEMEMLAYOUT : 0u)});
-            reg(sPrograms, regHwStackOffset, A6XX_SP_CS_PVT_MEM_HW_STACK_OFFSET_OFFSET(pm.perSp));
-            loadIndirect(sPrograms, s, ST6_SHADER, 0, std::min(s.k.instrlen, kInstrCacheSize), address);
-            if (s.k.numImmediates != 0) {
-                static thread_local std::vector<uint32_t> imm;
-                imm.assign(s.k.immediates, s.k.immediates + s.k.numImmediates);
-                imm.resize((imm.size() + 3) & ~size_t(3), 0);
-                loadDirect(sPrograms, s, ST6_CONSTANTS, s.k.immediatesOffsetVec4, uint32_t(imm.size() / 4), imm.data(), uint32_t(imm.size()));
-            }
-        }
-        for (const PushedRange& r : ranges) {
-            if (r.copy) {
-                // (the copy landed before the load reads it: CP_WAIT_MEM_WRITES, then the micro engine caught up, as
-                // turnip waits after its own CP_MEM_TO_MEM)
-                stream.memcpy(table + r.copyAt, r.from, r.units * 4);
-                stream.packet(pm4::kWaitMemWrites, nullptr, 0);
-                stream.waitForMe();
-                loadIndirect(stream, s, ST6_CONSTANTS, r.offsetVec4, r.units, table + r.copyAt);
-            } else if (!r.words.empty()) {
-                loadDirect(stream, s, ST6_CONSTANTS, r.offsetVec4, r.units, r.words.data(), uint32_t(r.words.size()));
-            } else {
-                loadIndirect(stream, s, ST6_CONSTANTS, r.offsetVec4, r.units, r.from);
-            }
-        }
-        // the UBO descriptors from the packet, before the constants in Gallium's order (fd6_emit_user_consts :332-337;
-        // the two loads do not overlap, so the order is the witness's and nothing more)
-        if (!ubos.empty()) {
-            loadDirect(stream, s, ST6_UBO, 0, uint32_t(ubos.size() / 2), ubos.data(), uint32_t(ubos.size()));
-        }
-    };
-    if (o.programVs) {
-        programOf(vs, vsBindings, vsRanges, vsUbos, vsProgram, spVsCtrlReg0(uint32_t(vs.k.maxReg + 1), uint32_t(vs.k.maxHalfReg + 1), vs.k.branchstackHw, vs.k.mergedRegs, vs.k.earlyPreamble),
-                  REG_A6XX_SP_VS_CTRL_REG0, REG_A6XX_SP_VS_INSTRLEN, REG_A6XX_SP_VS_OBJ_FIRST_EXEC_OFFSET, REG_A6XX_SP_VS_PVT_MEM_HW_STACK_OFFSET);
-    }
-    // 10a. the VS's driver params, every draw since they are the draw's own (tu6_emit_vs_params, tu_cmd_buffer.cc:
-    // 6135-6205: one vec4 of draw id, vertex offset, first instance, 0). The AIR front end reads Metal's [[base_vertex]]
-    // as first_vertex and makes [[instance_id]] the hardware's zero-based id plus base_instance, so a VS with either
-    // reads these; the vertex offset is the one VFD_INDEX_OFFSET adds, the base vertex of an indexed draw or the
-    // vertex start of the other kind, as Vulkan's firstVertex is.
-    if (vs.k.driverParamsOffsetVec4 >= 0) {
-        const uint32_t params[4] = {0, draw.indexBuffer != nullptr ? uint32_t(draw.baseVertex) : draw.vertexStart, draw.baseInstance, 0};
-        loadDirect(stream, vs, ST6_CONSTANTS, uint32_t(vs.k.driverParamsOffsetVec4), 1, params, 4);
-    }
-    if (o.programFs) {
-        programOf(fs, fsBindings, fsRanges, fsUbos, fsProgram,
-                  spFsCtrlReg0(uint32_t(fs.k.maxReg + 1), uint32_t(fs.k.maxHalfReg + 1), fs.k.branchstackHw, fsThreads, fs.totalIn != 0, fs.needFullQuad != 0,
-                               fs.needPixlod != 0, fs.k.earlyPreamble, fs.k.mergedRegs),
-                  REG_A6XX_SP_FS_CTRL_REG0, REG_A6XX_SP_FS_INSTRLEN, REG_A6XX_SP_FS_OBJ_FIRST_EXEC_OFFSET, REG_A6XX_SP_FS_PVT_MEM_HW_STACK_OFFSET);
-    }
-    // 10b. the FS's textures and samplers, Gallium's FS_TEX group in its order (fd6_texture.cc:593-687): the samplers into
-    // SB6_FS_TEX as ST6_SHADER (16 bytes a unit), their pointer, the textures as ST6_CONSTANTS (64), their pointer, the
-    // count; SP_FS_TEX_COUNT 0 without textures, so that no earlier owner's count is left (the register is context state).
-    // SP_FS_CONFIG's NTEX and NSAMP (step 9) stay ir3's num_samp, as compute leaves SP_CS_CONFIG's.
-    if (o.fsTextures) {
-        if (fsTex.numTex != 0) {
-            uint32_t w[3] = {loadState6_0(0, ST6_SHADER, SS6_INDIRECT, SB6_FS_TEX, fsTex.numSamp), CP_LOAD_STATE6_1_EXT_SRC_ADDR(uint32_t(table + kFsTexSampAt)),
-                             CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(uint32_t((table + kFsTexSampAt) >> 32))};
-            stream.packet(CP_LOAD_STATE6_FRAG, w, 3);
-            reg64(stream, REG_A6XX_SP_FS_TEX_SAMP, table + kFsTexSampAt);
-            uint32_t t[3] = {loadState6_0(0, ST6_CONSTANTS, SS6_INDIRECT, SB6_FS_TEX, fsTex.numTex), CP_LOAD_STATE6_1_EXT_SRC_ADDR(uint32_t(table + kFsTexConstAt)),
-                             CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(uint32_t((table + kFsTexConstAt) >> 32))};
-            stream.packet(CP_LOAD_STATE6_FRAG, t, 3);
-            reg64(stream, REG_A6XX_SP_FS_TEX_CONST, table + kFsTexConstAt);
-        }
-        reg(stream, REG_A6XX_SP_FS_TEX_COUNT, fsTex.numTex);
-    }
-    // 10c. the VS's, the same group by CP_LOAD_STATE6_GEOM into SB6_VS_TEX (fd6_texture.cc's VS_TEX); its count as well
-    // written 0 without textures, so that no earlier owner's stays
-    if (o.vsTextures) {
-        if (vsTex.numTex != 0) {
-            uint32_t w[3] = {loadState6_0(0, ST6_SHADER, SS6_INDIRECT, SB6_VS_TEX, vsTex.numSamp), CP_LOAD_STATE6_1_EXT_SRC_ADDR(uint32_t(table + kVsTexSampAt)),
-                             CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(uint32_t((table + kVsTexSampAt) >> 32))};
-            stream.packet(CP_LOAD_STATE6_GEOM, w, 3);
-            reg64(stream, REG_A6XX_SP_VS_TEX_SAMP, table + kVsTexSampAt);
-            uint32_t t[3] = {loadState6_0(0, ST6_CONSTANTS, SS6_INDIRECT, SB6_VS_TEX, vsTex.numTex), CP_LOAD_STATE6_1_EXT_SRC_ADDR(uint32_t(table + kVsTexConstAt)),
-                             CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(uint32_t((table + kVsTexConstAt) >> 32))};
-            stream.packet(CP_LOAD_STATE6_GEOM, t, 3);
-            reg64(stream, REG_A6XX_SP_VS_TEX_CONST, table + kVsTexConstAt);
-        }
-        reg(stream, REG_A6XX_SP_VS_TEX_COUNT, vsTex.numTex);
-    }
-    // 11. the vertex fetch with no attributes (tu6_emit_vs, tu_shader.cc:1902-1967; fd6 emit_vs_system_values,
-    // fd6_program.cc:510-556): PC/VFD_MULTIVIEW_CNTL 0, VFD_CONTROL_0 0 (no fetches, no decodes), VFD_CONTROL_1 with the
-    // VS's vertex and instance id registers (kRegidNone for the rest), the HS/DS/GS id registers all kRegidNone
-    // (VFD_CONTROL_2..5 for NULL stages, :1972-2036), VFD_CONTROL_6 0 (no primitive id), VFD_INDEX_OFFSET = vertexStart
-    // (added to the vertex id through the static VFD_ADD_OFFSET.VERTEX: Metal's [[vertex_id]] includes it), the instance
-    // start 0, PC_RESTART_INDEX all ones (fd6_draw.cc:416-422)
-    // With [[stage_in]] attributes: VFD_CONTROL_0 counts them, the decode and destination tables follow by attribute,
-    // each used fetch by Metal buffer index (BASE, SIZE to the bound end, STRIDE); the 32 fetch sizes were zeroed at the
-    // batch start, so an unused fetch reads nothing (fd6_emit.cc:1056-1059).
-    if (o.vfd) {
-        reg(stream, REG_A6XX_PC_MULTIVIEW_CNTL, 0);
-        reg(stream, REG_A6XX_VFD_MULTIVIEW_CNTL, 0);
-        regs(stream, REG_A6XX_VFD_CONTROL_0,
-             {A6XX_VFD_CONTROL_0_FETCH_CNT(fetch.count) | A6XX_VFD_CONTROL_0_DECODE_CNT(fetch.count),
-              vfdControl1(vs.vertexIdRegid, vs.instanceIdRegid, kRegidNone, kRegidNone), vfdControl2None(), vfdControl3None(), vfdControl4None(),
-              vfdControl5None(), 0});
-        if (fetch.count != 0) {
-            uint32_t dec[2 * kMaxVertexAttributes], dst[kMaxVertexAttributes];
-            for (uint32_t loc = 0; loc < fetch.count; loc++) {
-                dec[2 * loc] = fetch.decode[loc];
-                dec[2 * loc + 1] = fetch.stepRate[loc];
-                dst[loc] = fetch.dest[loc];
-            }
-            stream.registers(REG_A6XX_VFD_DECODE_INSTR, dec, 2 * fetch.count);
-            stream.registers(REG_A6XX_VFD_DEST_CNTL_INSTR, dst, fetch.count);
-            for (uint32_t bi = 0; bi < kMaxVertexBuffers; bi++) {
-                if ((fetch.usedMask & (1u << bi)) == 0) continue;
-                regs(stream, regVfdFetchBase(bi), {uint32_t(fetch.base[bi]), uint32_t(fetch.base[bi] >> 32), fetch.size[bi], fetch.stride[bi]});
-            }
-        }
-        // the vertex id's offset (an indexed draw's base vertex) and the first instance, as tu6_emit_vs_params writes
-        // them (tu_cmd_buffer.cc:6178-6180): the fetch of per-instance attributes starts there, while the instance id
-        // the VS reads stays zero based and Metal's base is added from the driver params below; the restart index the
-        // index type's all-ones (vk_index_to_restart: 0xffff for 16-bit indices, tu_cmd_buffer.cc:2840-2862)
-        regs(stream, REG_A6XX_VFD_INDEX_OFFSET, {draw.indexBuffer != nullptr ? uint32_t(draw.baseVertex) : draw.vertexStart, draw.baseInstance});
-        reg(stream, REG_A6XX_PC_RESTART_INDEX, draw.indexBuffer != nullptr && draw.indexType == 0 ? 0xffffu : 0xffffffffu);
-    }
-    // 12. the VPC link (tu6_emit_vpc, tu_pipeline.cc:890-1070; fd6 emit_vpc, fd6_program.cc:558-908) from render::link's
-    // result: SP_VS_OUT_REG two entries a register, SP_VS_VPC_DST_REG four locations a register, VPC_VS_PACK (stride,
-    // position location, no point size), the clip and layer registers with every location 0xff and both _V2 copies,
-    // GRAS_VS_CL_CNTL and GRAS_VS_LAYER_CNTL 0, PC_VS_OUT_CNTL's stride, SP_VS_PRIMITIVE_CNTL.OUT, the eight interp and
-    // eight replace-mode registers all written (fd6's form, emit_interp_state :1365-1370; turnip writes none without
-    // varyings and a stale PS_REPL from the window server's RECTLIST blit would corrupt the first varying draw),
-    // PC_PS_CNTL 0, and stream-out off as tu6_setup_streamout writes it (tu_pipeline.cc:496-512; type-4 here, not
-    // CP_CONTEXT_REG_BUNCH)
-    if (o.vpc) {
-        for (uint32_t i = 0; i < (link.cnt + 1) / 2; i++) {
-            const Linkage::Var& a = link.var[2 * i];
-            const bool hasB = 2 * i + 1 < link.cnt;
-            const Linkage::Var& b = link.var[hasB ? 2 * i + 1 : 2 * i];
-            reg(sVpc, regSpVsOutReg(i), spVsOutReg(a.regid, a.compmask, hasB ? b.regid : 0u, hasB ? b.compmask : 0u));
-        }
-        for (uint32_t i = 0; i < (link.cnt + 3) / 4; i++) {
-            uint32_t loc[4] = {0, 0, 0, 0};
-            for (uint32_t j = 0; j < 4 && 4 * i + j < link.cnt; j++) loc[j] = link.var[4 * i + j].loc;
-            reg(sVpc, regSpVsVpcDstReg(i), spVsVpcDstReg(loc[0], loc[1], loc[2], loc[3]));
-        }
-        reg(sVpc, REG_A6XX_VPC_VS_PACK, vpcVsPack(link.maxLoc, link.positionLoc, link.psizeLoc));
-        reg(sVpc, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(0));
-        reg(sVpc, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(0));
-        reg(sVpc, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(0, 0));
-        reg(sVpc, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone));
-        reg(sVpc, REG_A6XX_SP_VS_PRIMITIVE_CNTL, spVsPrimitiveCntl(link.cnt));
-        reg(sVpc, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl());
-        reg(sVpc, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl());
-        reg(sVpc, REG_A6XX_GRAS_VS_LAYER_CNTL, 0);
-        sVpc.registers(regVpcVaryingInterpMode(0), link.interpMode, kVpcVaryingRegs);
-        sVpc.registers(regVpcVaryingPsReplMode(0), link.psReplMode, kVpcVaryingRegs);
-        reg(sVpc, REG_A6XX_PC_PS_CNTL, 0);
-        reg(sVpc, REG_A6XX_VPC_SO_CNTL, 0);
-        reg(sVpc, REG_A6XX_VPC_SO_STREAM_CNTL, 0);
-        reg(sVpc, REG_A6XX_PC_SO_STREAM_CNTL, 0);
-    }
-    // 13. the FS's inputs (tu6_emit_fs_inputs, tu_shader.cc:1627-1812; fd6 emit_fs_inputs, fd6_program.cc:921-1112):
-    // SP_FS_PREFETCH_CNTL with no prefetch commands and IJ_WRITE_DISABLE when no perspective pixel barycentric is read;
-    // the five HLSQ_CONTROL registers (PRIMALLOCTHRESHOLD 7 for this chip; the regids, kRegidNone where unread; the ij
-    // registers in ir3_bary order into the register fields' order); HLSQ_FS_CNTL_0; GRAS_CNTL and RB_RENDER_CONTROL0
-    // with the same IJ bits and COORD_MASK (IJ_LINEAR_PIXEL also when the FS reads its face or its coordinate: need_size,
-    // :1747-1756), RB_RENDER_CONTROL0's UNK10 with varyings, RB_RENDER_CONTROL1 from the face/sample regids; the
-    // sample registers (:1773-1782): PER_SAMP_MODE in RB_ and GRAS_SAMPLE_CNTL for a stage that runs once a sample, the
-    // sample id's flag where it is read, the fragment coordinate at the sample then (FRAGCOORD_SAMPLE), 0 otherwise;
-    // VPC_VAR_DISABLE[0..3] = ~varmask; VPC_CNTL_0 with NUMNONPOSVAR = total_in
-    const bool perSamp = fs.perSamp != 0;
-    const a6xx_fragcoord_sample_mode fragcoordMode = perSamp ? FRAGCOORD_SAMPLE : FRAGCOORD_CENTER;
-    const bool needSize = validReg(fs.faceRegid) || fs.fragcoordCompmask != 0;
-    const uint32_t ijbits = ijBits(ij, needSize, perSamp && validReg(ij[IJ_PERSP_CENTER_RHW]));
-    if (o.fsInputs) {
-        {
-            // with the prefetch commands after it in the same pkt4 (fd6 emit_fs_inputs, fd6_program.cc:947-971; A6XX keeps the
-            // slots in the command, no SP_FS_BINDLESS_PREFETCH_CMD)
-            uint32_t w[1 + kMaxSamplerPrefetch];
-            w[0] = spFsPrefetchCntl(fs.numSamplerPrefetch, !validReg(ij[IJ_PERSP_PIXEL]), fs.prefetchEndOfQuad != 0);
-            for (uint32_t i = 0; i < fs.numSamplerPrefetch; i++) {
-                const SamplerPrefetch& pf = fs.prefetch[i];
-                w[1 + i] = spFsPrefetchCmd(pf.src, pf.sampId, pf.texId, pf.dst, pf.wrmask, pf.half != 0, pf.cmd);
-            }
-            sFsInputs.registers(REG_A6XX_SP_FS_PREFETCH_CNTL, w, 1 + fs.numSamplerPrefetch);
-        }
-        regs(sFsInputs, REG_A6XX_HLSQ_CONTROL_1_REG,
-             {hlsqControl1Reg(), hlsqControl2Reg(fs.faceRegid, fs.sampleIdRegid, fs.sampleMaskInRegid, ij[IJ_PERSP_CENTER_RHW]),
-              hlsqControl3Reg(ij[IJ_PERSP_PIXEL], ij[IJ_LINEAR_PIXEL], ij[IJ_PERSP_CENTROID], ij[IJ_LINEAR_CENTROID]),
-              hlsqControl4Reg(ij[IJ_PERSP_SAMPLE], ij[IJ_LINEAR_SAMPLE], fs.fragCoordRegid, validReg(fs.fragCoordRegid) ? fs.fragCoordRegid + 2 : kRegidNone),
-              hlsqControl5Reg()});
-        reg(sFsInputs, REG_A6XX_HLSQ_FS_CNTL_0, hlsqFsCntl0(fsThreads, fs.totalIn != 0));
-        reg(sFsInputs, REG_A6XX_GRAS_CNTL, grasCntl(ijbits, fs.fragcoordCompmask));
-        regs(sFsInputs, REG_A6XX_RB_RENDER_CONTROL0,
-             {rbRenderControl0(ijbits, fs.fragcoordCompmask, fs.totalIn != 0),
-              rbRenderControl1(validReg(fs.faceRegid), validReg(fs.sampleIdRegid), validReg(fs.sampleMaskInRegid), validReg(ij[IJ_PERSP_CENTER_RHW]),
-                               fragcoordMode)});
-        reg(sFsInputs, REG_A6XX_RB_SAMPLE_CNTL, perSamp ? A6XX_RB_SAMPLE_CNTL_PER_SAMP_MODE : 0u);
-        reg(sFsInputs, REG_A6XX_GRAS_LRZ_PS_INPUT_CNTL,
-            (validReg(fs.sampleIdRegid) ? A6XX_GRAS_LRZ_PS_INPUT_CNTL_SAMPLEID : 0u) | A6XX_GRAS_LRZ_PS_INPUT_CNTL_FRAGCOORDSAMPLEMODE(fragcoordMode));
-        reg(sFsInputs, REG_A6XX_GRAS_SAMPLE_CNTL, perSamp ? A6XX_GRAS_SAMPLE_CNTL_PER_SAMP_MODE : 0u);
-        uint32_t disable[kVpcVarDisableRegs];
-        for (uint32_t i = 0; i < kVpcVarDisableRegs; i++) disable[i] = vpcVarDisable(link.varmask[i]);
-        sFsInputs.registers(regVpcVarDisable(0), disable, kVpcVarDisableRegs);
-        reg(sFsInputs, REG_A6XX_VPC_CNTL_0, vpcCntl0(fs.totalIn, kLocNone, fs.totalIn != 0, kLocNone));
-    }
-    // 14. the FS's outputs (tu6_emit_fs_outputs, tu_shader.cc:1816-1898; fd6 emit_fs_outputs :1114-1184 and
-    // build_prog_fb_rast, fd6_emit.cc:302-350): SP_FS_OUTPUT_CNTL0 with no depth/sample-mask/stencil register, MRT 1 in
-    // both CNTL1 copies, SP_FS_OUTPUT_REG[0] the colour register, RENDER_COMPONENTS 0xf for the one target in both
-    // copies, RB_FS_OUTPUT_CNTL0 0 (nothing but colour is written)
-    // (with MRT n and SP_FS_OUTPUT_REG[0 .. n-1] for an FS that writes n targets: the registers run on from CNTL1)
-    if (o.fsOutputs) {
-        // (the components of a slot drawn as unwritten -- no attachment for it in this pass -- taken out of the link's)
-        uint32_t components = link.mrtComponents;
-        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-            if ((handedMask & (1u << i)) == 0) components &= ~(0xfu << (4 * i));
-        }
-        // (a depth written by the stage, into a pass with a depth attachment: its register, and FRAG_WRITES_Z, as
-        // tu6_emit_fs_outputs sets them for a stage writing FRAG_RESULT_DEPTH)
-        const bool fragDepth = fs.depthRegid != kRegidNone && pass.depth != nullptr;
-        uint32_t out[3 + kMaxColorOutputs] = {components, spFsOutputCntl0(fragDepth ? fs.depthRegid : kRegidNone, kRegidNone, kRegidNone, dual),
-                                              A6XX_SP_FS_OUTPUT_CNTL1_MRT(numRt)};
-        uint32_t outCount = 3;
-        for (uint32_t i = 0; i < numOut && i < kMaxColorOutputs; i++) {
-            const uint32_t regid = (handedMask & (1u << i)) != 0 ? fs.colorRegid[i] : kRegidNone;
-            out[outCount++] = spFsOutputReg(regid, fs.colorHalf[i] != 0);
-        }
-        sFsOutputs.registers(REG_A6XX_SP_FS_RENDER_COMPONENTS, out, outCount);
-        regs(sFsOutputs, REG_A6XX_RB_FS_OUTPUT_CNTL0, {(fragDepth ? A6XX_RB_FS_OUTPUT_CNTL0_FRAG_WRITES_Z : 0u) | (dual ? A6XX_RB_FS_OUTPUT_CNTL0_DUAL_COLOR_IN_ENABLE : 0u),
-                                                   A6XX_RB_FS_OUTPUT_CNTL1_MRT(numRt), components});
-    }
-    // 15. the rasterizer (tu6_emit_rast, tu_pipeline.cc:3120-3218; fd6_rasterizer.cc:22-140): GRAS_CL_CNTL with Metal's
-    // [0, 1] depth (ZERO_GB_SCALE_Z) and VP_CLIP_CODE_IGNORE (0xc0, turnip's for Vulkan); GRAS_SU_CNTL the draw's cull
-    // (MTLCullMode Front/Back as CULL_FRONT/CULL_BACK) and its front face: FRONT_CW for Metal's Clockwise. Measured, not
-    // reasoned: the negative y scale did suggest the opposite, and probe 9cu found every case inverted that way -- T1,
-    // counter-clockwise in Metal's NDC, is removed by a back cull only with FRONT_CW set. The facing is judged before the
-    // y flip; half-pixel rectangular lines (0x2010); polygons filled or outlined in VPC and PC both;
-    // PC_RASTER_CNTL and VPC_UNKNOWN_9107 0, or their discard bits for a pipeline that rasterizes nothing; point size 1 with turnip's limits; the draw's depth bias; the four shading-rate
-    // registers 0 (has_legacy_pipeline_shading_rate); GRAS_SC_CNTL for sysmem (:3351-3380); PC_PRIMITIVE_CNTL_0 0 (the
-    // first vertex provokes, no restart)
-    if (o.rast) {
-        // (a clamped draw is cut at neither depth plane and held to GRAS_CL_Z_CLAMP's and RB_Z_CLAMP's range)
-        reg(stream, REG_A6XX_GRAS_CL_CNTL, grasClCntl(true, true, draw.depthClamp, draw.depthClamp, draw.depthClamp));
-        reg(stream, REG_A6XX_GRAS_SU_CNTL, grasSuCntl(draw.cullMode == 1, draw.cullMode == 2, draw.winding == 0, 2, RECTANGULAR, draw.bias.any()));
-        const a6xx_polygon_mode polygons = draw.outlined ? POLYMODE6_LINES : POLYMODE6_TRIANGLES;
-        reg(stream, REG_A6XX_VPC_POLYGON_MODE, A6XX_VPC_POLYGON_MODE_MODE(polygons));
-        reg(stream, REG_A6XX_PC_POLYGON_MODE, A6XX_PC_POLYGON_MODE_MODE(polygons));
-        reg(stream, REG_A6XX_PC_RASTER_CNTL, program.rasterizes ? 0u : A6XX_PC_RASTER_CNTL_DISCARD);
-        reg(stream, REG_A6XX_VPC_UNKNOWN_9107, program.rasterizes ? 0u : A6XX_VPC_UNKNOWN_9107_RASTER_DISCARD);
-        regs(stream, REG_A6XX_GRAS_SU_POINT_MINMAX, {grasSuPointMinmax(1, 0xffc0), grasSuPointSize(16)});
-        // (the slope's scale, the constant in steps of GRAS_SU_DEPTH_BUFFER_INFO's format, the bound: tu6_emit_depth_bias)
-        const DepthBias bias = draw.bias.any() ? draw.bias : DepthBias{};
-        regs(stream, REG_A6XX_GRAS_SU_POLY_OFFSET_SCALE, {fui(bias.slope), fui(bias.constant), fui(bias.clamp)});
-        reg(stream, REG_A6XX_RB_UNKNOWN_8A00, 0);
-        reg(stream, REG_A6XX_RB_UNKNOWN_8A10, 0);
-        reg(stream, REG_A6XX_RB_UNKNOWN_8A20, 0);
-        reg(stream, REG_A6XX_RB_UNKNOWN_8A30, 0);
-        // a framebuffer fetch in raster order, as Metal's programmable blending reads: the rasterizer holds back a
-        // fragment over one not yet written and flushes between them (turnip's rasterization_order_attachment_access,
-        // tu_pipeline.cc:3351-3380 and 3955-3983: FLUSH_PER_OVERLAP_AND_OVERWRITE in sysmem, FLUSH_PER_OVERLAP in GMEM)
-        reg(stream, REG_A6XX_GRAS_SC_CNTL,
-            ordered         ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP)
-            : orderedSysmem ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP_AND_OVERWRITE)
-                            : grasScCntlSysmem());
-        // primitive restart on for an indexed draw (Metal restarts at the all-ones index; tu6_draw_common's primitive_restart,
-        // :5851-5862, which is off for a draw without indices, where the index register would be stale)
-        reg(stream, REG_A6XX_PC_PRIMITIVE_CNTL_0, draw.indexBuffer != nullptr ? A6XX_PC_PRIMITIVE_CNTL_0_PRIMITIVE_RESTART : 0u);
-    }
-    // 16. the viewport and the scissors (tu6_emit_viewport, tu_pipeline.cc:2432-2540; tu6_emit_scissor :2657-2688):
-    // GRAS_CL_VPORT[0]'s six floats with Metal's NEGATIVE y scale (viewportWords: NDC y up, row 0 at the top -- reasoning
-    // from the convention, which the probe's orientation line measures), the viewport scissor as the viewport's integer
-    // rectangle with BR inclusive, the Z clamps znear..zfar in both GRAS and RB, the guardband from the offsets and scales
-    // (fd_calc_guardband; MAX_GB for a 64x64 viewport), the screen scissor as Metal's scissor rectangle (the whole target
-    // when none), BR inclusive (both witnesses: the fd6 'off by one' in a6xx-draw.md was spurious)
-    if (o.viewportScissor) {
-        const ViewportWords v = viewportWords(vp.x, vp.y, vp.width, vp.height, vp.znear, vp.zfar);
-        regs(stream, regGrasClVport(REG_A6XX_GRAS_CL_VPORT_XOFFSET, 0), {v.xoffset, v.xscale, v.yoffset, v.yscale, v.zoffset, v.zscale});
-        const uint32_t vx0 = uint32_t(std::max(0.0, std::floor(vp.x))), vy0 = uint32_t(std::max(0.0, std::floor(vp.y)));   // (clamped to the window)
-        const uint32_t vx1 = uint32_t(std::min(double(W), std::ceil(vp.x + vp.width))) - 1, vy1 = uint32_t(std::min(double(H), std::ceil(vp.y + vp.height))) - 1;
-        regs(stream, regGrasScViewportScissor(REG_A6XX_GRAS_SC_VIEWPORT_SCISSOR_TL, 0), {scissorXY(vx0, vy0), scissorXY(vx1, vy1)});
-        const float zmin = float(std::min(vp.znear, vp.zfar)), zmax = float(std::max(vp.znear, vp.zfar));
-        regs(stream, regGrasClZClamp(REG_A6XX_GRAS_CL_Z_CLAMP_MIN, 0), {fui(zmin), fui(zmax)});
-        reg(stream, REG_A6XX_GRAS_CL_GUARDBAND_CLIP_ADJ, guardbandClipAdj(vp.x + vp.width / 2, vp.width / 2, vp.y + vp.height / 2, -vp.height / 2));
-        regs(stream, REG_A6XX_RB_Z_CLAMP_MIN, {fui(zmin), fui(zmax)});
-        regs(stream, regGrasScScreenScissor(REG_A6XX_GRAS_SC_SCREEN_SCISSOR_TL, 0), {scissorXY(sc.x, sc.y), scissorXY(sc.x + sc.width - 1, sc.y + sc.height - 1)});
-    }
-    // 17. blending off, depth and stencil off (tu_pipeline.cc:2980-3062, 3240-3331; fd6_blend.cc:45-150; fd6_zsa.cc):
-    // SP_BLEND_CNTL UNK8 (both pipelines; r3d 0), RB_BLEND_CNTL with every sample and turnip's INDEPENDENT_BLEND,
-    // RB_MRT_CONTROL[0] the four-component write mask alone (0x780: turnip's ROP_CLEAR in the inert ROP_CODE field, not
-    // fd6's ROP_COPY), RB_MRT_BLEND_CONTROL[0] 0, the blend constant 0, the alpha test off, the depth and stencil
-    // registers 0 (EARLY_Z depth plane as r3d; pipelines with depth off write LATE_Z), Z bounds 0..1
-    if (o.blendZsa) {
-        // (ENABLE_BLEND is a mask of the targets that blend, one bit each; RB_MRT_CONTROL / BLEND_CONTROL per target)
-        reg(stream, REG_A6XX_SP_BLEND_CNTL,
-            A6XX_SP_BLEND_CNTL_ENABLE_BLEND(blendMask) | A6XX_SP_BLEND_CNTL_UNK8 | (dual ? A6XX_SP_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u) |
-                (toCoverage ? A6XX_SP_BLEND_CNTL_ALPHA_TO_COVERAGE : 0u));
-        reg(stream, REG_A6XX_RB_BLEND_CNTL,
-            rbBlendCntl(true) | A6XX_RB_BLEND_CNTL_ENABLE_BLEND(blendMask) | (dual ? A6XX_RB_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u) |
-                (toCoverage ? A6XX_RB_BLEND_CNTL_ALPHA_TO_COVERAGE : 0u) | (toOne ? A6XX_RB_BLEND_CNTL_ALPHA_TO_ONE : 0u));
-        for (uint32_t i = 0; i < numRt; i++) {
-            regs(stream, regRbMrt(REG_A6XX_RB_MRT_CONTROL, i), {blends[i].mrtControl, blends[i].mrtBlendControl});
-        }
-        // the blend constants as floats (tu6_emit_blend_constants), RB_ALPHA_CONTROL 0 after them
-        regs(stream, REG_A6XX_RB_BLEND_RED_F32, {fui(draw.blendColor[0]), fui(draw.blendColor[1]), fui(draw.blendColor[2]), fui(draw.blendColor[3]), 0});
-        // the depth test (tu6_emit_depth_stencil, tu_pipeline.cc:3300-3332: Z_READ with the test, Z_WRITE only with it)
-        // and the Z mode (tu6_build_depth_plane_z_mode, tu_cmd_buffer.cc:5538-5583: LATE_Z with the test off or a kill
-        // that writes depth, or alpha to coverage, which is as good as one; EARLY_Z otherwise); with no depth attachment r3d's zeros and EARLY_Z, as measured
-        const bool stencilWrites = st.enabled && (st.front.writeMask != 0 || st.back.writeMask != 0);
-        // (a stage declared [[early_fragment_tests]] is tested first whatever it does: a fragment it discards has written
-        // its depth -- "User defined early tests take precedence above all else")
-        const a6xx_ztest_mode zmode = pass.depth == nullptr || fs.earlyTests != 0 ? A6XX_EARLY_Z
-                                      : (!depthTest && !st.enabled) || toCoverage || (fs.hasKill && (draw.depth.write || stencilWrites)) || fs.depthRegid != kRegidNone
-                                          ? A6XX_LATE_Z
-                                          : A6XX_EARLY_Z;
-        const uint32_t depthCntl = pass.depth == nullptr ? 0u
-                                   : (depthTest ? A6XX_RB_DEPTH_CNTL_Z_TEST_ENABLE | A6XX_RB_DEPTH_CNTL_Z_READ_ENABLE : 0u) |
-                                         (depthTest && draw.depth.write ? A6XX_RB_DEPTH_CNTL_Z_WRITE_ENABLE : 0u) |
-                                         (draw.depthClamp ? A6XX_RB_DEPTH_CNTL_Z_CLAMP_ENABLE : 0u) |
-                                         A6XX_RB_DEPTH_CNTL_ZFUNC(adreno_compare_func(draw.depth.compare));
-        regs(stream, REG_A6XX_RB_DEPTH_PLANE_CNTL, {A6XX_RB_DEPTH_PLANE_CNTL_Z_MODE(zmode), depthCntl});   // ..., RB_DEPTH_CNTL
-        regs(stream, REG_A6XX_GRAS_SU_DEPTH_CNTL, {depthTest && pass.depth != nullptr ? A6XX_GRAS_SU_DEPTH_CNTL_Z_TEST_ENABLE : 0u,
-                                                  st.enabled ? A6XX_GRAS_SU_STENCIL_CNTL_STENCIL_ENABLE : 0u});   // ..., GRAS_SU_STENCIL_CNTL
-        reg(stream, REG_A6XX_GRAS_SU_DEPTH_PLANE_CNTL, A6XX_GRAS_SU_DEPTH_PLANE_CNTL_Z_MODE(zmode));
-        // the stencil test (tu6_emit_stencil_*, tu_pipeline.cc: both faces enabled and read, each face's function and
-        // three operations; the references, read masks and write masks front | back << 8)
-        if (st.enabled) {
-            const StencilFace &f = st.front, &bk = st.back;
-            reg(stream, REG_A6XX_RB_STENCIL_CONTROL,
-                A6XX_RB_STENCIL_CONTROL_STENCIL_ENABLE | A6XX_RB_STENCIL_CONTROL_STENCIL_ENABLE_BF | A6XX_RB_STENCIL_CONTROL_STENCIL_READ |
-                    A6XX_RB_STENCIL_CONTROL_FUNC(adreno_compare_func(f.compare)) | A6XX_RB_STENCIL_CONTROL_FAIL(adreno_stencil_op(f.stencilFail)) |
-                    A6XX_RB_STENCIL_CONTROL_ZPASS(adreno_stencil_op(f.pass)) | A6XX_RB_STENCIL_CONTROL_ZFAIL(adreno_stencil_op(f.depthFail)) |
-                    A6XX_RB_STENCIL_CONTROL_FUNC_BF(adreno_compare_func(bk.compare)) | A6XX_RB_STENCIL_CONTROL_FAIL_BF(adreno_stencil_op(bk.stencilFail)) |
-                    A6XX_RB_STENCIL_CONTROL_ZPASS_BF(adreno_stencil_op(bk.pass)) | A6XX_RB_STENCIL_CONTROL_ZFAIL_BF(adreno_stencil_op(bk.depthFail)));
-            regs(stream, REG_A6XX_RB_STENCILREF, {(st.frontReference & 0xffu) | (st.backReference & 0xffu) << 8, (f.readMask & 0xffu) | (bk.readMask & 0xffu) << 8,
-                                                  (f.writeMask & 0xffu) | (bk.writeMask & 0xffu) << 8});
-        } else {
-            reg(stream, REG_A6XX_RB_STENCIL_CONTROL, 0);
-            regs(stream, REG_A6XX_RB_STENCILREF, {0, 0, 0});   // ..., RB_STENCILMASK, RB_STENCILWRMASK
-        }
-        regs(stream, REG_A6XX_RB_Z_BOUNDS_MIN, {fui(0.0f), fui(1.0f)});
-    }
-    // 18. the draw (r3d_run, tu_clear_blit.cc:1661-1670; tu_CmdDraw :6209-6227; fd6 draw_emit, fd6_draw.cc:170-180):
-    // CP_DRAW_INDX_OFFSET's 3-word form, the indices generated (AUTO_INDEX), IGNORE_VISIBILITY as r3d (the pipelines'
-    // USE_VISIBILITY under visCullUse: with CP_SET_VISIBILITY_OVERRIDE 1 either should draw; unmeasured), one instance
-    // An indexed draw is the 7-word form (tu_CmdDrawIndexed, :6291-6297): DI_SRC_SEL_DMA with the index size, the
-    // instances, the index count, FIRST_INDX 0 (the offset is in the base), the index buffer's address past the offset,
-    // and MAX_INDICES, how many indices it holds from there (the CP reads none past it)
-    // an occlusion query (turnip's emit_begin_occlusion_query, A6XX path): the word zeroed when the encoder first counts
-    // into it, then the running sample count's snapshot before the draw; after it the second snapshot, a wait for both
-    // to land, and the word += end - begin
-    const bool counting = draw.visibilityMode != 0;
-    const uint64_t snapshots = table + kTableVisibilityAt;
-    uint64_t result = 0;
-    if (counting) {
-        result = draw.visibility->gpuAddress() + draw.visibilityOffset;
-        if (draw.visibilityReset) {
-            uint32_t w[4] = {uint32_t(result), uint32_t(result >> 32), 0, 0};
-            stream.packet(pm4::kMemWrite, w, 4);
-        }
-        reg(stream, REG_A6XX_RB_SAMPLE_COUNT_CONTROL, A6XX_RB_SAMPLE_COUNT_CONTROL_COPY);
-        reg64(stream, REG_A6XX_RB_SAMPLE_COUNT_ADDR, snapshots);
-        event(stream, ZPASS_DONE);
-    }
-    if (indirect) {
-        // tu_CmdDrawIndirect / tu_CmdDrawIndexedIndirect (tu_cmd_buffer.cc:6385-6423): one draw, the CP reading its
-        // words, setting VFD_INDEX_OFFSET and VFD_INSTANCE_START_OFFSET, and writing the VS's params at DST_OFF
-        const uint64_t args = draw.indirect->gpuAddress() + draw.indirectOffset;
-        const uint32_t dstOff = vs.k.driverParamsOffsetVec4 > 0 ? uint32_t(vs.k.driverParamsOffsetVec4) : 0;
-        if (draw.indexBuffer != nullptr) {
-            const uint64_t base = draw.indexBuffer->gpuAddress() + draw.indexOffset;
-            uint32_t w[9] = {drawIndxOffset0(prim, DI_SRC_SEL_DMA, o.visCullUse ? USE_VISIBILITY : IGNORE_VISIBILITY) |
-                                 CP_DRAW_INDX_OFFSET_0_INDEX_SIZE(draw.indexType == 0 ? INDEX4_SIZE_16_BIT : INDEX4_SIZE_32_BIT),
-                             drawIndirectMulti1(INDIRECT_OP_INDEXED, dstOff), 1, uint32_t(base), uint32_t(base >> 32), uint32_t(maxIndices),
-                             uint32_t(args), uint32_t(args >> 32), 20};
-            stream.packet(CP_DRAW_INDIRECT_MULTI, w, 9);
-        } else {
-            uint32_t w[6] = {drawIndxOffset0(prim, DI_SRC_SEL_AUTO_INDEX, o.visCullUse ? USE_VISIBILITY : IGNORE_VISIBILITY),
-                             drawIndirectMulti1(INDIRECT_OP_NORMAL, dstOff), 1, uint32_t(args), uint32_t(args >> 32), 16};
-            stream.packet(CP_DRAW_INDIRECT_MULTI, w, 6);
-        }
-    } else if (draw.indexBuffer != nullptr) {
-        const uint64_t base = draw.indexBuffer->gpuAddress() + draw.indexOffset;
-        uint32_t w[7] = {drawIndxOffset0(prim, DI_SRC_SEL_DMA, o.visCullUse ? USE_VISIBILITY : IGNORE_VISIBILITY) |
-                             CP_DRAW_INDX_OFFSET_0_INDEX_SIZE(draw.indexType == 0 ? INDEX4_SIZE_16_BIT : INDEX4_SIZE_32_BIT),
-                         draw.instanceCount, draw.vertexCount, 0, uint32_t(base), uint32_t(base >> 32), uint32_t(maxIndices)};
-        stream.packet(CP_DRAW_INDX_OFFSET, w, 7);
-    } else {
-        uint32_t w[3] = {drawIndxOffset0(prim, DI_SRC_SEL_AUTO_INDEX, o.visCullUse ? USE_VISIBILITY : IGNORE_VISIBILITY), draw.instanceCount, draw.vertexCount};
-        stream.packet(CP_DRAW_INDX_OFFSET, w, 3);
-    }
-    if (counting) {
-        // ZPASS_DONE's copy lands when the RB has it, not when the CP moves on: the end word is set to all ones first and
-        // waited on until it is something else, as turnip does, before the CP reads it (on the phone, without that wait
-        // every result came out as the count plus one and the same 0x204cc00e78bf7385)
-        const uint64_t end = snapshots + kVisibilityEndAt;
-        uint32_t ones[4] = {uint32_t(end), uint32_t(end >> 32), ~0u, ~0u};
-        stream.packet(pm4::kMemWrite, ones, 4);
-        stream.packet(pm4::kWaitMemWrites, nullptr, 0);
-        reg(stream, REG_A6XX_RB_SAMPLE_COUNT_CONTROL, A6XX_RB_SAMPLE_COUNT_CONTROL_COPY);
-        reg64(stream, REG_A6XX_RB_SAMPLE_COUNT_ADDR, end);
-        event(stream, ZPASS_DONE);
-        waitForWordNot(stream, end, ~0u);
-        uint32_t w[9] = {CP_MEM_TO_MEM_0_DOUBLE | CP_MEM_TO_MEM_0_NEG_C, uint32_t(result), uint32_t(result >> 32), uint32_t(result), uint32_t(result >> 32),
-                         uint32_t(end), uint32_t(end >> 32), uint32_t(snapshots), uint32_t(snapshots >> 32)};
-        stream.packet(CP_MEM_TO_MEM, w, 9);
-        stream.packet(pm4::kWaitMemWrites, nullptr, 0);
-    }
+    draw_packets::write(stream, statics, d);
     if (whole) {
         passTail(stream, table, o, pass.depth != nullptr);
     }
