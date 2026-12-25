@@ -32,6 +32,11 @@ tags yet, so the current work is one section.
 - Arcturus Engine over Vulkan runs programs that use SIMD-groups on GPUs whose groups are not of 32 lanes, a Mali's of 16
   among them, and writes BGRA8 images on drivers that have no storage images of that format.
 
+- The processor's executor, which draws where the engine has no GPU to give the work to, tests depth and stencil 32 pixels at
+  once: a 1080 x 2400 layer with a depth test takes 2.5 ms on an M1 Pro where it took 3.4, with a stencil test too 2.9 where
+  it took 4.7. The setup of its triangles, what they cover, the two tests and the blend are in Rust (`RUST=1`). **Not on a
+  phone yet.**
+
 - **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
   compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it
   away. A draw like the one before it: 1.4 µs became 0.32 on an M1, one of another program 2.5 became 1.0; in tiles the gain

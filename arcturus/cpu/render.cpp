@@ -1195,9 +1195,15 @@ private:
             }
         }
     }
-    void depthsAt(float sx, float sy, float* z) const {
-        float l1[kLanes], l2[kLanes];
-        planes(sx, sy, l1, l2);
+    // the same into line_, where they may be from the test of the depth, or are for the stage that runs next
+    void lines(float sx, float sy) {
+        if (lined_ && lineX_ == sx && lineY_ == sy) return;
+        planes(sx, sy, line_[0], line_[1]);
+        lined_ = true, lineX_ = sx, lineY_ = sy;
+    }
+    void depthsAt(float sx, float sy, float* z) {
+        lines(sx, sy);
+        const float *l1 = line_[0], *l2 = line_[1];
         const Viewport& v = d_->d.viewport;
         const float lo = float(std::min(v.znear, v.zfar)), hi = float(std::max(v.znear, v.zfar));
         if (whole_) {
@@ -1304,6 +1310,7 @@ private:
             }
         }
         quads_ = 0;
+        lined_ = false;
         memset(cover_, 0, sizeof cover_);
     }
     void count(const uint32_t* cover) const {
@@ -1326,7 +1333,7 @@ private:
         uint32_t quads = any | (any >> 1 & 0x55555555);
         quads = (quads | (quads >> 2 & 0x33333333)) & 0x11111111;
         const uint32_t active = quads * 15;
-        planes(px, py, line_[0], line_[1]);
+        lines(px, py);
         batch_.one = whole_;
         // (nothing to correct for, and nobody who asks for 1 / w)
         const bool level = whole_ && tri_[0]->level && !d.fs->moves && !d.fs->reads(kSysFragW);
@@ -1497,6 +1504,8 @@ private:
     bool whole_ = false;           // what waits is one block of one triangle, every pixel of it covered
     depth::Tests asked_ = {};      // the draw's depth and stencil test, or that it writes the depth
     bool washes_ = false, ran_ = false;
+    bool lined_ = false;           // line_ is of what waits, at lineX_ and lineY_ of a pixel
+    float lineX_ = 0, lineY_ = 0;
     Wash wash_[kMaxColorOutputs];
     int32_t qx_[kQuads] = {}, qy_[kQuads] = {};
     const Tri* tri_[kQuads] = {};
