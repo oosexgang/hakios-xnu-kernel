@@ -21,8 +21,8 @@ struct ShaderTexture {
     uint8_t format;                // a storage image's, by SPIR-V's numbers; 0: whatever is bound
 };
 enum ShaderStage : uint32_t { kVertex, kFragment, kKernel };
-// what the device has beyond Vulkan 1.1
-enum DeviceHas : uint32_t { kHasDemote = 1, kHasStencilExport = 2, kHasLayerFromVertex = 4 };
+// what the device has beyond Vulkan 1.1 (and kPoints: the vertices are drawn as points)
+enum DeviceHas : uint32_t { kHasDemote = 1, kHasStencilExport = 2, kHasLayerFromVertex = 4, kPoints = 8 };
 
 // what a stage is made for beside its program (to_spirv.rs: Options)
 struct ShaderOptions {
@@ -36,9 +36,12 @@ struct ShaderOptions {
     uint32_t samples = 1;
     uint32_t texels = 0;               // the samplers whose coordinates are not normalized
     uint32_t has = 0;                  // DeviceHas
+    uint32_t alpha = 0;                // a bit for each colour attachment that is an alpha alone, kept in a texture's red
+    uint32_t moved[2] = {};            // constant and device buffers bound some words early: how many is in the push
+    uint32_t push = 0;                 // constants from this one on, a word each in the order of their numbers
     ShaderTexture textures[kMaxTextureSlots] = {};
 };
-static_assert(sizeof(ShaderOptions) == 180, "rust/src/to_spirv.rs");
+static_assert(sizeof(ShaderOptions) == 196, "rust/src/to_spirv.rs");
 
 enum ShaderNeeds : uint32_t {
     kNeedsLanes32 = 1, kNeedsDrawParameters = 2, kNeedsDualSource = 4, kNeedsPerSample = 8, kNeedsClipDistance = 16, kNeedsAnyFormatRead = 32,

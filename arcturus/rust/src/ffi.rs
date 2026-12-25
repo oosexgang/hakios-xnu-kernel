@@ -519,7 +519,7 @@ mod tests {
         assert_eq!((size_of::<crate::pass_packets::Fill>(), size_of::<crate::pass_packets::Copy>()), (72, 144));
         assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));
         assert_eq!((size_of::<crate::to_spirv::Slot>(), size_of::<crate::spirv::Constant>()), (76, 12));
-        assert_eq!((size_of::<crate::to_spirv::Options>(), size_of::<crate::to_spirv::Interface>()), (180, 56));
+        assert_eq!((size_of::<crate::to_spirv::Options>(), size_of::<crate::to_spirv::Interface>()), (196, 56));
         assert_eq!(core::mem::offset_of!(super::RsFunction, air), 32);
         assert_eq!(core::mem::offset_of!(super::RsFunction, kind), 40);
         assert_eq!(core::mem::offset_of!(crate::metallib::Library, version), 36);

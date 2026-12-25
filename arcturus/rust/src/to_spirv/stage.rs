@@ -312,6 +312,12 @@ impl Writer<'_, '_> {
         let v = self.as_element(slot, element);
         self.m.run(op::STORE, &[variable, v]);
     }
+    /// A size for points no instruction gives one: what one gives later goes over it.
+    pub(super) fn one_pixel(&mut self) {
+        self.outputs[POINT_SIZE] = self.output(What::BuiltIn(1), Element::Float, 1);
+        let one = self.m.real(1.0);
+        self.m.run(op::STORE, &[self.outputs[POINT_SIZE], one]);
+    }
     fn vertex_output(&mut self, which: u32, slot: u32, at: u32) -> Result<()> {
         match which {
             0..=3 => {
@@ -389,6 +395,13 @@ impl Writer<'_, '_> {
                     }
                     self.colors[n as usize] = id;
                 }
+                if self.o.alpha >> of & 1 != 0 {
+                    // (its blending may still ask for the alpha as such)
+                    if k != 3 {
+                        return Ok(());
+                    }
+                    self.write(self.colors[n as usize], element, 0, slot);
+                }
                 self.write(self.colors[n as usize], element, k, slot);
             }
             out::DEPTH => {
@@ -451,6 +464,10 @@ impl Writer<'_, '_> {
         } else {
             self.m.value(op::IMAGE_READ, four, &[of, here])
         };
-        self.component(a[0], all, element, a[2]);
+        match (self.o.alpha >> n & 1, a[2]) {
+            (0, k) => self.component(a[0], all, element, k),
+            (_, 3) => self.component(a[0], all, element, 0),
+            _ => self.define(a[0], Form::Known(0)),
+        }
     }
 }

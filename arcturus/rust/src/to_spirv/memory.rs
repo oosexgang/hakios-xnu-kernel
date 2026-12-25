@@ -9,6 +9,8 @@ use crate::spirv::{glsl, storage};
 
 /// Where the device buffers' bindings begin.
 const DEVICE_BUFFERS: u32 = 32;
+/// The push constants every device has room for: 128 bytes.
+const PUSHED: u32 = 32;
 
 /// `cpu.hpp`'s atomics as SPIR-V has them; those of floats are made of a comparison.
 enum Atomic {
@@ -69,9 +71,13 @@ impl Writer<'_, '_> {
                 self.store(to, a[0], a[1], a[2], a[3]);
             }
             Op::SsboSize => {
-                let Memory::Buffer(variable) = self.device_buffer(a[1]) else { return true };
+                let Memory::Buffer(variable, moved) = self.device_buffer(a[1]) else { return true };
                 let uint = self.m.uint();
-                let words = self.m.value(op::ARRAY_LENGTH, uint, &[variable, 0]);
+                let mut words = self.m.value(op::ARRAY_LENGTH, uint, &[variable, 0]);
+                if let Some(k) = moved {
+                    let before = self.pushed(k);
+                    words = self.m.value(op::I_SUB, uint, &[words, before]);
+                }
                 let two = self.m.number(2);
                 self.whole(a[0], op::SHIFT_LEFT_LOGICAL, &[words, two]);
             }
@@ -96,12 +102,13 @@ impl Writer<'_, '_> {
     fn constant_buffer(&mut self, n: u32) -> Memory {
         let k = n as usize;
         let end = self.facts.ends[k];
-        if end > UNIFORM_MOST {
+        let moved = self.moved(0, n);
+        if end > UNIFORM_MOST || moved.is_some() {
             if self.ubos[k] == 0 {
                 self.ubos[k] = self.storage_buffer(n, true);
                 self.facts.used.constant |= 1 << n;
             }
-            return Memory::Buffer(self.ubos[k]);
+            return Memory::Buffer(self.ubos[k], moved);
         }
         if self.ubos[k] == 0 {
             let uint = self.m.uint();
@@ -125,7 +132,30 @@ impl Writer<'_, '_> {
             self.ssbos[k] = self.storage_buffer(DEVICE_BUFFERS + n, read_only);
             self.facts.used.device |= 1 << n;
         }
-        Memory::Buffer(self.ssbos[k])
+        Memory::Buffer(self.ssbos[k], self.moved(1, n))
+    }
+    /// Which push constant buffer `n` of a kind has, if it has one.
+    fn moved(&self, kind: usize, n: u32) -> Option<u32> {
+        let below = (1u32 << n) - 1;
+        let earlier = if kind == 1 { self.o.moved[0].count_ones() } else { 0 };
+        (self.o.moved[kind] >> n & 1 != 0).then(|| self.o.push + earlier + (self.o.moved[kind] & below).count_ones())
+    }
+    /// Push constant `k`.
+    fn pushed(&mut self, k: u32) -> u32 {
+        let uint = self.m.uint();
+        if self.pushed == 0 {
+            let room = self.m.number(PUSHED);
+            let (array, new) = self.m.laid_out(op::TYPE_ARRAY, 4, &[uint, room]);
+            if new {
+                self.m.decorate(array, decoration::ARRAY_STRIDE, &[4]);
+            }
+            let block = self.block_of(array);
+            self.pushed = self.m.variable(storage::PUSH_CONSTANT, block, None);
+        }
+        let pointer = self.m.pointer(storage::PUSH_CONSTANT, uint);
+        let (first, k) = (self.m.number(0), self.m.number(k.min(PUSHED - 1)));
+        let at = self.m.value(op::ACCESS_CHAIN, pointer, &[self.pushed, first, k]);
+        self.m.value(op::LOAD, uint, &[at])
     }
     fn storage_buffer(&mut self, binding: u32, read_only: bool) -> u32 {
         let uint = self.m.uint();
@@ -244,7 +274,7 @@ impl Writer<'_, '_> {
     fn pointer(&mut self, m: Memory, at: Index) -> u32 {
         let uint = self.m.uint();
         let (class, base, words) = match m {
-            Memory::Buffer(v) => (storage::STORAGE_BUFFER, v, None),
+            Memory::Buffer(v, _) => (storage::STORAGE_BUFFER, v, None),
             Memory::Uniform(v) => (storage::UNIFORM, v, None),
             Memory::Shared(v, n) => (storage::WORKGROUP, v, Some(n)),
             Memory::Own(v, n) => (storage::FUNCTION, v, Some(n)),
@@ -267,6 +297,13 @@ impl Writer<'_, '_> {
         if words.is_some() {
             return self.m.value(op::ACCESS_CHAIN, pointer, &[base, index]);
         }
+        let index = match m {
+            Memory::Buffer(_, Some(k)) => {
+                let before = self.pushed(k);
+                self.m.value(op::I_ADD, uint, &[index, before])
+            }
+            _ => index,
+        };
         let first = self.m.number(0);
         self.m.value(op::ACCESS_CHAIN, pointer, &[base, first, index])
     }
@@ -407,7 +444,7 @@ enum Index {
 /// Who else may be writing the same word; none for a lane's own memory.
 fn scope(m: Memory) -> Option<u32> {
     match m {
-        Memory::Buffer(_) | Memory::Uniform(_) => Some(DEVICE),
+        Memory::Buffer(..) | Memory::Uniform(_) => Some(DEVICE),
         Memory::Shared(..) => Some(WORKGROUP),
         Memory::Own(..) | Memory::Table(..) => None,
     }

@@ -92,6 +92,13 @@ pub struct Options {
     pub texels: u32,
     /// [`DEMOTE`] and the others
     pub has: u32,
+    /// a bit for each colour attachment that is an alpha alone, kept in the red of its texture
+    pub alpha: u32,
+    /// constant and device buffers bound some words before their beginning, as Vulkan's descriptors begin at multiples of
+    /// more than Metal's offsets are of: how many is in the push constants, a word each in the order of their numbers
+    pub moved: [u32; 2],
+    /// the first of those words
+    pub push: u32,
     /// the textures by their numbers
     pub textures: [Texture; TEXTURES as usize],
 }
@@ -101,6 +108,9 @@ pub const DEMOTE: u32 = 1;
 pub const STENCIL_EXPORT: u32 = 2;
 /// A vertex stage may say which layer or viewport (`VK_EXT_shader_viewport_index_layer`).
 pub const LAYER_FROM_VERTEX: u32 = 4;
+
+/// The vertices are points: a stage that says no size for them has them one pixel wide.
+pub const POINTS: u32 = 8;
 
 /// What a module made here uses: the descriptors to give it, and what the device has to do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -340,13 +350,15 @@ struct Writer<'m, 'a> {
     scratch: u32,
     table: u32,
     killed: u32,
+    pushed: u32,
 }
 
 /// Memory a program reads by bytes.
 #[derive(Clone, Copy)]
 enum Memory {
     /// a buffer's words, any number of them
-    Buffer(u32),
+    /// (and which push constant says how many of them come before its beginning)
+    Buffer(u32, Option<u32>),
     /// a uniform buffer's, four together
     Uniform(u32),
     /// the threadgroup's, a lane's own, the constant data: so many words
@@ -494,6 +506,7 @@ impl<'m, 'a> Writer<'m, 'a> {
             scratch: 0,
             table: 0,
             killed: 0,
+            pushed: 0,
         }
     }
 
@@ -509,6 +522,9 @@ impl<'m, 'a> Writer<'m, 'a> {
         }
         if self.stage == Stage::Kernel {
             self.sizes();
+        }
+        if self.stage == Stage::Vertex && self.o.has & POINTS != 0 {
+            self.one_pixel();
         }
         let p = self.p;
         for i in p.instructions() {
@@ -829,6 +845,9 @@ mod tests {
             samples: 1,
             texels: 0,
             has: DEMOTE | STENCIL_EXPORT | LAYER_FROM_VERTEX,
+            alpha: 0,
+            moved: [0; 2],
+            push: 0,
             textures: [Texture { dim: 1, ..Texture::default() }; TEXTURES as usize],
         }
     }
@@ -958,6 +977,21 @@ mod tests {
             at += (module[at] >> 16) as usize;
         }
         assert_eq!((count(&module, op::SHIFT_RIGHT_LOGICAL), count(&module, op::I_ADD)), (2, 2));
+    }
+
+    #[test]
+    fn a_buffer_bound_early_is_read_from_its_beginning() {
+        let main: &[(Op, &[u32])] = &[(Op::LoadUboConst, &[0, 2, 8, 4]), (Op::StoreSsbo, &[1, 0, 4, 4, 0]), (Op::End, &[])];
+        let w = program(&[], main, 1, &[]);
+        let mut o = options(Stage::Kernel);
+        let (_, uses) = written(&w, &o).unwrap();
+        assert_eq!((uses.uniform, uses.constant), (1 << 2, 0));
+        o.moved = [1 << 2, 1 << 1];
+        let (module, uses) = written(&w, &o).unwrap();
+        holds(&module);
+        // (added to a word's number, so it is no uniform buffer any more)
+        assert_eq!((uses.uniform, uses.constant), (0, 1 << 2));
+        assert_eq!(count(&module, op::I_ADD), 3);
     }
 
     #[test]

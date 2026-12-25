@@ -224,6 +224,7 @@ pub mod storage {
     pub const WORKGROUP: u32 = 4;
     pub const PRIVATE: u32 = 6;
     pub const FUNCTION: u32 = 7;
+    pub const PUSH_CONSTANT: u32 = 9;
     pub const IMAGE: u32 = 11;
     pub const STORAGE_BUFFER: u32 = 12;
 }
