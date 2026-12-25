@@ -91,7 +91,10 @@ struct Place {
     uint64_t gpu;
 };
 Done appendCpp(pm4::Stream& to, const pm4::Stream& from, Groups& groups, uint32_t* slots, size_t slot, const Place& place, const How& how);
+// ...and the packets of D that are its own (Rust compares them as it writes them, with no stream between)
+Done appendCpp(pm4::Stream& to, const draw_packets::Draw& d, Groups& groups, uint32_t* slots, size_t slot, const Place& place, const How& how);
 #ifdef ARCTURUS_ENGINE_RUST
+Done appendRust(pm4::Stream& to, const draw_packets::Draw& d, Groups& groups, uint32_t* slots, size_t slot, const Place& place, const How& how);
 Done appendRust(pm4::Stream& to, const pm4::Stream& from, Groups& groups, uint32_t* slots, size_t slot, const Place& place, const How& how);
 #endif
 
@@ -104,7 +107,7 @@ public:
     }
     // room for a draw of COUNT words: what the groups were set to stays
     void reserve(size_t count);
-    Done append(pm4::Stream& to, const pm4::Stream& from, const Place& place, const How& how) {
+    Done append(pm4::Stream& to, const draw_packets::Draw& from, const Place& place, const How& how) {
 #ifdef ARCTURUS_ENGINE_RUST
         return appendRust(to, from, **this, slots_.data(), slot_, place, how);
 #else

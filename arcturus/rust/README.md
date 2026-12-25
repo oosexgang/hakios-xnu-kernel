@@ -15,7 +15,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/pass_packets.rs` | `adreno/pass_packets.cpp` | The packets around a pass's draws: how it starts, how what it drew gets into memory, and the 2D engine's fills and copies |
 | `src/draw_packets.rs` | `adreno/draw_packets.cpp` | A draw's packets, from the numbers `render.cpp` has made of it |
 | `src/tile_packets.rs` | `adreno/tile_packets.cpp` | A pass drawn tile by tile: the binning, and what each tile loads, draws and stores |
-| `src/registers.rs` | `adreno/registers.cpp` | What each register written in a pass holds, and a draw's packets without those that change nothing |
+| `src/registers.rs` | `adreno/registers.cpp` | What each register written in a pass holds, and a draw's packets without those that change nothing: from a stream, or as `draw_packets.rs` writes them, with no stream between |
 | `src/draw_groups.rs` | `adreno/draw_groups.cpp` | A draw's state in draw-state groups, which a tile the draw misses does not read |
 | `src/packets.rs` | `adreno/packets.hpp` | A register, an event, a wait: what every encoder writes the same way |
 | `src/a6xx.rs` | part of `arcturus/adreno/a6xx.hpp` | The registers and packets those write, by Mesa's names |

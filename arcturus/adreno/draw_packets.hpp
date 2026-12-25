@@ -170,6 +170,16 @@ struct Draw {
     uint32_t frontReference = 0, backReference = 0;
 };
 
+// The most words a draw's own packets can be: the registers and loads there are, and what of its constants it has in it
+inline size_t mostOf(const Draw& d) {
+    size_t words = 1024;
+    for (const Shader* s : {&d.vs, &d.fs}) {
+        words += s->immediates.count + s->ubos.count;
+        for (size_t i = 0; i < s->ranges.count; i++) words += 16 + s->ranges.at[i].words.count;
+    }
+    return words;
+}
+
 // D's packets at STREAM's end, the blocks named in D.apart at APART's instead (null where D names none)
 void writeCpp(pm4::Stream& stream, pm4::Stream* apart, const Draw& d);
 #ifdef ARCTURUS_ENGINE_RUST

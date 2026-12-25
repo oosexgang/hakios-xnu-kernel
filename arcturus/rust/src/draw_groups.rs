@@ -2,7 +2,8 @@
 //! both languages read it alike.
 
 use crate::a6xx;
-use crate::pm4::{Packet, Packets, Run, Words};
+use crate::draw_packets::{self, Draw};
+use crate::pm4::{Packet, Packets, Run, Sink, Words, MAX_TYPE4_COUNT};
 use crate::registers::{self, Held, PAGE, PAGES};
 
 /// The groups there are (draw_groups.hpp: `kGroups`).
@@ -167,8 +168,10 @@ impl Entries {
     }
 }
 
-/// A draw on its way into the groups.
-struct Draw<'a> {
+/// A draw on its way to `to`: its registers and loads into the groups, every other packet as it is, the draw behind the
+/// groups that changed. A register packet that changes nothing is left out, but for the program's.
+struct Grouped<'a, 'w> {
+    to: &'a mut Words<'w>,
     groups: &'a mut Groups,
     /// the draw's own words for each group
     own: [Words<'a>; GROUPS],
@@ -181,9 +184,24 @@ struct Draw<'a> {
     done: Done,
 }
 
-impl Draw<'_> {
+impl<'a, 'w> Grouped<'a, 'w> {
+    /// `slots` is what the last draw of the pass left there.
+    fn new(to: &'a mut Words<'w>, groups: &'a mut Groups, slots: &'a mut [u32], place: Place<'a>, how: &'a How) -> Self {
+        let slot = slots.len() / (GROUPS * SLOTS);
+        let mut slots = slots.chunks_exact_mut(slot.max(1));
+        let mut next = || slots.next().unwrap_or_default();
+        let mut own: [&mut [u32]; GROUPS] = Default::default();
+        let mut two: [[&mut [u32]; 2]; GROUPS] = Default::default();
+        for (own, two) in own.iter_mut().zip(&mut two) {
+            *own = next();
+            *two = [next(), next()];
+        }
+        to.command(a6xx::CP_NOP, []);
+        Grouped { to, groups, own: own.map(Words::new), slots: two, wrote: [0; PAGES], place, how, done: Done::default() }
+    }
+
     /// The groups the draw changes set, before it; false when there is no room for them.
-    fn set(&mut self, to: &mut Words) -> bool {
+    fn set(&mut self) -> bool {
         let (g, how) = (&mut *self.groups, self.how);
         let mut entries = Entries { words: [0; 3 * (GROUPS + 1)], count: 0 };
         let mut program = false;
@@ -220,11 +238,11 @@ impl Draw<'_> {
                 self.done.same += 1;
                 continue;
             }
-            let Some(to) = self.place.words.get_mut(at..at + len) else {
+            let Some(room) = self.place.words.get_mut(at..at + len) else {
                 self.done.is |= Done::FULL;
                 return false;
             };
-            to.copy_from_slice(now);
+            room.copy_from_slice(now);
             g.second ^= bit;
             g.set |= bit;
             g.words[group] = len as u32;
@@ -240,7 +258,7 @@ impl Draw<'_> {
             self.done.own[group] += own.len() as u32;
         }
         if entries.count != 0 {
-            to.command_with(a6xx::CP_SET_DRAW_STATE, [], &entries.words[..entries.count], 0);
+            self.to.command_with(a6xx::CP_SET_DRAW_STATE, [], &entries.words[..entries.count], 0);
         }
         self.own.iter_mut().for_each(Words::clear);
         self.wrote = [0; PAGES];
@@ -248,7 +266,7 @@ impl Draw<'_> {
     }
 
     /// The registers of a packet, each to its group.
-    fn write(&mut self, to: &mut Words, reg: u32, values: &[u32]) {
+    fn write(&mut self, reg: u32, values: &[u32]) {
         let one_program = self.how.is(How::ONE_PROGRAM);
         let mut regs = (reg..).zip(values).peekable();
         let mut start = 0;
@@ -263,62 +281,113 @@ impl Draw<'_> {
             let values = &values[start..start + count];
             self.own[group].registers_all(first, values);
             if !all {
-                to.registers_all(first, values); // (held by nobody: in the stream, for every tile)
+                self.to.registers_all(first, values); // (held by nobody: in the stream, for every tile)
             }
             start += count;
         }
     }
+
+    /// Where a load goes: the program's group, or the resources'.
+    #[inline]
+    fn loads(&mut self, opcode: u32, words: &[u32]) -> &mut Words<'a> {
+        let program = registers::loads_code(opcode, words) && !self.how.is(How::ONE_PROGRAM);
+        &mut self.own[usize::from(!program)]
+    }
+
+    /// Whether any other packet is to be written: what has to come before it is.
+    #[inline]
+    fn passes(&mut self, opcode: u32) -> bool {
+        if self.done.is & Done::FULL != 0 || (matches!(opcode, a6xx::CP_DRAW_INDX_OFFSET | a6xx::CP_DRAW_INDIRECT_MULTI) && !self.set()) {
+            return false;
+        }
+        if !registers::keeps(opcode) {
+            self.groups.set = 0; // (every group is set again before the next draw)
+            self.groups.static_set = 0;
+            self.done.is |= Done::FORGOT;
+        }
+        true
+    }
+
+    #[inline]
+    fn packet(&mut self, reg: u32, values: &[u32]) {
+        self.done.packets += 1;
+        if registers::any_of_program(reg, values) || !self.groups.held.holds(reg, values) {
+            self.done.kept += 1;
+            self.write(reg, values);
+        }
+    }
+
+    /// The draw is written. State after it is held already, and set before the next one.
+    fn done(self) -> Done {
+        if self.done.is & Done::FULL == 0 {
+            for (group, own) in self.own.iter().enumerate() {
+                if !own.is_empty() {
+                    self.groups.set &= !(1 << group);
+                }
+            }
+        }
+        self.done
+    }
 }
 
-/// The packets of `from`, a draw: its registers and loads into the groups, whose words go to `place`; every other packet as
-/// it is, the draw behind the groups that changed. A register packet that changes nothing is left out, but for the
-/// program's. `slots` is what the last draw of the pass left there.
-pub fn append(to: &mut Words, from: &[u32], groups: &mut Groups, slots: &mut [u32], place: Place, how: &How) -> Done {
-    let slot = slots.len() / (GROUPS * SLOTS);
-    let mut slots = slots.chunks_exact_mut(slot.max(1));
-    let mut next = || slots.next().unwrap_or_default();
-    let mut own: [&mut [u32]; GROUPS] = Default::default();
-    let mut two: [[&mut [u32]; 2]; GROUPS] = Default::default();
-    for (own, two) in own.iter_mut().zip(&mut two) {
-        *own = next();
-        *two = [next(), next()];
+const fn is_load(opcode: u32) -> bool {
+    matches!(opcode, a6xx::CP_LOAD_STATE6 | a6xx::CP_LOAD_STATE6_GEOM | a6xx::CP_LOAD_STATE6_FRAG)
+}
+
+impl Sink for Grouped<'_, '_> {
+    #[inline]
+    fn registers<const N: usize>(&mut self, reg: u32, values: [u32; N]) {
+        self.packet(reg, &values);
     }
-    let mut draw = Draw { groups, own: own.map(Words::new), slots: two, wrote: [0; PAGES], place, how, done: Done::default() };
-    to.command(a6xx::CP_NOP, []);
+
+    fn registers_all(&mut self, reg: u32, values: &[u32]) {
+        for (n, values) in (0u32..).zip(values.chunks(MAX_TYPE4_COUNT as usize)) {
+            self.packet(reg + n * MAX_TYPE4_COUNT, values);
+        }
+    }
+
+    #[inline]
+    fn command<const N: usize>(&mut self, opcode: u32, words: [u32; N]) {
+        if is_load(opcode) {
+            self.loads(opcode, &words).command(opcode, words);
+        } else if self.passes(opcode) {
+            self.to.command(opcode, words);
+        }
+    }
+
+    fn command_with<const N: usize>(&mut self, opcode: u32, words: [u32; N], data: &[u32], zeros: usize) {
+        if is_load(opcode) {
+            self.loads(opcode, &words).command_with(opcode, words, data, zeros);
+        } else if self.passes(opcode) {
+            self.to.command_with(opcode, words, data, zeros);
+        }
+    }
+}
+
+/// The packets of `from`, a draw, with its state in the groups, whose words go to `place`.
+pub fn append(to: &mut Words, from: &[u32], groups: &mut Groups, slots: &mut [u32], place: Place, how: &How) -> Done {
+    let mut w = Grouped::new(to, groups, slots, place, how);
     for p in Packets::new(from) {
         match p {
-            Packet::Registers { reg, values } => {
-                draw.done.packets += 1;
-                if draw.groups.held.holds(reg, values) && !registers::any_of_program(reg, values) {
-                    continue;
-                }
-                draw.done.kept += 1;
-                draw.write(to, reg, values);
-            }
-            Packet::Command { opcode: opcode @ (a6xx::CP_LOAD_STATE6 | a6xx::CP_LOAD_STATE6_GEOM | a6xx::CP_LOAD_STATE6_FRAG), words, whole } => {
-                let program = registers::loads_code(opcode, words) && !how.is(How::ONE_PROGRAM);
-                draw.own[usize::from(!program)].packets(whole);
-            }
+            Packet::Registers { reg, values } => w.packet(reg, values),
+            Packet::Command { opcode, words, whole } if is_load(opcode) => w.loads(opcode, words).packets(whole),
             Packet::Command { opcode, whole, .. } => {
-                if matches!(opcode, a6xx::CP_DRAW_INDX_OFFSET | a6xx::CP_DRAW_INDIRECT_MULTI) && !draw.set(to) {
-                    return draw.done;
+                if w.passes(opcode) {
+                    w.to.packets(whole);
+                } else {
+                    break; // (no room)
                 }
-                if !registers::keeps(opcode) {
-                    draw.groups.set = 0;
-                    draw.groups.static_set = 0;
-                    draw.done.is |= Done::FORGOT;
-                }
-                to.packets(whole);
             }
         }
     }
-    // (state after the last draw: held already, set before the next one)
-    for (group, own) in draw.own.iter().enumerate() {
-        if !own.is_empty() {
-            draw.groups.set &= !(1 << group);
-        }
-    }
-    draw.done
+    w.done()
+}
+
+/// The same for the packets of `d` that are its own ([`draw_packets::write_own`]), without the stream between.
+pub fn append_draw(to: &mut Words, d: &Draw, groups: &mut Groups, slots: &mut [u32], place: Place, how: &How) -> Done {
+    let mut w = Grouped::new(to, groups, slots, place, how);
+    draw_packets::write_own(&mut w, d);
+    w.done()
 }
 
 #[cfg(test)]

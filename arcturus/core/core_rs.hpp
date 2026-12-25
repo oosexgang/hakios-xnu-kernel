@@ -144,10 +144,15 @@ size_t arcturus_rs_draw(uint32_t* to, size_t room, uint32_t* apart, size_t apart
 size_t arcturus_rs_tiles(uint32_t* to, size_t room, const arcturus::engine::tile_packets::Tiles* tiles);
 // registers.hpp's appendChanged of the COUNT words at FROM: how many words it is, never more than 1 + 2 * COUNT
 size_t arcturus_rs_changed(uint32_t* to, size_t room, const uint32_t* from, size_t count, arcturus::engine::registers::Held* held, bool* forgot);
+// ...and of a draw's own packets (draw_packets.hpp's mostOf)
+size_t arcturus_rs_changed_draw(uint32_t* to, size_t room, const arcturus::engine::draw_packets::Draw* draw, arcturus::engine::registers::Held* held, bool* forgot);
 // draw_groups.hpp's append: how many words the stream's are, never more than mostOfStream(COUNT)
 size_t arcturus_rs_draw_groups(uint32_t* to, size_t room, const uint32_t* from, size_t count, arcturus::engine::draw_groups::Groups* groups, uint32_t* slots,
                                size_t slot, uint32_t* place, size_t place_room, uint64_t gpu, const arcturus::engine::draw_groups::How* how,
                                arcturus::engine::draw_groups::Done* done);
+size_t arcturus_rs_draw_groups_draw(uint32_t* to, size_t room, const arcturus::engine::draw_packets::Draw* draw, arcturus::engine::draw_groups::Groups* groups,
+                                    uint32_t* slots, size_t slot, uint32_t* place, size_t place_room, uint64_t gpu,
+                                    const arcturus::engine::draw_groups::How* how, arcturus::engine::draw_groups::Done* done);
 // pass_packets.hpp's, one for one: the packets into the ROOM words at TO, and how many words they are -- more than ROOM
 // where they did not fit
 size_t arcturus_rs_pass_start(uint32_t* to, size_t room, uint32_t width, uint32_t height, uint64_t border, uint32_t what);

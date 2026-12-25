@@ -13,6 +13,10 @@
 #include "adreno/a6xx.hpp"
 #include "adreno/pm4.hpp"
 
+namespace arcturus::engine::draw_packets {
+struct Draw;   // (draw_packets.hpp)
+}
+
 namespace arcturus::engine::registers {
 
 // What of a draw's words is its program, as Gallium's program state object and turnip's PROGRAM_CONFIG and shader draw
@@ -76,12 +80,20 @@ struct Held {
 // at a packet that may change registers behind the stream's back -- anything but the waits, loads, draws, events and
 // markers a draw is made of -- and then true.
 bool appendChangedCpp(pm4::Stream& to, const pm4::Stream& from, Held& h);
+// ...and the packets of D that are its own (Rust compares them as it writes them, with no stream between)
+bool appendChangedCpp(pm4::Stream& to, const draw_packets::Draw& d, Held& h);
 #ifdef ARCTURUS_ENGINE_RUST
 bool appendChangedRust(pm4::Stream& to, const pm4::Stream& from, Held& h);
-inline bool appendChanged(pm4::Stream& to, const pm4::Stream& from, Held& h) { return appendChangedRust(to, from, h); }
-#else
-inline bool appendChanged(pm4::Stream& to, const pm4::Stream& from, Held& h) { return appendChangedCpp(to, from, h); }
+bool appendChangedRust(pm4::Stream& to, const draw_packets::Draw& d, Held& h);
 #endif
+template <typename From>
+bool appendChanged(pm4::Stream& to, const From& from, Held& h) {
+#ifdef ARCTURUS_ENGINE_RUST
+    return appendChangedRust(to, from, h);
+#else
+    return appendChangedCpp(to, from, h);
+#endif
+}
 
 // A Held made when it is first needed, and moved about by its address: a pass's record is given on to the next
 class Shadow {

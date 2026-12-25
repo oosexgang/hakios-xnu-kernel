@@ -5,8 +5,8 @@
 use crate::a6xx::{self, Event};
 use crate::ffi::Span;
 use crate::link::{Linkage, NO_REGISTER};
-use crate::packets::{hi, lo, when};
-use crate::pm4::Words;
+use crate::packets::{hi, lo, when, Common};
+use crate::pm4::{Sink, Words};
 
 /// The parts of a draw (draw_packets.hpp: `Block`), in the order they are written.
 pub mod blocks {
@@ -473,7 +473,7 @@ const fn load(kind: u32, block: u32, to: u32, units: u32) -> u32 {
 }
 const IN_MEMORY: u32 = 2 << 16;
 
-impl Words<'_> {
+trait Loads: Sink {
     fn load_from(&mut self, opcode: u32, kind: u32, block: u32, to: u32, units: u32, from: u64) {
         self.command(opcode, [load(kind, block, to, units) | IN_MEMORY, lo(from) & !3, hi(from)]);
     }
@@ -488,57 +488,111 @@ impl Words<'_> {
     }
 }
 
-/// In place of a block: a part every draw writes, its own.
-const EVERY: u32 = 0;
+impl<S: Sink> Loads for S {}
 
 /// The packets of `d` into `own`, those of the blocks in [`Draw::apart`] into `apart`.
 pub fn write(own: &mut Words, apart: &mut Words, d: &Draw) {
-    let mut put = |block: u32, part: fn(&mut Words, &Draw)| {
-        if d.blocks & d.apart & block != 0 {
-            part(apart, d);
-        } else if block == EVERY || d.blocks & block != 0 {
-            part(own, d);
-        }
-    };
-    put(EVERY, barrier);
-    put(blocks::DEPTH, depth_target);
-    put(blocks::COLOURS, colour_targets);
-    put(blocks::SAMPLES, samples);
-    put(blocks::RENDER_CONTROL, render_control);
-    put(blocks::LRZ, low_resolution_depth);
-    put(blocks::CONFIG, config);
-    put(blocks::BUFFERS, buffers);
-    put(blocks::VS_CODE, |w, d| code(w, &VERTEX, &d.vs, vertex_control(&d.vs)));
-    put(blocks::VS_CONSTANTS, |w, d| constants(w, &VERTEX, &d.vs, d.table));
-    put(EVERY, parameters);
-    put(blocks::FS_CODE, |w, d| code(w, &PIXEL, &d.fs, pixel_control(d)));
-    put(blocks::FS_CONSTANTS, |w, d| constants(w, &PIXEL, &d.fs, d.table));
-    put(blocks::FS_TEXTURES, |w, d| {
+    write_own(own, d);
+    parts(apart, d, d.blocks & d.apart & !EVERY);
+}
+
+/// The packets of `d` that are its own.
+pub fn write_own(w: &mut impl Sink, d: &Draw) {
+    parts(w, d, d.blocks & !d.apart | EVERY);
+}
+
+/// The packets of its program that are its own: the blocks that load code, and say how much of it there is.
+pub fn write_program(w: &mut impl Sink, d: &Draw) {
+    parts(w, d, d.blocks & !d.apart & (blocks::CONFIG | blocks::VS_CODE | blocks::FS_CODE));
+}
+
+/// Beside the blocks: the parts every draw writes, its own.
+const EVERY: u32 = 1 << 31;
+
+/// The parts of `d` named in `blocks`, in the order the GPU is to have them.
+fn parts(w: &mut impl Sink, d: &Draw, blocks: u32) {
+    let is = |part: u32| blocks & part != 0;
+    if is(EVERY) {
+        barrier(w, d);
+    }
+    if is(blocks::DEPTH) {
+        depth_target(w, d);
+    }
+    if is(blocks::COLOURS) {
+        colour_targets(w, d);
+    }
+    if is(blocks::SAMPLES) {
+        samples(w, d);
+    }
+    if is(blocks::RENDER_CONTROL) {
+        render_control(w, d);
+    }
+    if is(blocks::LRZ) {
+        low_resolution_depth(w);
+    }
+    if is(blocks::CONFIG) {
+        config(w, d);
+    }
+    if is(blocks::BUFFERS) {
+        buffers(w, d);
+    }
+    if is(blocks::VS_CODE) {
+        code(w, &VERTEX, &d.vs, vertex_control(&d.vs));
+    }
+    if is(blocks::VS_CONSTANTS) {
+        constants(w, &VERTEX, &d.vs, d.table);
+    }
+    if is(EVERY) {
+        parameters(w, d);
+    }
+    if is(blocks::FS_CODE) {
+        code(w, &PIXEL, &d.fs, pixel_control(d));
+    }
+    if is(blocks::FS_CONSTANTS) {
+        constants(w, &PIXEL, &d.fs, d.table);
+    }
+    if is(blocks::FS_TEXTURES) {
         if d.fs.textures != 0 {
             w.descriptors(PIXEL.load, SHADER, FS_TEX, d.fs.texture_samplers, d.table.wrapping_add(FS_SAMPLERS), a6xx::SP_FS_TEX_SAMP);
             w.descriptors(PIXEL.load, CONSTANTS, FS_TEX, d.fs.textures, d.table.wrapping_add(FS_TEXTURES), a6xx::SP_FS_TEX_CONST);
         }
         w.reg(a6xx::SP_FS_TEX_COUNT, d.fs.textures);
-    });
-    put(blocks::VS_TEXTURES, |w, d| {
+    }
+    if is(blocks::VS_TEXTURES) {
         if d.vs.textures != 0 {
             w.descriptors(VERTEX.load, SHADER, VS_TEX, d.vs.texture_samplers, d.table.wrapping_add(VS_SAMPLERS), a6xx::SP_VS_TEX_SAMP);
             w.descriptors(VERTEX.load, CONSTANTS, VS_TEX, d.vs.textures, d.table.wrapping_add(VS_TEXTURES), a6xx::SP_VS_TEX_CONST);
         }
         w.reg(a6xx::SP_VS_TEX_COUNT, d.vs.textures);
-    });
-    put(blocks::FETCH, fetch);
-    put(blocks::VARYINGS, varyings);
-    put(blocks::FS_INPUTS, inputs);
-    put(blocks::FS_OUTPUTS, outputs);
-    put(blocks::RASTER, raster);
-    put(blocks::VIEWPORT, viewport);
-    put(blocks::BLENDING, blending);
-    put(EVERY, draw);
+    }
+    if is(blocks::FETCH) {
+        fetch(w, d);
+    }
+    if is(blocks::VARYINGS) {
+        varyings(w, d);
+    }
+    if is(blocks::FS_INPUTS) {
+        inputs(w, d);
+    }
+    if is(blocks::FS_OUTPUTS) {
+        outputs(w, d);
+    }
+    if is(blocks::RASTER) {
+        raster(w, d);
+    }
+    if is(blocks::VIEWPORT) {
+        viewport(w, d);
+    }
+    if is(blocks::BLENDING) {
+        blending(w, d);
+    }
+    if is(EVERY) {
+        draw(w, d);
+    }
 }
 
 /// What a draw that reads its target waits for: what was drawn before it in memory, and the texture caches emptied.
-fn barrier(w: &mut Words, d: &Draw) {
+fn barrier(w: &mut impl Sink, d: &Draw) {
     if matches!(d.barrier, TILE_HEAVY | MEMORY) {
         w.wait_for_idle();
     }
@@ -553,7 +607,7 @@ fn barrier(w: &mut Words, d: &Draw) {
     }
 }
 
-fn depth_target(w: &mut Words, d: &Draw) {
+fn depth_target(w: &mut impl Sink, d: &Draw) {
     let Some(z) = d.depth else {
         w.registers(a6xx::RB_DEPTH_BUFFER_INFO, [0; 6]);
         w.reg(a6xx::GRAS_SU_DEPTH_BUFFER_INFO, 0);
@@ -574,7 +628,7 @@ fn depth_target(w: &mut Words, d: &Draw) {
     }
 }
 
-fn colour_targets(w: &mut Words, d: &Draw) {
+fn colour_targets(w: &mut impl Sink, d: &Draw) {
     let colours = d.colours.get();
     for (i, c) in (0u32..).zip(colours) {
         w.registers(a6xx::RB_MRT_BUF_INFO + 8 * i, c.target);
@@ -589,7 +643,7 @@ fn colour_targets(w: &mut Words, d: &Draw) {
     w.reg(a6xx::GRAS_MAX_LAYER_INDEX, 0);
 }
 
-fn samples(w: &mut Words, d: &Draw) {
+fn samples(w: &mut impl Sink, d: &Draw) {
     let count = match d.samples {
         4 => 2,
         2 => 1,
@@ -603,19 +657,19 @@ fn samples(w: &mut Words, d: &Draw) {
     w.reg(a6xx::RB_BLIT_GMEM_MSAA_CNTL, 0);
 }
 
-fn render_control(w: &mut Words, d: &Draw) {
+fn render_control(w: &mut impl Sink, d: &Draw) {
     let flags = (0u32..).zip(d.colours.get()).fold(0, |all, (i, c)| all | when(c.flags[2] != 0, 1 << i));
     // (CCUSINGLECACHELINESIZE 2)
     w.reg(a6xx::RB_RENDER_CNTL, if d.is(draws::NO_CACHE_LINES) { 0 } else { 2 << 3 | (flags & 0xff) << 16 });
 }
 
-fn low_resolution_depth(w: &mut Words, _: &Draw) {
+fn low_resolution_depth(w: &mut impl Sink) {
     w.reg(a6xx::GRAS_LRZ_CNTL, 0);
     w.reg(a6xx::RB_LRZ_CNTL, 0);
     w.registers(a6xx::GRAS_LRZ_BUFFER_BASE, [0; 5]);
 }
 
-fn config(w: &mut Words, d: &Draw) {
+fn config(w: &mut impl Sink, d: &Draw) {
     const ENABLED: u32 = 0x100;
     let config = |s: &Shader| ENABLED | (s.samplers << 9) & 0x1_fe00 | (s.samplers << 17) & 0x3e_0000 | (s.buffers << 22) & 0x1fc0_0000;
     // (in units of four vec4)
@@ -631,7 +685,7 @@ fn config(w: &mut Words, d: &Draw) {
     w.reg(a6xx::HLSQ_FS_CNTL, constants(&d.fs));
 }
 
-fn buffers(w: &mut Words, d: &Draw) {
+fn buffers(w: &mut impl Sink, d: &Draw) {
     w.reg(a6xx::SP_IBO_COUNT, d.ibos);
     if d.ibos != 0 {
         w.descriptors(a6xx::CP_LOAD_STATE6, SHADER, IBO, d.ibos, d.table.wrapping_add(IBOS), a6xx::SP_IBO);
@@ -658,7 +712,7 @@ fn pixel_control(d: &Draw) -> u32 {
 }
 
 /// A stage's program and what its code alone decides.
-fn code(w: &mut Words, at: &Stage, s: &Shader, control: u32) {
+fn code(w: &mut impl Sink, at: &Stage, s: &Shader, control: u32) {
     w.reg(at.control, control);
     w.reg(at.instructions, s.instructions);
     w.registers(
@@ -683,14 +737,14 @@ fn code(w: &mut Words, at: &Stage, s: &Shader, control: u32) {
 }
 
 /// What a vertex stage reads its base vertex and first instance from.
-fn parameters(w: &mut Words, d: &Draw) {
+fn parameters(w: &mut impl Sink, d: &Draw) {
     if let Ok(to) = u32::try_from(d.params) {
         w.load_words(&VERTEX, CONSTANTS, to, 1, &[0, d.start, d.base_instance, 0], 0);
     }
 }
 
 /// The constants its buffers hold, and the descriptors of those it reads as it runs.
-fn constants(w: &mut Words, at: &Stage, s: &Shader, table: u64) {
+fn constants(w: &mut impl Sink, at: &Stage, s: &Shader, table: u64) {
     for r in s.ranges.get() {
         let mut from = r.from;
         if r.copy_at != 0 {
@@ -711,7 +765,7 @@ fn constants(w: &mut Words, at: &Stage, s: &Shader, table: u64) {
     }
 }
 
-fn fetch(w: &mut Words, d: &Draw) {
+fn fetch(w: &mut impl Sink, d: &Draw) {
     const NONE: u32 = NO_REGISTER;
     let f = d.fetch;
     let count = ATTRIBUTES.min(f.count as usize);
@@ -742,7 +796,7 @@ fn fetch(w: &mut Words, d: &Draw) {
     w.reg(a6xx::PC_RESTART_INDEX, if d.index_size == 2 { 0xffff } else { !0 });
 }
 
-fn varyings(w: &mut Words, d: &Draw) {
+fn varyings(w: &mut impl Sink, d: &Draw) {
     let link = d.link;
     let entries = &link.entries[..link.entries.len().min(link.count as usize)];
     for (i, pair) in (0u32..).zip(entries.chunks(2)) {
@@ -771,7 +825,7 @@ fn varyings(w: &mut Words, d: &Draw) {
     w.reg(a6xx::PC_SO_STREAM_CNTL, 0);
 }
 
-fn inputs(w: &mut Words, d: &Draw) {
+fn inputs(w: &mut impl Sink, d: &Draw) {
     const NONE: u32 = NO_REGISTER;
     let f = d.fragment;
     let per_sample = f.is & fragments::PER_SAMPLE != 0;
@@ -836,7 +890,7 @@ fn inputs(w: &mut Words, d: &Draw) {
     w.reg(a6xx::VPC_CNTL_0, bytes(f.varyings, NO_LOCATION, u32::from(varying), NO_LOCATION));
 }
 
-fn outputs(w: &mut Words, d: &Draw) {
+fn outputs(w: &mut impl Sink, d: &Draw) {
     let f = d.fragment;
     // (four components for each colour of the link's that is handed on)
     let components = (0..COLOURS as u32).fold(0, |all, i| all | when(d.written >> i & 1 != 0, 0xf << (4 * i))) & d.link.colors;
@@ -854,7 +908,7 @@ fn outputs(w: &mut Words, d: &Draw) {
     w.registers(a6xx::RB_FS_OUTPUT_CNTL0, [when(depth, 2) | when(d.is(draws::DUAL), 1), targets, components]);
 }
 
-fn raster(w: &mut Words, d: &Draw) {
+fn raster(w: &mut impl Sink, d: &Draw) {
     let clamped = when(d.is(draws::DEPTH_CLAMP), 0x26); // (cut at neither depth plane, and held to the range)
     w.reg(a6xx::GRAS_CL_CNTL, 0xc0 | clamped);
     // (a line of a pixel, rectangular)
@@ -883,7 +937,7 @@ fn raster(w: &mut Words, d: &Draw) {
     w.reg(a6xx::PC_PRIMITIVE_CNTL_0, when(d.index_size != 0, 1)); // (an indexed strip starts again)
 }
 
-fn viewport(w: &mut Words, d: &Draw) {
+fn viewport(w: &mut impl Sink, d: &Draw) {
     let v = &d.viewport;
     let (across, down) = (v.width as f32 / 2.0, v.height as f32 / 2.0);
     // (y up, and row 0 at the top)
@@ -931,7 +985,7 @@ fn guard_band(middle: f64, half: f64) -> u32 {
     exponent << 6 | band.to_bits() >> 17 & 0x3f
 }
 
-fn blending(w: &mut Words, d: &Draw) {
+fn blending(w: &mut impl Sink, d: &Draw) {
     let is = |bit: u32, set: u32| when(d.is(bit), set);
     let blended = d.blended & 0xff | is(draws::DUAL, 0x200) | is(draws::TO_COVERAGE, 0x400) | 0x100;
     w.reg(a6xx::SP_BLEND_CNTL, blended);
@@ -971,9 +1025,9 @@ fn blending(w: &mut Words, d: &Draw) {
 }
 
 /// The draw itself, between two counts of the samples that passed where they are asked for.
-fn draw(w: &mut Words, d: &Draw) {
+fn draw<S: Sink>(w: &mut S, d: &Draw) {
     let (counted, start) = (d.counted, d.table.wrapping_add(SNAPSHOTS));
-    let count = |w: &mut Words, at: u64| {
+    let count = |w: &mut S, at: u64| {
         w.reg(a6xx::RB_SAMPLE_COUNT_CONTROL, 2); // (COPY)
         w.registers(a6xx::RB_SAMPLE_COUNT_ADDR, [lo(at), hi(at)]);
         w.event(Event::SamplesPassed);

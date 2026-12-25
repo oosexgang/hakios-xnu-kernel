@@ -26,9 +26,10 @@ tags yet, so the current work is one section.
   has no packets for: Mali, PowerVR, Xclipse. On a Mac, through a Vulkan driver written for the tests, 177 scenes come out as
   the Mac's own GPU draws them. **No real Vulkan driver and no phone has run it yet**, and nothing chooses it by itself.
 
-- **A draw takes a third as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and three
-  times as fast, and a draw of the program and pass of the one before it no longer makes all its state again to throw it
-  away: 1.4 µs became 0.5 on an M1. With it, two faults went: drawing in tiles, a draw could read the buffers of the one
+- **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
+  compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it
+  away. A draw like the one before it: 1.4 µs became 0.32 on an M1, one of another program 2.5 became 1.0; in tiles the gain is
+  a fifth, 0.94 to 0.76. With it, two faults went: drawing in tiles, a draw could read the buffers of the one
   before it, or run a program whose words had since changed. **Not on a phone yet.**
 
 - **iOS as an Android GSI, built in layers.** The kernel can be compiled as a Linux program and run on the Linux an Android

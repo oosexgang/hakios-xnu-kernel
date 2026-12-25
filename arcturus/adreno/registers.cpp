@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "adreno/draw_packets.hpp"
 #include "adreno/packets.hpp"
 
 namespace arcturus::engine::registers {
@@ -108,6 +109,14 @@ bool appendChangedCpp(pm4::Stream& to, const pm4::Stream& from, Held& held) {
         i += 1 + h.count;
     }
     return forgot;
+}
+
+bool appendChangedCpp(pm4::Stream& to, const draw_packets::Draw& d, Held& held) {
+    static thread_local pm4::Stream own, apart;
+    own.clear();
+    apart.clear();
+    draw_packets::writeCpp(own, &apart, d);
+    return appendChangedCpp(to, own, held);
 }
 
 }  // namespace arcturus::engine::registers

@@ -1,7 +1,7 @@
 //! The packets every encoder writes the same way: a register, an event, a wait (`adreno/packets.hpp`).
 
 use crate::a6xx::{self, Event};
-use crate::pm4::Words;
+use crate::pm4::{Sink, Words};
 
 pub(crate) const fn lo(a: u64) -> u32 {
     a as u32
@@ -21,28 +21,40 @@ pub(crate) const fn when(on: bool, bits: u32) -> u32 {
     }
 }
 
-impl Words<'_> {
-    pub(crate) fn reg(&mut self, reg: u32, value: u32) {
+/// What an encoder writes into any [`Sink`].
+pub(crate) trait Common: Sink {
+    fn reg(&mut self, reg: u32, value: u32) {
         self.registers(reg, [value]);
     }
-    pub(crate) fn table(&mut self, table: &[(u32, u32)]) {
+    fn table(&mut self, table: &[(u32, u32)]) {
         for &(reg, value) in table {
             self.reg(reg, value);
         }
     }
-    pub(crate) fn wait_for_idle(&mut self) {
+    fn wait_for_idle(&mut self) {
         self.command(a6xx::CP_WAIT_FOR_IDLE, []);
     }
-    pub(crate) fn event(&mut self, event: Event) {
+    fn event(&mut self, event: Event) {
         self.command(a6xx::CP_EVENT_WRITE, [event as u32]);
     }
     /// The event, and `value` written at `at` when it is done.
-    pub(crate) fn event_value(&mut self, event: Event, at: u64, value: u32, timestamp: bool) {
+    fn event_value(&mut self, event: Event, at: u64, value: u32, timestamp: bool) {
         self.command(a6xx::CP_EVENT_WRITE, [event as u32 | when(timestamp, 1 << 30), lo(at), hi(at), value]);
     }
-    pub(crate) fn wait_equal(&mut self, at: u64, value: u32) {
+    fn wait_equal(&mut self, at: u64, value: u32) {
         self.command(a6xx::CP_WAIT_REG_MEM, [a6xx::WAIT_MEMORY_EQUAL, lo(at), hi(at), value, !0, a6xx::DELAY_CYCLES]);
     }
+    fn wait_not_equal(&mut self, at: u64, value: u32) {
+        self.command(a6xx::CP_WAIT_REG_MEM, [a6xx::WAIT_MEMORY_NOT_EQUAL, lo(at), hi(at), value, !0, a6xx::DELAY_CYCLES]);
+    }
+    fn wait_at_least(&mut self, at: u64, value: u32) {
+        self.command(a6xx::CP_WAIT_MEM_GTE, [0, lo(at), hi(at), value]);
+    }
+}
+
+impl<S: Sink> Common for S {}
+
+impl Words<'_> {
     /// What `body` writes; where `conditional`, run only if the last `CP_REG_TEST` found its bit.
     pub(crate) fn behind(&mut self, conditional: bool, body: impl FnOnce(&mut Self)) {
         const PRED_TEST: u32 = 1 << 28;
@@ -51,11 +63,5 @@ impl Words<'_> {
         } else {
             body(self);
         }
-    }
-    pub(crate) fn wait_not_equal(&mut self, at: u64, value: u32) {
-        self.command(a6xx::CP_WAIT_REG_MEM, [a6xx::WAIT_MEMORY_NOT_EQUAL, lo(at), hi(at), value, !0, a6xx::DELAY_CYCLES]);
-    }
-    pub(crate) fn wait_at_least(&mut self, at: u64, value: u32) {
-        self.command(a6xx::CP_WAIT_MEM_GTE, [0, lo(at), hi(at), value]);
     }
 }

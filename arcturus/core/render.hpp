@@ -43,6 +43,9 @@
 #include "adreno/pm4.hpp"
 
 namespace arcturus::engine {
+namespace draw_packets {
+struct Draw;   // (adreno/draw_packets.hpp)
+}
 
 class Texture;
 struct FormatInfo;
@@ -687,6 +690,11 @@ bool encodeInPass(pm4::Stream& stream, const Program& program, const RenderPass&
                   const Bindings& vsBindings, const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram,
                   uint64_t table, uint8_t* tableCpu, std::string* why, const Options& options = Options{}, const GmemPlan* gmem = nullptr,
                   bool afterFetch = false, pm4::Stream* statics = nullptr, bool staticsCached = false);
+// The same draw as numbers, for whoever writes them (draw_packets.hpp), kept until this thread's next for the same WHICH, 0
+// or 1; null for one refused. SHARES: with STATICS
+const draw_packets::Draw* drawInPass(uint32_t which, const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings,
+                                     const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram, uint64_t table, uint8_t* tableCpu,
+                                     std::string* why, const Options& options, const GmemPlan* gmem, bool afterFetch, bool shares, bool staticsCached);
 void encodeEnd(pm4::Stream& stream, const RenderPass& pass, uint64_t table, const Options& options = Options{});
 
 // A pass with no draw: the batch start, the pass begin, the Clear's fill, the tail. What -[MTLRenderCommandEncoder

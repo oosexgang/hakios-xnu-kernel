@@ -14,6 +14,7 @@
 
 #include "core/core_rs.hpp"
 #include "adreno/draw_packets.hpp"
+#include "adreno/draw_groups.hpp"
 #include "adreno/gmem_tiles.hpp"
 #include "core/gpu_lists.hpp"
 #include "core/layout.hpp"
@@ -440,8 +441,27 @@ TEST(rust_writes_a_draws_packets_as_cpp_does) {
     auto fill = [&](auto& of) { for (auto& v : of) v = std::remove_reference_t<decltype(v)>(word()); };
     auto real = [&] { return float(int64_t(random() % 20001) - 10000) / float(1 + random() % 64); };
 
-    uint32_t wrong = 0, shared = 0;
-    size_t most = 0;
+    uint32_t wrong = 0, shared = 0, overlong = 0, wrongHeld = 0, wrongGrouped = 0;
+    size_t most = 0, all = 0, changed = 0;
+    // a draw compared as it is written, with no stream between, against its stream compared
+    registers::Held heldA, heldB;
+    draw_groups::Groups groupsA, groupsB;
+    const size_t slot = 1 << 15;
+    std::vector<uint32_t> placeA(1 << 17), placeB(1 << 17), slotsA(draw_groups::kGroups * draw_groups::kSlotsOfGroup * slot), slotsB = slotsA;
+    auto direct = [&](const dp::Draw& d) {
+        pm4::Stream own, apart, a, b, c, e;
+        dp::writeCpp(own, &apart, d);
+        overlong += own.size() > dp::mostOf(d);
+        const bool f = registers::appendChangedCpp(a, own, heldA), g = registers::appendChangedRust(b, d, heldB);
+        wrongHeld += f != g || a.words() != b.words() || heldA.pages != heldB.pages || heldA.programWords != heldB.programWords;
+        all += own.size(), changed += a.size();
+        CHECK(draw_groups::mostOfGroup(groupsA.registers, dp::mostOf(d)) <= slot);
+        draw_groups::How how;
+        how.is = one(3) ? uint32_t(random() % 16) : 0, how.staticGpu = one(3) ? 0 : 0x100000, how.staticWords = 7;
+        const draw_groups::Done x = draw_groups::appendCpp(c, own, groupsA, slotsA.data(), slot, {placeA.data(), placeA.size(), 0x7f00000000}, how);
+        const draw_groups::Done y = draw_groups::appendRust(e, d, groupsB, slotsB.data(), slot, {placeB.data(), placeB.size(), 0x7f00000000}, how);
+        wrongGrouped += std::memcmp(&x, &y, sizeof x) != 0 || c.words() != e.words() || std::memcmp(placeA.data(), placeB.data(), 4 * x.used) != 0;
+    };
     std::vector<uint32_t> pushed(6000);
     fill(pushed);
     auto some = [&](size_t up) { return dp::Span<uint32_t>{pushed.data() + random() % 64, size_t(random() % (up + 1))}; };
@@ -524,8 +544,21 @@ TEST(rust_writes_a_draws_packets_as_cpp_does) {
             }
         }
         shared += aApart.size() != 0, most = std::max(most, a.size() + aApart.size());
+        if (round % 4 == 0) {   // (the draw, and two that are nearly it, as a pass's are)
+            direct(d);
+            d.count++, d.blocks &= ~(one(2) ? dp::kVsCode | dp::kFsCode : 0u);
+            direct(d);
+            d.cull ^= 1, d.blendColour[1] = real(), d.blocks |= one(2) ? dp::kFsCode : 0u;
+            direct(d);
+            if (one(100)) heldA.clear(), heldB.clear(), groupsA.clear(), groupsB.clear();
+        }
     }
     CHECK_EQ(wrong, 0u);
+    CHECK_EQ(wrongHeld, 0u);
+    CHECK_EQ(wrongGrouped, 0u);
+    CHECK_EQ(overlong, 0u);
+    CHECK(changed < all);
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %zu words of %zu written of draws nearly alike\n", changed, all);
     CHECK(shared > 20000 && most > 2000);   // (more than there is room for at first, too)
 
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) {

@@ -275,6 +275,15 @@ bool appendChangedRust(pm4::Stream& to, const pm4::Stream& from, Held& h) {
     return forgot;
 }
 
+bool appendChangedRust(pm4::Stream& to, const draw_packets::Draw& d, Held& h) {
+    static thread_local std::vector<uint32_t> kept(4096);
+    std::vector<uint32_t>& words = kept;
+    if (const size_t most = 1 + 2 * draw_packets::mostOf(d); words.size() < most) words.resize(most);
+    bool forgot = false;
+    to.appendWords(words.data(), arcturus_rs_changed_draw(words.data(), words.size(), &d, &h, &forgot));
+    return forgot;
+}
+
 }  // namespace registers
 
 namespace draw_groups {
@@ -290,6 +299,15 @@ Done appendRust(pm4::Stream& to, const pm4::Stream& from, Groups& groups, uint32
     Done done;
     to.appendWords(words.data(), arcturus_rs_draw_groups(words.data(), words.size(), from.words().data(), from.size(), &groups, slots, slot, place.words, place.room,
                                                          place.gpu, &how, &done));
+    return done;
+}
+
+Done appendRust(pm4::Stream& to, const draw_packets::Draw& d, Groups& groups, uint32_t* slots, size_t slot, const Place& place, const How& how) {
+    static thread_local std::vector<uint32_t> kept(8 * 1024 + 1);
+    std::vector<uint32_t>& words = kept;
+    if (const size_t most = mostOfStream(draw_packets::mostOf(d)); words.size() < most) words.resize(most);
+    Done done;
+    to.appendWords(words.data(), arcturus_rs_draw_groups_draw(words.data(), words.size(), &d, &groups, slots, slot, place.words, place.room, place.gpu, &how, &done));
     return done;
 }
 

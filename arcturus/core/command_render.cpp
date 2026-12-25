@@ -17,6 +17,7 @@
 #include "core/command_render.hpp"
 #include "adreno/packets.hpp"
 #include "adreno/registers.hpp"
+#include "adreno/draw_packets.hpp"
 #include "core/render_shared.hpp"
 
 namespace arcturus::engine {
@@ -57,8 +58,11 @@ uint32_t loads[256];         // (and the loads by opcode, state block and type: 
 constexpr uint32_t kGroupedFromTiles = 8;   // (CommandBuffer::draw: a pass of fewer tiles keeps its draws' state inline)
 
 // what a tiled draw costs, for metal_fps=sample: the registers it writes with a value they did not hold, its loads by kind
-static void countDraw(const pm4::Stream& from, const registers::Held& held) {
-    const std::vector<uint32_t>& w = from.words();
+static void countDraw(const draw_packets::Draw& d, const registers::Held& held) {
+    pm4::Stream own, shared;
+    draw_packets::write(own, &shared, d);
+    const std::vector<uint32_t>& w = own.words();
+    drawstats::wordsIn.fetch_add(w.size(), std::memory_order_relaxed);
     for (size_t i = 0; i < w.size();) {
         const pm4::Header h = packets::ownHeader(w[i]);
         if (h.kind == pm4::Header::kRegisters) {
@@ -118,7 +122,7 @@ void CommandBuffer::takeGroupWords(size_t words) {
 }
 
 // registers::appendChanged for a pass in tiles (draw_groups.hpp), and its static group made or found
-bool CommandBuffer::appendGrouped(pm4::Stream& to, const pm4::Stream& from, const StaticUse* su) {
+bool CommandBuffer::appendGrouped(pm4::Stream& to, const draw_packets::Draw& d, const StaticUse* su) {
     using draw_groups::Done, draw_groups::How;
     OpenPass& p = *open_;
     How how;
@@ -139,8 +143,12 @@ bool CommandBuffer::appendGrouped(pm4::Stream& to, const pm4::Stream& from, cons
             }
             how.staticGpu = e.lastCopy;
         }
-    } else if (su != nullptr && su->words != nullptr && su->words->size() != 0) {
-        const std::vector<uint32_t>& w = su->words->words();
+    } else if (su != nullptr) {
+        static thread_local pm4::Stream own, shared;
+        own.clear();
+        shared.clear();
+        draw_packets::write(own, &shared, d);
+        const std::vector<uint32_t>& w = shared.words();
         if (!groupRoom(w.size(), &place)) return true;
         std::memcpy(place.words, w.data(), 4 * w.size());
         takeGroupWords(w.size());
@@ -149,12 +157,13 @@ bool CommandBuffer::appendGrouped(pm4::Stream& to, const pm4::Stream& from, cons
         p.statics.push_back(OpenPass::StaticGroup{su->hash, *su->key, place.gpu, how.staticWords, (gmemOff_ & kGmemVerifyStatics) ? w : std::vector<uint32_t>{},
                                                   reinterpret_cast<uintptr_t>(place.words)});
         p.lastStaticIdx = int(p.statics.size()) - 1;
-        if (const uint64_t both = overlap(*su->words, from)) drawstats::staticOverlap.fetch_add(both, std::memory_order_relaxed);
+        if (const uint64_t both = overlap(shared, own)) drawstats::staticOverlap.fetch_add(both, std::memory_order_relaxed);
     }
-    if (!groupRoom(draw_groups::mostOfDraw((*p.groups).registers, from.size()), &place)) return true;
-    if (__builtin_expect(profile_, 0)) countDraw(from, (*p.groups).held);
-    p.groups.reserve(from.size());
-    const Done done = p.groups.append(to, from, place, how);
+    const size_t most = draw_packets::mostOf(d);
+    if (!groupRoom(draw_groups::mostOfDraw((*p.groups).registers, most), &place)) return true;
+    if (__builtin_expect(profile_, 0)) countDraw(d, (*p.groups).held);
+    p.groups.reserve(most);
+    const Done done = p.groups.append(to, d, place, how);
     takeGroupWords(done.used);
     if (done.is & Done::kFull) {
         fail("a draw's state is more than its room in the draw-state groups");
@@ -163,7 +172,7 @@ bool CommandBuffer::appendGrouped(pm4::Stream& to, const pm4::Stream& from, cons
     if (done.is & Done::kStaticSet) drawstats::builtBy[7].fetch_add(1, std::memory_order_relaxed);
     if (__builtin_expect(profile_, 0)) {
         auto add = [](std::atomic<uint64_t>& to, uint64_t n) { to.fetch_add(n, std::memory_order_relaxed); };
-        add(drawstats::draws, 1), add(drawstats::wordsIn, from.size()), add(drawstats::regPackets, done.packets), add(drawstats::regPacketsKept, done.kept);
+        add(drawstats::draws, 1), add(drawstats::regPackets, done.packets), add(drawstats::regPacketsKept, done.kept);
         add(drawstats::groupsSame, done.same);
         for (uint32_t g = 0; g < draw_groups::kGroups; g++) {
             add(drawstats::groupsBuilt, done.built[g]), add(drawstats::wordsToGpu, done.words[g]);
@@ -440,10 +449,6 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     pm4::Stream head, headSys;
     bool seedQuick = false;
     bool seedNoCcu = false;
-    pm4::Stream& body = drawBody_;
-    pm4::Stream& bodySys = drawBodySys_;
-    body.clear();
-    bodySys.clear();
     if (!joins) {
         if (!piece(render::kTableBytes, &passTable, &why, false)) {
             return fail(std::string("no memory for the pass's table: ") + why);
@@ -536,8 +541,6 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     }
     int staticFound = -1;
     uint64_t staticHash = 0;
-    static thread_local pm4::Stream staticWords;
-    staticWords.clear();
     if (staticsOk) {
         const size_t keyBytes = staticKey.size();
         const uint8_t* keyData = staticKey.data();
@@ -621,11 +624,14 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             }
         }
     }
-    if (!render::encodeInPass(body, program, pass, d, *vsb, *fsb, vsProgram, fsProgram, table.gpuAddress(), table.contents(), &why, encodeOptions,
-                              gmem ? &plan : nullptr, afterFetch, staticsOk && staticFound < 0 ? &staticWords : nullptr, staticFound >= 0 || likeTheLast)) {
+    // the draw as numbers: checked here, its words made where they go to
+    const draw_packets::Draw* own = render::drawInPass(0, program, pass, d, *vsb, *fsb, vsProgram, fsProgram, table.gpuAddress(), table.contents(), &why, encodeOptions,
+                                                       gmem ? &plan : nullptr, afterFetch, staticsOk && staticFound < 0, staticFound >= 0 || likeTheLast);
+    if (own == nullptr) {
         gmemClears_ = 0;
         return refuseWork(why);
     }
+    const draw_packets::Draw* ownSys = nullptr;
     if (dual) {
         // the same draw for sysmem: its table the same words but for a fetch's descriptor, which reads memory there
         Piece sysTable = table;
@@ -638,8 +644,9 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         sysOptions.fbReadBarrier = options.fbReadBarrier;
         sysOptions.fbReadOrderAll = false;
         sysOptions.fbReadBarrierLight = options.fbReadBarrierLight;
-        if (!render::encodeInPass(bodySys, program, pass, d, *vsb, *fsb, vsProgram, fsProgram, sysTable.gpuAddress(), sysTable.contents(), &why,
-                                  sysOptions, nullptr, joins && open_->lastFetched, nullptr, likeTheLast)) {
+        ownSys = render::drawInPass(1, program, pass, d, *vsb, *fsb, vsProgram, fsProgram, sysTable.gpuAddress(), sysTable.contents(), &why, sysOptions, nullptr,
+                                    joins && open_->lastFetched, false, likeTheLast);
+        if (ownSys == nullptr) {
             gmemClears_ = 0;
             return refuseWork(why);
         }
@@ -756,21 +763,25 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     }
     if (open_->gmem && open_->grouped) {
         if (!staticsOk) open_->nonStatic = true;
-        const StaticUse su{staticFound, &staticWords, &staticKey, staticHash};
-        bool forgot = appendGrouped(into, body, staticsOk ? &su : nullptr);
-        if (open_->dual) forgot = appendChanged(open_->sysStream, bodySys, *open_->regs) || forgot;
+        const StaticUse su{staticFound, &staticKey, staticHash};
+        bool forgot = appendGrouped(into, *own, staticsOk ? &su : nullptr);
+        if (open_->dual) forgot = appendChanged(open_->sysStream, *ownSys, *open_->regs) || forgot;
         if (forgot) staticKey.clear();
         std::swap(open_->staticKey, staticKey);
         keySpare = std::move(staticKey);
     } else if (options.dedupRegs && open_->options.dedupRegs) {
-        bool forgot = appendChanged(into, body, open_->gmem ? *open_->bodyRegs : *open_->regs);
-        if (open_->dual) forgot = appendChanged(open_->sysStream, bodySys, *open_->regs) || forgot;
+        bool forgot = appendChanged(into, *own, open_->gmem ? *open_->bodyRegs : *open_->regs);
+        if (open_->dual) forgot = appendChanged(open_->sysStream, *ownSys, *open_->regs) || forgot;
         if (forgot) staticKey.clear();
         std::swap(open_->staticKey, staticKey);
         keySpare = std::move(staticKey);
     } else {
-        appendStream(into, body);
-        if (open_->dual) appendStream(open_->sysStream, bodySys);
+        into.nop(0);
+        draw_packets::write(into, nullptr, *own);
+        if (open_->dual) {
+            open_->sysStream.nop(0);
+            draw_packets::write(open_->sysStream, nullptr, *ownSys);
+        }
     }
     if (timed) drawStamp(uint32_t(2 * (timedDraws_ - 1) + 1));
     counts_.draws++;

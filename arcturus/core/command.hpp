@@ -413,15 +413,14 @@ private:
     };
     void closePass(bool flushCache = false);
     // a draw's words onto a pass in tiles with its state in draw-state groups (draw_groups.hpp)
-    // (a draw's static state for appendGrouped: the place of its group in the pass's statics, or -1 and its words to make
-    // one of, with its key and the key's hash)
+    // (a draw's static state for appendGrouped: the place of its group in the pass's statics, or -1 and its key and the
+    // key's hash, to make one of what the draw has apart)
     struct StaticUse {
         int found;
-        const pm4::Stream* words;
         const std::vector<uint8_t>* key;
         uint64_t hash;
     };
-    bool appendGrouped(pm4::Stream& to, const pm4::Stream& from, const StaticUse* statics = nullptr);
+    bool appendGrouped(pm4::Stream& to, const draw_packets::Draw& d, const StaticUse* statics);
     // A pass's record, the one closed last kept with its streams' and shadows' memory for the next pass of this buffer:
     // made anew for every pass, its streams grew from nothing to a pass's size each time, and the frees of the large ones
     // went back to the system -- madvise was 8-13% of the window server's time inside draw calls (metal_fps=sample,
@@ -480,10 +479,6 @@ private:
     std::atomic<Status> status_{kNotEnqueued};
     std::string error_;
     pm4::Stream stream_;
-    // a draw's own words before they join the pass (command_render.cpp: draw), kept from one draw to the next: made anew for
-    // every draw, each grew from nothing a word at a time -- nine allocations for a draw's 350 words, and the phone's
-    // allocator hands large frees back to the system (madvise), which the samples of a draw call showed beside them
-    pm4::Stream drawBody_, drawBodySys_;
     static constexpr size_t kKeepCache = 16;
     static constexpr size_t kUseHash = 128;
     const Buffer* keptBufCache_[kKeepCache]{};

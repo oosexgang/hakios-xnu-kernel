@@ -743,8 +743,8 @@ void shaderOf(const Stage& s, const Bindings& b, const std::vector<PushedRange>&
     out->textureSamplers = textures.numSamp;
 }
 
-// What encodeDraw makes on the way, kept for the thread's next draw with its memory; one variable of the thread, as each is
-// a call to find
+// A draw as numbers and all they name, kept for the thread's next with its memory: one variable of the thread, as each is a
+// call to find
 struct Scratch {
     std::vector<PushedRange> vsRanges, fsRanges;
     VertexFetch fetch;
@@ -752,17 +752,24 @@ struct Scratch {
     std::vector<uint32_t> vsUbos, fsUbos;
     GfxIbos ibos;
     std::vector<draw_packets::Range> vsPushed, fsPushed;
+    Linkage link;
+    draw_packets::Colour colours[kMaxColorOutputs];
+    draw_packets::Blend blends[kMaxColorOutputs];
+    draw_packets::Fragment fragment;
+    draw_packets::Depth depth;
+    draw_packets::Draw draw;
 };
 
-// A draw, either WHOLE (its own pass: the batch start, the pass begin, the clears, the draw, the tail) or inside a pass
-// encodeBegin opened (the draw's state and the draw alone: TABLE is then the draw's own, holding only its descriptors;
-// the pass's table, which the batch start pointed the border colours at and the tail writes, is the pass's)
-bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings,
-                const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram, uint64_t table, uint8_t* tableCpu, std::string* why,
-                const Options& oIn, bool whole, const GmemPlan* gmem = nullptr, bool afterFetch = false, pm4::Stream* statics = nullptr,
-                bool staticsCached = false) {
+// A draw checked and made into numbers, SCRATCH.draw: either a WHOLE pass (the batch start, the pass begin and the clears
+// go to it, and the draw and the tail are to follow) or inside a pass encodeBegin opened (TABLE is then the draw's own,
+// holding only its descriptors; the pass's table, which the batch start pointed the border colours at and the tail writes,
+// is the pass's). SHARES: what the program and pass alone decide is to go apart (draw_packets::Draw's apart).
+bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings,
+             const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram, uint64_t table, uint8_t* tableCpu, std::string* why,
+             const Options& oIn, pm4::Stream* whole, const GmemPlan* gmem = nullptr, bool afterFetch = false, bool shares = false,
+             bool staticsCached = false) {
     const Options& o = oIn;
-    // The blocks this draw writes. What the program and pass alone decide goes into STATICS when given, and is not written
+    // The blocks this draw writes. What the program and pass alone decide goes apart when it SHARES it, and is not written
     // at all when it is a group already (encodeInPass), but for the blocks the bisect took out of the static groups (01.12),
     // which stay with the draw's own words
     using namespace draw_packets;
@@ -772,7 +779,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
                   kFsOutputs == kStaticsFsOutputs);
     uint32_t kept = uint32_t(oIn.staticsExcludeLo) | uint32_t(oIn.staticsExcludeHi) << 8;
     if (kept & kVsCode) kept |= kFsCode;
-    const uint32_t apart = statics != nullptr ? kShared & ~kept : 0u;
+    const uint32_t apart = shares ? kShared & ~kept : 0u;
     uint32_t blocks = when(o.zsNone || pass.depth != nullptr, kDepth) | when(o.mrt, kColours) | when(o.msaaOff, kSamples) | when(o.renderCntl, kRenderControl) |
                       when(o.lrzOff, kLrz) | when(o.programConfig, kConfig | kBuffers) | when(o.programVs, kVsCode | kVsConstants) |
                       when(o.programFs, kFsCode | kFsConstants) | when(o.fsTextures, kFsTextures) | when(o.vsTextures, kVsTextures) | when(o.vfd, kFetch) |
@@ -804,8 +811,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         return false;
     }
     // each stage's pushed constant ranges out of its own [[buffer(n)]] table (Metal's setVertexBuffer / setFragmentBuffer)
-    static thread_local Scratch scratch;
-    auto& [vsRanges, fsRanges, fetch, vsTex, fsTex, vsUbos, fsUbos, ibos, vsPushed, fsPushed] = scratch;
+    auto& [vsRanges, fsRanges, fetch, vsTex, fsTex, vsUbos, fsUbos, ibos, vsPushed, fsPushed, link, colours, blends, fragment, depth, d] = scratch;
     if (!pushedRanges(vs, vsBindings, &vsRanges, why) || !pushedRanges(fs, fsBindings, &fsRanges, why)) {
         return false;
     }
@@ -922,7 +928,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     }
     const bool toCoverage = program.alphaToCoverage && floats0, toOne = program.alphaToOne && floats0;
     const uint32_t handedMask = activeColorMask | (toCoverage ? 1u : 0u);
-    draw_packets::Blend blends[kMaxColorOutputs] = {};
+    std::fill(std::begin(blends), std::end(blends), Blend{});
     uint32_t blendMask = 0;
     for (uint32_t i = 0; i < numRt; i++) {
         if ((activeColorMask & (1u << i)) == 0) continue;   // RB_MRT_CONTROL 0: no components written, no blend
@@ -1070,7 +1076,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // --- the link: ir3_link_shaders over the two stages' tables (compiler/link.cpp), recomputed here so that a hand-built
     // Program needs none and the one linkProgram stored cannot disagree with the registers
     // (only the static state reads it: the varyings, the FS's inputs and outputs)
-    Linkage link{};
+    link = Linkage{};
     if (!staticsCached || (blocks & (kVaryings | kFsInputs | kFsOutputs)) != 0) {
         if (!render::link(vs, fs, &link, why)) {
             return false;
@@ -1102,7 +1108,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         memcpy(tableCpu + kVsTexturesAt, vsTex.texWords, size_t(vsSlots) * sizeof vsTex.texWords[0]);
         memcpy(tableCpu + kVsSamplersAt, vsTex.sampWords, size_t(vsSlots) * sizeof vsTex.sampWords[0]);
     }
-    Colour colours[kMaxColorOutputs];
+    std::fill(std::begin(colours), std::end(colours), Colour{});
     uint32_t srgbMask = 0;
     if ((blocks & kColours) != 0) {
         for (uint32_t i = 0; i < numRt; i++) {
@@ -1110,9 +1116,9 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             const Texture* named = a.texture != nullptr ? a.texture : firstAttachment(pass) != pass.depth ? firstAttachment(pass) : nullptr;
             if (named == nullptr) {
                 const FormatInfo& rgba = *formatInfo(PixelFormat::kRGBA8Unorm);
-                const Texture& d = *pass.depth;
-                colours[i] = Colour{rbMrtBufInfo(rgba.fmt6, TILE6_LINEAR, rgba.swap), rbMrtPitch(uint32_t(d.bytesPerRow())), rbMrtArrayPitch(uint32_t(d.buffer()->length())),
-                                    uint32_t(d.gpuAddress()), uint32_t(d.gpuAddress() >> 32), 0, spFsMrtReg(rgba.fmt6, false, false)};
+                const Texture& z = *pass.depth;
+                colours[i] = Colour{rbMrtBufInfo(rgba.fmt6, TILE6_LINEAR, rgba.swap), rbMrtPitch(uint32_t(z.bytesPerRow())), rbMrtArrayPitch(uint32_t(z.buffer()->length())),
+                                    uint32_t(z.gpuAddress()), uint32_t(z.gpuAddress() >> 32), 0, spFsMrtReg(rgba.fmt6, false, false)};
                 continue;
             }
             const MrtWords m = a.texture != nullptr ? mrtWords(*named, a.level, a.slice)
@@ -1125,12 +1131,12 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         }
     }
 
-    if (whole) {
-        passStart(stream, W, H, table, o);
+    if (whole != nullptr) {
+        passStart(*whole, W, H, table, o);
         // a Clear: the 2D engine fills the target before any draw state is written, as turnip's subpass begin does it;
         // the depth attachment's Clear after it (tu_clear_sysmem_attachment, each attachment in turn)
-        clearAll(stream, pass, clears, table);
-        zsClears(stream, pass, table);
+        clearAll(*whole, pass, clears, table);
+        zsClears(*whole, pass, table);
     }
     // A framebuffer fetch reads the target through the texture unit while the RB writes it through the colour CCU: what
     // the draws before this one (or the pass's Clear) wrote is put in memory and the texture caches dropped before it
@@ -1157,14 +1163,14 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     const bool orderedSysmem = fs.fbRead && o.fbReadOrderedSysmem && gmem == nullptr;
     const bool barrier = fs.fbRead && o.fbReadBarrier && (!ordered || !afterFetch);
 
-    // --- the packets, from here on numbers alone (draw_packets.hpp) ---
-    draw_packets::Draw d;
+    // --- from here on numbers alone (draw_packets.hpp) ---
+    d = draw_packets::Draw{};
     d.blocks = blocks;
     d.apart = apart;
     d.table = table;
     shaderOf(vs, vsBindings, vsRanges, vsUbos, vsProgram, vsTex, &vsPushed, &d.vs);
     shaderOf(fs, fsBindings, fsRanges, fsUbos, fsProgram, fsTex, &fsPushed, &d.fs);
-    Fragment fragment;
+    fragment = Fragment{};
     std::copy_n(fs.ijRegid, kIjCount, fragment.ij);
     fragment.face = fs.faceRegid;
     fragment.sample = fs.sampleIdRegid;
@@ -1185,7 +1191,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // With a depth attachment (tu6_emit_zs :437-475; fd6 emit_zs, fd6_gmem.cc:180-229): the texture's pitch and layer size,
     // its base -- a depth array's layer: that many tiled planes on, sliceBytes apart --, and in a tile the depths in their
     // bin, BASE_GMEM the plan's (tu6_emit_zs's tu_attachment_gmem_offset)
-    Depth depth;
+    depth = Depth{};
     if (pass.depth != nullptr && (blocks & kDepth) != 0) {
         const Texture& t = *pass.depth;
         depth.at = t.levelAddress(pass.depthLevel) + uint64_t(pass.depthSlice) * t.sliceBytes();
@@ -1250,10 +1256,6 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         d.frontReference = st.frontReference;
         d.backReference = st.backReference;
     }
-    draw_packets::write(stream, statics, d);
-    if (whole) {
-        passTail(stream, table, o, pass.depth != nullptr);
-    }
     return true;
 }
 }  // namespace
@@ -1261,14 +1263,32 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
 bool encode(pm4::Stream& stream, const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings,
             const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram, uint64_t table, uint8_t* tableCpu, std::string* why,
             const Options& o) {
-    return encodeDraw(stream, program, pass, draw, vsBindings, fsBindings, vsProgram, fsProgram, table, tableCpu, why, o, true);
+    static thread_local Scratch scratch;
+    if (!prepare(scratch, program, pass, draw, vsBindings, fsBindings, vsProgram, fsProgram, table, tableCpu, why, o, &stream)) return false;
+    draw_packets::write(stream, nullptr, scratch.draw);
+    passTail(stream, table, o, pass.depth != nullptr);
+    return true;
 }
 
 bool encodeInPass(pm4::Stream& stream, const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings,
                   const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram, uint64_t table, uint8_t* tableCpu, std::string* why,
                   const Options& o, const GmemPlan* gmem, bool afterFetch, pm4::Stream* statics, bool staticsCached) {
-    return encodeDraw(stream, program, pass, draw, vsBindings, fsBindings, vsProgram, fsProgram, table, tableCpu, why, o, false, gmem, afterFetch,
-                      statics, staticsCached);
+    const draw_packets::Draw* d = drawInPass(0, program, pass, draw, vsBindings, fsBindings, vsProgram, fsProgram, table, tableCpu, why, o, gmem, afterFetch,
+                                             statics != nullptr, staticsCached);
+    if (d == nullptr) return false;
+    draw_packets::write(stream, statics, *d);
+    return true;
+}
+
+const draw_packets::Draw* drawInPass(uint32_t which, const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings,
+                                     const Bindings& fsBindings, uint64_t vsProgram, uint64_t fsProgram, uint64_t table, uint8_t* tableCpu,
+                                     std::string* why, const Options& o, const GmemPlan* gmem, bool afterFetch, bool shares, bool staticsCached) {
+    static thread_local Scratch scratches[2];
+    Scratch& scratch = scratches[which & 1];
+    return prepare(scratch, program, pass, draw, vsBindings, fsBindings, vsProgram, fsProgram, table, tableCpu, why, o, nullptr, gmem, afterFetch, shares,
+                   staticsCached)
+               ? &scratch.draw
+               : nullptr;
 }
 
 void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& plan, const std::vector<std::pair<uint64_t, uint32_t>>& bodies,

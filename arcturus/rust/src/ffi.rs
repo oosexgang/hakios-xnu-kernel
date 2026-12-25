@@ -467,6 +467,48 @@ pub unsafe extern "C" fn arcturus_rs_changed(to: *mut u32, room: usize, from: *c
     unsafe { packets(to, room, |w| forgot.write(registers::changed(w, given(from, count), &mut *held))) }
 }
 
+/// [`registers::changed_draw`]: the words written; `forgot` is what it returns.
+///
+/// # Safety
+/// As [`packets`]; `draw` and all it names are there, and nobody else has `held` meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_changed_draw(
+    to: *mut u32,
+    room: usize,
+    draw: *const draw_packets::Draw,
+    held: *mut registers::Held,
+    forgot: *mut bool,
+) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { packets(to, room, |w| forgot.write(registers::changed_draw(w, &*draw, &mut *held))) }
+}
+
+/// [`draw_groups::append_draw`]: as [`arcturus_rs_draw_groups`], for a `draw`.
+///
+/// # Safety
+/// As there; `draw` and all it names are there.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_draw_groups_draw(
+    to: *mut u32,
+    room: usize,
+    draw: *const draw_packets::Draw,
+    groups: *mut draw_groups::Groups,
+    slots: *mut u32,
+    slot: usize,
+    place: *mut u32,
+    place_room: usize,
+    gpu: u64,
+    how: *const draw_groups::How,
+    done: *mut draw_groups::Done,
+) -> usize {
+    // SAFETY: the caller's word.
+    unsafe {
+        let place = draw_groups::Place { words: given_mut(place, place_room), gpu };
+        let slots = given_mut(slots, 3 * draw_groups::GROUPS * slot);
+        packets(to, room, |w| done.write(draw_groups::append_draw(w, &*draw, &mut *groups, slots, place, &*how)))
+    }
+}
+
 /// [`draw_groups::append`]: the words written to `to`. `slots` are the groups' places, `slot` words each.
 ///
 /// # Safety

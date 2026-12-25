@@ -4,7 +4,7 @@
 
 use crate::a6xx::{self, Event};
 use crate::ffi::Span;
-use crate::packets::{hi, lo, when, xy};
+use crate::packets::{hi, lo, when, xy, Common};
 use crate::pm4::Words;
 
 /// Bits of [`Tiles::is`] (tile_packets.hpp: `Tiles::Is`).

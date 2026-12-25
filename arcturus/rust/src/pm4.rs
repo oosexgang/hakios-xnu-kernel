@@ -138,6 +138,38 @@ pub fn run_end(words: &[u32], start: usize, max: usize) -> usize {
     words.len()
 }
 
+/// Where an encoder's packets go: memory ([`Words`]), or one that looks at them first.
+pub trait Sink {
+    /// `values` into the registers from `reg` on, at least one and no more than [`MAX_TYPE4_COUNT`].
+    fn registers<const N: usize>(&mut self, reg: u32, values: [u32; N]);
+    /// The same for as many `values` as there are: none is no packet, and more than one header can count are several, each
+    /// from where the one before stopped.
+    fn registers_all(&mut self, reg: u32, values: &[u32]);
+    /// `opcode` with `words` after it.
+    fn command<const N: usize>(&mut self, opcode: u32, words: [u32; N]);
+    /// `opcode` with `words` and `data` after it, and `zeros` more words.
+    fn command_with<const N: usize>(&mut self, opcode: u32, words: [u32; N], data: &[u32], zeros: usize);
+}
+
+impl Sink for Words<'_> {
+    #[inline]
+    fn registers<const N: usize>(&mut self, reg: u32, values: [u32; N]) {
+        Words::registers(self, reg, values);
+    }
+    #[inline]
+    fn registers_all(&mut self, reg: u32, values: &[u32]) {
+        Words::registers_all(self, reg, values);
+    }
+    #[inline]
+    fn command<const N: usize>(&mut self, opcode: u32, words: [u32; N]) {
+        Words::command(self, opcode, words);
+    }
+    #[inline]
+    fn command_with<const N: usize>(&mut self, opcode: u32, words: [u32; N], data: &[u32], zeros: usize) {
+        Words::command_with(self, opcode, words, data, zeros);
+    }
+}
+
 /// Packets written into memory of the caller's. What there is no room for is counted and not written, so that
 /// [`Words::len`] past the end says it was too little.
 #[derive(Debug)]

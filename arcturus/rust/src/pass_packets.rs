@@ -2,7 +2,7 @@
 //! rectangle filled or copied. `adreno/pass_packets.cpp` has the C++ and says where each register's value was read.
 
 use crate::a6xx::{self, Event};
-use crate::packets::{hi, lo, when, xy};
+use crate::packets::{hi, lo, when, xy, Common};
 use crate::pm4::Words;
 use crate::rows::{Cut, Rows};
 

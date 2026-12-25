@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "adreno/draw_packets.hpp"
 #include "adreno/packets.hpp"
 
 namespace arcturus::engine::draw_groups {
@@ -205,6 +206,14 @@ Done appendCpp(pm4::Stream& to, const pm4::Stream& from, Groups& g, uint32_t* sl
         if (own[group].size() != 0) g.set &= ~(1u << group);
     }
     return done;
+}
+
+Done appendCpp(pm4::Stream& to, const draw_packets::Draw& d, Groups& g, uint32_t* slots, size_t slot, const Place& place, const How& how) {
+    static thread_local pm4::Stream own, apart;
+    own.clear();
+    apart.clear();
+    draw_packets::writeCpp(own, &apart, d);
+    return appendCpp(to, own, g, slots, slot, place, how);
 }
 
 }  // namespace arcturus::engine::draw_groups

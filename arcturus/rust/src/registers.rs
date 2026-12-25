@@ -2,7 +2,8 @@
 //! is C++'s, and both languages read it alike.
 
 use crate::a6xx;
-use crate::pm4::{Packet, Packets, Words};
+use crate::draw_packets::{self, Draw};
+use crate::pm4::{type7, Packet, Packets, Sink, Words, MAX_TYPE4_COUNT};
 
 /// The registers of a page: [`Held`] keeps them a page at a time.
 pub const PAGE: usize = 64;
@@ -122,24 +123,61 @@ pub const fn keeps(opcode: u32) -> bool {
     )
 }
 
-/// The program part of `from`, a piece at a time.
-fn program(from: Packets, mut each: impl FnMut(&[u32])) {
-    for p in from {
-        match p {
-            Packet::Registers { reg, values } => {
-                if may_be_of_program(reg, values) {
-                    for (reg, &value) in (reg..).zip(values) {
-                        if of_program(reg) {
-                            each(&[reg, value]);
-                        }
-                    }
+/// A draw's program part, compared with the last draw's as it comes, and remembered in its place.
+struct Program<'a> {
+    held: &'a mut Held,
+    len: usize,
+    same: bool,
+}
+
+impl<'a> Program<'a> {
+    fn new(held: &'a mut Held) -> Self {
+        Program { held, len: 0, same: true }
+    }
+
+    fn piece(&mut self, piece: &[u32]) {
+        if let Some(last) = self.held.program.get_mut(self.len..self.len + piece.len()) {
+            if last != piece {
+                last.copy_from_slice(piece);
+                self.same = false;
+            }
+        }
+        self.len += piece.len();
+    }
+
+    /// Whether it was the last draw's, which is not nothing.
+    fn same(self) -> bool {
+        let same = self.same && self.len != 0 && self.len == self.held.program_words as usize;
+        self.held.program_words = if self.len <= PROGRAM { self.len as u32 } else { 0 };
+        same
+    }
+}
+
+impl Sink for Program<'_> {
+    fn registers<const N: usize>(&mut self, reg: u32, values: [u32; N]) {
+        self.registers_all(reg, &values);
+    }
+
+    fn registers_all(&mut self, reg: u32, values: &[u32]) {
+        if may_be_of_program(reg, values) {
+            for (reg, &value) in (reg..).zip(values) {
+                if of_program(reg) {
+                    self.piece(&[reg, value]);
                 }
             }
-            Packet::Command { opcode, words, whole } => {
-                if loads_code(opcode, words) {
-                    each(whole);
-                }
-            }
+        }
+    }
+
+    fn command<const N: usize>(&mut self, opcode: u32, words: [u32; N]) {
+        self.command_with(opcode, words, &[], 0);
+    }
+
+    fn command_with<const N: usize>(&mut self, opcode: u32, words: [u32; N], data: &[u32], zeros: usize) {
+        if loads_code(opcode, &words) {
+            self.piece(&[type7(opcode, (N + data.len() + zeros) as u32)]);
+            self.piece(&words);
+            self.piece(data);
+            (0..zeros).for_each(|_| self.piece(&[0]));
         }
     }
 }
@@ -226,19 +264,15 @@ impl Held {
 
     /// Whether the program part of `from` is the last one's, which is not nothing. If not, it is from now on.
     fn same_program(&mut self, from: Packets) -> bool {
-        let (mut same, mut len) = (true, 0);
-        program(from, |piece| {
-            if let Some(last) = self.program.get_mut(len..len + piece.len()) {
-                if last != piece {
-                    last.copy_from_slice(piece);
-                    same = false;
-                }
+        let mut program = Program::new(self);
+        for p in from {
+            match p {
+                Packet::Registers { reg, values } => program.registers_all(reg, values),
+                Packet::Command { opcode, words, whole } if loads_code(opcode, words) => program.piece(whole),
+                Packet::Command { .. } => {}
             }
-            len += piece.len();
-        });
-        same &= len != 0 && len == self.program_words as usize;
-        self.program_words = if len <= PROGRAM { len as u32 } else { 0 };
-        same
+        }
+        program.same()
     }
 }
 
@@ -247,56 +281,121 @@ pub const fn most(words: usize) -> usize {
     1 + 2 * words
 }
 
-/// The packets of `from` without the register writes that change nothing, by what `held` says; and that kept up to date. A
-/// draw of the last one's program writes none of it again. True: a packet that may change registers behind the stream's
-/// back was among them, and `held` starts from there.
-pub fn changed(w: &mut Words, from: &[u32], held: &mut Held) -> bool {
-    // whether the program is the last draw's: looked at where its part begins, as most draws have none
-    let mut same_program = None;
-    let mut forgot = false;
-    w.command(a6xx::CP_NOP, []);
+/// Packets on their way to `to` without the register writes that change nothing, by what `held` says; and that kept up to
+/// date. A draw of the last one's program writes none of it again.
+struct Changed<'a, 'w> {
+    to: &'a mut Words<'w>,
+    held: &'a mut Held,
+    /// whether the program is the last draw's, before the first word of its part comes
+    same_program: bool,
+    /// a packet that may change registers behind the stream's back was among them, and `held` starts from there
+    forgot: bool,
+}
+
+impl Changed<'_, '_> {
+    /// The registers of a packet, one or more of which may be new.
+    fn write(&mut self, reg: u32, values: &[u32]) {
+        let mut start = 0;
+        for (k, &value) in values.iter().enumerate() {
+            let reg = reg + k as u32;
+            let mut leave = self.held.hold(reg, value);
+            if reg == a6xx::HLSQ_INVALIDATE_CMD {
+                leave = self.same_program; // (a command: written, it does something whatever it held)
+            }
+            if leave {
+                if k > start {
+                    self.to.registers_all(reg - (k - start) as u32, &values[start..k]);
+                }
+                start = k + 1;
+            }
+        }
+        self.to.registers_all(reg + start as u32, &values[start..]);
+    }
+
+    /// Whether the packet is to be written, `words` its first ones.
+    #[inline]
+    fn passes(&mut self, opcode: u32, words: &[u32]) -> bool {
+        if !keeps(opcode) {
+            self.held.forget();
+            self.forgot = true;
+            self.same_program = false;
+        }
+        !(self.same_program && loads_code(opcode, words))
+    }
+}
+
+impl Sink for Changed<'_, '_> {
+    #[inline]
+    fn registers<const N: usize>(&mut self, reg: u32, values: [u32; N]) {
+        if may_be_of_program(reg, &values) || !self.held.holds(reg, &values) {
+            self.write(reg, &values);
+        }
+    }
+
+    fn registers_all(&mut self, reg: u32, values: &[u32]) {
+        for (n, values) in (0u32..).zip(values.chunks(MAX_TYPE4_COUNT as usize)) {
+            let reg = reg + n * MAX_TYPE4_COUNT;
+            if may_be_of_program(reg, values) || !self.held.holds(reg, values) {
+                self.write(reg, values);
+            }
+        }
+    }
+
+    #[inline]
+    fn command<const N: usize>(&mut self, opcode: u32, words: [u32; N]) {
+        if self.passes(opcode, &words) {
+            self.to.command(opcode, words);
+        }
+    }
+
+    fn command_with<const N: usize>(&mut self, opcode: u32, words: [u32; N], data: &[u32], zeros: usize) {
+        if self.passes(opcode, &words) {
+            self.to.command_with(opcode, words, data, zeros);
+        }
+    }
+}
+
+/// The packets of `from` as [`Changed`] leaves them. True: `held` was forgotten on the way.
+pub fn changed(to: &mut Words, from: &[u32], held: &mut Held) -> bool {
+    to.command(a6xx::CP_NOP, []);
+    let mut w = Changed { to, held, same_program: false, forgot: false };
+    // whether the program is the last draw's is looked at where its part begins, as most draws have none
+    let mut seen = false;
     let mut rest = Packets::new(from);
     loop {
         let here = rest;
         let Some(p) = rest.next() else { break };
-        match p {
-            Packet::Registers { reg, values } => {
-                let of_program = may_be_of_program(reg, values);
-                if !of_program && held.holds(reg, values) {
-                    continue;
-                }
-                let mut start = 0;
-                for (k, &value) in values.iter().enumerate() {
-                    let reg = reg + k as u32;
-                    let mut leave = held.hold(reg, value);
-                    if of_program && self::of_program(reg) {
-                        let same = *same_program.get_or_insert_with(|| held.same_program(here));
-                        if reg == a6xx::HLSQ_INVALIDATE_CMD {
-                            leave = same; // (a command: written, it does something whatever it held)
-                        }
-                    }
-                    if leave {
-                        if k > start {
-                            w.registers_all(reg - (k - start) as u32, &values[start..k]);
-                        }
-                        start = k + 1;
-                    }
-                }
-                w.registers_all(reg + start as u32, &values[start..]);
+        if !seen {
+            seen = match p {
+                Packet::Registers { reg, values } => any_of_program(reg, values),
+                Packet::Command { opcode, words, .. } => loads_code(opcode, words) || !keeps(opcode),
+            };
+            if seen && !matches!(p, Packet::Command { opcode, .. } if !keeps(opcode)) {
+                w.same_program = w.held.same_program(here);
             }
+        }
+        match p {
+            Packet::Registers { reg, values } => w.registers_all(reg, values),
             Packet::Command { opcode, words, whole } => {
-                if !keeps(opcode) {
-                    held.forget();
-                    forgot = true;
-                    same_program = Some(false);
-                }
-                if !(loads_code(opcode, words) && *same_program.get_or_insert_with(|| held.same_program(here))) {
-                    w.packets(whole);
+                if w.passes(opcode, words) {
+                    w.to.packets(whole);
                 }
             }
         }
     }
-    forgot
+    w.forgot
+}
+
+/// The packets of `d` that are its own ([`draw_packets::write_own`]), as [`changed`] would leave them: without the stream
+/// between.
+pub fn changed_draw(to: &mut Words, d: &Draw, held: &mut Held) -> bool {
+    to.command(a6xx::CP_NOP, []);
+    let mut program = Program::new(held);
+    draw_packets::write_program(&mut program, d);
+    let same_program = program.len != 0 && program.same();
+    let mut w = Changed { to, held, same_program, forgot: false };
+    draw_packets::write_own(&mut w, d);
+    w.forgot
 }
 
 #[cfg(test)]
