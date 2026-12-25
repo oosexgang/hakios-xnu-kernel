@@ -415,6 +415,7 @@ void describe(TextureView* v) {
     v->alpha = formatInfo(v->format)->hasAlpha;
     v->plain = v->format == P::kRGBA8Unorm ? Plain::kRgba : v->format == P::kBGRA8Unorm ? Plain::kBgra : v->format == P::kR8Unorm ? Plain::kRed : v->format == P::kA8Unorm ? Plain::kAlpha
              : v->format == P::kRGBA16Float ? Plain::kHalves : v->format == P::kYCbCr8_420_2P ? Plain::kPlanes : Plain::kNone;
+    if (v->plain != Plain::kPlanes && !shortWays()) v->plain = Plain::kNone;
 }
 
 TextureView viewOf(const Texture& t) {

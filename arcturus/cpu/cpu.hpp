@@ -193,6 +193,8 @@ struct TextureView {
     bool integer = false, alpha = true;
 };
 void describe(TextureView* v);
+// the two of a texture in planes, each a texture: its brightness, and its colour at half the size
+void planesOf(const TextureView& t, TextureView two[2]);
 TextureView viewOf(const Texture& t);
 // ...of mip level LEVEL alone
 TextureView levelViewOf(const Texture& t, uint32_t level);

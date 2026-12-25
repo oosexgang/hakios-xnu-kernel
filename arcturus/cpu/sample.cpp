@@ -30,6 +30,11 @@ inline float floatOf(uint32_t u) {
     return f;
 }
 constexpr uint32_t kOne = 0x3f800000u;
+// V held to LOW and HIGH: LOW for what is no number
+inline float held(float v, float low, float high) {
+    v = v > low ? v : low;
+    return v < high ? v : high;
+}
 
 void applySwizzle(const TextureView& t, uint32_t mask, bool integer, uint32_t out[4][kLanes]) {
     const uint8_t* z = t.swizzle;
@@ -167,7 +172,7 @@ void place(const Fetch& f, const uint32_t* level, const int32_t* x, const int32_
             at[i] = 0;
             continue;
         }
-        at[i] = L.offset + uint64_t(deep ? w : layer[i]) * t.sliceBytes + uint64_t(v) * L.pitch + uint64_t(u) * t.bytesPerPixel;
+        at[i] = L.offset + uint64_t(deep ? w : layer[i]) * t.sliceBytes + uint64_t(v) * L.pitch + uint64_t(u) * t.samples * t.bytesPerPixel;
     }
     *outside = border;
 }
@@ -203,7 +208,7 @@ inline bool compared(uint32_t function, float reference, float texel) {
 }
 void compareWith(const SamplerDesc& s, const f32* reference, uint32_t texels[4][kLanes]) {
     f32* t = reinterpret_cast<f32*>(texels[0]);
-    LANES t[i] = compared(s.compareFunction, __builtin_fminf(__builtin_fmaxf(reference[i], 0.0f), 1.0f), t[i]) ? 1.0f : 0.0f;
+    LANES t[i] = compared(s.compareFunction, held(reference[i], 0.0f, 1.0f), t[i]) ? 1.0f : 0.0f;
 }
 
 // the lanes of MASK at LEVEL, filtered as FILTER says (0 nearest, 1 linear, 2 bicubic), added by WEIGHT (nullptr: 1, and then written)
@@ -382,6 +387,20 @@ void fetch(const TextureView& t, const uint32_t* x, const uint32_t* y, const uin
 
 }  // namespace
 
+void planesOf(const TextureView& t, TextureView two[2]) {
+    TextureView &luma = two[0], &chroma = two[1];
+    luma = chroma = t;
+    luma.format = PixelFormat::kR8Unorm, chroma.format = PixelFormat::kRG8Unorm;
+    luma.chroma = chroma.chroma = nullptr;
+    chroma.data = const_cast<uint8_t*>(t.chroma);
+    luma.bytesPerPixel = 1, chroma.bytesPerPixel = 2;
+    chroma.width = (t.width + 1) / 2, chroma.height = (t.height + 1) / 2;
+    chroma.level[0] = {0, t.chromaPitch, chroma.width, chroma.height};
+    const uint8_t plain[4] = {2, 3, 4, 5};
+    memcpy(luma.swizzle, plain, 4), memcpy(chroma.swizzle, plain, 4);
+    describe(&luma), describe(&chroma);
+}
+
 void sampleLod(const TextureView& t, const SamplerDesc& s, const uint32_t* const at[3], uint32_t flags, uint32_t mask, uint32_t out[2][kLanes]) {
     (void)mask;
     memset(out, 0, 8 * kLanes);
@@ -393,7 +412,7 @@ void sampleLod(const TextureView& t, const SamplerDesc& s, const uint32_t* const
     const float* const p[6] = {d[0], d[1], d[2], d[3], d[4], d[5]};
     lodOf(t, p, lod);
     f32 *clamped = reinterpret_cast<f32*>(out[0]), *raw = reinterpret_cast<f32*>(out[1]);
-    LANES raw[i] = lod[i], clamped[i] = __builtin_fminf(__builtin_fmaxf(__builtin_fmaxf(lod[i], s.lodMinClamp), 0.0f), std::min(s.lodMaxClamp, float(t.levels - 1)));
+    LANES raw[i] = lod[i], clamped[i] = held(lod[i] > s.lodMinClamp ? lod[i] : s.lodMinClamp, 0.0f, std::min(s.lodMaxClamp, float(t.levels - 1)));
 }
 
 namespace {
@@ -574,20 +593,8 @@ void sample(const TextureView& t, const SamplerDesc& given, const TexCall& call,
     }
     if (t.plain == Plain::kPlanes) {
         // each plane sampled as the texture it is, the second at half the size: the chroma reconstructed by the same filter
-        TextureView luma = t, chroma = t;
-        luma.format = PixelFormat::kR8Unorm;
-        luma.chroma = nullptr;
-        describe(&luma);
-        chroma.format = PixelFormat::kRG8Unorm;
-        chroma.data = const_cast<uint8_t*>(t.chroma);
-        chroma.chroma = nullptr;
-        describe(&chroma);
-        chroma.bytesPerPixel = 2;
-        chroma.width = (t.width + 1) / 2, chroma.height = (t.height + 1) / 2;
-        chroma.level[0] = {0, t.chromaPitch, chroma.width, chroma.height};
-        const uint8_t plain[4] = {2, 3, 4, 5};
-        memcpy(luma.swizzle, plain, 4);
-        memcpy(chroma.swizzle, plain, 4);
+        TextureView two[2];
+        planesOf(t, two);
         uint32_t c[4][kLanes];
         TexCall second = call;
         uint32_t halved[2][kLanes];
@@ -596,8 +603,8 @@ void sample(const TextureView& t, const SamplerDesc& given, const TexCall& call,
             LANES halved[0][i] = bitsOf(x[i] * 0.5f), halved[1][i] = y ? bitsOf(y[i] * 0.5f) : 0;
             second.x = halved[0], second.y = halved[1];
         }
-        sample(luma, s, call, mask, out);
-        sample(chroma, s, second, mask, c);
+        sample(two[0], s, call, mask, out);
+        sample(two[1], s, second, mask, c);
         memcpy(out[1], c[0], sizeof c[0]);
         memcpy(out[2], c[1], sizeof c[1]);
         LANES out[3][i] = kOne;
@@ -608,7 +615,7 @@ void sample(const TextureView& t, const SamplerDesc& given, const TexCall& call,
     coordinatesOf(t, call.x, call.y, dim == kTexDim3D || dim == kTexDimCube ? call.z : nullptr, call.layer, dim, &c);
     const bool shadow = (call.flags & kTexShadow) != 0 && call.reference != nullptr;
     if (op < kTexFetch && t.levels == 1 && s.minFilter == s.magFilter && s.minFilter < 2 && dim == kTexDim2D && !shadow && call.offset[0] == nullptr &&
-        call.offset[1] == nullptr && shortWays() && sampleBytes(t, s, c, mask, out)) {
+        call.offset[1] == nullptr && sampleBytes(t, s, c, mask, out)) {
         return applySwizzle(t, mask, false, out);
     }
     Fetch f{t, s, {0, 0, 0, 0}, t.integer, dim == kTexDimCube};
@@ -680,7 +687,7 @@ void sample(const TextureView& t, const SamplerDesc& given, const TexCall& call,
             }
         }
         // (one that is no number is the first: as it was it went on to be made a whole one, which is nothing C++ defines)
-        LANES lod[i] = __builtin_fminf(__builtin_fmaxf(lod[i], s.lodMinClamp), s.lodMaxClamp);
+        LANES lod[i] = held(lod[i], s.lodMinClamp, s.lodMaxClamp);
     }
     uint32_t smaller = 0;   // the lanes filtered by minFilter
     LANES smaller |= uint32_t(lod[i] > 0.0f) << i;
@@ -759,10 +766,10 @@ void imageStore(const TextureView& t, const uint32_t* x, const uint32_t* y, cons
         uint32_t u = x[i], v = y ? y[i] : 0, w = z ? z[i] : 0;
         if (t.type == TextureType::k1DArray) w = v, v = 0;
         if (t.type == TextureType::k1D) v = 0, w = 0;
-        if (t.depth == 1 && t.type != TextureType::k3D && t.type != TextureType::k2DArray) w = 0;
+        if (t.depth == 1 && t.type != TextureType::k3D && t.type != TextureType::k2DArray && t.type != TextureType::k1DArray) w = 0;
         if (u >= L.width || v >= L.height || w >= t.depth) continue;
         inside |= 1u << i;
-        at[i] = L.offset + uint64_t(w) * t.sliceBytes + uint64_t(v) * L.pitch + uint64_t(u) * t.bytesPerPixel;
+        at[i] = L.offset + uint64_t(w) * t.sliceBytes + uint64_t(v) * L.pitch + uint64_t(u) * t.samples * t.bytesPerPixel;
     }
     encodeTexels(t.format, t.data, at, inside, in);
 }
@@ -790,7 +797,8 @@ bool texture(Batch& b, const uint32_t* pc, uint32_t mask) {
     }
     case kTexSize: {
         const TextureView& t = env.textures[pc[4]];
-        const uint32_t* lod = OPT(5);
+        uint32_t was[kLanes], *lod = OPT(5);    // (a copy: a slot written may be the one read)
+        if (lod != nullptr) memcpy(was, lod, sizeof was), lod = was;
         for (uint32_t k = 0; k < 3; k++) {
             if (pc[1 + k] == kNoSlot) continue;
             uint32_t* d = D(1 + k);
