@@ -19,6 +19,7 @@
 
 #include "adreno/a6xx.hpp"
 #include "core/command.hpp"
+#include "adreno/tile_packets.hpp"
 #include "adreno/fake_gpu.hpp"
 #include "core/render.hpp"
 #include "core/texture.hpp"
@@ -7268,6 +7269,30 @@ TEST(a_binned_pass_leaves_out_the_loads_and_stores_of_tiles_no_primitive_reaches
             CHECK_EQ(s.tileStores, p.tiles());
             CHECK_EQ(s.condSkipped, p.tiles());
         }
+    }
+}
+
+// A pipe tells 32 tiles apart: a grid that needs more in one is drawn without binning, and one that just fits is binned with
+// every tile's number within the field
+TEST(a_grid_too_fine_for_the_pipes_is_not_binned) {
+    using tile_packets::Tiles;
+    for (const uint32_t rows : {32u, 40u, 200u}) {
+        const tile_packets::Body body{0x1000, 4, 0};
+        Tiles t;
+        t.bodies = {&body, 1}, t.vsc = 0x100000, t.table = 0x2000, t.binW = 64, t.binH = 16, t.cols = 16, t.rows = rows;
+        pm4::Stream s;
+        tile_packets::write(s, t);
+        uint32_t given = 0, last = 0, ran = 0;
+        for (size_t i = 0; i < s.size();) {
+            const pm4::Header h = pm4::decode(s.words()[i]);
+            CHECK(h.kind != pm4::Header::kBad);
+            if (h.opcode == a6xx::CP_SET_BIN_DATA5_OFFSET) given++, last = std::max(last, s.words()[i + 1] >> 22);
+            ran += h.opcode == pm4::kIndirectBuffer;
+            i += 1 + h.count;
+        }
+        CHECK_EQ(given, rows <= 40 ? 16 * rows : 0u);
+        CHECK_EQ(ran, 16 * rows + (rows <= 40 ? 1 : 0));   // (the draws in each tile, and once to bin them)
+        CHECK(last < 32);
     }
 }
 

@@ -18,6 +18,7 @@ using render::kVscPrimPitch;
 
 namespace {
 
+constexpr uint32_t kMaxPipeTiles = 32;
 constexpr uint32_t divUp(uint32_t a, uint32_t b) { return (a + b - 1) / b; }
 
 // BODY's packets onto STREAM behind a CP_COND_REG_EXEC: they run only if the predicate the last CP_REG_TEST set holds
@@ -59,12 +60,15 @@ void write(pm4::Stream& stream, const Tiles& t) {
     while (divUp(t.rows, tppY) > kNumVscPipes) tppY += 2;
     while (divUp(t.rows, tppY) * divUp(t.cols, tppX) > kNumVscPipes) tppX++;
     const uint32_t pipesX = divUp(t.cols, tppX), pipesY = divUp(t.rows, tppY);
-    const uint64_t drawStrm = t.vsc, drawSizes = t.vsc + uint64_t(kNumVscPipes) * kVscDrawPitch, primStrm = drawSizes + render::kVscSizesBytes;
+    // (a tile's place in its pipe is five bits of CP_SET_BIN_DATA5 and a bit of VSC_STATE's 32: a grid that needs more in a pipe
+    // is drawn without binning, every draw in every tile. The draws' USE_VISIBILITY is ignored under the override)
+    const uint64_t vsc = tppX * tppY <= kMaxPipeTiles ? t.vsc : 0;
+    const uint64_t drawStrm = vsc, drawSizes = vsc + uint64_t(kNumVscPipes) * kVscDrawPitch, primStrm = drawSizes + render::kVscSizesBytes;
     auto crumb = [&](uint32_t v) {
-        if (is(Tiles::kTrace) && t.vsc != 0) stream.memWrite(drawSizes + render::kVscTraceAt, &v, 1);
+        if (is(Tiles::kTrace) && vsc != 0) stream.memWrite(drawSizes + render::kVscTraceAt, &v, 1);
     };
     crumb(0xa);
-    if (t.vsc != 0) {
+    if (vsc != 0) {
         // the binning pass (emit_binning_pass): the whole window, RM6_BIN_VISIBILITY, the bins' layout, every draw once
         regs(stream, REG_A6XX_GRAS_SC_WINDOW_SCISSOR_TL, {regXY(t.x0, t.y0), regXY(t.x0 + t.cols * t.binW - 1, t.y0 + t.rows * t.binH - 1)});
         command1(stream, CP_SET_MARKER, setMarker0(RM6_BIN_VISIBILITY));
@@ -121,7 +125,7 @@ void write(pm4::Stream& stream, const Tiles& t) {
             stream.packet(CP_REG_TO_MEM, w, 3);
         }
     }
-    const bool streams = t.vsc != 0 && (t.stage == 0 || t.stage >= 3);
+    const bool streams = vsc != 0 && (t.stage == 0 || t.stage >= 3);
     // Turnip's conditional loads and stores (tu_render_pass_cond_config): where the binning pass found no primitive the
     // tile is left as memory has it -- no load, no store. Not an attachment's the tiles clear (a Clear is no primitive:
     // its tiles must be stored), nor a resolve (stored whatever the draws): Blit::always.
