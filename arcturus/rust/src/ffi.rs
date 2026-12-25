@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
+use crate::{blend, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::slice;
@@ -20,6 +20,23 @@ pub(crate) fn stop() -> ! {
     }
     // SAFETY: C's abort takes nothing and does not return.
     unsafe { abort() }
+}
+
+/// `a * b + c`, rounded once.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+pub(crate) fn fused(a: f32, b: f32, c: f32) -> f32 {
+    use core::arch::aarch64::{vdup_n_f32, vfmas_lane_f32};
+    // SAFETY: it takes a processor with NEON, which every arm64 this is built for has; no memory is touched.
+    unsafe { vfmas_lane_f32::<0>(c, a, vdup_n_f32(b)) }
+}
+/// The same for a host that has it in its C library alone.
+#[cfg(not(target_arch = "aarch64"))]
+pub(crate) fn fused(a: f32, b: f32, c: f32) -> f32 {
+    extern "C" {
+        safe fn fmaf(a: f32, b: f32, c: f32) -> f32;
+    }
+    fmaf(a, b, c)
 }
 
 /// `n` things at `p`; none where `p` is null.
@@ -505,6 +522,38 @@ pub unsafe extern "C" fn arcturus_rs_cover_runs(t: *const setup::Tri, r: *const 
     }
 }
 
+/// [`blend::colours`].
+///
+/// # Safety
+/// `h` is there, `second` is or is null, and nobody else reads or writes `out`; each is four channels.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_blend_colours(
+    h: *const blend::How,
+    color: *const [blend::Lanes; 4],
+    second: *const [blend::Lanes; 4],
+    dst: *const [blend::Lanes; 4],
+    out: *mut [blend::Lanes; 4],
+) {
+    // SAFETY: the caller's word.
+    unsafe { blend::colours(&*h, &*color, second.as_ref(), &*dst, &mut *out) }
+}
+
+/// [`blend::words`].
+///
+/// # Safety
+/// As [`arcturus_rs_blend_colours`]; `raw` is 32 words.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_blend_words(
+    h: *const blend::How,
+    bgra: bool,
+    color: *const [blend::Lanes; 4],
+    second: *const [blend::Lanes; 4],
+    raw: *mut [u32; 32],
+) {
+    // SAFETY: the caller's word.
+    unsafe { blend::words(&*h, bgra, &*color, second.as_ref(), &mut *raw) }
+}
+
 /// [`depth::run`]: the lanes that pass.
 ///
 /// # Safety
@@ -786,6 +835,7 @@ mod tests {
         assert_eq!(size_of::<crate::registers::Held>(), 27400);
         assert_eq!((size_of::<crate::setup::Tri>(), size_of::<crate::setup::Draw>(), size_of::<super::RsRoom>()), (160, 144, 32));
         assert_eq!(core::mem::offset_of!(crate::setup::Tri, at), 112);
+        assert_eq!(size_of::<crate::blend::How>(), 52);
         assert_eq!((size_of::<crate::depth::Face>(), size_of::<crate::depth::Tests>()), (28, 64));
         assert_eq!((size_of::<crate::cover::Rect>(), size_of::<crate::cover::Block>(), size_of::<crate::cover::Run>()), (16, 24, 8));
         assert_eq!(core::mem::offset_of!(crate::setup::Draw, seen), 108);

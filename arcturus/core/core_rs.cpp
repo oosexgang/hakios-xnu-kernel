@@ -26,6 +26,7 @@
 #include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
+#include "cpu/blend.hpp"
 #include "cpu/cover.hpp"
 #include "cpu/depth.hpp"
 #include "cpu/setup.hpp"
@@ -353,6 +354,23 @@ uint32_t runRust(const Draw& draw, uint32_t from, uint32_t to, Room* room) { ret
 uint32_t run(const Draw& draw, uint32_t from, uint32_t to, Room* room) { return runRust(draw, from, to, room); }
 
 }  // namespace cpu::setup
+
+namespace cpu::blend {
+
+static_assert(sizeof(How) == 52 && offsetof(How, rgbOp) == 12 && offsetof(How, srcRgb) == 20 && offsetof(How, constant) == 36, "rust/src/blend.rs");
+
+void coloursRust(const How& h, const uint32_t color[4][32], const uint32_t (*second)[32], const uint32_t dst[4][32], uint32_t out[4][32]) {
+    arcturus_rs_blend_colours(&h, color, second, dst, out);
+}
+void wordsRust(const How& h, bool bgra, const uint32_t color[4][32], const uint32_t (*second)[32], uint32_t raw[32]) {
+    arcturus_rs_blend_words(&h, bgra, color, second, raw);
+}
+void colours(const How& h, const uint32_t color[4][32], const uint32_t (*second)[32], const uint32_t dst[4][32], uint32_t out[4][32]) {
+    coloursRust(h, color, second, dst, out);
+}
+void words(const How& h, bool bgra, const uint32_t color[4][32], const uint32_t (*second)[32], uint32_t raw[32]) { wordsRust(h, bgra, color, second, raw); }
+
+}  // namespace cpu::blend
 
 namespace cpu::cover {
 

@@ -2,6 +2,8 @@
 //! edges and planes worked out. `cpu/setup.cpp` has the C++, and the two agree to the bit: neither multiplies and adds in
 //! one step.
 
+use crate::float::{least, most};
+
 /// The steps of a pixel a position is snapped to.
 const SUB: f32 = 256.0;
 /// A triangle reaching further than this from the window is clipped to it.
@@ -150,14 +152,6 @@ struct Vertex<'a> {
     distances: Option<&'a [f32; 8]>,
     at: &'a [f32],
     size: f32,
-}
-
-// (C++'s min and max, which say what they answer where one is no number)
-fn least(a: f32, b: f32) -> f32 {
-    if b < a { b } else { a }
-}
-fn most(a: f32, b: f32) -> f32 {
-    if a < b { b } else { a }
 }
 
 /// `v` to the nearest whole number, an even one of two as near; `v` below 2^31.

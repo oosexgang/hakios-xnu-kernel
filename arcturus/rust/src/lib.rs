@@ -10,6 +10,7 @@
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn, missing_docs)]
 
 pub mod a6xx;
+pub mod blend;
 pub mod cover;
 pub mod depth;
 pub mod descriptors;
@@ -17,6 +18,7 @@ pub mod dispatch_packets;
 pub mod draw_groups;
 pub mod draw_packets;
 pub mod ffi;
+mod float;
 pub mod gpu_lists;
 pub mod layout;
 pub mod link;

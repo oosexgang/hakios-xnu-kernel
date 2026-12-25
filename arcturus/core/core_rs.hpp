@@ -58,6 +58,9 @@ struct Rect;          // (cpu/cover.hpp)
 struct Block;
 struct Run;
 }  // namespace cpu::cover
+namespace cpu::blend {
+struct How;           // (cpu/blend.hpp)
+}
 namespace cpu::depth {
 struct Tests;         // (cpu/depth.hpp)
 }
@@ -152,6 +155,10 @@ bool arcturus_rs_layout_reach(uint64_t rows, uint64_t row, uint64_t bytes_per_ro
 // the link in OUT and 0 in refused[0], or link.hpp's LinkRefusal in REFUSED and OUT as it was
 void arcturus_rs_link(const arcturus_rs_stages* stages, arcturus::engine::Linkage* out, uint32_t refused[3]);
 
+// blend.hpp's, one for one
+void arcturus_rs_blend_colours(const arcturus::engine::cpu::blend::How* h, const uint32_t (*color)[32], const uint32_t (*second)[32], const uint32_t (*dst)[32],
+                               uint32_t (*out)[32]);
+void arcturus_rs_blend_words(const arcturus::engine::cpu::blend::How* h, bool bgra, const uint32_t (*color)[32], const uint32_t (*second)[32], uint32_t* raw);
 // depth.hpp's
 uint32_t arcturus_rs_depth(const arcturus::engine::cpu::depth::Tests* t, uint32_t mask, uint32_t front, const float* z, const float* was, uint8_t* stencil);
 // cover.hpp's, one for one

@@ -23,6 +23,7 @@
 
 #include "core/compute.hpp"
 #include "cpu/cpu.hpp"
+#include "cpu/blend.hpp"
 #include "cpu/cover.hpp"
 #include "cpu/depth.hpp"
 #include "cpu/setup.hpp"
@@ -527,12 +528,7 @@ void fetchAttribute(const Fetch& f, const uint32_t* element, uint32_t count, uin
 
 // --- a draw ------------------------------------------------------------------------------------------------------------------------------
 
-struct Blend {
-    uint32_t channels = 0xf;       // R 1, G 2, B 4, A 8
-    bool on = false;
-    ColorBlend how;
-};
-
+using blend::How;
 using setup::Tri;
 
 // what one worker made of a run of a draw's primitives: the triangles, and the varyings of the vertices clipping made, in as
@@ -554,7 +550,7 @@ struct DrawJob {
     Draw d;
     BufferView indices, arguments;
     uint8_t* counter = nullptr;    // the visibility result's 64-bit word
-    Blend blend[kMaxColorOutputs];
+    How blend[kMaxColorOutputs] = {};
     uint32_t written = 0;          // colour attachments the fragment stage writes
     uint32_t stride = 0;           // the words of a vertex's varyings kept: as far as the fragment stage reads
     uint8_t clips = 0;             // the clip distances the vertex stage writes
@@ -806,88 +802,16 @@ bool DrawJob::geometry() {
 
 // --- the blend ---------------------------------------------------------------------------------------------------------------------------------
 
-// MTLBlendFactor F for channel C
-void factor(uint32_t f, uint32_t c, const float* k, const float src[4][kLanes], const float dst[4][kLanes], const float second[4][kLanes], float* __restrict out) {
-    switch (f) {
-    case 0: LANES out[i] = 0; return;
-    case 2: LANES out[i] = src[c][i]; return;
-    case 3: LANES out[i] = 1 - src[c][i]; return;
-    case 4: LANES out[i] = src[3][i]; return;
-    case 5: LANES out[i] = 1 - src[3][i]; return;
-    case 6: LANES out[i] = dst[c][i]; return;
-    case 7: LANES out[i] = 1 - dst[c][i]; return;
-    case 8: LANES out[i] = dst[3][i]; return;
-    case 9: LANES out[i] = 1 - dst[3][i]; return;
-    case 10: LANES out[i] = c == 3 ? 1.0f : std::min(src[3][i], 1 - dst[3][i]); return;
-    case 11: LANES out[i] = k[c]; return;
-    case 12: LANES out[i] = 1 - k[c]; return;
-    case 13: LANES out[i] = k[3]; return;
-    case 14: LANES out[i] = 1 - k[3]; return;
-    case 15: LANES out[i] = second[c][i]; return;
-    case 16: LANES out[i] = 1 - second[c][i]; return;
-    case 17: LANES out[i] = second[3][i]; return;
-    case 18: LANES out[i] = 1 - second[3][i]; return;
-    default: LANES out[i] = 1; return;
-    }
-}
-// COLOR laid on DST, whose format holds numbers of RANGE; K is the blend colour, SECOND the stage's second colour or nullptr
-void blended(const Blend& b, ColorRange range, const float* k, const uint32_t (*color)[kLanes], const uint32_t (*with)[kLanes], const float dst[4][kLanes],
-             float out[4][kLanes]) {
-    alignas(64) float src[4][kLanes], second[4][kLanes] = {};
-    memcpy(src, color, sizeof src);
-    if (with != nullptr) memcpy(second, with, sizeof second);
-    // (a format of 0 to 1, or -1 to 1, holds what goes into the blend to that, not its result alone)
-    if (range == ColorRange::kUnorm || range == ColorRange::kSnorm) {
-        const float low = range == ColorRange::kUnorm ? 0.0f : -1.0f;
-        for (uint32_t c = 0; c < 4; c++) LANES src[c][i] = std::min(std::max(src[c][i], low), 1.0f);
-        if (with != nullptr) {
-            for (uint32_t c = 0; c < 4; c++) LANES second[c][i] = std::min(std::max(second[c][i], low), 1.0f);
-        }
-    }
-    const uint32_t rgb = b.how.rgbOp, alpha = b.how.alphaOp;
-    auto over = [](uint32_t s, uint32_t d) { return (s == 1 || s == 4) && d == 5; };
-    if (rgb == 0 && alpha == 0 && over(b.how.srcRgb, b.how.dstRgb) && over(b.how.srcAlpha, b.how.dstAlpha) && shortWays()) {
-        // source over, the colour multiplied by its alpha already or here: what nearly every layer of a screen is
-        alignas(64) float rest[kLanes];
-        LANES rest[i] = 1 - src[3][i];
-        for (uint32_t c = 0; c < 4; c++) {
-            const float* __restrict s = src[c];
-            const float* __restrict d = dst[c];
-            const float* __restrict a = src[3];
-            float* __restrict o = out[c];
-            if ((c < 3 ? b.how.srcRgb : b.how.srcAlpha) == 1) LANES o[i] = __builtin_fmaf(s[i], 1.0f, d[i] * rest[i]);
-            else LANES o[i] = __builtin_fmaf(s[i], a[i], d[i] * rest[i]);
-        }
-        return;
-    }
-    for (uint32_t c = 0; c < 4; c++) {
-        const uint32_t op = c < 3 ? rgb : alpha;
-        if (op >= 3) {
-            if (op == 3) LANES out[c][i] = std::min(src[c][i], dst[c][i]);
-            else LANES out[c][i] = std::max(src[c][i], dst[c][i]);
-            continue;
-        }
-        alignas(64) float fs[kLanes], fd[kLanes];
-        factor(c < 3 ? b.how.srcRgb : b.how.srcAlpha, c, k, src, dst, second, fs);
-        factor(c < 3 ? b.how.dstRgb : b.how.dstAlpha, c, k, src, dst, second, fd);
-        if (op == 0) LANES out[c][i] = __builtin_fmaf(src[c][i], fs[i], dst[c][i] * fd[i]);
-        else if (op == 1) LANES out[c][i] = src[c][i] * fs[i] - dst[c][i] * fd[i];
-        else LANES out[c][i] = dst[c][i] * fd[i] - src[c][i] * fs[i];
-    }
-}
 // COLOR into the texels at T.data + AT of the lanes of MASK
-void blendInto(const Target& t, const Blend& b, const float* k, const uint32_t (*color)[kLanes], const uint32_t (*second)[kLanes], const uint64_t* at, uint32_t mask) {
-    if (!b.on) {
-        encodeTexels(t.format, t.data, at, mask, color, b.channels);
+void blendInto(const Target& t, const How& h, const uint32_t (*color)[kLanes], const uint32_t (*second)[kLanes], const uint64_t* at, uint32_t mask) {
+    if (!h.on()) {
+        encodeTexels(t.format, t.data, at, mask, color, h.channels);
         return;
     }
-    alignas(64) uint32_t bits[4][kLanes] = {};
-    decodeTexels(t.format, t.data, at, mask, bits);
-    alignas(64) float dst[4][kLanes], out[4][kLanes];
-    memcpy(dst, bits, sizeof dst);
-    blended(b, t.range, k, color, second, dst, out);
-    memcpy(bits, out, sizeof bits);
-    encodeTexels(t.format, t.data, at, mask, bits, b.channels);
+    alignas(64) uint32_t there[4][kLanes] = {}, out[4][kLanes];
+    decodeTexels(t.format, t.data, at, mask, there);
+    blend::colours(h, color, second, there, out);
+    encodeTexels(t.format, t.data, at, mask, out, h.channels);
 }
 
 // a block of eight by four pixels of four bytes, or of one, in the order of the lanes (a quad's two pixels of a row lie side
@@ -938,32 +862,6 @@ template <typename T> inline void storeBlock(uint8_t* at, uint64_t pitch, const 
     }
 #endif
 }
-// blendInto() for 32 texels of RGBA8Unorm or BGRA8Unorm held as words (the same arithmetic, the words' bytes for a gather)
-void blendBytes(bool bgra, const Blend& b, const float* k, const uint32_t (*color)[kLanes], const uint32_t (*second)[kLanes], uint32_t raw[kLanes]) {
-    alignas(64) float out[4][kLanes];
-    const f32* from[4];
-    const uint32_t shift[4] = {bgra ? 16u : 0u, 8, bgra ? 0u : 16u, 24};
-    for (uint32_t c = 0; c < 4; c++) from[c] = reinterpret_cast<const f32*>(color[c]);
-    if (b.on) {
-        alignas(64) float dst[4][kLanes];
-        for (uint32_t c = 0; c < 4; c++) LANES dst[c][i] = texel::fraction<255>(float(int32_t(raw[i] >> shift[c] & 0xff)));
-        blended(b, ColorRange::kUnorm, k, color, second, dst, out);
-        for (uint32_t c = 0; c < 4; c++) from[c] = out[c];
-    }
-    uint32_t keep = 0;
-    for (uint32_t c = 0; c < 4; c++) keep |= b.channels >> c & 1 ? 0 : 0xffu << shift[c];
-    if (keep == 0) {
-        LANES raw[i] = 0;
-    } else {
-        LANES raw[i] &= keep;
-    }
-    for (uint32_t c = 0; c < 4; c++) {
-        if ((b.channels >> c & 1) == 0) continue;
-        const f32* __restrict f = from[c];
-        LANES raw[i] |= texel::unorm(f[i], 255.0f) << shift[c];
-    }
-}
-
 // What one colour does to a pixel of a target, whatever pixel it is: one value (no blend, or one that covers), or for the
 // 8-bit formats what each byte becomes. Both are asked of blendInto() itself, so there is no second arithmetic to agree with it.
 struct Wash {
@@ -972,21 +870,21 @@ struct Wash {
     uint8_t value[16] = {};
     uint8_t to[4][256];
 };
-bool washes(const Target& t, const Blend& b) {
-    if (!b.on && b.channels == 0xf) return t.bpp <= 16;
+bool washes(const Target& t, const How& b) {
+    if (!b.on() && b.channels == 0xf) return t.bpp <= 16;
     if (t.bytes == 0) return false;
     // (a byte must not depend on another byte of its pixel)
     auto own = [](uint32_t f) { return f != 8 && f != 9 && f != 10; };
-    return !b.on || (own(b.how.srcRgb) && own(b.how.dstRgb));
+    return !b.on() || (own(b.srcRgb) && own(b.dstRgb));
 }
-void makeWash(const Target& t, const Blend& b, const float* k, const uint32_t (*color)[kLanes], Wash* w) {
+void makeWash(const Target& t, const How& b, const uint32_t (*color)[kLanes], Wash* w) {
     uint64_t at[kLanes] = {};
     for (uint32_t c = 0; c < 4; c++) w->key[c] = color[c][0];
     w->made = true;
     Target one = t;
-    if (!b.on && b.channels == 0xf) {
+    if (!b.on() && b.channels == 0xf) {
         one.data = w->value;
-        blendInto(one, b, k, color, nullptr, at, 1);
+        blendInto(one, b, color, nullptr, at, 1);
         w->fills = true;
         return;
     }
@@ -995,7 +893,7 @@ void makeWash(const Target& t, const Blend& b, const float* k, const uint32_t (*
     one.data = reinterpret_cast<uint8_t*>(ramp);
     for (uint32_t from = 0; from < 256; from += kLanes) {
         LANES at[i] = 4 * uint64_t(from + i);
-        blendInto(one, b, k, color, nullptr, at, ~0u);
+        blendInto(one, b, color, nullptr, at, ~0u);
     }
     w->fills = true;
     for (uint32_t v = 0; v < 256; v++) {
@@ -1199,7 +1097,7 @@ private:
             const uint32_t (*color)[kLanes] = &outputs_[kOutColors + 4 * k];
             Wash& w = wash_[k];
             if (!w.made || w.key[0] != color[0][0] || w.key[1] != color[1][0] || w.key[2] != color[2][0] || w.key[3] != color[3][0]) {
-                makeWash(p_.color[k], d_->blend[k], d_->d.blendColor, color, &w);
+                makeWash(p_.color[k], d_->blend[k], color, &w);
             }
         }
         auto lay = [&](int32_t x, int32_t y, int32_t width, int32_t height) {
@@ -1559,43 +1457,35 @@ private:
         if (c.reads(kSysBaryZ)) memcpy(systems_[kSysBaryZ], persp_[1], sizeof persp_[1]);
     }
 
-    void write(const Target& t, const Blend& b, const uint32_t (*color)[kLanes], uint32_t mask, uint32_t s) {
-        const uint32_t (*second)[kLanes] = d_->dual ? &outputs_[kOutDualSource] : nullptr;
-        if (whole_ && mask == ~0u && t.format == PixelFormat::kR32Float && !b.on) {
-            uint8_t* at = t.data + uint64_t(qy_[0]) * t.pitch + uint64_t(qx_[0]) * 4;
-            if (b.channels & 1) storeBlock(at, t.pitch, color[0]);
+    void write(const Target& t, const How& h, const uint32_t (*color)[kLanes], uint32_t mask, uint32_t s) {
+        const bool all = h.channels == 0xf, rows = whole_ && mask == ~0u;
+        uint8_t* first = t.data + offsetOf(t, 0, 0);
+        if (rows && t.format == PixelFormat::kR32Float && !h.on()) {
+            if (h.channels & 1) storeBlock(first, t.pitch, color[0]);
             return;
         }
-        if (whole_ && mask == ~0u && t.format == PixelFormat::kRGBA16Float) {
-            uint8_t* at = t.data + uint64_t(qy_[0]) * t.pitch + uint64_t(qx_[0]) * 8;
-            if (!b.on && b.channels == 0xf) return storeHalves(at, t.pitch, color);
-            alignas(64) uint32_t there[4][kLanes];
-            loadHalves(at, t.pitch, there);
-            if (b.on) {
-                alignas(64) float dst[4][kLanes], out[4][kLanes];
-                memcpy(dst, there, sizeof dst);
-                blended(b, t.range, d_->d.blendColor, color, second, dst, out);
-                for (uint32_t c = 0; c < 4; c++) {
-                    if (b.channels >> c & 1) memcpy(there[c], out[c], sizeof there[c]);
-                }
-            } else {
-                for (uint32_t c = 0; c < 4; c++) {
-                    if (b.channels >> c & 1) memcpy(there[c], color[c], sizeof there[c]);
-                }
+        if (rows && t.format == PixelFormat::kRGBA16Float && !h.on() && all) return storeHalves(first, t.pitch, color);
+        const uint32_t (*second)[kLanes] = d_->dual ? &outputs_[kOutDualSource] : nullptr;
+        if (rows && t.format == PixelFormat::kRGBA16Float) {
+            alignas(64) uint32_t there[4][kLanes], out[4][kLanes];
+            loadHalves(first, t.pitch, there);
+            if (h.on()) blend::colours(h, color, second, there, out);
+            else memcpy(out, color, sizeof out);
+            for (uint32_t c = 0; c < 4; c++) {
+                if ((h.channels >> c & 1) == 0) memcpy(out[c], there[c], sizeof out[c]);
             }
-            return storeHalves(at, t.pitch, there);
+            return storeHalves(first, t.pitch, out);
         }
-        if (whole_ && mask == ~0u && (t.bytes == 1 || t.bytes == 2)) {
-            uint8_t* at = t.data + uint64_t(qy_[0]) * t.pitch + uint64_t(qx_[0]) * 4;
+        if (rows && (t.bytes == 1 || t.bytes == 2)) {
             alignas(64) uint32_t raw[kLanes];
-            if (b.on || b.channels != 0xf) loadBlock(at, t.pitch, raw);
-            blendBytes(t.bytes == 2, b, d_->d.blendColor, color, second, raw);
-            storeBlock(at, t.pitch, raw);
+            if (h.on() || !all) loadBlock(first, t.pitch, raw);
+            blend::words(h, t.bytes == 2, color, second, raw);
+            storeBlock(first, t.pitch, raw);
             return;
         }
         uint64_t at[kLanes] = {};
         for (uint32_t i = 0; i < 4 * quads_; i++) at[i] = offsetOf(t, i, s);
-        blendInto(t, b, d_->d.blendColor, color, second, at, mask);
+        blendInto(t, h, color, second, at, mask);
     }
 
     const PassJob& p_;
@@ -1936,10 +1826,14 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         if (fs.colorRegid[i] == a6xx::kRegidNone || p->color[i].data == nullptr) continue;
         const ColorBlend& b = i == 0 ? program.blend : program.moreBlend[i - 1];
-        Blend& o = j->blend[i];
-        o.channels = 0;
+        const ColorRange range = p->color[i].range;
+        How& o = j->blend[i];
+        o = How{};
         for (uint32_t c = 0; c < 4; c++) o.channels |= (b.writeMask & (8u >> c)) != 0 ? 1u << c : 0;
-        o.on = b.enabled, o.how = b;
+        o.is = (b.enabled ? How::kOn : 0) | (shortWays() ? 0 : How::kLong);
+        o.range = range == ColorRange::kUnorm ? How::kUnorm : range == ColorRange::kSnorm ? How::kSnorm : 0;
+        o.rgbOp = b.rgbOp, o.alphaOp = b.alphaOp, o.srcRgb = b.srcRgb, o.dstRgb = b.dstRgb, o.srcAlpha = b.srcAlpha, o.dstAlpha = b.dstAlpha;
+        memcpy(o.constant, d.blendColor, sizeof o.constant);
         j->written |= 1u << i;
     }
     for (uint32_t i = 0; i < fs.numInputs; i++) {
@@ -1972,14 +1866,14 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
     j->onlyColours = !tested && !j->writesDepth && (fh.flags & kHasStores) == 0 && j->counter == nullptr;
     if (j->onlyColours && !j->writesMask && !j->toCoverage && !j->fetchesTarget && !j->dual && (fh.flags & kHasKill) == 0) {
         for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-            if ((j->written >> i & 1) && !j->blend[i].on && j->blend[i].channels == 0xf) j->hides |= 1u << i;
+            if ((j->written >> i & 1) && !j->blend[i].on() && j->blend[i].channels == 0xf) j->hides |= 1u << i;
         }
     }
     if (j->name != nullptr) {
         // what decides how fast its pixels are: the colours it writes and the first texture it reads
         std::string more = std::string(j->name) + " [to";
         for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-            if (j->written >> i & 1) more += " " + n(uint32_t(p->color[i].format)) + (j->blend[i].on ? "b" : "") + (j->blend[i].channels != 0xf ? "m" + n(j->blend[i].channels) : "");
+            if (j->written >> i & 1) more += " " + n(uint32_t(p->color[i].format)) + (j->blend[i].on() ? "b" : "") + (j->blend[i].channels != 0xf ? "m" + n(j->blend[i].channels) : "");
         }
         const TextureView& t = j->fsEnv.textures[0];
         const SamplerDesc& s = j->fsEnv.samplers[0];

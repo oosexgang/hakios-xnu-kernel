@@ -27,6 +27,7 @@
 #include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
+#include "cpu/blend.hpp"
 #include "cpu/cover.hpp"
 #include "cpu/depth.hpp"
 #include "cpu/setup.hpp"
@@ -1052,6 +1053,59 @@ TEST(rust_tests_depth_and_stencil_as_cpp_does) {
     CHECK_EQ(off, 0u);
     CHECK(passed > 100000 && changed > 100000);
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  a block's: %.0f ns by C++, %.0f ns by Rust\n", cpp, rust);
+}
+
+TEST(rust_blends_as_cpp_does) {
+    using namespace cpu;
+    std::mt19937 random(19);
+    const float some[] = {0.0f, -0.0f, 1.0f, 0.5f, -0.25f, 1.5f, 1e-7f, 3e38f, INFINITY, -INFINITY, NAN};
+    auto number = [&] { return random() % 8 == 0 ? some[random() % 11] : float(random() % 65536) / 65535.0f; };
+    uint64_t wrong = 0, wrongWords = 0, unlike = 0;
+    double cpp[2] = {}, rust[2] = {};
+    constexpr int kRounds = 100000;
+    for (int round = 0; round < kRounds; round++) {
+        const uint32_t kind = random() % 3;
+        blend::How h{};
+        h.is = random() % 4, h.channels = random() % 2 ? 15 : random() % 16, h.range = random() % 3;
+        h.rgbOp = random() % 5, h.alphaOp = random() % 5;
+        h.srcRgb = random() % 20, h.dstRgb = random() % 20, h.srcAlpha = random() % 20, h.dstAlpha = random() % 20;
+        // (a third of them a layer over another)
+        if (kind == 0) h.rgbOp = h.alphaOp = 0, h.srcRgb = random() % 2 ? 1 : 4, h.srcAlpha = random() % 2 ? 1 : 4, h.dstRgb = h.dstAlpha = 5;
+        for (float& f : h.constant) f = number();
+        alignas(64) uint32_t color[4][32], second[4][32], dst[4][32], a[4][32], b[4][32], ra[32], rb[32];
+        for (uint32_t* p : {&color[0][0], &second[0][0], &dst[0][0]}) {
+            for (int i = 0; i < 128; i++) {
+                const float f = number();
+                memcpy(&p[i], &f, 4);
+            }
+        }
+        for (int i = 0; i < 32; i++) ra[i] = rb[i] = uint32_t(random());
+        const uint32_t (*with)[32] = random() % 2 ? second : nullptr;
+        const auto t0 = std::chrono::steady_clock::now();
+        blend::coloursCpp(h, color, with, dst, a);
+        const auto t1 = std::chrono::steady_clock::now();
+        blend::coloursRust(h, color, with, dst, b);
+        const auto t2 = std::chrono::steady_clock::now();
+        const bool bgra = random() % 2;
+        blend::wordsCpp(h, bgra, color, with, ra);
+        const auto t3 = std::chrono::steady_clock::now();
+        blend::wordsRust(h, bgra, color, with, rb);
+        const auto t4 = std::chrono::steady_clock::now();
+        const auto took = [](auto from, auto to) { return std::chrono::duration<double, std::nano>(to - from).count() / kRounds; };
+        cpp[0] += took(t0, t1), rust[0] += took(t1, t2), cpp[1] += took(t2, t3), rust[1] += took(t3, t4);
+        // (what is no number may be any such)
+        auto same = [](uint32_t x, uint32_t y) { return x == y || ((x & 0x7fffffff) > 0x7f800000 && (y & 0x7fffffff) > 0x7f800000); };
+        for (int i = 0; i < 128; i++) wrong += !same(a[0][i], b[0][i]);
+        wrongWords += memcmp(ra, rb, sizeof ra) != 0;
+        // the short way of a layer and the long one of everything
+        h.is ^= blend::How::kLong;
+        blend::coloursRust(h, color, with, dst, b);
+        for (int i = 0; i < 128; i++) unlike += !same(a[0][i], b[0][i]);
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK_EQ(wrongWords, 0u);
+    CHECK_EQ(unlike, 0u);
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  a block's floats: %.0f ns by C++, %.0f by Rust; its words: %.0f and %.0f\n", cpp[0], rust[0], cpp[1], rust[1]);
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {
