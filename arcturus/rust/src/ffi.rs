@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target};
+use crate::{assemble, attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -149,6 +149,21 @@ pub(crate) fn of_half(h: [u32; 4]) -> [f32; 4] {
     }
     #[cfg(not(target_arch = "aarch64"))]
     h.map(crate::float::of_half)
+}
+
+/// Four by four words, their rows become columns.
+#[inline(always)]
+pub(crate) fn turned(v: [[u32; 4]; 4]) -> [[u32; 4]; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{uint32x4x4_t, vld1q_u32, vst4q_u32};
+        let mut to = [[0; 4]; 4];
+        // SAFETY: as above; sixteen are read and sixteen written.
+        unsafe { vst4q_u32(to.as_mut_ptr().cast(), uint32x4x4_t(vld1q_u32(v[0].as_ptr()), vld1q_u32(v[1].as_ptr()), vld1q_u32(v[2].as_ptr()), vld1q_u32(v[3].as_ptr()))) };
+        to
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    [0, 1, 2, 3].map(|i| [v[0][i], v[1][i], v[2][i], v[3][i]])
 }
 
 /// Four texels of four halves each, channel by channel.
@@ -1601,6 +1616,74 @@ pub unsafe extern "C" fn arcturus_rs_run(b: *mut Batch) -> u32 {
     unsafe { exec::run(&mut *b) as u32 }
 }
 
+/// The indices of a draw (assemble.hpp: `Indices`).
+#[repr(C)]
+pub struct Indices {
+    data: *const u8,
+    bytes: u64,
+    from: u64,
+    wide: u32,
+    count: u32,
+}
+impl Indices {
+    /// Those drawn that are there.
+    ///
+    /// # Safety
+    /// `bytes` bytes are at `data`, or it is null.
+    unsafe fn there<const N: usize>(&self) -> &[[u8; N]] {
+        // SAFETY: the caller's word.
+        let all = unsafe { given(self.data, self.bytes as usize) }.as_chunks::<N>().0;
+        let first = self.from.min(all.len() as u64) as usize;
+        &all[first..first + (all.len() - first).min(self.count as usize)]
+    }
+}
+/// [`assemble::read`]: whether there is one that is not the restart.
+///
+/// # Safety
+/// `of` is there with the bytes it names, `out` has room for its count, `range` is two words; nobody else has these two.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_read_indices(of: *const Indices, out: *mut u32, range: *mut [u32; 2]) -> bool {
+    // SAFETY: the caller's word, for all of these.
+    let (of, range) = unsafe { (&*of, &mut *range) };
+    // SAFETY: the same.
+    let out = unsafe { given_mut(out, of.count as usize) };
+    *range = if of.wide != 0 {
+        // SAFETY: the same.
+        assemble::read(unsafe { of.there::<4>() }, u32::MAX, u32::from_le_bytes, out)
+    } else {
+        // SAFETY: the same.
+        assemble::read(unsafe { of.there::<2>() }, 0xffff, |two| u32::from(u16::from_le_bytes(two)), out)
+    };
+    range[0] <= range[1]
+}
+/// [`assemble::once`].
+///
+/// # Safety
+/// `index` and `vertices` are `count` words, `places` is `room`, `range` two; nobody else has any of them.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_once(index: *mut u32, count: u32, restart: u32, range: *const [u32; 2], places: *mut u32, room: usize, vertices: *mut u32) -> u32 {
+    // SAFETY: the caller's word.
+    unsafe { assemble::once(given_mut(index, count as usize), restart, *range, given_mut(places, room), given_mut(vertices, count as usize)) as u32 }
+}
+/// [`assemble::primitives`].
+///
+/// # Safety
+/// `index` is `count` words and `out` is `room`, which nobody else has.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_primitives(kind: u32, index: *const u32, count: u32, restart: u32, out: *mut u32, room: usize) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { assemble::primitives(kind, given(index, count as usize), restart, given_mut(out, room)) }
+}
+/// [`assemble::keep`].
+///
+/// # Safety
+/// `from` is `channels` rows, and `to` as many times `count` words, which nobody else has.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_keep(from: *const [u32; 32], channels: u32, count: u32, to: *mut u32) {
+    // SAFETY: the caller's word.
+    unsafe { assemble::keep(given(from, channels as usize), given_mut(to, channels as usize * count as usize)) }
+}
+
 /// [`target::lay`].
 ///
 /// # Safety
@@ -2009,6 +2092,7 @@ mod tests {
         assert_eq!(size_of::<crate::blend::How>(), 52);
         assert_eq!((size_of::<super::Texture>(), core::mem::offset_of!(super::Texture, plain), size_of::<super::Sampler>()), (464, 460, 48));
         assert_eq!((size_of::<super::Batch>(), core::mem::offset_of!(super::Batch, frames)), (1280, 468));
+        assert_eq!((size_of::<super::Indices>(), core::mem::offset_of!(super::Indices, wide)), (32, 24));
         assert_eq!((size_of::<super::Surface>(), core::mem::offset_of!(super::Surface, bytes), size_of::<crate::target::Wash>()), (40, 32, 1060));
         assert_eq!((size_of::<super::Blit>(), core::mem::offset_of!(super::Blit, from_width), core::mem::offset_of!(super::Blit, way)), (72, 32, 64));
         assert_eq!((size_of::<crate::attributes::Attribute>(), core::mem::offset_of!(crate::attributes::Attribute, number)), (40, 32));

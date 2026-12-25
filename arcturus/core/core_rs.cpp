@@ -30,6 +30,7 @@
 #include "cpu/cover.hpp"
 #include "cpu/cpu.hpp"
 #include "cpu/depth.hpp"
+#include "cpu/assemble.hpp"
 #include "cpu/attributes.hpp"
 #include "cpu/blit.hpp"
 #include "cpu/pixels.hpp"
@@ -405,6 +406,27 @@ void colours(const How& h, const uint32_t color[4][32], const uint32_t (*second)
 void words(const How& h, bool bgra, const uint32_t color[4][32], const uint32_t (*second)[32], uint32_t raw[32]) { wordsRust(h, bgra, color, second, raw); }
 
 }  // namespace cpu::blend
+
+namespace cpu::assemble {
+
+static_assert(sizeof(Indices) == 32 && offsetof(Indices, wide) == 24, "rust/src/ffi.rs: Indices");
+
+bool readRust(const Indices& in, uint32_t* out, uint32_t range[2]) { return arcturus_rs_read_indices(&in, out, range); }
+uint32_t onceRust(uint32_t* index, uint32_t count, uint32_t restart, const uint32_t range[2], uint32_t* places, size_t room, uint32_t* vertices) {
+    return arcturus_rs_once(index, count, restart, range, places, room, vertices);
+}
+size_t primitivesRust(Primitive kind, const uint32_t* index, uint32_t count, uint32_t restart, uint32_t* out) {
+    return arcturus_rs_primitives(uint32_t(kind), index, count, restart, out, mostWords(kind, count));
+}
+void keepRust(const uint32_t (*from)[32], uint32_t channels, uint32_t count, uint32_t* to) { arcturus_rs_keep(from, channels, count, to); }
+bool read(const Indices& in, uint32_t* out, uint32_t range[2]) { return readRust(in, out, range); }
+uint32_t once(uint32_t* index, uint32_t count, uint32_t restart, const uint32_t range[2], uint32_t* places, size_t room, uint32_t* vertices) {
+    return onceRust(index, count, restart, range, places, room, vertices);
+}
+size_t primitives(Primitive kind, const uint32_t* index, uint32_t count, uint32_t restart, uint32_t* out) { return primitivesRust(kind, index, count, restart, out); }
+void keep(const uint32_t (*from)[32], uint32_t channels, uint32_t count, uint32_t* to) { keepRust(from, channels, count, to); }
+
+}  // namespace cpu::assemble
 
 namespace cpu::target {
 

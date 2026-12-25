@@ -27,6 +27,7 @@
 #include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
+#include "cpu/assemble.hpp"
 #include "cpu/blend.hpp"
 #include "cpu/cover.hpp"
 #include "cpu/cpu.hpp"
@@ -1111,6 +1112,91 @@ TEST(rust_blends_as_cpp_does) {
     CHECK_EQ(wrongWords, 0u);
     CHECK_EQ(unlike, 0u);
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  a block's floats: %.0f ns by C++, %.0f by Rust; its words: %.0f and %.0f\n", cpp[0], rust[0], cpp[1], rust[1]);
+}
+
+TEST(rust_gathers_vertices_as_cpp_does) {
+    using namespace cpu;
+    using Clock = std::chrono::steady_clock;
+    std::mt19937 random(30);
+    uint32_t wrong[4] = {}, tables = 0, none = 0;
+    for (uint32_t round = 0; round < 20000; round++) {
+        const uint32_t count = 1 + random() % 200, wide = random() % 2, most = random() % 3 == 0 ? ~0u : 1 + random() % 300, restarts = random() % 3 ? 0 : 1 + random() % 8;
+        std::vector<uint8_t> bytes(1 + (wide ? 4 : 2) * size_t(count));
+        assemble::Indices in{bytes.data() + 1, bytes.size() - 1, 0, wide, count};
+        for (uint32_t i = 0; i < count; i++) {
+            const uint32_t v = restarts != 0 && random() % restarts == 0 ? in.restart() : random() % most;
+            memcpy(&bytes[1 + (wide ? 4 : 2) * size_t(i)], &v, wide ? 4 : 2);
+        }
+        if (random() % 4 == 0) in.from = random() % 8 ? random() % (2 * count) : ~0ull - random() % 4;
+        if (random() % 8 == 0) in.bytes = random() % bytes.size();
+        std::vector<uint32_t> a(count), b(count);
+        uint32_t ra[2] = {}, rb[2] = {};
+        const bool any = assemble::readCpp(in, a.data(), ra);
+        wrong[0] += any != assemble::readRust(in, b.data(), rb) || a != b || (any && (ra[0] != rb[0] || ra[1] != rb[1]));
+        if (!any) {
+            none++;
+            continue;
+        }
+        const size_t room = assemble::placesFor(count, ra);
+        tables += room <= uint64_t(ra[1]) - ra[0];
+        const std::vector<uint32_t> drawn = a;
+        std::vector<uint32_t> places(room), va(count), vb(count);
+        const uint32_t n = assemble::onceCpp(a.data(), count, in.restart(), ra, places.data(), room, va.data());
+        wrong[1] += n != assemble::onceRust(b.data(), count, in.restart(), rb, places.data(), room, vb.data()) || a != b || va != vb;
+        // (and what is there is what was drawn, each once)
+        wrong[1] += std::set<uint32_t>(va.begin(), va.begin() + n).size() != n;
+        for (uint32_t i = 0; i < count; i++) wrong[1] += drawn[i] == in.restart() ? a[i] != drawn[i] : a[i] >= n || va[a[i]] != drawn[i];
+        const Primitive kind = Primitive(random() % 5);
+        const size_t words = assemble::mostWords(kind, count);
+        std::vector<uint32_t> pa(words + 1, 0xa5a5a5a5), pb = pa;
+        const size_t made = assemble::primitivesCpp(kind, a.data(), count, in.restart(), pa.data());
+        wrong[2] += made != assemble::primitivesRust(kind, a.data(), count, in.restart(), pb.data()) || made > words || pa != pb;
+        uint32_t from[12][32];
+        for (auto& row : from) for (uint32_t& v : row) v = uint32_t(random());
+        const uint32_t channels = random() % 13, lanes = 1 + random() % 32;
+        std::vector<uint32_t> ka(channels * lanes + 1, 0xa5a5a5a5), kb = ka;
+        assemble::keepCpp(from, channels, lanes, ka.data()), assemble::keepRust(from, channels, lanes, kb.data());
+        wrong[3] += ka != kb;
+    }
+    for (uint32_t w : wrong) CHECK_EQ(w, 0u);
+    CHECK(tables > 1000 && none > 10);
+
+    if (getenv("ARCTURUS_ENGINE_BENCH") == nullptr) return;
+    auto time = [&](const char* what, auto cpp, auto rust) {
+        const auto t0 = Clock::now();
+        for (uint32_t i = 0; i < 200; i++) cpp();
+        const auto t1 = Clock::now();
+        for (uint32_t i = 0; i < 200; i++) rust();
+        const auto t2 = Clock::now();
+        printf("  %-28s %7.1f us by C++, %7.1f by Rust\n", what, std::chrono::duration<double, std::micro>(t1 - t0).count() / 200, std::chrono::duration<double, std::micro>(t2 - t1).count() / 200);
+    };
+    // a grid of 128 by 128, two triangles a square
+    std::vector<uint16_t> grid;
+    for (uint32_t y = 0; y < 128; y++) {
+        for (uint32_t x = 0; x < 128; x++) {
+            const uint32_t v = y * 129 + x;
+            for (uint32_t i : {v, v + 1, v + 129, v + 1, v + 130, v + 129}) grid.push_back(uint16_t(i));
+        }
+    }
+    const uint32_t count = uint32_t(grid.size());
+    const assemble::Indices in{reinterpret_cast<const uint8_t*>(grid.data()), 2 * grid.size(), 0, 0, count};
+    std::vector<uint32_t> read(count), index, vertices(count), out(3 * size_t(count));
+    uint32_t range[2];
+    time("98304 indices read", [&] { assemble::readCpp(in, read.data(), range); }, [&] { assemble::readRust(in, read.data(), range); });
+    std::vector<uint32_t> places(assemble::placesFor(count, range)), table(262144);
+    time("each vertex once", [&] { index = read, assemble::onceCpp(index.data(), count, 0xffff, range, places.data(), places.size(), vertices.data()); },
+         [&] { index = read, assemble::onceRust(index.data(), count, 0xffff, range, places.data(), places.size(), vertices.data()); });
+    // (the same far apart, by the table)
+    for (uint32_t& v : read) v *= 200000;
+    const uint32_t far[2] = {0, ~0u - 1};
+    time("... by a table", [&] { index = read, assemble::onceCpp(index.data(), count, ~0u, far, table.data(), table.size(), vertices.data()); },
+         [&] { index = read, assemble::onceRust(index.data(), count, ~0u, far, table.data(), table.size(), vertices.data()); });
+    time("triangles", [&] { assemble::primitivesCpp(Primitive::kTriangle, index.data(), count, 0xffff, out.data()); },
+         [&] { assemble::primitivesRust(Primitive::kTriangle, index.data(), count, 0xffff, out.data()); });
+    time("a strip of them", [&] { assemble::primitivesCpp(Primitive::kTriangleStrip, index.data(), count, 0xffff, out.data()); },
+         [&] { assemble::primitivesRust(Primitive::kTriangleStrip, index.data(), count, 0xffff, out.data()); });
+    uint32_t from[12][32] = {};
+    time("512 batches' outputs", [&] { for (uint32_t i = 0; i < 512; i++) assemble::keepCpp(from, 12, 32, out.data() + 384 * i); }, [&] { for (uint32_t i = 0; i < 512; i++) assemble::keepRust(from, 12, 32, out.data() + 384 * i); });
 }
 
 TEST(rust_draws_into_a_target_as_cpp_does) {

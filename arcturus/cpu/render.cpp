@@ -12,6 +12,7 @@
 // top or left edge that is; the first vertex provokes.
 #include <time.h>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <string>
 #include <algorithm>
@@ -19,9 +20,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <unordered_map>
 
 #include "core/compute.hpp"
+#include "cpu/assemble.hpp"
 #include "cpu/attributes.hpp"
 #include "cpu/cpu.hpp"
 #include "cpu/blend.hpp"
@@ -53,11 +54,6 @@ constexpr uint32_t kVaryingWords = 4 * kMaxVaryings;
 
 using refusal::n;
 using refusal::refuse;
-inline float floatOf(uint32_t u) {
-    float f;
-    memcpy(&f, &u, 4);
-    return f;
-}
 inline uint32_t bitsOf(float f) {
     uint32_t u;
     memcpy(&u, &f, 4);
@@ -377,6 +373,14 @@ struct Piece {
     std::vector<Part> parts;
 };
 
+// memory that is written before it is read, so nobody need clear it
+template <typename T>
+using Words = std::unique_ptr<T[]>;
+template <typename T>
+void make(Words<T>& w, uint64_t count) {
+    w.reset(new T[size_t(count)]);
+}
+
 struct DrawJob {
     std::shared_ptr<const Code> vs, fs;
     const char* name = nullptr;    // the program's, kept with its code (State::names)
@@ -400,12 +404,12 @@ struct DrawJob {
     bool onlyColours = false;
 
     // made by run(), let go of when the pass's tiles are done
-    std::vector<float> position, distances, sizes, varyings;
-    std::vector<uint32_t> primitives;              // the vertices of each, SIDES a primitive
+    Words<float> position, distances, sizes, varyings;
+    Words<uint32_t> primitives;    // the vertices of each, SIDES a primitive
     std::vector<Piece> pieces;
 
     bool geometry();               // false: nothing of it can be seen
-    void shade(uint32_t instances, const std::vector<uint32_t>& vertices, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex, uint32_t baseInstance);
+    void shade(uint32_t instances, const uint32_t* vertices, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex, uint32_t baseInstance);
 };
 
 struct VertexRoom {
@@ -418,14 +422,15 @@ VertexRoom& vertexRoom() {
     return r;
 }
 
-void DrawJob::shade(uint32_t instances, const std::vector<uint32_t>& vertices, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex,
+// VERTICES: which each is, or nullptr where they follow FIRST_VERTEX
+void DrawJob::shade(uint32_t instances, const uint32_t* vertices, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex,
                     uint32_t baseInstance) {
     const ProgramHeader& h = vs->header();
     const uint64_t total = uint64_t(instances) * vertexCount;
-    position.resize(4 * total);
-    if (pointSize) sizes.resize(total);
-    if (clips != 0) distances.resize(8 * total);
-    varyings.resize(stride * total);
+    make(position, 4 * total);
+    if (pointSize) make(sizes, total);
+    if (clips != 0) make(distances, 8 * total);
+    make(varyings, stride * total);
     const uint64_t batches = (total + kLanes - 1) / kLanes;
     const uint32_t share = 4;
     parallel(uint32_t((batches + share - 1) / share), [&](uint32_t part, uint32_t) {
@@ -460,7 +465,7 @@ void DrawJob::shade(uint32_t instances, const std::vector<uint32_t>& vertices, u
             for (uint32_t i = 0; i < count; i++) {
                 const uint64_t at = first + i;
                 const uint32_t v = uint32_t(at % vertexCount);
-                vertex[i] = vertices.empty() ? firstVertex + v : vertices[v] + baseVertex;
+                vertex[i] = vertices == nullptr ? firstVertex + v : vertices[v] + baseVertex;
                 instance[i] = uint32_t(at / vertexCount);
             }
             memcpy(systems[kSysVertexId], vertex, sizeof vertex);
@@ -477,23 +482,20 @@ void DrawJob::shade(uint32_t instances, const std::vector<uint32_t>& vertices, u
             x.active = x.covered = count == kLanes ? ~0u : (1u << count) - 1;
             start(x);
             while (run(x)) {}
-            for (uint32_t i = 0; i < count; i++) {
-                for (uint32_t c = 0; c < 4; c++) position[4 * (first + i) + c] = floatOf(outputs[kOutPosition + c][i]);
-                if (pointSize) sizes[first + i] = floatOf(outputs[kOutPointSize][i]);
-                for (uint32_t c = 0; c < 8 && clips != 0; c++) distances[8 * (first + i) + c] = floatOf(outputs[kOutClip + c][i]);
-            }
-            uint32_t* v = reinterpret_cast<uint32_t*>(varyings.data()) + first * stride;
-            for (uint32_t c = 0; c < stride; c++) {
-                const uint32_t* from = outputs[kOutVaryings + c];
-                for (uint32_t i = 0; i < count; i++) v[i * stride + c] = from[i];
-            }
+            auto kept = [&](uint32_t output, uint32_t channels, Words<float>& to) {
+                assemble::keep(outputs + output, channels, count, reinterpret_cast<uint32_t*>(to.get()) + first * channels);
+            };
+            kept(kOutPosition, 4, position);
+            if (pointSize) kept(kOutPointSize, 1, sizes);
+            if (clips != 0) kept(kOutClip, 8, distances);
+            kept(kOutVaryings, stride, varyings);
         }
     });
 }
 
 bool DrawJob::geometry() {
     pieces.clear();
-    primitives.clear();
+    primitives.reset();
     uint32_t count = d.vertexCount, instances = d.instanceCount, first = d.vertexStart, baseInstance = d.baseInstance;
     uint32_t baseVertex = uint32_t(d.baseVertex);
     uint64_t indexFrom = 0;
@@ -509,98 +511,44 @@ bool DrawJob::geometry() {
     }
     if (count == 0 || instances == 0) return false;
 
-    std::vector<uint32_t> index, vertices;   // the vertices as drawn; those to shade, each once
-    const uint32_t restart = d.indexType == 0 ? 0xffffu : ~0u;
-    uint32_t vertexCount = count;
+    Words<uint32_t> index, vertices;   // the vertices as drawn; those to shade, each once
+    uint32_t vertexCount = count, restart = ~0u;
     if (indexed) {
-        index.resize(count);
-        const uint64_t have = indices.bytes / (d.indexType == 0 ? 2 : 4);
-        uint32_t low = ~0u, high = 0;
-        for (uint32_t i = 0; i < count; i++) {
-            uint32_t v = 0;
-            if (indexFrom + i < have) {
-                if (d.indexType == 0) {
-                    uint16_t s;
-                    memcpy(&s, indices.data + 2 * (indexFrom + i), 2);
-                    v = s;
-                } else {
-                    memcpy(&v, indices.data + 4 * (indexFrom + i), 4);
-                }
-            }
-            index[i] = v;
-            if (v != restart) low = std::min(low, v), high = std::max(high, v);
-        }
-        if (low > high) return false;
-        const uint64_t range = uint64_t(high) - low + 1;
-        if (range <= 1024 + 8 * uint64_t(count)) {
-            std::vector<uint32_t> place(range, ~0u);
-            for (uint32_t& v : index) {
-                if (v == restart) continue;
-                uint32_t& p = place[v - low];
-                if (p == ~0u) p = uint32_t(vertices.size()), vertices.push_back(v);
-                v = p;
-            }
-        } else {
-            std::unordered_map<uint32_t, uint32_t> place;
-            for (uint32_t& v : index) {
-                if (v == restart) continue;
-                const auto [it, fresh] = place.emplace(v, uint32_t(vertices.size()));
-                if (fresh) vertices.push_back(v);
-                v = it->second;
-            }
-        }
-        vertexCount = uint32_t(vertices.size());
+        const assemble::Indices in{indices.data, indices.bytes, indexFrom, d.indexType != 0, count};
+        uint32_t range[2];
+        make(index, count);
+        if (!assemble::read(in, index.get(), range)) return false;
+        restart = in.restart();
+        Words<uint32_t> places;
+        const size_t room = assemble::placesFor(count, range);
+        make(places, room), make(vertices, count);
+        vertexCount = assemble::once(index.get(), count, restart, range, places.get(), room, vertices.get());
     }
     if (uint64_t(vertexCount) * instances > (1u << 28)) return false;
 
     if (!rasterizes) {
-        shade(instances, vertices, first, vertexCount, indexed ? baseVertex : first, baseInstance);
+        shade(instances, vertices.get(), first, vertexCount, indexed ? baseVertex : first, baseInstance);
         return false;
     }
 
-    // the primitives: the provoking vertex first, the strip's odd triangles turned back round
-    const uint32_t sides = d.primitive == Primitive::kPoint ? 1 : d.primitive == Primitive::kLine || d.primitive == Primitive::kLineStrip ? 2 : 3;
-    const bool strip = d.primitive == Primitive::kLineStrip || d.primitive == Primitive::kTriangleStrip;
-    uint32_t held[2] = {}, run = 0;
-    primitives.reserve(strip ? size_t(count) * sides : count);
-    for (uint32_t i = 0; i < count; i++) {
-        const uint32_t v = indexed ? index[i] : i;
-        // (an index is a place among the vertices now, and no draw has enough of them for a place to be the restart's value)
-        if (indexed && v == restart) {
-            run = 0;
-            continue;
-        }
-        if (run + 1 < sides) {
-            held[run++] = v;
-            continue;
-        }
-        if (sides == 1) {
-            primitives.push_back(v);
-            continue;
-        }
-        if (sides == 2) {
-            primitives.push_back(held[0]), primitives.push_back(v);
-            held[0] = v;
-        } else {
-            const bool odd = strip && (run & 1) != 0;   // (run counts the vertices before this one: 2 for the first triangle)
-            primitives.push_back(held[0]);
-            primitives.push_back(odd ? v : held[1]);
-            primitives.push_back(odd ? held[1] : v);
-            held[0] = held[1], held[1] = v;
-        }
-        run = strip ? run + 1 : 0;
+    if (!indexed) {
+        make(index, count);
+        std::iota(index.get(), index.get() + count, 0u);
     }
-    const uint32_t each = uint32_t(primitives.size() / sides);
+    // (an index is a place among the vertices now, and no draw has enough of them for a place to be the restart's value)
+    const uint32_t sides = assemble::sidesOf(d.primitive);
+    make(primitives, assemble::mostWords(d.primitive, count));
+    const uint32_t each = uint32_t(assemble::primitives(d.primitive, index.get(), count, restart, primitives.get()) / sides);
     // (as many as can be counted, and set up in a time anybody waits for: an index buffer may name few vertices many times over)
     if (each == 0 || uint64_t(each) * instances > (1u << 28)) return false;
 
-    shade(instances, vertices, first, vertexCount, indexed ? baseVertex : first, baseInstance);
+    shade(instances, vertices.get(), first, vertexCount, indexed ? baseVertex : first, baseInstance);
 
     setup::Draw in{};
-    in.position = position.data(), in.varyings = varyings.data();
-    in.distances = clips != 0 ? distances.data() : nullptr, in.sizes = pointSize ? sizes.data() : nullptr;
+    in.position = position.get(), in.varyings = varyings.get();
+    in.distances = distances.get(), in.sizes = sizes.get();
     in.vertices = uint64_t(vertexCount) * instances;
-    in.primitives = primitives.data(), in.sides = sides, in.each = each, in.perInstance = vertexCount, in.stride = stride, in.clips = clips;
+    in.primitives = primitives.get(), in.sides = sides, in.each = each, in.perInstance = vertexCount, in.stride = stride, in.clips = clips;
     in.is = (d.depthClamp ? setup::Draw::kDepthClamp : 0u) | (d.outlined ? setup::Draw::kOutlined : 0u) | (d.winding != 0 ? setup::Draw::kCounterClockwise : 0u);
     in.cull = d.cullMode;
     const Viewport& v = d.viewport;
