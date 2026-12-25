@@ -302,7 +302,7 @@ bool CommandBuffer::copyRows(const RowsCopy& c, bool intoTexture) {
     }
     if (recorder_ != nullptr) {
         if (c.buffer->contents() == nullptr || t.contents() == nullptr) return refuseWork(what + "one of them is mapped nowhere in this process");
-        recorder_->copyRows(intoTexture ? *c.buffer : *t.buffer(), intoTexture ? *t.buffer() : *c.buffer, std::move(copies));
+        if (!recorder_->copyRows(c, t, intoTexture, std::move(copies), &why)) return refuseWork(what + why);
     } else if (!rows(copies, r.w, r.h)) {
         return false;
     }

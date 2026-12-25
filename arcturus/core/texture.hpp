@@ -409,10 +409,28 @@ private:
     std::shared_ptr<Texture> staging_;
     mutable std::atomic<bool> stale_{false};
 public:
+    // The texture this is a view of (itself when it is none), and where in it the view begins: what an executor that keeps
+    // textures as things of its own (vulkan/) tells one thing by, seen in several ways
+    const Texture& root() const { return root_ != nullptr ? *root_ : *this; }
+    uint32_t rootLevel() const { return rootLevel_; }
+    uint32_t rootSlice() const { return rootSlice_; }
+    // that thing, for as long as the root lives; the executor's own to make and to guard
+    std::shared_ptr<void>& twin() const { return root().twin_; }
+    // some view reads the memory as pixels of another kind (more than sRGB or not)
+    bool viewedAnew() const { return root().viewedAnew_; }
+
     const Texture* staging() const { return staging_.get(); }
     bool takeStale() const { return stale_.exchange(false); }   // true once a draw is to copy the rows in
     void markStale() const { stale_ = true; }
 private:
+    std::shared_ptr<const Texture> root_;
+    uint32_t rootLevel_ = 0, rootSlice_ = 0;
+    mutable std::shared_ptr<void> twin_;
+    mutable std::atomic<bool> viewedAnew_{false};
+    void seenThrough(const std::shared_ptr<Texture>& parent, uint32_t level, uint32_t slice);
+    // the processor is about to read, or has written, a part of this texture's rows (Transport::textureRead)
+    void aboutToRead(uint32_t level, uint32_t slice, uint32_t slices) const;
+    void written(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t slice, uint32_t slices) const;
     uint64_t ubwcOffset_ = 0;
     uint32_t ubwcPitch_ = 0, ubwcLayerSize_ = 0, ubwcLogW_ = 0, ubwcLogH_ = 0;
     void takeUbwc(const Texture& p) {   // a view's or a swizzled view's: the parent's compressed layout, flag buffer and all

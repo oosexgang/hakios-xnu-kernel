@@ -864,6 +864,8 @@ void CommandQueue::waiter(const std::shared_ptr<bool>& orphaned) {
         if (e == 0 && givenUp) {
             cb->error_ = "given up by a reset of the GPU (it hung on this submission or on one before it): not run";
             e = EIO;
+        } else if (e == 0 && cb->recorder_ != nullptr && !(cb->error_ = cb->recorder_->failure()).empty()) {
+            e = EIO;
         } else if (e == ETIMEDOUT) {
             cb->error_ = givenUp ? "the GPU did not finish it in 5 s: it hung, and the kernel has reset it (reset " +
                                        std::to_string(faults) + " of this run)"

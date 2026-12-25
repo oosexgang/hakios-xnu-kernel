@@ -323,7 +323,7 @@ public:
     bool blit(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
               uint32_t rotation, std::string* why) override;
     void copy(const Buffer& from, uint64_t fromOffset, const Buffer& to, uint64_t toOffset, uint64_t length) override;
-    void copyRows(const Buffer& from, const Buffer& to, std::vector<render::Rows> rows) override;
+    bool copyRows(const render::RowsCopy& c, const Texture& t, bool intoTexture, std::vector<render::Rows> rows, std::string* why) override;
     void fill(const Buffer& b, uint64_t offset, uint64_t length, uint8_t value) override;
     // the open pass ended: what comes next is another one
     void endPass();

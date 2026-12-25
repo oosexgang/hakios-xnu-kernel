@@ -108,6 +108,7 @@ enum : uint32_t {
 // --- under it: the one part that talks to the kernel --------------------------------------------------------------------
 
 class Recorder;
+class Texture;
 
 class Transport {
 public:
@@ -128,6 +129,12 @@ public:
     virtual int runJob(std::function<void()> job, const std::vector<std::pair<uint32_t, bool>>& uses, uint32_t* fence) {
         (void)job, (void)uses, (void)fence;
         return ENOSYS;
+    }
+    // The processor is about to read the rows of a level's SLICES slices from SLICE on, or has written a part of them, for a
+    // device that has textures of its own beside them. ROOT is no view
+    virtual void textureRead(const Texture& root, uint32_t level, uint32_t slice, uint32_t slices) { (void)root, (void)level, (void)slice, (void)slices; }
+    virtual void textureWritten(const Texture& root, uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t slice, uint32_t slices) {
+        (void)root, (void)level, (void)x, (void)y, (void)w, (void)h, (void)slice, (void)slices;
     }
     // Waits until no more than kJobsAhead of the jobs given are still to be done (a second at most: whoever commits may hold
     // what one of them needs). A window server commits a frame whenever it has one to show, and Metal lets 64 wait; a

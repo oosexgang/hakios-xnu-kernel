@@ -26,8 +26,8 @@ public:
     virtual bool blit(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
                       uint32_t rotation, std::string* why) = 0;
     virtual void copy(const Buffer& from, uint64_t fromOffset, const Buffer& to, uint64_t toOffset, uint64_t length) = 0;
-    // rows named by their GPU addresses, which lie in the two buffers
-    virtual void copyRows(const Buffer& from, const Buffer& to, std::vector<render::Rows> rows) = 0;
+    // between C's buffer and T, which is C's texture; ROWS are the same copies by their GPU addresses
+    virtual bool copyRows(const render::RowsCopy& c, const Texture& t, bool intoTexture, std::vector<render::Rows> rows, std::string* why) = 0;
     virtual void fill(const Buffer& b, uint64_t offset, uint64_t length, uint8_t value) = 0;
     // what the draws of the open pass stored is there for those after
     virtual void barrier() = 0;
@@ -35,6 +35,8 @@ public:
     virtual void append(Recorder& other) = 0;
     // all of it, on the device's own thread
     virtual void run() = 0;
+    // why it did not all come to be, once it has run; nothing where it did
+    virtual std::string failure() const { return {}; }
 };
 
 }  // namespace arcturus::engine

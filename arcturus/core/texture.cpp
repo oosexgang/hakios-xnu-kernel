@@ -570,7 +570,11 @@ bool Texture::replace(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32
         return ok;
     }
     if (ubwc_) return refuse(why, "a compressed render target: its pixels are the GPU's alone, in a layout this processor does not write");
-    if (info_->pvrtcBpp != 0) return replacePvrtc(level, x, y, w, h, bytes, static_cast<uint8_t*>(contents()) + this->level(level).offset, why);
+    if (info_->pvrtcBpp != 0) {
+        if (!replacePvrtc(level, x, y, w, h, bytes, static_cast<uint8_t*>(contents()) + this->level(level).offset, why)) return false;
+        written(level, x, y, w, h, 0, 1);
+        return true;
+    }
     if (desc_.samples != 1) {
         return refuse(why, "a multisample texture's samples are the GPU's alone: resolve it into a texture of one sample first (Metal refuses this too)");
     }
@@ -595,6 +599,7 @@ bool Texture::replace(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32
     for (uint32_t r = 0; r < blocksDown(*info_, h); r++) {
         memcpy(dst + uint64_t(r) * L.pitch, src + uint64_t(r) * bytesPerRow, row);
     }
+    written(level, x, y, w, h, 0, 1);
     return true;
 }
 
@@ -616,6 +621,7 @@ bool Texture::read(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t 
     if (!regionFits(*this, level, x, y, w, h, bytesPerRow, why)) {
         return false;
     }
+    aboutToRead(level, 0, 1);
     const TextureLevel L = this->level(level);
     uint64_t row = uint64_t(blocksAcross(*info_, w)) * info_->bytesPerPixel;
     auto* src = static_cast<const uint8_t*>(contents()) + L.offset + uint64_t(y / info_->blockH) * L.pitch + uint64_t(x / info_->blockW) * info_->bytesPerPixel;
@@ -685,6 +691,7 @@ bool Texture::replaceSlices(uint32_t level, uint32_t x, uint32_t y, uint32_t z, 
                 return false;
             }
         }
+        written(level, x, y, w, h, z, d);
         return true;
     }
     if (!regionFits(*this, level, x, y, w, h, bytesPerRow, why)) return false;
@@ -694,6 +701,7 @@ bool Texture::replaceSlices(uint32_t level, uint32_t x, uint32_t y, uint32_t z, 
         auto* src = static_cast<const uint8_t*>(bytes) + uint64_t(s) * bytesPerImage;
         for (uint32_t r = 0; r < h; r++) memcpy(dst + uint64_t(r) * L.pitch, src + uint64_t(r) * bytesPerRow, row);
     }
+    written(level, x, y, w, h, z, d);
     return true;
 }
 
@@ -713,6 +721,7 @@ bool Texture::sourceBytes(uint32_t w, uint32_t h, uint32_t d, uint64_t bytesPerR
 bool Texture::readSlices(uint32_t level, uint32_t x, uint32_t y, uint32_t z, uint32_t w, uint32_t h, uint32_t d, void* bytes, uint64_t bytesPerRow,
                          uint64_t bytesPerImage, std::string* why) const {
     if (!slicesFit(*this, x, y, z, w, h, d, bytesPerRow, bytesPerImage, why) || !regionFits(*this, level, x, y, w, h, bytesPerRow, why)) return false;
+    aboutToRead(level, z, d);
     const TextureLevel L = this->level(level);
     const uint64_t row = uint64_t(w) * info_->bytesPerPixel;
     for (uint32_t s = 0; s < d; s++) {
@@ -835,6 +844,7 @@ std::shared_ptr<Texture> Texture::swizzled(const std::shared_ptr<Texture>& textu
     t->takeUbwc(p);
     // over the parent's: a component naming red reads what the parent's red reads
     for (int c = 0; c < 4; c++) t->swizzle_[c] = swizzle[c] < 2 ? swizzle[c] : p.swizzle_[swizzle[c] - 2];
+    t->seenThrough(texture, 0, 0);
     return t;
 }
 
@@ -1288,9 +1298,27 @@ std::shared_ptr<Texture> Texture::viewOf(const std::shared_ptr<Texture>& parent,
 std::shared_ptr<Texture> Texture::view(const std::shared_ptr<Texture>& parent, PixelFormat format, TextureType type, uint32_t baseLevel, uint32_t levels,
                                        uint32_t baseSlice, uint32_t slices, std::string* why) {
     std::shared_ptr<Texture> t = viewOf(parent, format, type, baseLevel, levels, baseSlice, slices, why);
+    if (t == nullptr) return nullptr;
     // (what the parent's channels are read through is part of the parent: MTLTexture's rule for a view of a swizzled one)
-    if (t != nullptr) memcpy(t->swizzle_, parent->swizzle_, sizeof t->swizzle_);
+    memcpy(t->swizzle_, parent->swizzle_, sizeof t->swizzle_);
+    if (t->staging_ == nullptr && t.get() != parent.get()) t->seenThrough(parent->staging_ != nullptr ? parent->staging_ : parent, baseLevel, baseSlice);
     return t;
+}
+
+void Texture::seenThrough(const std::shared_ptr<Texture>& parent, uint32_t level, uint32_t slice) {
+    root_ = parent->root_ != nullptr ? parent->root_ : parent;
+    rootLevel_ = parent->rootLevel_ + level;
+    rootSlice_ = parent->rootSlice_ + slice;
+    const FormatInfo &a = root_->info(), &b = info();
+    if (!b.depth && format() != PixelFormat::kX32Stencil8 && (a.fmt6 != b.fmt6 || a.swap != b.swap)) root_->viewedAnew_ = true;
+}
+void Texture::aboutToRead(uint32_t level, uint32_t slice, uint32_t slices) const {
+    Gpu& gpu = buffer_->bo().gpu();
+    if (gpu.takesJobs()) gpu.transport().textureRead(root(), rootLevel_ + level, rootSlice_ + slice, slices);
+}
+void Texture::written(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t slice, uint32_t slices) const {
+    Gpu& gpu = buffer_->bo().gpu();
+    if (gpu.takesJobs()) gpu.transport().textureWritten(root(), rootLevel_ + level, x, y, w, h, rootSlice_ + slice, slices);
 }
 
 void writeBorderColors(uint8_t* table) {

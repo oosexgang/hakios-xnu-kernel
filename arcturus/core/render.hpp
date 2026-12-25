@@ -723,6 +723,14 @@ struct Rows {
     uint64_t from = 0, to = 0, fromPitch = 0, toPitch = 0, width = 0;
     uint32_t height = 1, bytes = 1;
 };
+// a copy between a buffer's rows and a rectangle of a texture's level (CommandBuffer::copyRows)
+struct RowsCopy {
+    const Buffer* buffer = nullptr;
+    uint64_t offset = 0, bytesPerRow = 0, bytesPerImage = 0;
+    const Texture* texture = nullptr;
+    uint32_t level = 0, depth = 1;
+    BlitRect at;
+};
 // COUNT of them in one pass, as encodeBytes does its one row: the bits moved as they are, whatever they mean. Rows whose
 // strides are both multiples of 64 bytes go as rectangles, others row by row.
 void encodeRows(pm4::Stream& stream, const Rows* copies, size_t count, uint64_t table, uint8_t* tableCpu, const Options& o = Options{});

@@ -2201,7 +2201,8 @@ void Recorder::copy(const Buffer& from, uint64_t fromOffset, const Buffer& to, u
     uint8_t* b = static_cast<uint8_t*>(to.contents()) + toOffset;
     s_->jobs.push_back([a, b, length] { memmove(b, a, length); });
 }
-void Recorder::copyRows(const Buffer& from, const Buffer& to, std::vector<render::Rows> rows) {
+bool Recorder::copyRows(const render::RowsCopy& c, const Texture& t, bool intoTexture, std::vector<render::Rows> rows, std::string*) {
+    const Buffer &from = intoTexture ? *c.buffer : *t.buffer(), &to = intoTexture ? *t.buffer() : *c.buffer;
     endPass();
     const uint8_t* a = static_cast<const uint8_t*>(from.contents());
     uint8_t* b = static_cast<uint8_t*>(to.contents());
@@ -2212,6 +2213,7 @@ void Recorder::copyRows(const Buffer& from, const Buffer& to, std::vector<render
             runRows(r.height, row, [&](uint32_t y) { memmove(b + r.to + y * r.toPitch, a + r.from + y * r.fromPitch, row); });
         }
     });
+    return true;
 }
 void Recorder::fill(const Buffer& b, uint64_t offset, uint64_t length, uint8_t value) {
     endPass();

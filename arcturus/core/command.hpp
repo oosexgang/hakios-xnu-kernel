@@ -123,13 +123,7 @@ public:
     // as they are, at any stride, when the GPU gets to it; a block format's rows are of its blocks. Refused: a region the
     // texture or the buffer does not hold, and a texture whose memory is no rows of its format (depth, two planes,
     // several samples, PVRTC, which is kept decoded).
-    struct RowsCopy {
-        const Buffer* buffer = nullptr;
-        uint64_t offset = 0, bytesPerRow = 0, bytesPerImage = 0;
-        const Texture* texture = nullptr;
-        uint32_t level = 0, depth = 1;
-        render::BlitRect at;
-    };
+    using RowsCopy = render::RowsCopy;
     bool copyRows(const RowsCopy& c, bool intoTexture);
     // the compressed textures among B's sampled ones made current (Texture::staging); a draw and a dispatch do it first
     bool freshen(const Bindings& b, const render::Options& options = {});
