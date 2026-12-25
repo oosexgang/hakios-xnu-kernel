@@ -19,6 +19,7 @@
 #include "core/layout.hpp"
 #include "compiler/link.hpp"
 #include "adreno/pass_packets.hpp"
+#include "adreno/registers.hpp"
 #include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
@@ -605,6 +606,50 @@ TEST(rust_writes_a_tiled_passs_packets_as_cpp_does) {
                    std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 20000);
         }
     }
+}
+
+TEST(rust_leaves_out_the_registers_cpp_does) {
+    std::mt19937_64 random(29);
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    uint32_t wrong = 0, forgotten = 0;
+    size_t in = 0, out = 0;
+    registers::Held a, b;
+    // (a few programs, a few values: most of what is written is there already, and a program comes again)
+    const uint32_t bases[] = {0x8000, 0x8090, 0x8800, 0x8870, 0x9200, 0x9b00, 0xa010, 0xa090, 0xa81b, 0xa823, 0xa980, 0xa996, 0xab04, 0xb800, 0xbb08, 0xbb10};
+    const uint32_t loads[] = {a6xx::CP_LOAD_STATE6, a6xx::CP_LOAD_STATE6_GEOM, a6xx::CP_LOAD_STATE6_FRAG};
+    for (int round = 0; round < 40000; round++) {
+        const uint64_t program = random() % 3;
+        pm4::Stream draw;
+        for (uint32_t n = uint32_t(random() % 60); n != 0; n--) {
+            uint32_t words[130];
+            if (one(4)) {
+                words[0] = uint32_t(program) << 7 | (one(2) ? 8u : 12u) << 18 | uint32_t(random() % 3) << 14, words[1] = uint32_t(random() % 2), words[2] = 0;
+                draw.packet(loads[random() % 3], words, 3);
+            } else if (one(300)) {
+                draw.packet(a6xx::CP_SET_DRAW_STATE, words, 0);
+            } else if (one(20)) {
+                draw.waitForIdle();
+            } else {
+                const uint32_t count = one(30) ? 126 : 1 + uint32_t(random() % 6);
+                const uint32_t reg = one(50) ? uint32_t(random() % 0x3ffff) : bases[random() % std::size(bases)] + uint32_t(random() % 3);
+                for (uint32_t k = 0; k < count; k++) words[k] = one(8) ? uint32_t(random() % 4) : uint32_t(program);
+                draw.registers(reg, words, count);
+            }
+        }
+        pm4::Stream x, y;
+        x.nop(2), y.nop(2);
+        const bool f = registers::appendChangedCpp(x, draw, a), g = registers::appendChangedRust(y, draw, b);
+        wrong += f != g || x.words() != y.words();
+        // (and the same is held after it, each language going on from where the other stopped)
+        wrong += a.pages != b.pages || a.programWords != b.programWords || std::memcmp(a.page, b.page, sizeof a.page) != 0;
+        wrong += std::memcmp(a.program, b.program, 4 * a.programWords) != 0;
+        if (one(10)) std::swap(a, b);
+        if (one(2000)) a.clear(), b.clear();
+        forgotten += f, in += draw.size(), out += x.size();
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(forgotten > 1000 && out < in);
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %zu words of %zu written, %u times forgotten\n", out, in, forgotten);
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

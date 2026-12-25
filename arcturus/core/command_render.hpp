@@ -16,7 +16,7 @@ namespace arcturus::engine {
 
 namespace render {
 // render_pass.cpp's: what a pass's start leaves in the registers, into REGS, for its draws not to write it again
-void seedBatchStaticRegs(CommandBuffer::RegShadow& regs, const Options& o);
+void seedBatchStaticRegs(registers::Held& regs, const Options& o);
 // ... and the colour cache written out between two passes, everything's with CACHEFLUSH
 void flushCcu(pm4::Stream& stream, uint64_t table, bool cacheFlush);
 }  // namespace render

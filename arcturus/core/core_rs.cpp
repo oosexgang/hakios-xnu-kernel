@@ -18,6 +18,7 @@
 #include "compiler/link.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
+#include "adreno/registers.hpp"
 #include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
@@ -258,6 +259,20 @@ void writeRust(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) {
 }
 
 }  // namespace draw_packets
+
+namespace registers {
+
+static_assert(sizeof(Held) == 27400 && offsetof(Held, written) == 1032 && offsetof(Held, value) == 1800 && offsetof(Held, program) == 26376, "rust/src/registers.rs");
+
+bool appendChangedRust(pm4::Stream& to, const pm4::Stream& from, Held& h) {
+    static thread_local std::vector<uint32_t> words(2048);
+    if (words.size() < 1 + 2 * from.size()) words.resize(1 + 2 * from.size());
+    bool forgot = false;
+    to.appendWords(words.data(), arcturus_rs_changed(words.data(), words.size(), from.words().data(), from.size(), &h, &forgot));
+    return forgot;
+}
+
+}  // namespace registers
 
 namespace tile_packets {
 

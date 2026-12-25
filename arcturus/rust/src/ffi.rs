@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, rows, spirv, tile_packets, tiles, to_spirv};
+use crate::{draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::slice;
@@ -456,6 +456,17 @@ pub unsafe extern "C" fn arcturus_rs_tiles(to: *mut u32, room: usize, tiles: *co
     unsafe { packets(to, room, |w| tile_packets::write(w, &*tiles)) }
 }
 
+/// [`registers::changed`] of the `count` words at `from`: the words written; `forgot` is what it returns.
+///
+/// # Safety
+/// As [`packets`], with room for [`registers::most`] of `count`; `from` has `count` words, and nobody else has `held`
+/// meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_changed(to: *mut u32, room: usize, from: *const u32, count: usize, held: *mut registers::Held, forgot: *mut bool) -> usize {
+    // SAFETY: the caller's word.
+    unsafe { packets(to, room, |w| forgot.write(registers::changed(w, given(from, count), &mut *held))) }
+}
+
 /// [`pass_packets::rows`]: the words written; `more` false where these are the last.
 ///
 /// # Safety
@@ -584,6 +595,7 @@ mod tests {
         assert_eq!((size_of::<crate::tile_packets::Body>(), size_of::<crate::tile_packets::Tiles>()), (16, 136));
         assert_eq!(core::mem::offset_of!(crate::tile_packets::Tiles, table), 64);
         assert_eq!(core::mem::offset_of!(crate::tile_packets::Tiles, is), 80);
+        assert_eq!(size_of::<crate::registers::Held>(), 27400);
         assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));
         assert_eq!((size_of::<crate::to_spirv::Slot>(), size_of::<crate::spirv::Constant>()), (76, 12));
         assert_eq!((size_of::<crate::to_spirv::Options>(), size_of::<crate::to_spirv::Interface>()), (196, 56));

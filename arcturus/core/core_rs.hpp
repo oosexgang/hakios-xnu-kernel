@@ -30,6 +30,9 @@ struct Copy;
 namespace draw_packets {
 struct Draw;          // (draw_packets.hpp)
 }
+namespace registers {
+struct Held;          // (registers.hpp)
+}
 namespace tile_packets {
 struct Tiles;         // (tile_packets.hpp)
 }
@@ -134,6 +137,8 @@ bool arcturus_rs_rows_next(arcturus::engine::rows::Cut* cut, arcturus::engine::r
 size_t arcturus_rs_draw(uint32_t* to, size_t room, uint32_t* apart, size_t apart_room, size_t* apart_size, const arcturus::engine::draw_packets::Draw* draw);
 // tile_packets.hpp's write: how many words it is, whole where that is within ROOM
 size_t arcturus_rs_tiles(uint32_t* to, size_t room, const arcturus::engine::tile_packets::Tiles* tiles);
+// registers.hpp's appendChanged of the COUNT words at FROM: how many words it is, never more than 1 + 2 * COUNT
+size_t arcturus_rs_changed(uint32_t* to, size_t room, const uint32_t* from, size_t count, arcturus::engine::registers::Held* held, bool* forgot);
 // pass_packets.hpp's, one for one: the packets into the ROOM words at TO, and how many words they are -- more than ROOM
 // where they did not fit
 size_t arcturus_rs_pass_start(uint32_t* to, size_t room, uint32_t width, uint32_t height, uint64_t border, uint32_t what);

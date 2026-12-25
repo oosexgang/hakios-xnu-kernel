@@ -64,7 +64,7 @@ inline void waitForWordAtLeast(pm4::Stream& st, uint64_t address, uint32_t value
 
 // A header of a stream this driver wrote itself (pm4::Stream), read back: its parity is right by construction, so not
 // checked -- pm4::decode's checks, out of line, were a tenth of encoding a draw, read for every packet of every draw
-// two or three times over (appendGrouped, appendDeduped, appendStream)
+// two or three times over (appendGrouped, registers::appendChanged, appendStream)
 inline pm4::Header ownHeader(uint32_t word) {
     pm4::Header h;
     if ((word >> 28) == 4) {

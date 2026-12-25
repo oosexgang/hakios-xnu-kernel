@@ -29,6 +29,7 @@
 #include "core/render.hpp"
 #include "core/gpu.hpp"
 #include "adreno/pm4.hpp"
+#include "adreno/registers.hpp"
 
 namespace arcturus::engine {
 
@@ -351,61 +352,12 @@ private:
         needEndCcuFlush_ = false;
         nullTex_.reset();
     }
-public:
-    // What each register written in a pass holds, for appendDeduped: a draw writes some 500 of them and almost all
-    // hold their value already, so each is looked up once, in an open-addressed table of its own (std::unordered_map's
-    // find and insert, two lookups and a node a register, were most of a draw's 20 us of deduplication on the phone)
-    class RegShadow {
-    public:
-        // whether REG held VALUE; it holds VALUE from now on
-        bool hold(uint32_t reg, uint32_t value) {
-            if (table_.empty() || 2 * (used_ + 1) > table_.size()) grow();
-            const size_t mask = table_.size() - 1;
-            for (size_t i = (reg * 2654435761u) & mask;; i = (i + 1) & mask) {
-                Entry& e = table_[i];
-                if (e.key == reg) {
-                    const bool same = e.value == value;
-                    e.value = value;
-                    return same;
-                }
-                if (e.key == kEmpty) {
-                    e.key = reg;
-                    e.value = value;
-                    used_++;
-                    return false;
-                }
-            }
-        }
-        void clear() {
-            for (Entry& e : table_) e.key = kEmpty;
-            used_ = 0;
-            program.clear();
-        }
-        // the last draw's program part (command_render.cpp: programPart) -- HLSQ_INVALIDATE_CMD, the stages' configuration and
-        // program registers, the code's preloads --, its words: a draw of the same program leaves it out
-        std::vector<uint32_t> program;
-    private:
-        static constexpr uint32_t kEmpty = ~0u;
-        struct Entry { uint32_t key, value; };
-        void grow() {
-            std::vector<Entry> old = std::move(table_);
-            table_.assign(std::max<size_t>(1024, old.size() * 2), Entry{kEmpty, 0});
-            used_ = 0;
-            for (const Entry& e : old) {
-                if (e.key != kEmpty) hold(e.key, e.value);
-            }
-        }
-        std::vector<Entry> table_;
-        size_t used_ = 0;
-    };
-
-private:
     // the pass draws are joining (command_render.cpp: draw), closed by its tail before anything else is recorded or it is submitted
     struct OpenPass {
         RenderPass pass;
         render::Options options;
         uint64_t table;   // the GPU address of the pass's table: a piece (below), kept by the command buffer
-        RegShadow regs;   // what each register written in the pass holds (command_render.cpp: appendDeduped)
+        registers::Shadow regs;   // what each register written in the pass holds
         std::vector<uint8_t> staticKey;   // what decided the last draw's program-and-pass state (command_render.cpp: draw)
         // A pass drawn in GMEM (gmemPlan and every draw gmemDrawOk) is recorded rather than streamed: its draws gather
         // in BODIES, deduplicated among themselves from nothing (BODY_REGS) since each tile replays them after the
@@ -413,7 +365,7 @@ private:
         bool gmem = false;
         render::GmemPlan plan;
         pm4::Stream bodies;
-        RegShadow bodyRegs;
+        registers::Shadow bodyRegs;
         // what the draws touch: the render area (X0 Y0 X1 Y1, the union of render::drawArea's) and the attachments they
         // write and read (a framebuffer fetch), as masks -- what closePass tiles, loads and stores
         uint32_t area[4] = {~0u, ~0u, 0, 0};

@@ -394,9 +394,9 @@ void passStart(pm4::Stream& stream, uint32_t W, uint32_t H, uint64_t table, cons
               (o.passBegin ? uint32_t(kPass) : 0u) | (o.binControlLrzFeedback ? uint32_t(kLrzFeedback) : 0u) | (o.marker ? uint32_t(kMarker) : 0u));
 }
 
-void seedBatchStaticRegs(CommandBuffer::RegShadow& regs, const Options& o) {
+void seedBatchStaticRegs(registers::Held& regs, const Options& o) {
     if (o.batchStart && o.batchQuick) {
-        // CP_SET_DRAW_STATE in batchStart clears RegShadow after kStaticState; only the writes after it remain in regs.
+        // CP_SET_DRAW_STATE in batchStart clears what is held after kStaticState; only the writes after it remain in regs.
         for (const RegWrite& w : kStaticStateAfterDrawState) regs.hold(w.reg, w.value);
         for (uint32_t i = 0; i < kVfdFetchCount; i++) regs.hold(vfdFetchSize(i), 0);
         for (const RegWrite& w : kStaticStateTail) regs.hold(w.reg, w.value);

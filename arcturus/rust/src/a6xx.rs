@@ -168,6 +168,7 @@ pub const VFD_FETCH_SIZE: u32 = 0xa012;
 pub const VFD_FETCH_STRIDE: u32 = 4;
 pub const VFD_FETCHES: u32 = 32;
 
+pub const CP_NOP: u32 = 0x10;
 pub const CP_WAIT_MEM_GTE: u32 = 0x14;
 pub const CP_SKIP_IB2_ENABLE_GLOBAL: u32 = 0x1d;
 pub const CP_WAIT_FOR_IDLE: u32 = 0x26;

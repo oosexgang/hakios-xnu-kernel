@@ -74,6 +74,54 @@ const fn own_count(word: u32) -> usize {
     }
 }
 
+/// A packet of a stream this driver wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Packet<'a> {
+    /// Type 4.
+    Registers {
+        /// the first register
+        reg: u32,
+        /// what it and those after it are given
+        values: &'a [u32],
+    },
+    /// Type 7.
+    Command {
+        /// the packet's opcode
+        opcode: u32,
+        /// the words after the header
+        words: &'a [u32],
+        /// and with it
+        whole: &'a [u32],
+    },
+}
+
+/// The packets of a stream this driver wrote itself, one after another: the parity is right by construction and not
+/// looked at. One that is cut short is the last.
+#[derive(Clone, Copy, Debug)]
+pub struct Packets<'a>(&'a [u32]);
+
+impl<'a> Packets<'a> {
+    /// Those of `words`.
+    pub fn new(words: &'a [u32]) -> Self {
+        Packets(words)
+    }
+}
+
+impl<'a> Iterator for Packets<'a> {
+    type Item = Packet<'a>;
+    #[inline]
+    fn next(&mut self) -> Option<Packet<'a>> {
+        let &header = self.0.first()?;
+        let (whole, rest) = self.0.split_at_checked(1 + own_count(header))?;
+        self.0 = rest;
+        let words = &whole[1..];
+        Some(match header >> 28 {
+            4 => Packet::Registers { reg: header >> 8 & 0x3_ffff, values: words },
+            _ => Packet::Command { opcode: header >> 16 & 0x7f, words, whole },
+        })
+    }
+}
+
 /// Where the run of whole packets that starts at `start` ends: at most `max` words on, or the end of `words`.
 ///
 /// A packet longer than `max` is a run of its own, so that a walk by this always comes to the end. The driver has none:
@@ -157,6 +205,10 @@ impl<'a> Words<'a> {
         } else if let Some(count) = self.to.get_mut(first - 1) {
             *count = (self.len - first) as u32;
         }
+    }
+    /// `whole` packets as they are.
+    pub fn packets(&mut self, whole: &[u32]) {
+        self.append(whole);
     }
     fn append(&mut self, words: &[u32]) {
         if let Some(to) = self.to.get_mut(self.len..self.len + words.len()) {

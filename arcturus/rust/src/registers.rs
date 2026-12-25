@@ -1,0 +1,270 @@
+//! What each register written in a pass holds, so that a draw writes only what changed (`adreno/registers.hpp`). The memory
+//! is C++'s, and both languages read it alike.
+
+use crate::a6xx;
+use crate::pm4::{Packet, Packets, Words};
+
+/// The registers of a page: [`Held`] keeps them a page at a time.
+const PAGE: usize = 64;
+/// The pages there is room for; a draw writes registers of some 50.
+const PAGES: usize = 96;
+/// The registers that can be held.
+const REGISTERS: usize = 0x1_0000;
+/// The longest program part that is remembered.
+const PROGRAM: usize = 256;
+
+/// What the registers hold (registers.hpp: `Held`).
+#[repr(C)]
+#[derive(Debug)]
+pub struct Held {
+    /// for each page of registers its place among the pages here plus one, 0 for none
+    page: [u8; REGISTERS / PAGE],
+    pages: u32,
+    /// how many words of `program` there are
+    program_words: u32,
+    /// a bit for each register that has been written
+    written: [u64; PAGES],
+    value: [[u32; PAGE]; PAGES],
+    /// the program part of the last draw: each register and its value, each load
+    program: [u32; PROGRAM],
+}
+
+/// Whether `reg` is part of a draw's program: the stages' configuration and where their code is.
+const fn of_program(reg: u32) -> bool {
+    matches!(
+        reg,
+        a6xx::HLSQ_INVALIDATE_CMD
+            | a6xx::SP_VS_CONFIG
+            | a6xx::HLSQ_VS_CNTL
+            | a6xx::SP_HS_CONFIG
+            | a6xx::HLSQ_HS_CNTL
+            | a6xx::SP_DS_CONFIG
+            | a6xx::HLSQ_DS_CNTL
+            | a6xx::SP_GS_CONFIG
+            | a6xx::HLSQ_GS_CNTL
+            | a6xx::SP_FS_CONFIG
+            | a6xx::HLSQ_FS_CNTL
+            | a6xx::SP_VS_CTRL_REG0
+            | a6xx::SP_VS_INSTRLEN
+            | a6xx::SP_VS_PVT_MEM_HW_STACK_OFFSET
+            | a6xx::SP_FS_CTRL_REG0
+            | a6xx::SP_FS_INSTRLEN
+            | a6xx::SP_FS_PVT_MEM_HW_STACK_OFFSET
+    ) || reg.wrapping_sub(a6xx::SP_VS_OBJ_FIRST_EXEC_OFFSET) < 7
+        || reg.wrapping_sub(a6xx::SP_FS_OBJ_FIRST_EXEC_OFFSET) < 7
+}
+/// All of them are among these.
+const PROGRAM_REGISTERS: core::ops::RangeInclusive<u32> = a6xx::SP_VS_CTRL_REG0..=a6xx::HLSQ_FS_CNTL;
+
+/// Whether a packet loads a stage's code.
+fn loads_code(opcode: u32, words: &[u32]) -> bool {
+    const SHADER: u32 = 0;
+    const VERTEX_CODE: u32 = 8;
+    const PIXEL_CODE: u32 = 12;
+    matches!(opcode, a6xx::CP_LOAD_STATE6 | a6xx::CP_LOAD_STATE6_GEOM | a6xx::CP_LOAD_STATE6_FRAG)
+        && words.first().is_some_and(|w| w >> 14 & 3 == SHADER && matches!(w >> 18 & 0xf, VERTEX_CODE | PIXEL_CODE))
+}
+
+/// Whether the registers hold after `opcode` what they held before it: a wait, a load, a draw, an event, a marker.
+const fn keeps(opcode: u32) -> bool {
+    matches!(
+        opcode,
+        a6xx::CP_NOP
+            | a6xx::CP_WAIT_MEM_GTE
+            | a6xx::CP_SKIP_IB2_ENABLE_GLOBAL
+            | a6xx::CP_WAIT_FOR_IDLE
+            | a6xx::CP_LOAD_STATE6_GEOM
+            | a6xx::CP_LOAD_STATE6_FRAG
+            | a6xx::CP_LOAD_STATE6
+            | a6xx::CP_DRAW_INDX_OFFSET
+            | a6xx::CP_DRAW_INDIRECT_MULTI
+            | a6xx::CP_WAIT_REG_MEM
+            | a6xx::CP_EVENT_WRITE
+            | a6xx::CP_SET_MODE
+            | a6xx::CP_SET_VISIBILITY_OVERRIDE
+            | a6xx::CP_SET_MARKER
+            | a6xx::CP_REG_TO_MEM
+            | a6xx::CP_MEMCPY
+            | a6xx::CP_WAIT_MEM_WRITES
+            | a6xx::CP_WAIT_FOR_ME
+    )
+}
+
+/// The program part of `from`, a piece at a time.
+fn program(from: &[u32], mut each: impl FnMut(&[u32])) {
+    for p in Packets::new(from) {
+        match p {
+            Packet::Registers { reg, values } => {
+                if reg <= *PROGRAM_REGISTERS.end() && reg + values.len() as u32 > *PROGRAM_REGISTERS.start() {
+                    for (reg, &value) in (reg..).zip(values) {
+                        if of_program(reg) {
+                            each(&[reg, value]);
+                        }
+                    }
+                }
+            }
+            Packet::Command { opcode, words, whole } => {
+                if loads_code(opcode, words) {
+                    each(whole);
+                }
+            }
+        }
+    }
+}
+
+impl Held {
+    /// Nothing is known any more.
+    fn forget(&mut self) {
+        self.page.fill(0);
+        self.pages = 0;
+        self.program_words = 0;
+    }
+
+    /// Whether `reg` held `value`; it holds it from now on. A register there is no page for is held by nobody.
+    #[inline]
+    fn hold(&mut self, reg: u32, value: u32) -> bool {
+        let (page, at) = (reg as usize / PAGE, reg as usize % PAGE);
+        let Some(place) = self.page.get_mut(page) else { return false };
+        if *place == 0 {
+            let Some(written) = self.written.get_mut(self.pages as usize) else { return false };
+            *written = 0;
+            self.pages += 1;
+            *place = self.pages as u8;
+        }
+        let place = usize::from(*place) - 1;
+        let (Some(written), Some(values)) = (self.written.get_mut(place), self.value.get_mut(place)) else { return false };
+        if *written >> at & 1 != 0 && values[at] == value {
+            return true; // (nothing stored: most registers come here, and each would wait for the store before it)
+        }
+        *written |= 1 << at;
+        values[at] = value;
+        false
+    }
+
+    /// Whether the program part of `from` is the last one's, which is not nothing.
+    fn same_program(&self, from: &[u32]) -> bool {
+        let last = self.program.get(..self.program_words as usize).unwrap_or(&[]);
+        let mut left = Some(last);
+        program(from, |piece| left = left.and_then(|l| l.strip_prefix(piece)));
+        !last.is_empty() && left.is_some_and(<[u32]>::is_empty)
+    }
+
+    fn remember_program(&mut self, from: &[u32]) {
+        let mut len = 0;
+        program(from, |piece| {
+            if let Some(to) = self.program.get_mut(len..len + piece.len()) {
+                to.copy_from_slice(piece);
+            }
+            len += piece.len();
+        });
+        if len != 0 {
+            self.program_words = if len <= PROGRAM { len as u32 } else { 0 };
+        }
+    }
+}
+
+/// The most words [`changed`] makes of so many: every other value of a packet changed, each behind a header of its own.
+pub const fn most(words: usize) -> usize {
+    1 + 2 * words
+}
+
+/// The packets of `from` without the register writes that change nothing, by what `held` says; and that kept up to date. A
+/// draw of the last one's program writes none of it again. True: a packet that may change registers behind the stream's
+/// back was among them, and `held` starts from there.
+pub fn changed(w: &mut Words, from: &[u32], held: &mut Held) -> bool {
+    let same_program = held.same_program(from);
+    let mut forgot = false;
+    w.command(a6xx::CP_NOP, []);
+    for p in Packets::new(from) {
+        match p {
+            Packet::Registers { reg, values } => {
+                let mut start = 0;
+                for (k, &value) in values.iter().enumerate() {
+                    let reg = reg + k as u32;
+                    let mut leave = held.hold(reg, value);
+                    if reg == a6xx::HLSQ_INVALIDATE_CMD {
+                        leave = same_program; // (a command: written, it does something whatever it held)
+                    }
+                    if leave {
+                        w.registers_all(reg - (k - start) as u32, &values[start..k]);
+                        start = k + 1;
+                    }
+                }
+                w.registers_all(reg + start as u32, &values[start..]);
+            }
+            Packet::Command { opcode, words, whole } => {
+                if !keeps(opcode) {
+                    held.forget();
+                    forgot = true;
+                }
+                if !(same_program && loads_code(opcode, words)) {
+                    w.packets(whole);
+                }
+            }
+        }
+    }
+    if !forgot && !same_program {
+        held.remember_program(from); // (a draw without one runs the last one's, which stays)
+    }
+    forgot
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty() -> Held {
+        Held { page: [0; REGISTERS / PAGE], pages: 0, program_words: 0, written: [0; PAGES], value: [[0; PAGE]; PAGES], program: [0; PROGRAM] }
+    }
+
+    fn after<const N: usize>(held: &mut Held, write: impl Fn(&mut Words)) -> [u32; N] {
+        let (mut from, mut to) = ([0; 64], [0; 128]);
+        let mut w = Words::new(&mut from);
+        write(&mut w);
+        let len = w.len();
+        let mut w = Words::new(&mut to);
+        changed(&mut w, &from[..len], held);
+        assert_eq!(w.len(), N + 1);
+        to[1..=N].try_into().unwrap()
+    }
+
+    #[test]
+    fn only_what_changed_is_written() {
+        let mut held = empty();
+        let all = after::<5>(&mut held, |w| w.registers(0x8010, [1, 2, 3, 4]));
+        assert_eq!(all[1..], [1, 2, 3, 4]);
+        after::<0>(&mut held, |w| w.registers(0x8010, [1, 2, 3, 4]));
+        let two = after::<4>(&mut held, |w| w.registers(0x8010, [9, 2, 8, 4]));
+        assert_eq!(two, [crate::pm4::type4(0x8010, 1), 9, crate::pm4::type4(0x8012, 1), 8]);
+        // a packet nobody knows: everything again
+        after::<2>(&mut held, |w| w.command(a6xx::CP_BLIT, [3]));
+        after::<5>(&mut held, |w| w.registers(0x8010, [9, 2, 8, 4]));
+    }
+
+    #[test]
+    fn registers_without_a_page_are_always_written() {
+        let mut held = empty();
+        for reg in (0..(PAGES + 8) as u32).map(|p| p * PAGE as u32) {
+            assert!(!held.hold(reg, 7));
+            assert_eq!(held.hold(reg, 7), reg < (PAGES * PAGE) as u32);
+        }
+        assert!(!held.hold(0x2_0000, 7) && !held.hold(0x2_0000, 7));
+    }
+
+    #[test]
+    fn a_program_is_loaded_once() {
+        let mut held = empty();
+        let draw = |w: &mut Words| {
+            w.registers(a6xx::HLSQ_INVALIDATE_CMD, [0x9f]);
+            w.registers(a6xx::SP_VS_CTRL_REG0, [1]);
+            w.command(a6xx::CP_LOAD_STATE6_GEOM, [8 << 18 | 2 << 16 | 1 << 22, 0, 0]);
+        };
+        after::<8>(&mut held, draw);
+        after::<0>(&mut held, draw);
+        after::<4>(&mut held, |w| {
+            w.registers(a6xx::HLSQ_INVALIDATE_CMD, [0x9f]);
+            w.registers(a6xx::SP_VS_CTRL_REG0, [2]);
+        });
+        after::<8>(&mut held, draw);
+    }
+}

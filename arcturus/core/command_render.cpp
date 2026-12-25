@@ -16,56 +16,14 @@
 #include "core/texture.hpp"
 #include "core/command_render.hpp"
 #include "adreno/packets.hpp"
+#include "adreno/registers.hpp"
 #include "core/render_shared.hpp"
 
 namespace arcturus::engine {
 
-namespace {
-// What of a draw's words is its program, as Gallium's program state object and turnip's PROGRAM_CONFIG and shader draw
-// states have it: HLSQ_INVALIDATE_CMD, the stages' SP_xS_CONFIG / HLSQ_xS_CNTL, each stage's CTRL_REG0, INSTRLEN, the
-// OBJ_START block and HW_STACK_OFFSET, and the preloads of its code (ST6_SHADER into SB6_VS_SHADER / SB6_FS_SHADER).
-// Both witnesses invalidate and preload only when the program changes, and load the constants, textures and samplers of
-// every draw without an invalidate; this driver did both for every draw -- in a pass in tiles, in every tile again:
-// Maps' 106 draws in 112 tiles preloaded their code some 12 000 times a frame.
-bool programRegister(uint32_t reg) {
-    using namespace a6xx;
-    switch (reg) {
-    case REG_A6XX_HLSQ_INVALIDATE_CMD:
-    case REG_A6XX_SP_VS_CONFIG: case REG_A6XX_HLSQ_VS_CNTL: case REG_A6XX_SP_HS_CONFIG: case REG_A6XX_HLSQ_HS_CNTL:
-    case REG_A6XX_SP_DS_CONFIG: case REG_A6XX_HLSQ_DS_CNTL: case REG_A6XX_SP_GS_CONFIG: case REG_A6XX_HLSQ_GS_CNTL:
-    case REG_A6XX_SP_FS_CONFIG: case REG_A6XX_HLSQ_FS_CNTL:
-    case REG_A6XX_SP_VS_CTRL_REG0: case REG_A6XX_SP_VS_INSTRLEN: case REG_A6XX_SP_VS_PVT_MEM_HW_STACK_OFFSET:
-    case REG_A6XX_SP_FS_CTRL_REG0: case REG_A6XX_SP_FS_INSTRLEN: case REG_A6XX_SP_FS_PVT_MEM_HW_STACK_OFFSET:
-        return true;
-    default:
-        return (reg >= REG_A6XX_SP_VS_OBJ_FIRST_EXEC_OFFSET && reg < REG_A6XX_SP_VS_OBJ_FIRST_EXEC_OFFSET + 7) ||
-               (reg >= REG_A6XX_SP_FS_OBJ_FIRST_EXEC_OFFSET && reg < REG_A6XX_SP_FS_OBJ_FIRST_EXEC_OFFSET + 7);
-    }
-}
-// ...and a load of a stage's code (W: the packet's first word)
-bool programLoad(uint32_t opcode, uint32_t w) {
-    using namespace a6xx;
-    if (opcode != CP_LOAD_STATE6 && opcode != CP_LOAD_STATE6_GEOM && opcode != CP_LOAD_STATE6_FRAG) return false;
-    const uint32_t type = (w & CP_LOAD_STATE6_0_STATE_TYPE__MASK) >> CP_LOAD_STATE6_0_STATE_TYPE__SHIFT;
-    const uint32_t block = (w & CP_LOAD_STATE6_0_STATE_BLOCK__MASK) >> CP_LOAD_STATE6_0_STATE_BLOCK__SHIFT;
-    return type == ST6_SHADER && (block == SB6_VS_SHADER || block == SB6_FS_SHADER);
-}
-// the program part of a draw's words, in order (each register write as reg, value; each load as its words)
-void programPart(const std::vector<uint32_t>& w, std::vector<uint32_t>* out) {
-    out->clear();
-    for (size_t i = 0; i < w.size();) {
-        const pm4::Header h = packets::ownHeader(w[i]);
-        if (h.kind == pm4::Header::kRegisters) {
-            for (uint32_t k = 0; k < h.count; k++) {
-                if (programRegister(h.reg + k)) out->push_back(h.reg + k), out->push_back(w[i + 1 + k]);
-            }
-        } else if (h.count != 0 && programLoad(h.opcode, w[i + 1])) {
-            out->insert(out->end(), w.begin() + ptrdiff_t(i), w.begin() + ptrdiff_t(i + 1 + h.count));
-        }
-        i += 1 + h.count;
-    }
-}
-}  // namespace
+using registers::appendChanged;
+using registers::programLoad;
+using registers::programRegister;
 
 // a pass's words onto the command buffer's stream, packet by packet, behind a NOP that marks where an encoder began
 // (for whoever reads the stream back)
@@ -81,57 +39,6 @@ void appendStream(pm4::Stream& to, const pm4::Stream& from) {
         }
         i += 1 + h.count;
     }
-}
-
-// appendStream for the draws of one pass, leaving out every register write that puts the value the register already
-// holds from earlier in the pass (REGS, as written so far). A draw re-emits all of its state -- 519 of a lone draw's 588
-// words are register writes -- and CoreAnimation's draws in one pass differ in a handful, while the command processor's
-// time for a draw (12.4 us measured, probe "pass cost") goes on reading them. Written whatever it holds: a register
-// that is a command (HLSQ_INVALIDATE_CMD). Forgotten: everything, at a packet that may change registers behind the
-// stream's back -- anything but the waits, loads, draws, events and markers a draw is made of.
-bool appendDeduped(pm4::Stream& to, const pm4::Stream& from, CommandBuffer::RegShadow& regs) {
-    bool forgot = false;
-    using namespace a6xx;
-    const std::vector<uint32_t>& w = from.words();
-    // (the program the draw before had, in this stream: its invalidate and preloads left out -- programPart)
-    static thread_local std::vector<uint32_t> program;
-    programPart(w, &program);
-    const bool sameProgram = !program.empty() && program == regs.program;
-    to.packet(pm4::kNop, nullptr, 0);
-    for (size_t i = 0; i < w.size();) {
-        pm4::Header h = packets::ownHeader(w[i]);
-        if (h.kind == pm4::Header::kRegisters) {
-            uint32_t runStart = 0, runLen = 0;
-            for (uint32_t k = 0; k < h.count; k++) {
-                const uint32_t reg = h.reg + k, value = w[i + 1 + k];
-                const bool same = (regs.hold(reg, value) && reg != REG_A6XX_HLSQ_INVALIDATE_CMD) || (sameProgram && reg == REG_A6XX_HLSQ_INVALIDATE_CMD);
-                if (!same) {
-                    if (runLen == 0) runStart = k;
-                    runLen++;
-                } else if (runLen != 0) {
-                    to.registers(h.reg + runStart, &w[i + 1 + runStart], runLen);
-                    runLen = 0;
-                }
-            }
-            if (runLen != 0) to.registers(h.reg + runStart, &w[i + 1 + runStart], runLen);
-        } else {
-            switch (h.opcode) {
-            case pm4::kNop: case CP_WAIT_MEM_GTE: case CP_SKIP_IB2_ENABLE_GLOBAL: case CP_WAIT_FOR_IDLE: case CP_LOAD_STATE6_GEOM:
-            case CP_LOAD_STATE6_FRAG: case CP_LOAD_STATE6: case CP_DRAW_INDX_OFFSET: case CP_DRAW_INDIRECT_MULTI: case CP_WAIT_REG_MEM:
-            case CP_EVENT_WRITE: case CP_SET_MODE: case CP_SET_VISIBILITY_OVERRIDE: case CP_SET_MARKER: case CP_REG_TO_MEM:
-            case pm4::kMemcpy: case pm4::kWaitMemWrites: case pm4::kWaitForMe:
-                break;
-            default:
-                regs.clear();   // (CP_SET_DRAW_STATE and the like: what the registers hold is no longer known here)
-                forgot = true;
-                break;
-            }
-            if (!(sameProgram && h.count != 0 && programLoad(h.opcode, w[i + 1]))) to.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
-        }
-        i += 1 + h.count;
-    }
-    if (!forgot) regs.program = program;
-    return forgot;
 }
 
 // What the draws of tiled passes cost in words, for a diagnostic (arcturus_engine_draw_stats: the plug-in prints them with
@@ -151,7 +58,7 @@ uint32_t loads[256];         // (and the loads by opcode, state block and type: 
 }  // namespace drawstats
 
 namespace {
-// The draw-state group of a register a draw writes (CommandBuffer::appendGrouped): the program (programPart: the
+// The draw-state group of a register a draw writes (CommandBuffer::appendGrouped): the program (programRegister: the
 // invalidate, the stages' configuration, their code's preloads) first -- set only when the program changes, and then
 // the resources' with it --, the rest of the stages' (SP_*, TPL1_*, HLSQ_*, with the constants', textures' and
 // samplers' loads), the rasterizer's (GRAS_*), the colour and depth blocks' (RB_*), the varyings' (VPC_*), the
@@ -172,7 +79,7 @@ uint32_t drawGroupOf(uint32_t reg, bool oneProgram = false) {
 constexpr uint32_t kGroupedFromTiles = 8;   // (CommandBuffer::draw: a pass of fewer tiles keeps its draws' state inline)
 constexpr uint32_t kDrawGroupModes = a6xx::CP_SET_DRAW_STATE__0_BINNING | a6xx::CP_SET_DRAW_STATE__0_GMEM | a6xx::CP_SET_DRAW_STATE__0_SYSMEM;
 
-// appendDeduped for a pass in tiles: the draw's registers and loads go into draw-state groups (OpenPass::DrawGroup), and
+// registers::appendChanged for a pass in tiles: the draw's registers and loads go into draw-state groups (OpenPass::DrawGroup), and
 // what the tiles read for the draw is a CP_SET_DRAW_STATE naming the groups that changed, then the draw. The command
 // processor runs a group's words only when a draw it does not skip comes (the firmware skips the draw states of a
 // draw it skips: tu_cmd_buffer.cc's note on draws of no instances), so a tile the draw misses (the binning pass's
@@ -1012,13 +919,13 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             render::Options seedOpts = options;
             seedOpts.batchQuick = seedQuick;
             seedOpts.ccuCntl = !seedNoCcu;
-            render::seedBatchStaticRegs(open_->regs, seedOpts);
+            render::seedBatchStaticRegs(*open_->regs, seedOpts);
         }
         if (dual) {
-            appendDeduped(open_->sysStream, headSys, open_->regs);
+            appendChanged(open_->sysStream, headSys, *open_->regs);
             open_->headGmem = std::move(head);
         } else if (options.dedupRegs) {
-            appendDeduped(stream_, head, open_->regs);
+            appendChanged(stream_, head, *open_->regs);
         } else {
             appendStream(stream_, head);
         }
@@ -1094,13 +1001,13 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         if (!staticsOk) open_->nonStatic = true;
         const StaticUse su{staticFound, &staticWords, &staticKey, staticHash};
         bool forgot = appendGrouped(into, body, staticsOk ? &su : nullptr);
-        if (open_->dual) forgot = appendDeduped(open_->sysStream, bodySys, open_->regs) || forgot;
+        if (open_->dual) forgot = appendChanged(open_->sysStream, bodySys, *open_->regs) || forgot;
         if (forgot) staticKey.clear();
         std::swap(open_->staticKey, staticKey);
         keySpare = std::move(staticKey);
     } else if (options.dedupRegs && open_->options.dedupRegs) {
-        bool forgot = appendDeduped(into, body, open_->gmem ? open_->bodyRegs : open_->regs);
-        if (open_->dual) forgot = appendDeduped(open_->sysStream, bodySys, open_->regs) || forgot;
+        bool forgot = appendChanged(into, body, open_->gmem ? *open_->bodyRegs : *open_->regs);
+        if (open_->dual) forgot = appendChanged(open_->sysStream, bodySys, *open_->regs) || forgot;
         if (forgot) staticKey.clear();
         std::swap(open_->staticKey, staticKey);
         keySpare = std::move(staticKey);
@@ -1505,7 +1412,7 @@ void CommandBuffer::retirePass() {
     if (open_ == nullptr) return;
     OpenPass& p = *open_;
     pm4::Stream bodies = std::move(p.bodies), sys = std::move(p.sysStream), head = std::move(p.headGmem);
-    RegShadow regs = std::move(p.regs), bodyRegs = std::move(p.bodyRegs);
+    registers::Shadow regs = std::move(p.regs), bodyRegs = std::move(p.bodyRegs);
     std::vector<uint8_t> key = std::move(p.staticKey);
     OpenPass::DrawGroup groups[OpenPass::kDrawGroups];
     for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) groups[g] = std::move(p.groups[g]);

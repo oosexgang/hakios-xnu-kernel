@@ -21,6 +21,7 @@ pub mod pass_packets;
 pub mod pm4;
 pub mod program;
 pub mod pvrtc;
+pub mod registers;
 pub mod rows;
 pub mod spirv;
 pub mod tile_packets;
