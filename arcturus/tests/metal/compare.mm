@@ -493,6 +493,7 @@ struct Scene {
     int counting = 0;                            // an MTLVisibilityResultMode: what is counted, compared
     uint32_t madeFor = 0;                        // not 0: the samples the pipeline says, other than the pass's
     uint32_t deep = 0;                           // not 0: the depth texture's own size, less than the colour's: what is drawn is that corner, and it alone compared
+    MTLTextureType kind = MTLTextureType2D;      // another: it has six slices, and the fifth of them is drawn into
     bool copyDepth = false;                      // the depth drawn copied: a part of it into another texture, and that into a buffer
 };
 
@@ -509,7 +510,7 @@ void draws(const Scene& x) {
         "struct Stage { float4 position [[position]]; float4 color; float2 uv; float4 flat_ [[flat]]; float3 linear [[center_no_perspective]]; };\n"
         "fragment " + x.returns + " f(Stage in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant float4 &u [[buffer(0)]]" +
         (x.fragment.find("front") != std::string::npos ? ", bool front [[front_facing]]" : "") + (x.fragment.find("point") != std::string::npos ? ", float2 point [[point_coord]]" : "") +
-        (x.fragment.find("there") != std::string::npos ? ", float4 there [[color(0)]]" : "") + (x.fragment.find("sample_") != std::string::npos ? ", uint sample_ [[sample_id]]" : "") + ") { " + x.fragment + " }\n";
+        (x.fragment.find("there") != std::string::npos ? ", float4 there [[color(0)]]" : "") + (x.fragment.find("beside") != std::string::npos ? ", float4 beside [[color(1)]]" : "") + (x.fragment.find("sample_") != std::string::npos ? ", uint sample_ [[sample_id]]" : "") + ") { " + x.fragment + " }\n";
     id<MTLLibrary> l = library(source, x.name);
     if (l == nil) { gRan++; return; }
     id<MTLFunction> vf = [l newFunctionWithName:@"v"], ff = [l newFunctionWithName:@"f"];
@@ -568,9 +569,10 @@ void draws(const Scene& x) {
     MTLRenderPassDescriptor* rd = [MTLRenderPassDescriptor new];
     arcturus_engine_render_pass pass{};
     std::vector<Image> out, many;
+    const uint32_t slice = x.kind != MTLTextureType2D ? 4 : 0;
     for (size_t k = 0; k < x.color.size(); k++) {
         const Format& f = formatNamed(x.color[k]);
-        out.push_back(image(f, MTLTextureType2D, x.size, x.size, 1, 1, rng, false, 1, true));
+        out.push_back(image(f, x.kind, x.size, x.size, x.kind != MTLTextureType2D ? 6 : 1, 1, rng, false, 1, true));
         if (x.samples > 1) many.push_back(image(f, MTLTextureType2DMultisample, x.size, x.size, 1, 1, rng, false, x.samples, true));
         const Image& into = x.samples > 1 ? many.back() : out.back();
         if (into.ours == nullptr || out.back().ours == nullptr) return refused(x.name, "attachment");
@@ -578,10 +580,14 @@ void draws(const Scene& x) {
         a.texture = into.metal, a.loadAction = MTLLoadActionClear, a.clearColor = MTLClearColorMake(0.1, 0.2, 0.3, 0.4), a.storeAction = MTLStoreActionStore;
         if (x.samples > 1) a.resolveTexture = out.back().metal, a.storeAction = MTLStoreActionMultisampleResolve, pass.resolve[k] = out.back().ours;
         const double clear[4] = {0.1, 0.2, 0.3, 0.4};
+        if (x.kind == MTLTextureType3D) a.depthPlane = slice;
+        else a.slice = slice;
         if (k == 0) {
+            pass.color0_slice = slice;
             pass.color0 = into.ours, pass.load_action = 2, pass.store_action = x.samples > 1 ? 0 : 1;
             memcpy(pass.clear_color, clear, sizeof clear);
         } else {
+            pass.more[k - 1].slice = slice;
             pass.more[k - 1].texture = into.ours, pass.more[k - 1].load_action = 2, pass.more[k - 1].store_action = x.samples > 1 ? 0 : 1;
             memcpy(pass.more[k - 1].clear_color, clear, sizeof clear);
         }
@@ -757,8 +763,10 @@ void draws(const Scene& x) {
         const Format& f = formatNamed(x.color[k]);
         const size_t bytes = size_t(x.size) * x.size * f.bytes;
         std::vector<uint8_t> a(bytes), b(bytes);
-        [out[k].metal getBytes:a.data() bytesPerRow:x.size * f.bytes fromRegion:MTLRegionMake2D(0, 0, x.size, x.size) mipmapLevel:0];
-        arcturus_engine_texture_read(out[k].ours, 0, 0, x.size, x.size, b.data(), x.size * f.bytes);
+        const bool planes = x.kind == MTLTextureType3D;
+        [out[k].metal getBytes:a.data() bytesPerRow:x.size * f.bytes bytesPerImage:planes ? bytes : 0 fromRegion:MTLRegionMake3D(0, 0, planes ? slice : 0, x.size, x.size, 1) mipmapLevel:0 slice:planes ? 0 : slice];
+        if (x.kind == MTLTextureType2D) arcturus_engine_texture_read(out[k].ours, 0, 0, x.size, x.size, b.data(), x.size * f.bytes);
+        else arcturus_engine_texture_read_3d(out[k].ours, 0, 0, 0, slice, x.size, x.size, 1, b.data(), x.size * f.bytes, bytes);
         size_t wrong = 0, painted = 0;
         std::string first;
         for (size_t i = 0; i < size_t(x.size) * x.size; i++) {
@@ -900,6 +908,13 @@ void pictures() {
     s = Scene{"instances", "return in.color;"}; s.instances = 5, s.triangles = 10, draws(s);
     s = Scene{"targets", "Out o; o.a = in.color; o.b = in.flat_; o.c = in.color * 3 - 1; return o;", "struct Out { float4 a [[color(0)]]; float4 b [[color(1)]]; float4 c [[color(2)]]; };", "Out"}; s.color = {"BGRA8Unorm", "RGB10A2Unorm", "RGBA16Float"}, draws(s);
     s = Scene{"reads-target", "return float4(mix(there.rgb, in.color.bgr, 0.5f), 1);"}; s.tolerance = 6, draws(s);
+    for (const auto& [name, kind] : {std::pair<const char*, MTLTextureType>{"layer", MTLTextureType2DArray}, {"face", MTLTextureTypeCube}, {"plane", MTLTextureType3D}}) {
+        const std::string into = std::string("into-") + name, reads = std::string("reads-target-") + name;
+        s = Scene{into.c_str(), "return in.color;"}; s.kind = kind, draws(s);
+        s = Scene{reads.c_str(), "return float4(mix(there.rgb, in.color.bgr, 0.5f), 1);"}; s.kind = kind, s.tolerance = 6, draws(s);
+    }
+    s = Scene{"reads-target-samples", "return float4(mix(there.rgb, in.color.bgr, 0.5f), 1);"}; s.samples = 4, s.tolerance = 6, draws(s);
+    s = Scene{"reads-targets", "Out o; o.a = float4(mix(beside.rgb, in.color.rgb, 0.5f), 1); o.b = float4(mix(there.bgr, in.color.gbr, 0.5f), 1); return o;", "struct Out { float4 a [[color(0)]]; float4 b [[color(1)]]; };", "Out"}; s.color = {"BGRA8Unorm", "RGBA16Float"}, s.tolerance = 6, draws(s);
     s = Scene{"samples-2", "return in.color;"}; s.samples = 2, s.share = 0.02, s.tolerance = 3, draws(s);
     s = Scene{"samples-4", "return in.color;"}; s.samples = 4, s.share = 0.02, s.tolerance = 3, draws(s);
     s = Scene{"samples-4-depth", "return in.color;"}; s.samples = 4, s.depth = MTLPixelFormatDepth32Float, s.share = 0.02, s.tolerance = 3, draws(s);

@@ -63,6 +63,7 @@ struct Driver::Reader {
 void Driver::use(Image& i, uint32_t level, uint32_t levels, uint32_t layer, uint32_t layers, VkImageLayout layout, VkPipelineStageFlags stages, VkAccessFlags access) {
     const VkAccessFlags writes = access & kWrites;
     if (stages & kShaders) access |= VK_ACCESS_SHADER_READ_BIT;
+    if (i.is.layers == 1) layer = 0;   // (a view of a volume's plane names it as a layer)
     const uint32_t lastLevel = std::min(level + levels, i.is.levels), lastLayer = std::min(layer + layers, i.is.layers);
     for (uint32_t l = level; l < lastLevel; l++) {
         for (uint32_t k = layer; k < lastLayer; k++) {

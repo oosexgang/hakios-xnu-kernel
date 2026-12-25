@@ -44,6 +44,9 @@ tags yet, so the current work is one section.
   has it. A pass's attachments, and whether a stage gives the floats or the whole numbers its targets hold, are checked by one
   set of rules on Adreno, the processor and Vulkan. **Not seen on a phone yet.**
 
+- **A plane of a 3D texture is drawn into through Vulkan.** The image was given no layout for it, and the picture was lost. Layers, faces
+  and planes are held to a Mac's GPU now, on the processor and through Vulkan. **Not seen on a phone yet.**
+
 - **Copies between textures are held to one set of rules too**, on Adreno, the processor and Vulkan. A resolve asked for with a filter
   and no scale, which needs none, is done on Adreno as on the other two. **Not seen on a phone yet.**
 
