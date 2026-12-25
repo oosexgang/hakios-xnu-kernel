@@ -2460,7 +2460,8 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
     return true;
 }
 
-void Recorder::append(Recorder& other) {
+void Recorder::append(engine::Recorder& from) {
+    Recorder& other = static_cast<Recorder&>(from);
     endPass();
     other.endPass();
     for (auto& job : other.s_->jobs) s_->jobs.push_back(std::move(job));

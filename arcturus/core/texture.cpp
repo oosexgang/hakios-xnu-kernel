@@ -395,7 +395,7 @@ const Sampler* samplerById(uint64_t id) {
 }
 
 std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::string* why) {
-    if (desc.compressed && gpu.isProcessor()) {
+    if (desc.compressed && gpu.takesJobs()) {
         // (compression saves a GPU's memory bandwidth; the processor reads and writes rows)
         TextureDesc plain = desc;
         plain.compressed = false;
@@ -574,7 +574,7 @@ bool Texture::replace(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32
     if (desc_.samples != 1) {
         return refuse(why, "a multisample texture's samples are the GPU's alone: resolve it into a texture of one sample first (Metal refuses this too)");
     }
-    if (info_->depth && !buffer_->bo().gpu().isProcessor()) {
+    if (info_->depth && !buffer_->bo().gpu().takesJobs()) {
         return refuse(why, std::string("a ") + info_->name + " texture is tiled (TILE6_3): its bytes are not rows the CPU can address");
     }
     if (info_->twoPlane) {
@@ -604,7 +604,7 @@ bool Texture::read(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t 
     if (desc_.samples != 1) {
         return refuse(why, "a multisample texture's samples are the GPU's alone: resolve it into a texture of one sample first (Metal refuses this too)");
     }
-    if (info_->depth && !buffer_->bo().gpu().isProcessor()) {
+    if (info_->depth && !buffer_->bo().gpu().takesJobs()) {
         return refuse(why, std::string("a ") + info_->name + " texture is tiled (TILE6_3): its bytes are not rows the CPU can address");
     }
     if (info_->twoPlane) {
@@ -657,7 +657,7 @@ bool slicesFit(const Texture& t, uint32_t x, uint32_t y, uint32_t z, uint32_t w,
         t.type() != TextureType::kCubeArray) {
         return refuse(why, "slices of a texture that is not 3D, a 2D array or a cube");
     }
-    if (t.info().depth && !t.buffer()->bo().gpu().isProcessor()) {
+    if (t.info().depth && !t.buffer()->bo().gpu().takesJobs()) {
         return refuse(why, std::string("slices of a ") + t.info().name + " texture, which is tiled (TILE6_3): its bytes are not rows the CPU can address");
     }
     if (t.contents() == nullptr) return refuse(why, "the texture's memory is mapped nowhere in this process");

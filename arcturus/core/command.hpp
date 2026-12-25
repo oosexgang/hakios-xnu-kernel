@@ -74,10 +74,6 @@ std::shared_ptr<Buffer> surfaceBuffer(Gpu& gpu, uint32_t surfaceId, SurfaceInfo*
 // B, which surfaceBuffer gave for a texture that was then refused, not kept for the next wrap
 void forgetSurfaceBuffer(const Gpu* gpu, const std::shared_ptr<Buffer>& b);
 
-namespace cpu {
-class Recorder;
-}
-
 class CommandBuffer : public std::enable_shared_from_this<CommandBuffer> {
 public:
     enum Status { kNotEnqueued, kEnqueued, kCommitted, kScheduled, kCompleted, kError };
@@ -319,10 +315,9 @@ private:
     void stampEnd();
     uint32_t skipped_ = 0;
     std::string lastSkipped_;
-    // On a device whose processor does the work (Gpu::isProcessor) what is recorded goes here, not into the stream:
-    // nullptr on a GPU. The submitted job holds it too.
-    std::shared_ptr<cpu::Recorder> recorder_;
-    bool drawOnProcessor(const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings, const Bindings& fsBindings);
+    // On a device that takes jobs (Gpu::takesJobs) what is recorded goes here, not into the stream: nullptr on any other. The submitted job holds it too.
+    std::shared_ptr<Recorder> recorder_;
+    bool drawAsJob(const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vsBindings, const Bindings& fsBindings);
     // dispatch and dispatchIndirect: GROUPS, or (GROUPS null) the counts at OFFSET of ARGS
     bool dispatchAny(const Kernel& kernel, const uint32_t* groups, const Buffer* args, uint64_t offset, const uint32_t* local, const Bindings& bindings,
                      const uint32_t* immediates, const compute::Options& options);

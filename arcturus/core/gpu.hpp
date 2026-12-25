@@ -107,6 +107,8 @@ enum : uint32_t {
 
 // --- under it: the one part that talks to the kernel --------------------------------------------------------------------
 
+class Recorder;
+
 class Transport {
 public:
     virtual ~Transport() = default;
@@ -118,10 +120,11 @@ public:
     // now, in nanoseconds of the clock the driver's deadlines are in (mach_continuous_time on the phone)
     virtual int64_t nowNs() = 0;
 
-    // A device with no GPU behind it, this one's processor (cpu/device.cpp): work reaches it as a function to run, never
-    // as packets. runJob() gives JOB a fence kWaitFence takes; jobs run one after another in the order given. USES: the
-    // handles of the memory it reads (false) or writes (true).
-    virtual bool isProcessor() const { return false; }
+    // A device that is given functions to run, not packets (core/job_transport.hpp). runJob() gives JOB a fence kWaitFence
+    // takes; jobs run one after another in the order given. USES: the handles of the memory it reads (false) or writes
+    // (true). newRecorder(): what a command buffer for it records into.
+    virtual bool takesJobs() const { return false; }
+    virtual std::shared_ptr<Recorder> newRecorder() { return nullptr; }
     virtual int runJob(std::function<void()> job, const std::vector<std::pair<uint32_t, bool>>& uses, uint32_t* fence) {
         (void)job, (void)uses, (void)fence;
         return ENOSYS;
@@ -188,7 +191,7 @@ void forgetSurfaceBuffers(const class Gpu* gpu);
 
 class Gpu {
 public:
-    explicit Gpu(std::unique_ptr<Transport> transport) : processor_(transport->isProcessor()), t_(std::move(transport)) {}
+    explicit Gpu(std::unique_ptr<Transport> transport) : jobs_(transport->takesJobs()), t_(std::move(transport)) {}
     // (after every CommandQueue over it is gone: QueueHold)
     ~Gpu();
 
@@ -257,13 +260,13 @@ public:
     void cpuFini(const Bo& bo);
 
     Transport& transport() { return *t_; }
-    // whether this device's own processor does the work (Transport::isProcessor), and JOB given to it
-    bool isProcessor() const { return processor_; }
+    // whether the device is given its work as jobs (Transport::takesJobs), and JOB given to it
+    bool takesJobs() const { return jobs_; }
     int run(std::function<void()> job, const std::vector<BoUse>& uses, uint32_t* fence);
 
 private:
     friend class Bo;
-    const bool processor_;
+    const bool jobs_;
     std::mutex queuesLock_;
     std::condition_variable queuesGone_;
     uint32_t queues_ = 0;   // (under queuesLock_) QueueHolds alive

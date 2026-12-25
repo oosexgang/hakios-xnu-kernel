@@ -5,7 +5,7 @@
 
 #include "adreno/a6xx.hpp"
 #include "core/command.hpp"
-#include "cpu/cpu.hpp"
+#include "core/recorder.hpp"
 #include "core/texture.hpp"
 #include "core/command_render.hpp"
 #include "adreno/packets.hpp"

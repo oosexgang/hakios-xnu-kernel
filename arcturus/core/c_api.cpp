@@ -416,7 +416,7 @@ unsigned arcturus_engine_processor_load(unsigned* jobs, unsigned long long* us) 
     *us = cpu::load::us.exchange(0, std::memory_order_relaxed);
     return cpu::threadsNow();
 }
-bool arcturus_engine_on_processor(arcturus_engine_device* d) { return d->gpu->isProcessor(); }
+bool arcturus_engine_on_processor(arcturus_engine_device* d) { return d->gpu->takesJobs(); }
 
 void arcturus_engine_close(arcturus_engine_device* d) {
 #if defined(__APPLE__) && (TARGET_OS_IPHONE || defined(ARCTURUS_ENGINE_IOKIT))

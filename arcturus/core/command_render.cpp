@@ -12,7 +12,7 @@
 
 #include "adreno/a6xx.hpp"
 #include "core/command.hpp"
-#include "cpu/cpu.hpp"
+#include "core/recorder.hpp"
 #include "core/texture.hpp"
 #include "core/command_render.hpp"
 #include "adreno/packets.hpp"
@@ -516,7 +516,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
     }
     // A compressed texture whose rows this processor changed since the GPU last copied them in (Texture::staging): the
     // copy first, by the 2D engine into the UBWC layout, in a pass of its own before this draw's
-    if (recorder_ != nullptr) return drawOnProcessor(program, pass, d, vsBindings, fsBindings);
+    if (recorder_ != nullptr) return drawAsJob(program, pass, d, vsBindings, fsBindings);
     if (!freshen(vsBindings, options) || !freshen(fsBindings, options)) return false;
     std::string why;
     // the null texture's slot is the front end's, not the application's: the queue's texture goes there, over anything
@@ -1146,7 +1146,7 @@ void CommandBuffer::useForDraw(const Program& program, const Draw& d, const Bind
     }
 }
 
-bool CommandBuffer::drawOnProcessor(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vsBindings, const Bindings& fsBindings) {
+bool CommandBuffer::drawAsJob(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vsBindings, const Bindings& fsBindings) {
     std::string why;
     bool opened = false;
     if (!recorder_->draw(program, pass, d, vsBindings, fsBindings, &opened, &why)) return refuseWork(why);

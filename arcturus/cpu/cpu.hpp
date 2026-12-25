@@ -31,6 +31,7 @@
 #include "core/command.hpp"
 #include "core/gpu.hpp"
 #include "core/kernel.hpp"
+#include "core/recorder.hpp"
 #include "core/render.hpp"
 #include "core/texture.hpp"
 
@@ -309,31 +310,29 @@ bool shortWays();
 // --- recording (cpu/render.cpp) ---------------------------------------------------------------------------------------------
 
 // what a command buffer of the processor's queue has recorded, in order
-class Recorder {
+class Recorder final : public engine::Recorder {
 public:
     Recorder();
-    ~Recorder();
+    ~Recorder() override;
     Recorder(const Recorder&) = delete;
     Recorder& operator=(const Recorder&) = delete;
 
-    // each false with *WHY when the work is not one the processor serves; nothing is recorded then
-    bool draw(const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vs, const Bindings& fs, bool* opened, std::string* why);
-    bool clear(const RenderPass& pass, std::string* why);
-    bool dispatch(const Kernel& k, const uint32_t* groups, const Buffer* args, uint64_t argsOffset, const uint32_t local[3], const Bindings& bindings, std::string* why);
+    bool draw(const Program& program, const RenderPass& pass, const Draw& draw, const Bindings& vs, const Bindings& fs, bool* opened, std::string* why) override;
+    bool clear(const RenderPass& pass, std::string* why) override;
+    bool dispatch(const Kernel& k, const uint32_t* groups, const Buffer* args, uint64_t argsOffset, const uint32_t local[3], const Bindings& bindings, std::string* why) override;
     bool blit(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
-              uint32_t rotation, std::string* why);
-    void copy(const Buffer& from, uint64_t fromOffset, const Buffer& to, uint64_t toOffset, uint64_t length);
-    // rows named by their GPU addresses, which lie in the two buffers
-    void copyRows(const Buffer& from, const Buffer& to, std::vector<render::Rows> rows);
-    void fill(const Buffer& b, uint64_t offset, uint64_t length, uint8_t value);
+              uint32_t rotation, std::string* why) override;
+    void copy(const Buffer& from, uint64_t fromOffset, const Buffer& to, uint64_t toOffset, uint64_t length) override;
+    void copyRows(const Buffer& from, const Buffer& to, std::vector<render::Rows> rows) override;
+    void fill(const Buffer& b, uint64_t offset, uint64_t length, uint8_t value) override;
     // the open pass ended: what comes next is another one
     void endPass();
-    // what the draws of the open pass stored is there for those after: the pass ended, if any of them stores
-    void barrier();
-    void append(Recorder& other);
+    // (the pass ended, if any of its draws stores)
+    void barrier() override;
+    void append(engine::Recorder& other) override;
     bool empty() const;
-    // all of it, now, on this thread and the workers
-    void run();
+    // (on this thread and the workers)
+    void run() override;
 
     struct State;
 

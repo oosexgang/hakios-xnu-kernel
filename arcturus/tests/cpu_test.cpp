@@ -247,7 +247,7 @@ ColorBlend adding() {
 
 TEST(processor_copies_fills_and_orders_its_command_buffers) {
     Device d;
-    CHECK(d.gpu.isProcessor());
+    CHECK(d.gpu.takesJobs());
     auto a = d.buffer(nullptr, 1 << 20), b = d.buffer(nullptr, 1 << 20);
     memset(a->contents(), 0x5a, a->length());
     std::vector<std::shared_ptr<CommandBuffer>> all;

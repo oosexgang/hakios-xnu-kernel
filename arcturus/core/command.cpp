@@ -1,5 +1,5 @@
 #include "core/command.hpp"
-#include "cpu/cpu.hpp"
+#include "core/recorder.hpp"
 #include "core/texture.hpp"
 #include "core/command_render.hpp"
 
@@ -573,7 +573,7 @@ void CommandBuffer::commit() {
     const std::shared_ptr<CommandQueue> queue = owner_;   // (the handlers may let go of everything else meanwhile)
     Gpu& gpu = queue_.gpu();
     queue_.submit(shared_from_this());
-    if (gpu.isProcessor()) gpu.transport().catchUp();
+    if (gpu.takesJobs()) gpu.transport().catchUp();
 }
 
 void CommandBuffer::waitUntilCompleted() {
@@ -693,7 +693,7 @@ CommandQueue::~CommandQueue() {
 
 std::shared_ptr<CommandBuffer> CommandQueue::commandBuffer() {
     std::shared_ptr<CommandBuffer> cb(new CommandBuffer(shared_from_this()));
-    if (gpu_.isProcessor()) cb->recorder_ = std::make_shared<cpu::Recorder>();
+    if (gpu_.takesJobs()) cb->recorder_ = gpu_.transport().newRecorder();
     {
         SpareUses& u = spareUses();
         std::lock_guard<std::mutex> g(u.lock);
@@ -853,7 +853,7 @@ void CommandQueue::waiter(const std::shared_ptr<bool>& orphaned) {
         g.unlock();
         int e = gpu_.wait(id_, cb->fence_, kPatienceNs);
         // (the processor does not hang, it is slow: its work is waited for however long it takes)
-        while (e == ETIMEDOUT && gpu_.isProcessor()) e = gpu_.wait(id_, cb->fence_, kPatienceNs);
+        while (e == ETIMEDOUT && gpu_.takesJobs()) e = gpu_.wait(id_, cb->fence_, kPatienceNs);
         cb->completedAt_ = gpu_.transport().nowNs();
         // A fence that passed is not yet a submission that ran. When the kernel resets a hung GPU (gpu_recover=1) it
         // gives up everything the GPU had been given, the hung submission and those behind it in the ring, by setting
