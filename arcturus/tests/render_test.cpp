@@ -3461,7 +3461,10 @@ TEST(the_cost_of_a_draw_on_this_machine) {
     const int draws = 100;
     const Program fp = flatProgram(), tp = texProgram();
     // in memory, and in tiles (binned: the draws' state in draw-state groups, CommandBuffer::appendGrouped)
+    // (ARCTURUS_ENGINE_BENCH_ONLY=N: that one of the six alone, for a profiler)
+    const char* only = getenv("ARCTURUS_ENGINE_BENCH_ONLY");
     for (int shape = 0; shape < 6; shape++) {
+        if (only != nullptr && atoi(only) != shape) continue;
         render::Options o;
         o.gmem = shape >= 3;
         o.gmemBinning = shape >= 3;
