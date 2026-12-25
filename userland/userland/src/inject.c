@@ -2763,6 +2763,64 @@ ws_frame(char *out, size_t size, uintptr_t address, uintptr_t cache, size_t cach
 static mach_port_t ws_main;            /* the process's main thread: its outer frames kept, as CoreAnimation's are */
 
 /*
+ * Boot-arg ca_log=TEXT: what the window server says in the system's own log, where TEXT is in it, on the console, each
+ * different line once (the system's log is written nowhere here). ca_log=detach: which surfaces it gave to the display
+ * as layers of their own, and of the others why not ("detach result: kCADetachReasonCodeUnderBackdrop").
+ */
+#define CA_LOG_LINES    512
+typedef struct os_log_message_s *os_log_message;
+static char ca_log_text[32];
+static char *(*ca_log_string)(os_log_message);
+static _Atomic uint64_t ca_log_said[CA_LOG_LINES];
+
+static void
+ca_log_line(os_log_message message)
+{
+	char *line = ca_log_string(message);
+	uint64_t is = 14695981039346656037ull;          /* (FNV-1a) */
+
+	if (line == NULL || strstr(line, ca_log_text) == NULL) {
+		free(line);
+		return;
+	}
+	for (const char *c = line; *c != 0; c++) {
+		is = (is ^ (uint8_t)*c) * 1099511628211ull;
+	}
+	is |= 1;                                        /* (0 is an empty place) */
+	for (unsigned i = 0; i < CA_LOG_LINES; i++) {
+		uint64_t held = 0;
+
+		if (atomic_compare_exchange_strong(&ca_log_said[(is + i) % CA_LOG_LINES], &held, is)) {
+			say("darwin: ca_log: %s\n", line);
+			break;
+		}
+		if (held == is) {
+			break;
+		}
+	}
+	free(line);
+}
+
+static void
+ca_log_start(const char *arguments)
+{
+	const char *asked = strstr(arguments, "ca_log=");
+	void (*set)(os_log_type_t, void (^)(os_log_type_t, os_log_message)) = (__typeof__(set))dlsym(RTLD_DEFAULT, "os_log_set_hook");
+
+	ca_log_string = (__typeof__(ca_log_string))dlsym(RTLD_DEFAULT, "os_log_copy_message_string");
+	if (asked == NULL || (asked != arguments && asked[-1] != ' ') || set == NULL || ca_log_string == NULL) {
+		return;
+	}
+	asked += strlen("ca_log=");
+	snprintf(ca_log_text, sizeof(ca_log_text), "%.*s", (int)strcspn(asked, " "), asked);
+	set(OS_LOG_TYPE_INFO, ^(__unused os_log_type_t type, os_log_message message) {
+		ca_log_line(message);
+	});
+	say("darwin: ca_log: the window server's log with \"%s\" in it goes here (its informative lines %s)\n", ca_log_text,
+	    os_log_type_enabled(OS_LOG_DEFAULT, OS_LOG_TYPE_INFO) ? "too" : "are off");
+}
+
+/*
  * waitstack=sb: SpringBoard's main thread through each turn of its run loop that lasts over WS_TURN_MS -- what a tap
  * on an icon is followed by before the animation's first frame (some 200 ms on the phone). Every sample's whole stack
  * is counted, each return address once a sample; when the turn ends, "darwin: sbturn:" lines say how many samples it
@@ -3182,11 +3240,135 @@ ws_sampler(void *unused)
 	return NULL;
 }
 
+/*
+ * waitstack=frames: the thread that draws the window server's frames, looked at every millisecond or two while it draws, in the
+ * order of time -- what it did, and what it waited for, from one frame to the next beside the kernel's own lines of them
+ * (touch_lat=1, gpu_log=1). "darwin: fl US" and then a word for each look: its state (r on a core or ready for one, w not),
+ * how many of its outermost frames are those of the look before, ":" and the ones below, the outermost first, FL_DEPTH in all.
+ */
+#define FL_DEPTH        16
+static void *
+frame_looks(void *unused)
+{
+	size_t cache_length = 0, used = 0;
+	const uintptr_t cache = (uintptr_t)_dyld_get_shared_cache_range(&cache_length);
+	uintptr_t before[FL_DEPTH] = { 0 }, low = 0, high = 0;  /* (LOW to HIGH: the thread's stack) */
+	unsigned known = 0, still = 0;
+	thread_act_t drawing = MACH_PORT_NULL;
+	uint64_t chosen = 0;
+	mach_timebase_info_data_t tb;
+	char line[960];
+
+	(void)unused;
+	mach_timebase_info(&tb);
+	pthread_setname_np("darwin.framelooks");
+	pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+	for (;; usleep(still > 200 ? 20000 : 1400)) {
+		const uint64_t now = mach_absolute_time() * tb.numer / tb.denom / 1000;
+		thread_basic_info_data_t basic;
+		mach_msg_type_number_t bn = THREAD_BASIC_INFO_COUNT, sn = ARM_THREAD_STATE64_COUNT;
+		arm_thread_state64_t st;
+		uintptr_t all[96];
+		unsigned n = 0, same = 0;
+
+		if (drawing == MACH_PORT_NULL || now - chosen > 5000000) {
+			/* the one of CoreAnimation's threads that has had the most of a processor */
+			thread_act_array_t threads;
+			mach_msg_type_number_t count = 0;
+			uint64_t most = 0;
+
+			chosen = now;
+			if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) {
+				continue;
+			}
+			for (mach_msg_type_number_t t = 0; t < count; t++) {
+				thread_extended_info_data_t ext;
+				mach_msg_type_number_t en = THREAD_EXTENDED_INFO_COUNT;
+
+				if (thread_info(threads[t], THREAD_EXTENDED_INFO, (thread_info_t)&ext, &en) == KERN_SUCCESS &&
+				    strncmp(ext.pth_name, "com.apple.coreanim", 18) == 0 && ext.pth_user_time + ext.pth_system_time > most) {
+					most = ext.pth_user_time + ext.pth_system_time;
+					drawing = threads[t];
+				}
+			}
+			for (mach_msg_type_number_t t = 0; t < count; t++) {
+				if (threads[t] != drawing) {
+					mach_port_deallocate(mach_task_self(), threads[t]);
+				}
+			}
+			vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(threads[0]));
+			if (drawing != MACH_PORT_NULL) {
+				const pthread_t it = pthread_from_mach_thread_np(drawing);
+
+				high = it != NULL ? (uintptr_t)pthread_get_stackaddr_np(it) : 0;
+				low = high - (it != NULL ? pthread_get_stacksize_np(it) : 0);
+			}
+			continue;
+		}
+		if (thread_info(drawing, THREAD_BASIC_INFO, (thread_info_t)&basic, &bn) != KERN_SUCCESS || thread_suspend(drawing) != KERN_SUCCESS) {
+			drawing = MACH_PORT_NULL;
+			continue;
+		}
+		if (thread_get_state(drawing, ARM_THREAD_STATE64, (thread_state_t)&st, &sn) == KERN_SUCCESS) {
+			uint64_t fp = __darwin_arm_thread_state64_get_fp(st);
+
+			all[n++] = (uintptr_t)ptrauth_strip((void *)__darwin_arm_thread_state64_get_pc(st), ptrauth_key_function_pointer);
+			/* (read where it lies: a read through the kernel for each frame kept the thread stopped, now and then with a lock
+			 * that the recording thread was after, and a third of the frames were lost to being looked at) */
+			while (n < 96 && (fp & 7) == 0 && fp >= low && fp + 16 <= high) {
+				uint64_t frame[2];
+
+				memcpy(frame, (const void *)fp, sizeof(frame));
+				if (frame[1] != 0) {
+					all[n++] = (uintptr_t)ptrauth_strip((void *)(uintptr_t)frame[1], ptrauth_key_return_address);
+				}
+				fp = frame[0];
+			}
+		}
+		thread_resume(drawing);
+		const unsigned depth = n < FL_DEPTH ? n : FL_DEPTH;
+
+		while (same < depth && same < known && before[same] == all[n - 1 - same]) {
+			same++;
+		}
+		still = same == depth && depth == known && basic.run_state != TH_STATE_RUNNING ? still + 1 : 0;
+		if (still > 200) {
+			if (used != 0) {
+				line[used++] = '\n';
+				write(say_out(), line, used);
+				used = 0;
+			}
+			continue;
+		}
+		if (used == 0) {
+			used = (size_t)snprintf(line, sizeof(line), "darwin: fl %llu", (unsigned long long)now);
+		}
+		used += (size_t)snprintf(line + used, sizeof(line) - used, " %c%u", basic.run_state == TH_STATE_RUNNING ? 'r' : 'w', same);
+		for (unsigned i = same; i < depth; i++) {
+			const uintptr_t at = before[i] = all[n - 1 - i];
+
+			used += (size_t)snprintf(line + used, sizeof(line) - used, ":%lx",
+			    (unsigned long)(at >= cache && at < cache + cache_length ? at - slide : at & 0xffffff));
+		}
+		known = depth;
+		if (used > sizeof(line) - 200) {
+			line[used++] = '\n';
+			write(say_out(), line, used);
+			used = 0;
+		}
+	}
+	return NULL;
+}
+
 static void
 wait_stack_start(const char *arguments)
 {
 	pthread_t thread;
 
+	if (strstr(arguments, "waitstack=frames") != NULL && pthread_create(&thread, NULL, frame_looks, NULL) == 0) {
+		pthread_detach(thread);
+		say("darwin: waitstack=frames: the drawing thread looked at every millisecond or two\n");
+	}
 	if (strstr(arguments, "waitstack=1") == NULL) {
 		return;
 	}
@@ -3478,6 +3660,7 @@ darwin_init(void)
 				say("darwin: caenv: %s=%s for the window server\n", setting, equals + 1);
 			}
 		}
+		ca_log_start(arguments);
 		opengl_es();
 		if (gl_loaded) {
 			gles_window_server27((uintptr_t)cache, length);

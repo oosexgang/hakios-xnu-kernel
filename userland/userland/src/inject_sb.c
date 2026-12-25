@@ -1783,16 +1783,76 @@ boot_arg(const char *arguments, const char *name)
  * preferredFrameRateRange). Through Metal (the plug-in) it keeps to that, and what asks for nothing went at 24 a
  * second -- frames exactly 41.7 ms apart with the GPU 0.3 ms busy each; through OpenGL ES it did not. With anim_max=1
  * every animation added to a layer of SpringBoard's asks for 80..120 (a copy of it: one already added is read-only,
- * and setting it raised). touch_lat=1 says the first ones and what they asked.
+ * and setting it raised). touch_lat=1 says the first ones and what they asked, and each that has no end, with the layers
+ * it is in: one on the screen has the window server drawing for as long as it stays there, touched or not.
  */
 static void (*original_add_animation)(id self, SEL selector, id animation, id key);
-static unsigned anim_said;
+static bool anim_max;
+static unsigned anim_said, anim_endless_said;
+
+/* The layers from LAYER up to a view's, and from that view on whoever is asked next: its superviews and their controllers. */
+static void
+say_where(unsigned number, id layer)
+{
+	char where[200] = "";
+	size_t used = 0;
+	id at = layer, view = NULL;
+
+	for (; at != NULL && view == NULL; at = SEND(id, at, "superlayer")) {
+		id owner = SEND(id, at, "delegate");
+
+		view = owner != NULL && class_respondsToSelector(object_getClass(owner), sel_registerName("nextResponder")) ? owner : NULL;
+	}
+	for (at = view; ; at = SEND(id, at, "nextResponder")) {
+		const char *name = at != NULL ? object_getClassName(at) : "";
+
+		if (at == NULL || used + strlen(name) + 5 > sizeof(where)) {
+			if (used != 0) {
+				say("darwin: animation without an end, %u: %s\n", number, where);
+			}
+			used = 0;
+		}
+		if (at == NULL) {
+			return;
+		}
+		used += (size_t)snprintf(where + used, sizeof(where) - used, "in %s ", name);
+	}
+}
+
+static void
+say_endless(id layer, id animation, id key)
+{
+	double seconds;
+	unsigned number;
+
+	if (!class_respondsToSelector(object_getClass(animation), sel_registerName("repeatCount"))) {
+		return;
+	}
+	seconds = ((double (*)(id, SEL))objc_msgSend)(animation, sel_registerName("duration"));
+	if (!(((float (*)(id, SEL))objc_msgSend)(animation, sel_registerName("repeatCount")) >= 1000) &&
+	    !(((double (*)(id, SEL))objc_msgSend)(animation, sel_registerName("repeatDuration")) >= 3600)) {
+		return;
+	}
+	if ((number = ++anim_endless_said) > 60) {
+		return;
+	}
+	say("darwin: animation without an end, %u: %s (%s), %.2f s a turn\n", number, object_getClassName(animation), key != NULL ? text_of(key) : "", seconds);
+	/* (a little later: what is being made now is put on the screen after this) */
+	CFRetain((CFTypeRef)layer);
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+		say_where(number, layer);
+		CFRelease((CFTypeRef)layer);
+	});
+}
 
 static void
 add_animation_full_rate(id self, SEL selector, id animation, id key)
 {
 	SEL range_of = sel_registerName("preferredFrameRateRange"), set_range_of = sel_registerName("setPreferredFrameRateRange:");
 
+	if (dl_say && animation != NULL) {
+		say_endless(self, animation, key);
+	}
 	if (animation != NULL && class_respondsToSelector(object_getClass(animation), set_range_of)) {
 		frame_rate_range asked = ((frame_rate_range (*)(id, SEL))objc_msgSend)(animation, range_of);
 
@@ -1800,7 +1860,7 @@ add_animation_full_rate(id self, SEL selector, id animation, id key)
 			say("darwin: animation %s (%s) asked for %.0f..%.0f, %.0f a second\n", object_getClassName(animation),
 			    key != NULL ? text_of(key) : "", asked.minimum, asked.maximum, asked.preferred);
 		}
-		if (asked.maximum == 0 || asked.maximum < 120 || asked.minimum < 80) {
+		if (anim_max && (asked.maximum == 0 || asked.maximum < 120 || asked.minimum < 80)) {
 			id copy = SEND(id, animation, "copy");
 
 			((void (*)(id, SEL, frame_rate_range))objc_msgSend)(copy, set_range_of, (frame_rate_range){ 80, 120, 120 });
@@ -1817,12 +1877,15 @@ animation_rates(const char *arguments)
 {
 	Method add = class_getInstanceMethod(objc_getClass("CALayer"), sel_registerName("addAnimation:forKey:"));
 
-	if (!boot_arg(arguments, "anim_max=1") || add == NULL) {
+	anim_max = boot_arg(arguments, "anim_max=1");
+	if ((!anim_max && !dl_say) || add == NULL) {
 		return;
 	}
 	original_add_animation = (void (*)(id, SEL, id, id))method_getImplementation(add);
 	method_setImplementation(add, (IMP)add_animation_full_rate);
-	say("darwin: SpringBoard's animations ask for 80..120 a second (anim_max=1)\n");
+	if (anim_max) {
+		say("darwin: SpringBoard's animations ask for 80..120 a second (anim_max=1)\n");
+	}
 }
 
 /* two type encodings alike but for the offsets and sizes in them, which are the compiler's to choose */
@@ -1978,6 +2041,10 @@ is_root_folder_view(id self)
  * image and gesture recognizers: 57 % of a turn of 132 ms (waitstack=sbfull, 3 December). The pages keep their cells as
  * they were; the content visibility, which pauses the widgets and the clock out of view, still goes to every icon.
  * Boot-arg sb_keep_icons=0: as it was.)
+ *
+ * (and Control Center's own pages, which are such lists too since its modules can be moved about, iconLocation
+ * "controlCenter": dismissed, all twelve icon views of the page went, and were made anew 90 ms later for the next time --
+ * 70 % of a turn of 85 looks, the longest of a run of gestures, 25 December.)
  */
 static bool keep_icons = true;
 static unsigned icons_kept;
@@ -1986,35 +2053,46 @@ static void
 set_cell_visibility(id self, SEL selector, long cells, id visible, id prefetched)
 {
 	id location = ((id (*)(id, SEL))objc_msgSend)(self, icon_location);
+	static unsigned told;
+	static int log_cells = -1;
 
-	if (location != nil && CFGetTypeID((CFTypeRef)location) == CFStringGetTypeID() &&
-	    CFEqual((CFStringRef)location, CFSTR("SBIconLocationRoot"))) {
-		static unsigned told;
-		static int log_cells = -1;
+	/* (sb_cells=1: which list of icons is asked for which cells when that changes -- the cell visibility, 0 none culled, as
+	 * -_iconVisibilityAssertions makes it, 1 by the index sets or 2 none at all --, and how many cells each set has: an
+	 * application opened and closed makes and drops icon views here) */
+	if (log_cells < 0) {
+		log_cells = boot_arg_is_set("sb_cells=1");
+	}
+	if (log_cells && told < 200) {
+		const long now = ((long (*)(id, SEL))objc_msgSend)(self, sel_registerName("cellVisibility"));
 
-		/* (what the home screen's pages are asked, the first 32 times: the cell visibility -- 0 none culled, as
-		 * -_iconVisibilityAssertions makes it, or 1 by the index sets -- and how many cells each set has; an
-		 * application opened and closed makes and drops icon views here, sb_cells=1 says it) */
-		if (log_cells < 0) {
-			log_cells = boot_arg_is_set("sb_cells=1");
-		}
-		if (told < 32 && log_cells) {
+		if (now != cells) {
 			told++;
-			say("darwin: sb_cells: list %p cells %ld, visible %lu, prefetched %lu\n", (void *)self, cells,
+			say("darwin: sb_cells: list %p in %s: cells %ld -> %ld, visible %lu, prefetched %lu, %lu icon views at %llu\n",
+			    (void *)self, location != nil ? text_of(location) : "nothing", now, cells,
 			    visible ? ((unsigned long (*)(id, SEL))objc_msgSend)(visible, sel_registerName("count")) : 0ul,
-			    prefetched ? ((unsigned long (*)(id, SEL))objc_msgSend)(prefetched, sel_registerName("count")) : 0ul);
+			    prefetched ? ((unsigned long (*)(id, SEL))objc_msgSend)(prefetched, sel_registerName("count")) : 0ul,
+			    ((unsigned long (*)(id, SEL))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("subviews")),
+			    sel_registerName("count")), clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000);
 		}
-		prefetched = every_cell;
+	}
+	const bool named = location != nil && CFGetTypeID((CFTypeRef)location) == CFStringGetTypeID();
+	const bool root = named && CFEqual((CFStringRef)location, CFSTR("SBIconLocationRoot"));
+
+	if (root || (named && CFEqual((CFStringRef)location, CFSTR("controlCenter")))) {
+		prefetched = root ? every_cell : prefetched;
 		if (cells == 2 && keep_icons) {
 			const long now = ((long (*)(id, SEL))objc_msgSend)(self, sel_registerName("cellVisibility"));
 
 			if (now != 2) {
 				if (icons_kept++ < 4) {
-					say("darwin: the home screen: a page's icon views kept as it went out of view (cell visibility 2 -> %ld; "
+					say("darwin: a page's icon views kept as it went out of view (cell visibility 2 -> %ld; "
 					    "sb_keep_icons=0: as it was)\n", now);
 				}
 				cells = now;
 				visible = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("visibleGridCellIndexes"));
+				if (!root && class_respondsToSelector(object_getClass(self), sel_registerName("prefetchedGridCellIndexes"))) {
+					prefetched = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("prefetchedGridCellIndexes"));
+				}
 			}
 		}
 	}
@@ -2118,6 +2196,92 @@ library_prewarm(id self, SEL selector, BOOL warm)
 	original_library_prewarm(self, selector, warm);
 }
 
+/*
+ * (and the home screen not told that Control Center covers it: with the icon views kept, its widgets still went as it had
+ * been presented -- each one's picture taken by the window server for the main thread to wait for,
+ * -[_UISceneSnapshotPresentationView capture] --, half of a turn of more than 30 ms right after the opening. Nothing of it is seen:
+ * the home screen is behind Control Center either way. The other reasons for icons to be out of sight -- an application,
+ * the lock screen -- are as they were. Boot-arg sb_cc_covers=1: this one too.)
+ */
+#define OCCLUDED_BY_CONTROL_CENTER      4ul     /* (-[SBHomeScreenController _controlCenterDidPresent:]) */
+static void (*original_add_occlusion)(id, SEL, unsigned long, BOOL);
+
+static void
+add_occlusion(id self, SEL selector, unsigned long reasons, BOOL update)
+{
+	if ((reasons &= ~OCCLUDED_BY_CONTROL_CENTER) != 0) {
+		original_add_occlusion(self, selector, reasons, update);
+	}
+}
+
+/*
+ * Boot-arg sb_layers=1: how many layers SpringBoard's windows have, each of which the window server goes over for every
+ * frame it draws while anything moves -- those under a hidden one it does not, and they are not counted --, and in which
+ * views they are: each with SB_LAYERS_MANY or more, once a second, when the number has changed by a tenth.
+ * (Hiding the pages of the home screen and of Control Center that are out of view took 1894 layers to 846 and only 0.35 ms of
+ * 3.6 off a frame's walk over them: one off the screen costs little. The run with it was much slower besides, 32 frames a
+ * second as Control Center opened for 57, the window server waiting twice as long at its commit; not kept. 25 December.)
+ */
+#define SB_LAYERS_MANY  100
+static unsigned
+layers_shown(id layer)
+{
+	id sublayers;
+	unsigned n = 1;
+
+	if (SEND(BOOL, layer, "isHidden")) {
+		return 0;
+	}
+	sublayers = SEND(id, layer, "sublayers");
+	for (long i = 0; sublayers != NULL && i < SEND(long, sublayers, "count"); i++) {
+		n += layers_shown(SEND1(id, sublayers, "objectAtIndex:", long, i));
+	}
+	return n;
+}
+
+static void
+layers_say(id layer, unsigned depth)
+{
+	const unsigned n = layers_shown(layer);
+	id sublayers, owner;
+	CGRect frame;
+
+	if (n < SB_LAYERS_MANY || depth > 40) {
+		return;
+	}
+	owner = SEND(id, layer, "delegate");
+	frame = ((CGRect (*)(id, SEL))objc_msgSend)(layer, sel_registerName("frame"));
+	say("darwin: sb_layers: %*s%u in %s at %.0f,%.0f %.0fx%.0f\n", (int)depth, "", n, object_getClassName(owner != NULL ? owner : layer),
+	    frame.origin.x, frame.origin.y, frame.size.width, frame.size.height);
+	sublayers = SEND(id, layer, "sublayers");
+	for (long i = 0; sublayers != NULL && i < SEND(long, sublayers, "count"); i++) {
+		layers_say(SEND1(id, sublayers, "objectAtIndex:", long, i), depth + 1);
+	}
+}
+
+static void
+layers_look(void)
+{
+	static unsigned before;
+	Class window = objc_getClass("UIWindow");
+	id windows = ((id (*)(Class, SEL, BOOL, BOOL))objc_msgSend)(window, sel_registerName("allWindowsIncludingInternalWindows:onlyVisibleWindows:"), 1, 1);
+	unsigned all = 0;
+
+	for (long i = 0; windows != NULL && i < SEND(long, windows, "count"); i++) {
+		all += layers_shown(SEND(id, SEND1(id, windows, "objectAtIndex:", long, i), "layer"));
+	}
+	if (all > before + before / 10 || all + all / 10 < before) {
+		before = all;
+		say("darwin: sb_layers: %u in %ld windows\n", all, SEND(long, windows, "count"));
+		for (long i = 0; i < SEND(long, windows, "count"); i++) {
+			layers_say(SEND(id, SEND1(id, windows, "objectAtIndex:", long, i), "layer"), 1);
+		}
+	}
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+		layers_look();
+	});
+}
+
 static void
 home_screen_pages(void)
 {
@@ -2160,6 +2324,19 @@ home_screen_pages(void)
 		if (m != NULL) {
 			original_library_prewarm = (void (*)(id, SEL, BOOL))method_setImplementation(m, (IMP)library_prewarm);
 		}
+	}
+	{
+		Class home = objc_getClass("SBHomeScreenController");
+		Method m = home ? class_getInstanceMethod(home, sel_registerName("addIconOcclusionReason:updateVisibleIcons:")) : NULL;
+
+		if (m != NULL && !boot_arg(arguments, "sb_cc_covers=1")) {
+			original_add_occlusion = (void (*)(id, SEL, unsigned long, BOOL))method_setImplementation(m, (IMP)add_occlusion);
+		}
+	}
+	if (boot_arg(arguments, "sb_layers=1")) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+			layers_look();
+		});
 	}
 	content_visibility = sel_registerName("contentVisibility");
 	{
