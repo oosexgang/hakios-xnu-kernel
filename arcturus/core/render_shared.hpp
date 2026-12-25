@@ -31,8 +31,6 @@ inline Attachment attachmentOf(const RenderPass& p, uint32_t i) {
 }
 // the pass's window: the smallest of its attachments at their levels
 std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass);
-// whether its attachments are ones Metal and this engine draw into
-bool checkTarget(const RenderPass& pass, std::string* why);
 // whether every attribute VS reads is described, bound and, where the counts are known, inside its buffer
 bool checkAttributes(const Stage& vs, const VertexDescriptor& vd, const Draw& draw, const Bindings& b, std::string* why);
 

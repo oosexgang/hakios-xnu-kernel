@@ -4038,7 +4038,13 @@ TEST(a_draw_refuses_a_depth_setup_it_cannot_serve) {
     pass.depth = colour.get();
     refused(r, flatProgram(), pass, dr, "a RGBA8Unorm texture as the depth attachment: Depth32Float (252) is served");
     pass.depth = small.get();
-    refused(r, flatProgram(), pass, dr, "a 32 x 32 depth attachment (level 0) beside a 64 x 64 colour attachment (level 0): a depth attachment smaller than the colour leaves pixels without one");
+    {
+        // (one smaller than the colour is drawn in the corner they share, as an M1 draws it)
+        using namespace a6xx;
+        Encoded e(r, flatProgram(), pass, dr);
+        CHECK(e.ok);
+        CHECK_EQ(e.reg(REG_A6XX_GRAS_SC_WINDOW_SCISSOR_BR), A6XX_GRAS_SC_WINDOW_SCISSOR_BR_X(31) | A6XX_GRAS_SC_WINDOW_SCISSOR_BR_Y(31));
+    }
     pass.depth = d.get();
     Draw bad = dr;
     bad.depth.compare = 8;
@@ -5510,7 +5516,7 @@ TEST(a_multisample_pass_draws_under_its_count) {
     mixed.more[0].texture = one.get();
     Encoded m(r, p, mixed, wholeDraw());
     CHECK(!m.ok);
-    expectRefusal(m.error, "colour attachment 1 has 1 sample(s) beside another attachment's 4: a pass's attachments share one sample count");
+    expectRefusal(m.error, "colour attachment 1 has 1 sample(s), and the one before it another count: a pass's attachments share one sample count");
 }
 
 // A draw that reads a multisample target (framebuffer fetch: Maps' roads, shores and hillshade blend with what is under
@@ -6357,7 +6363,7 @@ TEST(a_depth_slice_past_the_layers_is_refused) {
     pass.depthSlice = 1;
     Encoded e(r, flatProgram(), pass, wholeDraw());
     CHECK(!e.ok);
-    expectRefusal(e.error, "depth slice 1 of a depth texture of 1 layer(s)");
+    expectRefusal(e.error, "the depth attachment: slice 1 of a texture of 1");
 }
 
 // A surface's texture viewed whole in another colour format of as many bytes a pixel (mediaserverd's MPS reads an

@@ -101,6 +101,7 @@ pub enum What {
     Factor,
     Operation,
     NoSecond,
+    Other,
 }
 /// It with its numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,7 +225,10 @@ pub fn check(s: &State, window: &mut Window) -> Result<(), Refusal> {
 }
 
 /// Whether a colour may be blended so: into `floats`, by a stage that gives a `second` colour.
-pub fn blend(b: &Blend, floats: bool, second: bool) -> Result<(), Refusal> {
+pub fn blend(b: &Blend, floats: bool, given: bool, second: bool) -> Result<(), Refusal> {
+    if floats != given {
+        return no(What::Other, [given.into()]);
+    }
     if b.write_mask > 0xf {
         return no(What::WriteMask, [b.write_mask.into()]);
     }
@@ -304,9 +308,10 @@ mod tests {
     #[test]
     fn a_second_colour_is_to_be_there() {
         let b = Blend { enabled: true, rgb_op: 0, alpha_op: 4, factors: [1, 15, 0, 14], write_mask: 15 };
-        assert_eq!(blend(&b, true, true), Ok(()));
-        assert_eq!(blend(&b, true, false).unwrap_err().n[..2], [1, 15]);
-        assert_eq!(blend(&b, false, true).unwrap_err().what, What::WholeNumbers);
-        assert_eq!(blend(&Blend { enabled: false, ..b }, false, false), Ok(()));
+        assert_eq!(blend(&b, true, true, true), Ok(()));
+        assert_eq!(blend(&b, true, true, false).unwrap_err().n[..2], [1, 15]);
+        assert_eq!(blend(&b, false, false, true).unwrap_err().what, What::WholeNumbers);
+        assert_eq!(blend(&Blend { enabled: false, ..b }, false, false, false), Ok(()));
+        assert_eq!(blend(&b, false, true, false).unwrap_err().what, What::Other);
     }
 }

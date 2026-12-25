@@ -114,8 +114,17 @@ Refusal checkCpp(const State& s, Window* window) {
     return {};
 }
 
-Refusal blendCpp(const ColorBlend& b, bool floats, bool second) {
+bool givesWhole(const Stage& s, uint32_t i) {
+    for (uint32_t k = 0; k < s.numOutputs && k < kMaxStageOutputs; k++) {
+        if (s.outputs[k].slot == kFragResultData0 + i) return s.outputs[k].element != kElemFloat;
+    }
+    return false;
+}
+
+Refusal blendCpp(const ColorBlend& b, bool floats, bool given, bool second) {
     using R = Refusal;
+    // (the hardware takes the stage's word as the format says, so another class is no colour at all, and no error either)
+    if (floats != given) return {R::kOther, 0, {given}};
     if (b.writeMask > 0xf) return {R::kWriteMask, 0, {b.writeMask}};
     if (!b.enabled) return {};
     if (!floats) return {R::kWholeNumbers};
@@ -161,6 +170,7 @@ std::string words(const Refusal& r, const char* format, const char* stage) {
                ") covers no pixel of the " + n(r.n[4]) + " x " + n(r.n[5]) + " target";
     case R::kNoHeight: return "a scissor of " + a + " x 0 pixels: an empty scissor draws nothing (width 0 means the whole target)";
     case R::kPastTarget: return "scissor (" + a + ", " + b + ", " + c + ", " + d + ") lies outside the " + n(r.n[4]) + " x " + n(r.n[5]) + " target";
+    case R::kOther: return std::string(stage) + " returns " + (r.n[0] != 0 ? "floats" : "integers") + " into " + format + ", which holds " + (r.n[0] != 0 ? "integers" : "floats");
     case R::kWriteMask: return "a colour write mask of " + a + ": MTLColorWriteMask has the four bits Red 8, Green 4, Blue 2, Alpha 1";
     case R::kWholeNumbers: return std::string("blending into ") + format + ": an integer format has no blend (Metal refuses the pipeline too)";
     case R::kFactor: return factor + ": MTLBlendFactor runs 0 to 18";
@@ -172,10 +182,10 @@ std::string words(const Refusal& r, const char* format, const char* stage) {
 
 #ifdef ARCTURUS_ENGINE_RUST
 Refusal check(const State& s, Window* window) { return checkRust(s, window); }
-Refusal blend(const ColorBlend& b, bool floats, bool second) { return blendRust(b, floats, second); }
+Refusal blend(const ColorBlend& b, bool floats, bool given, bool second) { return blendRust(b, floats, given, second); }
 #else
 Refusal check(const State& s, Window* window) { return checkCpp(s, window); }
-Refusal blend(const ColorBlend& b, bool floats, bool second) { return blendCpp(b, floats, second); }
+Refusal blend(const ColorBlend& b, bool floats, bool given, bool second) { return blendCpp(b, floats, given, second); }
 #endif
 
 }  // namespace arcturus::engine::draw_state

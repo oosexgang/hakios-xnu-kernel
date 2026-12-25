@@ -26,6 +26,7 @@
 #include "core/dispatch_state.hpp"
 #include "core/clears.hpp"
 #include "core/draw_state.hpp"
+#include "core/pass_state.hpp"
 #include "core/texture_state.hpp"
 #include "core/gpu_lists.hpp"
 #include "core/layout.hpp"
@@ -654,12 +655,12 @@ TEST(rust_checks_a_draws_state_as_cpp_does) {
         ColorBlend c;
         c.enabled = !one(4), c.rgbOp = upTo(one(20) ? 7 : 5), c.alphaOp = upTo(one(20) ? 7 : 5), c.writeMask = upTo(one(20) ? 20 : 16);
         for (uint32_t* f : {&c.srcRgb, &c.dstRgb, &c.srcAlpha, &c.dstAlpha}) *f = upTo(one(20) ? 22 : one(4) ? 19 : 15);
-        const bool floats = !one(9), second = one(2);
-        agree(blendCpp(c, floats, second), blendRust(c, floats, second));
+        const bool floats = !one(9), given = floats != one(12), second = one(2);
+        agree(blendCpp(c, floats, given, second), blendRust(c, floats, given, second));
     }
     CHECK_EQ(wrong, 0u);
     CHECK(drawn > 30000 && nothing > 100);
-    for (uint32_t what = Refusal::kCompare; what <= Refusal::kNoSecond; what++) {
+    for (uint32_t what = Refusal::kCompare; what <= Refusal::kOther; what++) {
         if (refused[what] == 0) printf("  never refused with %u\n", what);
         CHECK(refused[what] != 0);
     }
@@ -707,6 +708,39 @@ TEST(rust_checks_a_stage_as_cpp_does) {
         CHECK(refused[what] >= 100);
     }
     CHECK(refused[Refusal::kNone] > 200000);
+}
+
+// passes of a few attachments, each number at an edge or past it now and then
+TEST(rust_checks_a_pass_as_cpp_does) {
+    using namespace pass_state;
+    std::mt19937 random(3455);
+    auto upTo = [&](uint32_t n) { return uint32_t(random() % n); };
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    uint32_t wrong = 0, refused[Refusal::kStencilStore + 1] = {};
+    for (int round = 0; round < 400000; round++) {
+        Attachment room[kDepthAt + 1];
+        uint32_t count = 0;
+        const uint32_t samples = 1u << upTo(3);
+        for (uint32_t i = 0; i <= kDepthAt; i++) {
+            if (!one(i == kDepthAt ? 2 : 4)) continue;
+            Attachment& a = room[count++];
+            const bool depth = (i == kDepthAt) != one(60);
+            a = Attachment{};
+            a.at = i, a.type = one(20) ? upTo(12) : 2 + upTo(6), a.usage = one(60) ? upTo(4) : 4 + upTo(4), a.width = 1 + upTo(300), a.height = 1 + upTo(300);
+            a.slices = 1 + upTo(6), a.levels = 1 + upTo(4), a.samples = one(60) ? 1u << upTo(3) : samples;
+            a.level = one(40) ? a.levels + upTo(2) : one(2) ? 0 : upTo(a.levels), a.slice = one(40) ? a.slices + upTo(2) : upTo(a.slices);
+            a.load = one(60) ? upTo(5) : upTo(3), a.store = one(60) ? upTo(4) : upTo(2);
+            a.is = (depth ? Attachment::kDepth : 0u) | (depth && !one(5) ? Attachment::kStencil : 0u) | (one(100) ? Attachment::kPastRegisters : 0u);
+        }
+        const State s{room, count, (one(2) ? State::kStencil : 0u) | (one(10) ? State::kApart : 0u), one(20) ? upTo(5) : upTo(3), one(20) ? upTo(4) : upTo(2)};
+        if (count == 0 && (s.is & State::kStencil) != 0) continue;
+        Window a{}, b{};
+        const Refusal x = checkCpp(s, &a), y = checkRust(s, &b);
+        refused[x.what]++;
+        if ((x.what != y.what || x.at != y.at || memcmp(&a, &b, sizeof a) != 0) && wrong++ == 0) printf("  round %d: %u of %u, %u of %u; %u x %u, %u x %u\n", round, x.what, x.at, y.what, y.at, a.width, a.height, b.width, b.height);
+    }
+    CHECK_EQ(wrong, 0u);
+    for (uint32_t times : refused) CHECK(times > 100);
 }
 
 // every kind of channel and any doubles: halves, ends of ranges and what is past them, what is no number

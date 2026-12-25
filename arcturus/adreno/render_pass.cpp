@@ -14,6 +14,7 @@
 #include "core/colour.hpp"
 #include "core/command_render.hpp"
 #include "adreno/pass_packets.hpp"
+#include "core/pass_state.hpp"
 #include "core/refusal.hpp"
 #include "core/rows.hpp"
 
@@ -24,9 +25,7 @@ using namespace colour;
 using refusal::n;
 using refusal::refuse;
 
-// The pass's window: the smallest of its colour attachments at their levels, as Metal's render target size is when they
-// differ -- QuartzCore's variable blur draws into a 576 x 80 target beside a 1152 x 160 one it does not write. Each
-// attachment keeps its own pitch and base; the window scissor keeps every write inside the smallest.
+// (pass_state.hpp says what it is, and why)
 std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass) {
     uint32_t w = ~0u, h = ~0u;
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
@@ -36,7 +35,6 @@ std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass) {
         w = std::min(w, L.width);
         h = std::min(h, L.height);
     }
-    // a pass of depth alone (a shadow map's) is the depth attachment's size; beside colour it is the same size (checkTarget)
     if (pass.depth != nullptr) {
         w = std::min(w, pass.depth->level(pass.depthLevel).width);
         h = std::min(h, pass.depth->level(pass.depthLevel).height);
@@ -50,122 +48,6 @@ const Texture* firstAttachment(const RenderPass& pass) {
         if (attachmentOf(pass, i).texture != nullptr) return attachmentOf(pass, i).texture;
     }
     return pass.depth;
-}
-
-// The colour targets and the pass's actions, for a draw and for a pass with no draw alike; the colour of a Clear is
-// packed apart (clearWords), since only a Clear has one. Every attachment set is held to the same rules, and those past
-// 0 to attachment 0's size: the window is one rectangle for all of them.
-bool checkTarget(const RenderPass& pass, std::string* why) {
-    if (firstAttachment(pass) == nullptr) {
-        return refuse(why, "a render pass with no attachment at all: nothing to draw into");
-    }
-    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-        const Attachment a = attachmentOf(pass, i);
-        if (a.texture == nullptr) continue;
-        const Texture& t = *a.texture;
-        const FormatInfo& f = t.info();
-        // (attachment 0's sentences are the ones a single target always had; a later one's name its index)
-        // (made only for a refusal: three strings for each attachment were three allocations every draw)
-        const auto which = [&] { return "colour attachment " + n(i); };
-        const auto of = [&] { return i == 0 ? std::string() : " of " + which(); };
-        const auto at = [&] { return i == 0 ? std::string() : which() + ": "; };
-        if ((t.usage() & kTextureUsageRenderTarget) == 0) {
-            return refuse(why, "the " + n(t.width()) + " x " + n(t.height()) + " " + f.name + " texture" + of() +
-                                   " was made without render-target usage (MTLTextureUsageRenderTarget, 4); a draw needs it");
-        }
-        if (t.type() != TextureType::k2D && t.type() != TextureType::k2DMultisample && t.type() != TextureType::k2DArray && t.type() != TextureType::kCube &&
-            t.type() != TextureType::k3D && t.type() != TextureType::kCubeArray) {
-            return refuse(why, at() + "a colour attachment of texture type " + n(uint32_t(t.type())) +
-                                   ": 2D (2), 2D multisample (4), a 2D array's layer (3), a cube's or cube array's face (5, 6) and a 3D texture's plane (7) are served");
-        }
-        // a slice of a 2D array, a cube (array) or a 3D texture (Texture::depth() counts them all: layers, faces, planes)
-        const uint32_t slices = (t.type() == TextureType::k2DArray || t.type() == TextureType::kCube || t.type() == TextureType::kCubeArray ||
-                                 t.type() == TextureType::k3D) ? t.depth() : 1;
-        if (a.slice >= slices) {
-            return refuse(why, at() + "slice " + n(a.slice) + " of a texture of " + n(slices));
-        }
-        if (!rbMrtPitchValid(uint32_t(t.bytesPerRow())) || t.buffer()->length() >= (1ull << 32)) {
-            return refuse(why, at() + "the target's pitch of " + n(t.bytesPerRow()) + " bytes or its " + n(t.buffer()->length()) +
-                                   " bytes do not fit RB_MRT_PITCH / RB_MRT_ARRAY_PITCH");
-        }
-        if (a.load != LoadAction::kLoad && a.load != LoadAction::kDontCare && a.load != LoadAction::kClear) {
-            return refuse(why, at() + "load action " + n(uint32_t(a.load)) + ": MTLLoadAction is DontCare (0), Load (1) or Clear (2)");
-        }
-        // DontCare is served as a Store: in sysmem the RB writes the target's memory as it draws, and what DontCare
-        // allows -- the contents undefined after the pass -- includes keeping them
-        if (a.store != StoreAction::kStore && a.store != StoreAction::kDontCare) {
-            return refuse(why, at() + "store action " + n(uint32_t(a.store)) + ": Store (1) and DontCare (0) are served");
-        }
-        if (f.depth) {
-            return refuse(why, std::string("a ") + f.name + " texture as " + which() + ": a depth format is the depth attachment's");
-        }
-        if (a.level >= t.levels()) {
-            return refuse(why, which() + " names mip level " + n(a.level) + " of a texture of " + n(t.levels()));
-        }
-        if (t.samples() != firstAttachment(pass)->samples()) {
-            return refuse(why, which() + " has " + n(t.samples()) + " sample(s) beside another attachment's " + n(firstAttachment(pass)->samples()) +
-                                   ": a pass's attachments share one sample count");
-        }
-        // (attachments of different sizes are Metal's to allow: the window is the smallest of them, windowOf below)
-    }
-    if (pass.depth != nullptr) {
-        const Texture& d = *pass.depth;
-        if (!d.info().depth) {
-            return refuse(why, std::string("a ") + d.info().name + " texture as the depth attachment: Depth32Float (252) is served");
-        }
-        if (d.samples() != firstAttachment(pass)->samples()) {
-            return refuse(why, "a depth attachment of " + n(d.samples()) + " sample(s) beside colour of " + n(firstAttachment(pass)->samples()) +
-                                   ": a pass's attachments share one sample count");
-        }
-        if ((d.usage() & kTextureUsageRenderTarget) == 0) {
-            return refuse(why, "the depth texture was made without render-target usage (MTLTextureUsageRenderTarget, 4)");
-        }
-        const Attachment c = attachmentOf(pass, 0).texture != nullptr ? attachmentOf(pass, 0) : Attachment{nullptr, 0, LoadAction::kLoad, StoreAction::kStore, nullptr, 0};
-        if (pass.depthLevel >= d.levels()) {
-            return refuse(why, "the depth attachment names mip level " + n(pass.depthLevel) + " of a texture of " + n(d.levels()));
-        }
-        if (pass.stencil != nullptr && pass.depthLevel != 0) {
-            return refuse(why, "a stencil attachment at mip level " + n(pass.depthLevel) + ": a depth-stencil texture's S8 plane is laid out for level 0 "
-                               "alone (texture.cpp, textureBytes)");
-        }
-        const TextureLevel DL = d.level(pass.depthLevel);
-        // a depth larger than the colour is drawn in the colour's window (windowOf: the smallest attachment): Metal's
-        // tests asks for one size, and sokol hands Apple's Metal a level-0 depth beside a smaller colour level
-        // (its depth attachment never names a level), which Apple's GPUs draw. A smaller depth would leave pixels of
-        // the window without one.
-        if (c.texture != nullptr && (DL.width < c.texture->level(c.level).width || DL.height < c.texture->level(c.level).height)) {
-            return refuse(why, "a " + n(DL.width) + " x " + n(DL.height) + " depth attachment (level " + n(pass.depthLevel) + ") beside a " +
-                                   n(c.texture->level(c.level).width) + " x " + n(c.texture->level(c.level).height) + " colour attachment (level " + n(c.level) +
-                                   "): a depth attachment smaller than the colour leaves pixels without one");
-        }
-        if ((d.bytesPerRow() >> A6XX_RB_DEPTH_BUFFER_PITCH__SCALE) > A6XX_RB_DEPTH_BUFFER_PITCH__MASK || d.buffer()->length() >= (1ull << 32)) {
-            return refuse(why, "the depth texture's pitch of " + n(d.bytesPerRow()) + " bytes or its " + n(d.buffer()->length()) +
-                                   " bytes do not fit RB_DEPTH_BUFFER_PITCH / ARRAY_PITCH");
-        }
-        // (a depth array's layer, one of its own; anything else has the one)
-        const uint32_t depthLayers = d.type() == TextureType::k2DArray ? d.depth() : 1;
-        if (pass.depthSlice >= depthLayers) {
-            return refuse(why, "depth slice " + n(pass.depthSlice) + " of a depth texture of " + n(depthLayers) + " layer(s)");
-        }
-        if (pass.depthLoad != LoadAction::kLoad && pass.depthLoad != LoadAction::kDontCare && pass.depthLoad != LoadAction::kClear) {
-            return refuse(why, "depth load action " + n(uint32_t(pass.depthLoad)) + ": MTLLoadAction is DontCare (0), Load (1) or Clear (2)");
-        }
-        if (pass.depthStore != StoreAction::kStore && pass.depthStore != StoreAction::kDontCare) {
-            return refuse(why, "depth store action " + n(uint32_t(pass.depthStore)) + ": DontCare (0) and Store (1) are served");
-        }
-    }
-    if (pass.stencil != nullptr) {
-        if (pass.stencil != pass.depth || !pass.stencil->info().stencil) {
-            return refuse(why, "a stencil attachment that is not the depth attachment's own Depth32Float_Stencil8 texture: the S8 plane of that one texture is what is served");
-        }
-        if (pass.stencilLoad != LoadAction::kLoad && pass.stencilLoad != LoadAction::kDontCare && pass.stencilLoad != LoadAction::kClear) {
-            return refuse(why, "stencil load action " + n(uint32_t(pass.stencilLoad)) + ": MTLLoadAction is DontCare (0), Load (1) or Clear (2)");
-        }
-        if (pass.stencilStore != StoreAction::kStore && pass.stencilStore != StoreAction::kDontCare) {
-            return refuse(why, "stencil store action " + n(uint32_t(pass.stencilStore)) + ": DontCare (0) and Store (1) are served");
-        }
-    }
-    return true;
 }
 
 namespace {
@@ -400,15 +282,14 @@ void passTail(pm4::Stream& stream, uint64_t table, const Options& o, bool depth)
 }
 
 bool encodeBegin(pm4::Stream& stream, const RenderPass& pass, uint64_t table, uint8_t* tableCpu, std::string* why, const Options& o, uint32_t skipClears) {
-    if (!checkTarget(pass, why)) {
-        return false;
-    }
+    pass_state::Window window;
+    if (!pass_state::check(pass, true, &window, why)) return false;
     ClearWords clears[kMaxColorOutputs];
     if (!clearsOf(pass, clears, why)) {
         return false;
     }
     tableStart(tableCpu);
-    passStart(stream, windowOf(pass).first, windowOf(pass).second, table, o);
+    passStart(stream, window.width, window.height, table, o);
     clearAll(stream, pass, clears, table, skipClears);
     zsClears(stream, pass, table, skipClears);
     return true;
@@ -419,9 +300,8 @@ void encodeEnd(pm4::Stream& stream, const RenderPass& pass, uint64_t table, cons
 void flushCcu(pm4::Stream& stream, uint64_t table, bool cacheFlush) { pass_packets::flush(stream, table, cacheFlush); }
 
 bool encodeClear(pm4::Stream& stream, const RenderPass& pass, uint64_t table, uint8_t* tableCpu, std::string* why, const Options& o) {
-    if (!checkTarget(pass, why)) {
-        return false;
-    }
+    pass_state::Window window;
+    if (!pass_state::check(pass, true, &window, why)) return false;
     const bool depthClear = (pass.depth != nullptr && pass.depthLoad == LoadAction::kClear) || (pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear);
     if (!anyColorClear(pass) && !depthClear) {
         return refuse(why, "a pass without a draw and with load action " + n(uint32_t(pass.load)) + ": only a Clear writes anything then");
@@ -431,7 +311,7 @@ bool encodeClear(pm4::Stream& stream, const RenderPass& pass, uint64_t table, ui
         return false;
     }
     tableStart(tableCpu);
-    passStart(stream, windowOf(pass).first, windowOf(pass).second, table, o);
+    passStart(stream, window.width, window.height, table, o);
     clearAll(stream, pass, clears, table);
     zsClears(stream, pass, table);
     passTail(stream, table, o, pass.depth != nullptr);

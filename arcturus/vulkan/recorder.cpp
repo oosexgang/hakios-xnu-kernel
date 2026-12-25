@@ -7,6 +7,7 @@
 
 #include "core/clears.hpp"
 #include "core/job_checks.hpp"
+#include "core/pass_state.hpp"
 #include "core/refusal.hpp"
 #include "core/render_shared.hpp"
 
@@ -252,7 +253,8 @@ void Recorder::barrier() {
 }
 
 bool Recorder::clear(const RenderPass& pass, std::string* why) {
-    if (!render::checkTarget(pass, why) || !begin(pass, 0, why)) return false;
+    pass_state::Window window;
+    if (!pass_state::check(pass, false, &window, why) || !begin(pass, 0, why)) return false;
     endPass();
     return true;
 }

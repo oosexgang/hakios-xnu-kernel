@@ -40,6 +40,10 @@ tags yet, so the current work is one section.
   is now what a Mac's GPU leaves, to the bit, for 30 formats: whole numbers are cut off and held to the format's range, and a half float is the nearest
   one, where the processor used to cut it off. **Not seen on a phone yet.**
 
+- **A depth texture smaller than the colour is drawn with.** The draw was refused; it goes into the corner the two share, as a Mac's GPU
+  has it. A pass's attachments, and whether a stage gives the floats or the whole numbers its targets hold, are checked by one
+  set of rules on Adreno, the processor and Vulkan. **Not seen on a phone yet.**
+
 - **A dispatch too.** Its grid and threadgroup are held against one set of rules by Adreno, the processor and Vulkan. A grid of
   more threads along an axis than 32 bits count is refused by all three, where only Adreno did.
 

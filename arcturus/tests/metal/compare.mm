@@ -492,6 +492,7 @@ struct Scene {
     uint32_t fromInstance = 0, channels = 15;    // and the first instance; the write mask
     int counting = 0;                            // an MTLVisibilityResultMode: what is counted, compared
     uint32_t madeFor = 0;                        // not 0: the samples the pipeline says, other than the pass's
+    uint32_t deep = 0;                           // not 0: the depth texture's own size, less than the colour's: what is drawn is that corner, and it alone compared
     bool copyDepth = false;                      // the depth drawn copied: a part of it into another texture, and that into a buffer
 };
 
@@ -590,19 +591,18 @@ void draws(const Scene& x) {
     Kernel taken;
     Both depths(nullptr, size_t(x.size) * x.size * 4), between(nullptr, 4 * 53 * 41);
     if (x.depth != MTLPixelFormatInvalid) {
-        const Format f{"depth", x.depth, 4, Format::kFloat32};
-        MTLTextureDescriptor* dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:x.depth width:x.size height:x.size mipmapped:NO];
+        const uint32_t deepSize = x.deep != 0 ? x.deep : x.size;
+        MTLTextureDescriptor* dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:x.depth width:deepSize height:deepSize mipmapped:NO];
         dd.usage = MTLTextureUsageRenderTarget, dd.storageMode = MTLStorageModePrivate;
         if (x.samples > 1) dd.textureType = MTLTextureType2DMultisample, dd.sampleCount = x.samples;
         rd.depthAttachment.texture = [gMetal newTextureWithDescriptor:dd];
         rd.depthAttachment.loadAction = MTLLoadActionClear, rd.depthAttachment.clearDepth = 1, rd.depthAttachment.storeAction = MTLStoreActionDontCare;
-        pass.depth = x.samples > 1 ? arcturus_engine_texture_new_multisample(gDevice, unsigned(x.depth), x.size, x.size, x.samples, 4) : arcturus_engine_texture_new(gDevice, 2, unsigned(x.depth), x.size, x.size, 4);
+        pass.depth = x.samples > 1 ? arcturus_engine_texture_new_multisample(gDevice, unsigned(x.depth), deepSize, deepSize, x.samples, 4) : arcturus_engine_texture_new(gDevice, 2, unsigned(x.depth), deepSize, deepSize, 4);
         if (pass.depth == nullptr) return refused(x.name, "depth");
         pass.depth_load_action = 2, pass.clear_depth = 1, pass.depth_state_set = 1, pass.depth_compare = unsigned(x.compare), pass.depth_write = 1;
         MTLDepthStencilDescriptor* sd2 = [MTLDepthStencilDescriptor new];
         sd2.depthCompareFunction = x.compare, sd2.depthWriteEnabled = YES;
         ds = [gMetal newDepthStencilStateWithDescriptor:sd2];
-        (void)f;
         if (x.stencil != 0) {
             pass.clear_depth = rd.depthAttachment.clearDepth = 0.5;
             rd.stencilAttachment.texture = rd.depthAttachment.texture;
@@ -762,6 +762,7 @@ void draws(const Scene& x) {
         size_t wrong = 0, painted = 0;
         std::string first;
         for (size_t i = 0; i < size_t(x.size) * x.size; i++) {
+            if (x.deep != 0 && (i % x.size >= x.deep || i / x.size >= x.deep)) continue;
             double worst = 0;
             const uint8_t *pa = &a[i * f.bytes], *pb = &b[i * f.bytes];
             painted += memcmp(pa, a.data(), f.bytes) != 0;
@@ -925,6 +926,9 @@ void pictures() {
     s = Scene{"viewport-and-scissor", here}; s.window[0] = 40, s.window[1] = 10, s.window[2] = 120, s.window[3] = 200, s.scissor[0] = 90, s.scissor[1] = 0, s.scissor[2] = 150, s.scissor[3] = 101, draws(s);
     s = Scene{"depth-range", "return float4(in.position.z, 0, 0, 1);"}; s.color = {"RGBA32Float"}, s.window[2] = s.window[3] = 240, s.window[4] = 0.25, s.window[5] = 0.75, s.depth = deep, draws(s);
     s = Scene{"depth-range-turned", "return float4(in.position.z, 0, 0, 1);"}; s.color = {"RGBA32Float"}, s.window[2] = s.window[3] = 240, s.window[4] = 1, s.window[5] = 0, s.depth = deep, draws(s);
+    s = Scene{"depth-smaller", here}; s.depth = deep, s.deep = 101, draws(s);
+    s = Scene{"depth-smaller-samples", here}; s.depth = deep, s.deep = 160, s.samples = 4, s.share = 0.02, s.tolerance = 3, draws(s);
+    s = Scene{"depth-larger", here}; s.depth = deep, s.deep = 333, draws(s);
     const auto beyond = "  o.position.z = o.position.z * 2.5f - 0.7f * o.position.w;\n";
     s = Scene{"depth-clipped", here, "", "float4", beyond}; s.depth = deep, s.perspective = true, draws(s);
     // (an M1 cuts such a triangle where it leaves the range, and keeps what is past it a few last bits off 0 or 1, here it is

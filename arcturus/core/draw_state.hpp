@@ -65,6 +65,7 @@ struct Refusal {
         kFactor,           // N1 for N0, in the order of ColorBlend
         kOperation,        // N0
         kNoSecond,         // factor N1 for N0, and the stage gives no second colour
+        kOther,            // the stage gives floats, N0, or whole numbers, and the format holds the other
     };
     uint32_t what = kNone, pad = 0;
     uint64_t n[6] = {};
@@ -74,10 +75,13 @@ State stateOf(const Draw& d, uint32_t width, uint32_t height, bool hasStencil);
 // The sentence of it: of a blend into FORMAT, by the stage named STAGE
 std::string words(const Refusal& r, const char* format = "", const char* stage = "");
 
-// WINDOW is written only where nothing is refused. FLOATS: the target holds them; SECOND: the stage gives a second colour
+// Whether the stage gives whole numbers for colour I
+bool givesWhole(const Stage& s, uint32_t i);
+
+// WINDOW is written only where nothing is refused. FLOATS: the target holds them; GIVEN: the stage gives them; SECOND: and a second colour
 #define ARCTURUS_ENGINE_DRAW_STATE(WHO)                     \
     Refusal check##WHO(const State& s, Window* window);     \
-    Refusal blend##WHO(const ColorBlend& b, bool floats, bool second);
+    Refusal blend##WHO(const ColorBlend& b, bool floats, bool given, bool second);
 ARCTURUS_ENGINE_DRAW_STATE(Cpp)
 #ifdef ARCTURUS_ENGINE_RUST
 ARCTURUS_ENGINE_DRAW_STATE(Rust)

@@ -35,6 +35,7 @@
 #include "cpu/tile.hpp"
 #include "cpu/vertices.hpp"
 #include "core/job_checks.hpp"
+#include "core/pass_state.hpp"
 #include "core/refusal.hpp"
 #include "core/render_shared.hpp"
 #include "core/texel.hpp"
@@ -662,10 +663,10 @@ bool blitOf(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Tex
 }  // namespace
 
 bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* out, Place* at, std::string* why) {
-    if (!render::checkTarget(pass, why)) return false;
+    pass_state::Window window;
+    if (!pass_state::check(pass, false, &window, why)) return false;
     auto p = std::make_shared<PassJob>();
-    const auto [w, h] = render::windowOf(pass);
-    p->width = w, p->height = h;
+    p->width = window.width, p->height = window.height, p->samples = window.samples;
     auto served = [&](const Texture& t) {
         if (t.contents() == nullptr) return refuse(why, "an attachment whose memory is mapped nowhere in this process");
         return formatServed(t.format()) || refuse(why, std::string("a ") + t.info().name + " attachment: the processor has no code to write it");
@@ -675,7 +676,6 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
         at[i] = Place{};
         if (a.texture == nullptr) continue;
         if (!served(*a.texture)) return false;
-        p->samples = a.texture->samples();
         p->color[i] = targetOf(*a.texture, a.level, a.slice);
         at[i] = Place::of(p->color[i], uint32_t(a.texture->format()), a.resolve, a.resolveLevel);
         if (a.load == LoadAction::kClear) {
@@ -692,7 +692,6 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
     at[8] = at[9] = Place{};
     if (pass.depth != nullptr) {
         if (!served(*pass.depth)) return false;
-        p->samples = pass.depth->samples();
         p->depth = targetOf(*pass.depth, pass.depthLevel, pass.depthSlice);
         at[8] = Place::of(p->depth, uint32_t(pass.depth->format()));
         if (pass.depthLoad == LoadAction::kClear) p->clears |= 1u << 8;

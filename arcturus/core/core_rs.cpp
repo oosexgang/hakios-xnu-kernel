@@ -24,6 +24,7 @@
 #include "core/dispatch_state.hpp"
 #include "core/clears.hpp"
 #include "core/draw_state.hpp"
+#include "core/pass_state.hpp"
 #include "core/texture_state.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
@@ -575,6 +576,20 @@ void colourRust(const Channels& of, const double from[4], double to[4]) { arctur
 
 }  // namespace clears
 
+namespace pass_state {
+
+static_assert(sizeof(Attachment) == 52 && offsetof(Attachment, is) == 48 && sizeof(State) == 32 && offsetof(State, is) == 16 && sizeof(Window) == 12 && sizeof(Refusal) == 8 &&
+                  Refusal::kStencilStore == 14 && kDepthAt == 8 && kTextureUsageRenderTarget == 4 && uint32_t(LoadAction::kClear) == 2 && uint32_t(StoreAction::kStore) == 1,
+              "rust/src/pass_state.rs");
+
+Refusal checkRust(const State& s, Window* window) {
+    Refusal refused;
+    arcturus_rs_pass_check(&s, window, &refused);
+    return refused;
+}
+
+}  // namespace pass_state
+
 namespace texture_state {
 
 static_assert(sizeof(KernelTexture) == 11 && offsetof(KernelTexture, write) == 6 && offsetof(KernelTexture, levelOf) == 9 && kTexImage == 2 && kTexDimMS == 5 &&
@@ -606,7 +621,7 @@ Refusal checkRust(const State& s) {
 namespace draw_state {
 
 static_assert(sizeof(State) == 200 && offsetof(State, bias) == 64 && offsetof(State, indicesAt) == 80 && offsetof(State, width) == 128 && offsetof(State, faces) == 168 &&
-                  sizeof(Window) == 40 && offsetof(Window, indexSize) == 32 && sizeof(Refusal) == 56 && Refusal::kNoSecond == 25 && sizeof(ColorBlend) == 32 &&
+                  sizeof(Window) == 40 && offsetof(Window, indexSize) == 32 && sizeof(Refusal) == 56 && Refusal::kOther == 26 && sizeof(ColorBlend) == 32 &&
                   offsetof(ColorBlend, rgbOp) == 4 && offsetof(ColorBlend, srcRgb) == 12 && offsetof(ColorBlend, writeMask) == 28,
               "rust/src/draw_state.rs");
 
@@ -615,9 +630,9 @@ Refusal checkRust(const State& s, Window* window) {
     arcturus_rs_draw_check(&s, window, &refused);
     return refused;
 }
-Refusal blendRust(const ColorBlend& b, bool floats, bool second) {
+Refusal blendRust(const ColorBlend& b, bool floats, bool given, bool second) {
     Refusal refused;
-    arcturus_rs_blend_check(&b, floats, second, &refused);
+    arcturus_rs_blend_check(&b, floats, given, second, &refused);
     return refused;
 }
 

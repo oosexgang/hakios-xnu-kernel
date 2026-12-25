@@ -8,6 +8,7 @@
 #include "adreno/a6xx.hpp"
 #include "core/dispatch_state.hpp"
 #include "core/draw_state.hpp"
+#include "core/pass_state.hpp"
 #include "core/refusal.hpp"
 #include "core/render_shared.hpp"
 #include "core/texture_state.hpp"
@@ -21,26 +22,18 @@ namespace {
 
 const char* nameOf(const Kernel& k) { return k.name != nullptr ? k.name : "a stage"; }
 
-uint32_t samplesOf(const RenderPass& pass) {
-    if (pass.depth != nullptr) return pass.depth->samples();
-    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-        if (const Texture* t = render::attachmentOf(pass, i).texture) return t->samples();
-    }
-    return 1;
-}
-
 }  // namespace
 
 bool draw(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vsb, Window* window, std::string* why) {
     const Stage& fs = program.fs;
-    if (!render::checkTarget(pass, why)) return false;
-    const auto [w, h] = render::windowOf(pass);
+    pass_state::Window whole;
+    if (!pass_state::check(pass, false, &whole, why)) return false;
+    const auto [w, h, samples] = whole;
     draw_state::Window seen;
     const draw_state::Refusal r = draw_state::check(draw_state::stateOf(d, w, h, pass.stencil != nullptr), &seen);
     if (r.what != draw_state::Refusal::kNone) return refuse(why, draw_state::words(r));
     // A pipeline of another sample count than its pass is drawn at the pass's: see render.cpp. One that reads its target was
     // compiled for a count of samples and reads no other
-    const uint32_t samples = samplesOf(pass);
     *window = Window{w, h, samples, seen.scissor, seen.drawn};
     for (uint32_t i = 0; fs.fbRead && i < kMaxTextureSlots; i++) {
         const KernelTexture& t = fs.k.textures[i];
@@ -52,7 +45,7 @@ bool draw(const Program& program, const RenderPass& pass, const Draw& d, const B
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         const Texture* t = render::attachmentOf(pass, i).texture;
         if (fs.colorRegid[i] == a6xx::kRegidNone || t == nullptr) continue;
-        const draw_state::Refusal no = draw_state::blend(i == 0 ? program.blend : program.moreBlend[i - 1], t->info().element == kElemFloat, fs.dualSrcBlend != 0);
+        const draw_state::Refusal no = draw_state::blend(i == 0 ? program.blend : program.moreBlend[i - 1], t->info().element == kElemFloat, !draw_state::givesWhole(fs, i), fs.dualSrcBlend != 0);
         if (no.what != draw_state::Refusal::kNone) return refuse(why, draw_state::words(no, t->info().name, nameOf(fs.k)));
     }
     return true;

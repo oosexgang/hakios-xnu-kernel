@@ -15,6 +15,7 @@
 #include "adreno/draw_packets.hpp"
 #include "core/clears.hpp"
 #include "core/draw_state.hpp"
+#include "core/pass_state.hpp"
 #include "core/texture.hpp"
 #include "core/texture_state.hpp"
 #include "adreno/packets.hpp"
@@ -410,9 +411,8 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
         if (r.what != stage_state::Refusal::kNone) return refuse(why, stage_state::words(r, stageName(*s)));
     }
     // --- the target ---
-    if (!staticsCached && !checkTarget(pass, why)) {
-        return false;
-    }
+    pass_state::Window window;
+    if (!staticsCached && !pass_state::check(pass, true, &window, why)) return false;
     // a pipeline's rasterSampleCount other than the attachments' is drawn at the attachments' count: Metal's API
     // tests names the mismatch, but tests is off in a shipping app, and an Apple GPU then draws -- SiriUICore
     // builds its orb's pipelines at 1 sample and draws them into a 4-sample target. Nothing a stage was compiled into
@@ -421,38 +421,13 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
     const bool dual = fs.dualSrcBlend != 0;
     const uint32_t numRt = dual ? 1u : std::max<uint32_t>(fs.numColorOutputs, 1);   // the attachments drawn into
     const uint32_t numOut = dual ? 2u : numRt;                                      // the registers the stage hands the RB
-    for (uint32_t i = 0; i < numRt; i++) {
-        const Texture* t = attachmentOf(pass, i).texture;
-        if ((activeColorMask & (1u << i)) == 0) continue;   // (a slot nothing is written to: no attachment needed)
-        if (t == nullptr) {
-            return refuse(why, std::string(stageName(fs)) + " writes [[color(" + n(i) + ")]] and the pass has no colour attachment " + n(i));
-        }
-        // the FS's colour class against the format's: floats into a unorm/float format, integers into a Uint one (the
-        // hardware converts the raw register as the format says, so a mismatch is garbage on the phone, not an error).
-        // The class rides in StageOutput::element of each FRAG_RESULT_DATA0 + i entry, as compiler.cpp's fillStage and the
-        // fixture writer put it there (linkProgram reads attachment 0's the same way)
-        uint8_t fsClass = kElemFloat;
-        for (uint32_t k = 0; k < fs.numOutputs && k < kMaxStageOutputs; k++) {
-            if (fs.outputs[k].slot == kFragResultData0 + i) fsClass = fs.outputs[k].element;
-        }
-        const FormatInfo& f = t->info();
-        uint8_t formatClass = f.element == kElemFloat ? kElemFloat : kElemUint;
-        if ((fsClass == kElemFloat) != (formatClass == kElemFloat)) {
-            return refuse(why, std::string(stageName(fs)) + " returns " + (fsClass == kElemFloat ? "floats" : "integers") + " into " + f.name +
-                                   (i != 0 ? " (colour attachment " + n(i) + ")" : std::string()) + ", which holds " +
-                                   (formatClass == kElemFloat ? "floats" : "integers"));
-        }
-    }
     ClearWords clears[kMaxColorOutputs];
     if (whole && !clearsOf(pass, clears, why)) {
         return false;
     }
     // the alpha of [[color(0)]] as coverage: its register goes to the RB with no attachment 0 as well, as turnip's does
     // (tu6_emit_blend: "alpha-to-coverage is enabled but there are no color attachments")
-    bool floats0 = fs.colorRegid[0] != kRegidNone;
-    for (uint32_t k = 0; k < fs.numOutputs && k < kMaxStageOutputs; k++) {
-        if (fs.outputs[k].slot == kFragResultData0 && fs.outputs[k].element != kElemFloat) floats0 = false;
-    }
+    const bool floats0 = fs.colorRegid[0] != kRegidNone && !draw_state::givesWhole(fs, 0);
     const bool toCoverage = program.alphaToCoverage && floats0, toOne = program.alphaToOne && floats0;
     const uint32_t handedMask = activeColorMask | (toCoverage ? 1u : 0u);
     std::fill(std::begin(blends), std::end(blends), Blend{});
@@ -461,7 +436,7 @@ bool prepare(Scratch& scratch, const Program& program, const RenderPass& pass, c
         if ((activeColorMask & (1u << i)) == 0) continue;   // RB_MRT_CONTROL 0: no components written, no blend
         const ColorBlend& cb = i == 0 ? program.blend : program.moreBlend[i - 1];
         const FormatInfo& f = attachmentOf(pass, i).texture->info();
-        const draw_state::Refusal r = draw_state::blend(cb, f.element == kElemFloat, dual);
+        const draw_state::Refusal r = draw_state::blend(cb, f.element == kElemFloat, !draw_state::givesWhole(fs, i), dual);
         if (r.what != draw_state::Refusal::kNone) {
             return refuse(why, (i != 0 ? "colour attachment " + n(i) + ": " : std::string()) + draw_state::words(r, f.name, stageName(fs)));
         }

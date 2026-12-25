@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{assemble, attributes, blend, blit, clears, cover, depth, descriptors, dispatch_packets, dispatch_state, draw_buffers, draw_groups, draw_packets, draw_state, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, stage_state, texture_state, tile_packets, tiles, to_spirv, target, tile, vertices};
+use crate::{assemble, attributes, blend, blit, clears, cover, depth, descriptors, dispatch_packets, dispatch_state, draw_buffers, draw_groups, draw_packets, draw_state, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pass_state, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, stage_state, texture_state, tile_packets, tiles, to_spirv, target, tile, vertices};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -873,6 +873,24 @@ pub unsafe extern "C" fn arcturus_rs_clear_colour(of: clears::Channels, from: *c
     unsafe { to.write(clears::colour(of, from.read())) }
 }
 
+/// [`pass_state::check`]: what refused it, [`pass_state::Refusal::NONE`] where nothing did, and `window` written only then.
+///
+/// # Safety
+/// `s` and the attachments it names are there, and `window` and `refused` are its alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_pass_check(s: *const pass_state::State, window: *mut pass_state::Window, refused: *mut pass_state::Refusal) {
+    // SAFETY: the caller's word.
+    unsafe {
+        match pass_state::check(&*s) {
+            Ok(it) => {
+                window.write(it);
+                refused.write(pass_state::Refusal::NONE);
+            }
+            Err(why) => refused.write(why),
+        }
+    }
+}
+
 /// [`texture_state::check`]: what refused it, [`texture_state::Refusal::NONE`] where nothing did.
 ///
 /// # Safety
@@ -908,9 +926,9 @@ pub unsafe extern "C" fn arcturus_rs_draw_check(s: *const draw_state::State, win
 /// # Safety
 /// `b` is there, and `refused` is its alone.
 #[no_mangle]
-pub unsafe extern "C" fn arcturus_rs_blend_check(b: *const draw_state::Blend, floats: bool, second: bool, refused: *mut draw_state::Refusal) {
+pub unsafe extern "C" fn arcturus_rs_blend_check(b: *const draw_state::Blend, floats: bool, given: bool, second: bool, refused: *mut draw_state::Refusal) {
     // SAFETY: the caller's word.
-    unsafe { refused.write(draw_state::blend(&*b, floats, second).err().unwrap_or(draw_state::Refusal::NONE)) }
+    unsafe { refused.write(draw_state::blend(&*b, floats, given, second).err().unwrap_or(draw_state::Refusal::NONE)) }
 }
 
 /// [`draw_buffers::fetch`]: what refused it in `refused`, [`draw_buffers::Refusal::NONE`] where nothing did.
@@ -2654,11 +2672,13 @@ mod tests {
         assert_eq!(size_of::<crate::dispatch_packets::Dispatch>(), 192);
         assert_eq!((size_of::<crate::stage_state::State>(), size_of::<crate::stage_state::Private>(), size_of::<crate::stage_state::Refusal>()), (80, 24, 56));
         assert_eq!(crate::stage_state::What::Private as u32, 17);
+        assert_eq!((size_of::<crate::pass_state::Attachment>(), size_of::<crate::pass_state::State>(), size_of::<crate::pass_state::Window>()), (52, 32, 12));
+        assert_eq!((size_of::<crate::pass_state::Refusal>(), crate::pass_state::What::StencilStore as u32), (8, 14));
         assert_eq!((size_of::<crate::texture_state::Asked>(), size_of::<crate::texture_state::Bound>(), size_of::<crate::texture_state::Refusal>()), (11, 16, 56));
         assert_eq!(crate::texture_state::What::Unmapped as u32, 6);
         assert_eq!((size_of::<crate::dispatch_state::State>(), size_of::<crate::dispatch_state::Refusal>(), crate::dispatch_state::What::Shared as u32), (44, 56, 6));
         assert_eq!((size_of::<crate::draw_state::State>(), size_of::<crate::draw_state::Window>(), size_of::<crate::draw_state::Refusal>()), (200, 40, 56));
-        assert_eq!((size_of::<crate::draw_state::Blend>(), crate::draw_state::What::NoSecond as u32), (32, 25));
+        assert_eq!((size_of::<crate::draw_state::Blend>(), crate::draw_state::What::Other as u32), (32, 26));
         assert_eq!((size_of::<crate::draw_buffers::Bound>(), size_of::<crate::draw_buffers::Stage>(), size_of::<crate::draw_buffers::Vertices>()), (40, 104, 64));
         assert_eq!((size_of::<crate::draw_buffers::Draw>(), size_of::<crate::draw_buffers::Taken>(), size_of::<crate::draw_buffers::Refusal>()), (288, 5064, 56));
         assert_eq!((size_of::<crate::draw_buffers::Descriptor>(), crate::draw_buffers::What::NoBases as u32), (744, 25));

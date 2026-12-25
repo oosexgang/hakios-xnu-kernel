@@ -48,6 +48,11 @@ struct Refusal;
 namespace clears {
 struct Channels;      // (clears.hpp)
 }
+namespace pass_state {
+struct State;         // (pass_state.hpp)
+struct Window;
+struct Refusal;
+}  // namespace pass_state
 namespace texture_state {
 struct Bound;         // (texture_state.hpp)
 struct Refusal;
@@ -280,6 +285,8 @@ void arcturus_rs_stage_check(const arcturus::engine::stage_state::State* s, arct
 void arcturus_rs_private_check(const arcturus::engine::stage_state::Private* p, arcturus::engine::stage_state::Refusal* refused);
 // clears.hpp's
 void arcturus_rs_clear_colour(arcturus::engine::clears::Channels of, const double* from, double* to);
+// pass_state.hpp's, the answer in REFUSED
+void arcturus_rs_pass_check(const arcturus::engine::pass_state::State* s, arcturus::engine::pass_state::Window* window, arcturus::engine::pass_state::Refusal* refused);
 // texture_state.hpp's, the answer in REFUSED
 void arcturus_rs_texture_check(const arcturus::engine::KernelTexture* asked, uint32_t at, const arcturus::engine::texture_state::Bound* bound,
                                arcturus::engine::texture_state::Refusal* refused);
@@ -287,7 +294,7 @@ void arcturus_rs_texture_check(const arcturus::engine::KernelTexture* asked, uin
 void arcturus_rs_dispatch_check(const arcturus::engine::dispatch_state::State* s, arcturus::engine::dispatch_state::Refusal* refused);
 // draw_state.hpp's, one for one, the answer in REFUSED
 void arcturus_rs_draw_check(const arcturus::engine::draw_state::State* s, arcturus::engine::draw_state::Window* window, arcturus::engine::draw_state::Refusal* refused);
-void arcturus_rs_blend_check(const arcturus::engine::ColorBlend* b, bool floats, bool second, arcturus::engine::draw_state::Refusal* refused);
+void arcturus_rs_blend_check(const arcturus::engine::ColorBlend* b, bool floats, bool given, bool second, arcturus::engine::draw_state::Refusal* refused);
 // draw_buffers.hpp's, one for one, the answer in REFUSED
 void arcturus_rs_draw_fetch(const arcturus::engine::draw_buffers::Vertices* v, arcturus::engine::draw_packets::VertexFetch* fetch, arcturus::engine::draw_buffers::Refusal* refused);
 void arcturus_rs_dispatch_constants(const arcturus::engine::draw_buffers::Stage* s, arcturus::engine::draw_buffers::Constants* out, uint32_t* words,
