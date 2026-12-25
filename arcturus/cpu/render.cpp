@@ -4,13 +4,12 @@
 //
 // A pass is run in two steps. First each draw's vertices, in batches of 32 on every worker, clipped and set up as
 // triangles, each listed in the tiles of 64 x 64 pixels it reaches. Then the tiles, each by one worker, its triangles in
-// the order they were drawn: coverage in blocks of 8 x 4 pixels (32 lanes), the depth and stencil tests, the fragment
-// stage over eight quads at a time, the blend. Two tiles share no pixel, so nothing is locked.
+// the order they were drawn (cpu/tile.hpp): coverage in blocks of 8 x 4 pixels (32 lanes), the depth and stencil tests, the
+// fragment stage over eight quads at a time, the blend. Two tiles share no pixel, so nothing is locked.
 //
 // Positions are snapped to 1/256 of a pixel and the edges are whole numbers, so two triangles that share an edge cover
 // each pixel along it once. Rules not Metal's own are its neighbours': a sample on an edge belongs to the triangle whose
 // top or left edge that is; the first vertex provokes.
-#include <time.h>
 #include <mutex>
 #include <numeric>
 #include <set>
@@ -29,10 +28,9 @@
 #include "cpu/blit.hpp"
 #include "cpu/cover.hpp"
 #include "cpu/depth.hpp"
-#include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
 #include "cpu/target.hpp"
-#include "core/half.hpp"
+#include "cpu/tile.hpp"
 #include "core/job_checks.hpp"
 #include "core/refusal.hpp"
 #include "core/render_shared.hpp"
@@ -42,13 +40,11 @@ namespace arcturus::engine::cpu {
 
 namespace {
 
-typedef float __attribute__((may_alias)) f32;
-typedef uint32_t Lanes[kLanes];
-using target::Target, target::Wash;
+using target::Target;
 
 #define LANES for (uint32_t i = 0; i < kLanes; i++)
 
-using cover::kAt, cover::kTile;
+using cover::kTile;
 constexpr uint32_t kAttributeLanes = 4 * kMaxVertexAttributes;
 constexpr uint32_t kVaryingWords = 4 * kMaxVaryings;
 
@@ -407,6 +403,7 @@ struct DrawJob {
     Words<float> position, distances, sizes, varyings;
     Words<uint32_t> primitives;    // the vertices of each, SIDES a primitive
     std::vector<Piece> pieces;
+    tile::Draw look{};             // what the tiles are told of it
 
     bool geometry();               // false: nothing of it can be seen
     void shade(uint32_t instances, const uint32_t* vertices, uint32_t firstVertex, uint32_t vertexCount, uint32_t baseVertex, uint32_t baseInstance);
@@ -585,9 +582,7 @@ bool DrawJob::geometry() {
 
 // --- a pass's tiles -------------------------------------------------------------------------------------------------------------------------
 
-struct PassJob {
-    Target color[kMaxColorOutputs], depth, stencil;
-    uint32_t width = 0, height = 0, samples = 1;
+struct PassJob : tile::Pass {
     uint32_t clears = 0;            // the attachments cleared as it begins; 8 the depth's bit, 9 the stencil's
     double clearColors[kMaxColorOutputs][4] = {};
     float clearDepth = 1;
@@ -599,423 +594,38 @@ struct PassJob {
     void run();
 };
 
-struct FragmentRoom {
-    Room<uint32_t> slots;
-    Room<uint8_t> scratch;
-};
-
-// the quads of one tile waiting for their fragment stage, and all it works with
-class Painter {
-public:
-    Painter(const PassJob& pass, FragmentRoom& room) : p_(pass), room_(room) {
-        memset(systems_, 0, sizeof systems_);
-        memset(outputs_, 0, sizeof outputs_);
-        memset(targets_, 0, sizeof targets_);
-        LANES systems_[kSysLane][i] = i;
-        LANES systems_[kSysLanes][i] = kLanes;
+// what the tiles need to know of D in this pass
+tile::Draw lookOf(const PassJob& p, const DrawJob& j) {
+    using tile::Draw;
+    const Draw::Bits none = 0;
+    const auto bit = [&](bool on, Draw::Bits b) { return on ? b : none; };
+    Draw d{};
+    d.words = j.fs->words.data(), d.env = &j.fsEnv;
+    d.varyings = j.fs->varyings.data(), d.varyingCount = j.fs->varyings.size(), d.systems = j.fs->systems;
+    d.counter = reinterpret_cast<uint64_t*>(j.counter), d.name = j.name;
+    for (uint32_t k = 0; k < kMaxColorOutputs; k++) {
+        d.blend[k] = j.blend[k];
+        if ((j.written >> k & 1) && p.color[k].data != nullptr && j.blend[k].channels != 0) d.lands |= 1u << k;
     }
-    void tile(uint32_t tx, uint32_t ty, const std::pair<const DrawJob*, const Tri*>* list, size_t count) {
-        x0_ = int32_t(tx * kTile), y0_ = int32_t(ty * kTile);
-        const bool watched = load::byProgram.load(std::memory_order_relaxed);
-        if (watched) since_ = nanoseconds(), shaded_ = 0;
-        uint32_t under = 0;
-        const size_t cover_from = short_ ? covering(list, count, &under) : 0;
-        for (size_t i = 0; i < count; i++) {
-            if (i < cover_from && list[i].first->onlyColours && (list[i].first->written & ~under) == 0) continue;
-            if (list[i].first != d_) {
-                flush();
-                if (watched) spent();
-                take(list[i].first);
-            }
-            const Tri& t = *list[i].second;
-            if (t.square != 0 || !washes_ || !washed(t)) cover(t);
-        }
-        flush();
-        if (watched) spent();
-    }
-
-private:
-    // The first of the last triangles in LIST that paint this tile over, whole and opaque (a screen's picture over the last
-    // one's, a window over the wallpaper); UNDER: the colours they do it to. Nobody need draw there what comes before them.
-    // 0: none do.
-    size_t covering(const std::pair<const DrawJob*, const Tri*>* list, size_t count, uint32_t* under) const {
-        if (p_.samples != 1) return 0;
-        const cover::Rect all{x0_, y0_, std::min<int32_t>(x0_ + int32_t(kTile), int32_t(p_.width)), std::min<int32_t>(y0_ + int32_t(kTile), int32_t(p_.height))};
-        // the edges of T that do not have the whole tile on their inner side; 8: it does not reach all of it
-        auto open = [&](const Tri& t) {
-            return t.square != 0 || t.x0 > all.x0 || t.y0 > all.y0 || t.x1 < all.x1 || t.y1 < all.y1 ? 8u : cover::open(t, all);
-        };
-        for (size_t i = count; i-- > 1;) {
-            const DrawJob& d = *list[i].first;
-            if (d.hides == 0) continue;
-            size_t first = 0;
-            const uint32_t mine = open(*list[i].second);
-            if (mine == 0) {
-                first = i;
-            } else if ((mine == 1 || mine == 2 || mine == 4) && list[i - 1].first == &d) {
-                // the two halves of a layer: the edge between them is one, and what is not inside it for one is for the other
-                const uint32_t other = open(*list[i - 1].second);
-                if (other != 1 && other != 2 && other != 4) continue;
-                const Tri &s = *list[i].second, &t = *list[i - 1].second;
-                const uint32_t j = uint32_t(__builtin_ctz(mine)), k = uint32_t(__builtin_ctz(other));
-                if (s.a[j] != -t.a[k] || s.b[j] != -t.b[k] || s.c[j] + t.c[k] < -1) continue;
-                first = i - 1;
-            }
-            if (first == 0) continue;
-            // (a stage under them that reads what is there, and has to run, would read what was left out)
-            bool none = true, reads = false;
-            for (size_t n = 0; n < first; n++) {
-                const DrawJob& x = *list[n].first;
-                if (x.onlyColours && (x.written & ~d.hides) == 0) continue;
-                none = false, reads = reads || x.fetchesTarget;
-            }
-            if (!none && reads) continue;
-            *under = d.hides;
-            return first;
-        }
-        return 0;
-    }
-    static uint64_t nanoseconds() {
-        timespec t{};
-        clock_gettime(CLOCK_MONOTONIC, &t);
-        return uint64_t(t.tv_sec) * 1000000000 + uint64_t(t.tv_nsec);
-    }
-    void spent() {
-        const uint64_t t = nanoseconds();
-        if (d_ != nullptr) load::took(d_->name, t - since_, shaded_);
-        since_ = t, shaded_ = 0;
-    }
-    uint64_t since_ = 0, shaded_ = 0;
-
-    void take(const DrawJob* d) {
-        d_ = d;
-        const ProgramHeader& h = d->fs->header();
-        batch_ = Batch{};
-        batch_.words = d->fs->words.data();
-        batch_.slots = room_.slots.take(size_t(h.slots) * kLanes);
-        batch_.scratch = room_.scratch.take(size_t(h.scratchBytes) * kLanes + 64);
-        batch_.env = &d->fsEnv;
-        batch_.system = systems_;
-        batch_.outputs = outputs_;
-        batch_.targets = targets_;
-        batch_.bary1 = v_.correct[0], batch_.bary2 = v_.correct[1];
-        batch_.line1 = v_.line[0], batch_.line2 = v_.line[1];
-        for (uint32_t i = 0; i < 4; i++) batch_.baryDx[i] = v_.right[i], batch_.baryDy[i] = v_.down[i];
-        runPreamble(batch_);
-
-        // whether a triangle of one colour may be laid down as one: nothing is asked of a pixel but that it is covered
-        asked_ = asked(p_, d->d);
-        washes_ = short_ && d->fs->steady && p_.samples == 1 && d->counter == nullptr && !d->dual && !d->writesDepth && !d->writesMask && !d->toCoverage && d->toOne == 0 && asked_.is == 0;
-        for (uint32_t k = 0; k < kMaxColorOutputs && washes_; k++) {
-            wash_[k].made = false;
-            if (writes(k)) washes_ = target::washes(p_.color[k], d->blend[k]);
-        }
-        ran_ = false;
-    }
-    bool writes(uint32_t k) const { return (d_->written >> k & 1) != 0 && p_.color[k].data != nullptr && d_->blend[k].channels != 0; }
-
-    // T of one colour, laid over what it covers of this tile; false, and nothing done, when its colour is not one or it is too small
-    bool washed(const Tri& t) {
-        const cover::Rect r = within(t);
-        if (r.empty()) return true;
-        if ((r.x1 - r.x0) * (r.y1 - r.y0) < 256) return false;
-        for (uint32_t v : d_->fs->varyings) {
-            const uint32_t a = bitsOf(t.at[0][v]);
-            // (no number, an infinity and -0 do not come out of the plane's equation as they went in)
-            if (a != bitsOf(t.at[1][v]) || a != bitsOf(t.at[2][v]) || a != bitsOf(t.flat[v]) || (a & 0x7f800000u) == 0x7f800000u || a == 0x80000000u) return false;
-        }
-        flush();
-        if (!ran_ || !d_->fs->varyings.empty()) {
-            for (uint32_t q = 0; q < kQuads; q++) batch_.quads[q] = VaryingSource{t.at[0], t.at[1], t.at[2], t.flat};
-            memset(v_.line, 0, sizeof v_.line);
-            memset(v_.correct, 0, sizeof v_.correct);
-            batch_.active = batch_.covered = ~0u;
-            batch_.one = true;
-            start(batch_);
-            while (engine::cpu::run(batch_)) {}
-            ran_ = true;
-        }
-        for (uint32_t k = 0; k < kMaxColorOutputs; k++) {
-            if (!writes(k)) continue;
-            const uint32_t (*color)[kLanes] = &outputs_[kOutColors + 4 * k];
-            Wash& w = wash_[k];
-            if (!w.made || w.key[0] != color[0][0] || w.key[1] != color[1][0] || w.key[2] != color[2][0] || w.key[3] != color[3][0]) {
-                target::mix(p_.color[k], d_->blend[k], color, &w);
-            }
-        }
-        auto lay = [&](int32_t x, int32_t y, int32_t width, int32_t height) {
-            for (uint32_t k = 0; k < kMaxColorOutputs; k++) {
-                if (!writes(k)) continue;
-                target::wash(p_.color[k], wash_[k], cover::Rect{x, y, x + width, y + height});
-            }
-        };
-        cover::Run runs[kTile];
-        if (cover::runs(t, r, runs)) {
-            lay(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-            return true;
-        }
-        for (int32_t y = r.y0; y < r.y1; y++) {
-            const cover::Run& run = runs[y - r.y0];
-            if (run.from < run.to) lay(run.from, y, run.to - run.from, 1);
-        }
-        return true;
-    }
-    // the pixels of this tile T may reach
-    cover::Rect within(const Tri& t) const {
-        return cover::Rect{std::max(t.x0, x0_), std::max(t.y0, y0_), std::min(t.x1, x0_ + int32_t(kTile)), std::min(t.y1, y0_ + int32_t(kTile))};
-    }
-
-    // T's pixels in this tile, eight by four at a time
-    void cover(const Tri& t) {
-        const cover::Rect r = within(t);
-        if (r.empty()) return;
-        const uint32_t count = cover::blocks(t, r, p_.samples, blocks_);
-        uint32_t left = count;
-        if (short_ && p_.samples == 1) {
-            // a block whole: its lanes are rows of pixels. (Two blocks of one triangle share no pixel, so those cut by an
-            // edge may wait for the end; what other triangles left waiting may not)
-            left = 0;
-            for (uint32_t i = 0; i < count; i++) {
-                if (blocks_[i].hit[0] != ~0u) {
-                    blocks_[left++] = blocks_[i];
-                    continue;
-                }
-                if (q_.count != 0) flush();
-                block(t, blocks_[i].x, blocks_[i].y);
-            }
-        }
-        for (uint32_t i = 0; i < left; i++) push(t, blocks_[i]);
-    }
-    void block(const Tri& t, int32_t bx, int32_t by) {
-        for (uint32_t q = 0; q < kQuads; q++) q_.x[q] = bx + int32_t(q & 3) * 2, q_.y[q] = by + int32_t(q >> 2) * 2, q_.tri[q] = &t;
-        q_.count = kQuads;
-        cover_[0] = ~0u;
-        q_.whole = 1;
-        flush();
-        q_.whole = 0;
-    }
-    void push(const Tri& t, const cover::Block& b) {
-        const uint32_t any = b.hit[0] | b.hit[1] | b.hit[2] | b.hit[3];
-        for (uint32_t q = 0; q < kQuads; q++) {
-            if ((any >> (4 * q) & 15) == 0) continue;
-            const int32_t x = b.x + int32_t(q & 3) * 2, y = b.y + int32_t(q >> 2) * 2;
-            // (the same pixels again: what is waiting goes first, or the blend would take both against the old value)
-            for (uint32_t k = 0; k < q_.count; k++) {
-                if (q_.x[k] == x && q_.y[k] == y) {
-                    flush();
-                    break;
-                }
-            }
-            q_.x[q_.count] = x, q_.y[q_.count] = y, q_.tri[q_.count] = &t;
-            for (uint32_t s = 0; s < p_.samples; s++) cover_[s] |= (b.hit[s] >> (4 * q) & 15) << (4 * q_.count);
-            if (++q_.count == kQuads) flush();
-        }
-    }
-
-    // the lines at SX, SY of each pixel, where they may be from the test of the depth, or are for the stage that runs next
-    void lines(float sx, float sy) {
-        if (lined_ && lineX_ == sx && lineY_ == sy) return;
-        pixels::lines(q_, sx, sy, &v_);
-        lined_ = true, lineX_ = sx, lineY_ = sy;
-    }
-    void depthsAt(float sx, float sy, float* z) {
-        lines(sx, sy);
-        const Viewport& v = d_->d.viewport;
-        pixels::depths(q_, v_, float(std::min(v.znear, v.zfar)), float(std::max(v.znear, v.zfar)), z);
-    }
-
-    // the depth and the stencil test of sample S at the lanes of MASK: those that pass, and what is written meanwhile
-    uint32_t test(uint32_t s, uint32_t mask, const float* z) const {
-        return asked_.is == 0 ? mask : target::test(p_.depth, p_.stencil, asked_, d_->d.depth.write, q_, p_.samples, s, mask, z);
-    }
-    static depth::Tests asked(const PassJob& p, const Draw& d) {
-        depth::Tests t{};
-        if (p.depth.data != nullptr && (d.depth.compare != 7 || d.depth.write)) t.is |= depth::Tests::kDepth;
-        if (p.stencil.data != nullptr && d.stencil.enabled) t.is |= depth::Tests::kStencil;
-        t.compare = d.depth.compare;
-        auto face = [](const StencilFace& f, uint32_t reference) {
-            return depth::Face{f.compare, {f.stencilFail, f.depthFail, f.pass}, f.readMask, f.writeMask, reference};
-        };
-        t.faces[0] = face(d.stencil.front, d.stencil.frontReference), t.faces[1] = face(d.stencil.back, d.stencil.backReference);
-        return t;
-    }
-
-    void flush() {
-        if (q_.count == 0) return;
-        const DrawJob& d = *d_;
-        uint32_t cover[4];
-        memcpy(cover, cover_, sizeof cover);
-        if (d.early) {
-            alignas(64) float z[kLanes] = {};
-            for (uint32_t s = 0; s < p_.samples; s++) {
-                if (cover[s] == 0 || asked_.is == 0) continue;
-                depthsAt(float(kAt[p_.samples][s][0]) / 16.0f, float(kAt[p_.samples][s][1]) / 16.0f, z);
-                cover[s] = test(s, cover[s], z);
-            }
-            count(cover);
-        }
-        if (!d.perSample) {
-            shade(cover, 0, p_.samples);
-        } else {
-            for (uint32_t s = 0; s < p_.samples; s++) {
-                uint32_t one[4] = {};
-                one[s] = cover[s];
-                shade(one, s, s + 1);
-            }
-        }
-        q_.count = 0;
-        lined_ = false;
-        memset(cover_, 0, sizeof cover_);
-    }
-    void count(const uint32_t* cover) const {
-        if (d_->counter == nullptr) return;
-        uint64_t seen = 0;
-        for (uint32_t s = 0; s < p_.samples; s++) seen += uint32_t(__builtin_popcount(cover[s]));
-        if (seen != 0) __atomic_fetch_add(reinterpret_cast<uint64_t*>(d_->counter), seen, __ATOMIC_RELAXED);
-    }
-
-    // the fragment stage once over the waiting quads, for samples FROM to TO, and what it leaves written
-    void shade(uint32_t cover[4], uint32_t from, uint32_t to) {
-        const DrawJob& d = *d_;
-        uint32_t any = 0;
-        for (uint32_t s = from; s < to; s++) any |= cover[s];
-        if (any == 0) return;
-        shaded_ += uint32_t(__builtin_popcount(any));
-        const bool single = to - from == 1 && p_.samples > 1;   // (a stage run once a sample is at that sample)
-        const float px = single ? float(kAt[p_.samples][from][0]) / 16.0f : 0.5f, py = single ? float(kAt[p_.samples][from][1]) / 16.0f : 0.5f;
-        // the quads with a pixel left run whole: their other lanes are there for the differences
-        uint32_t quads = any | (any >> 1 & 0x55555555);
-        quads = (quads | (quads >> 2 & 0x33333333)) & 0x11111111;
-        const uint32_t active = quads * 15;
-        lines(px, py);
-        batch_.one = q_.whole != 0;
-        // (nothing to correct for, and nobody who asks for 1 / w)
-        const bool level = q_.whole != 0 && q_.tri[0]->level != 0 && !d.fs->moves && !d.fs->reads(kSysFragW);
-        if (level) {
-            memcpy(v_.correct, v_.line, sizeof v_.correct);
-        } else {
-            pixels::correct(q_, d.fs->moves, &v_);
-        }
-        for (uint32_t q = 0; q < q_.count; q++) {
-            const Tri& t = *q_.tri[q];
-            batch_.quads[q] = VaryingSource{t.at[0], t.at[1], t.at[2], t.flat};
-        }
-        if (d.fs->systems != 0) systems(px, py, cover, from, to, any);
-        if (d.fetchesTarget) {
-            for (uint32_t k = 0; k < kMaxColorOutputs; k++) {
-                if (p_.color[k].data == nullptr) continue;
-                target::held(p_.color[k], q_, p_.samples, from, inside(active), &targets_[4 * k]);
-            }
-        }
-        batch_.active = active;
-        batch_.covered = any;
-        start(batch_);
-        while (engine::cpu::run(batch_)) {}
-        const uint32_t live = ~batch_.killed;
-        for (uint32_t s = from; s < to; s++) {
-            cover[s] &= live;
-            if (d.writesMask) {
-                uint32_t keep = 0;
-                LANES keep |= (outputs_[kOutSampleMask][i] >> s & 1) << i;
-                cover[s] &= keep;
-            }
-            if (d.toCoverage) {
-                // (sample S is one of the round(alpha x samples) drawn; an alpha that is no number draws none)
-                const f32* alpha = reinterpret_cast<const f32*>(outputs_[kOutColors + 3]);
-                uint32_t keep = 0;
-                LANES keep |= uint32_t(alpha[i] * float(p_.samples) >= float(s) + 0.5f) << i;
-                cover[s] &= keep;
-            }
-        }
-        for (uint32_t m = d.toOne; m != 0; m &= m - 1) {
-            f32* alpha = reinterpret_cast<f32*>(outputs_[kOutColors + 4 * uint32_t(__builtin_ctz(m)) + 3]);
-            LANES alpha[i] = 1.0f;
-        }
-        if (!d.early) {
-            alignas(64) float z[kLanes] = {};
-            for (uint32_t s = from; s < to; s++) {
-                if (cover[s] == 0 || asked_.is == 0) continue;
-                if (d.writesDepth) {
-                    const Viewport& v = d.d.viewport;
-                    const float lo = float(std::min(v.znear, v.zfar)), hi = float(std::max(v.znear, v.zfar));
-                    const f32* o = reinterpret_cast<const f32*>(outputs_[kOutDepth]);
-                    LANES z[i] = std::min(std::max(o[i], lo), hi);
-                } else {
-                    depthsAt(float(kAt[p_.samples][s][0]) / 16.0f, float(kAt[p_.samples][s][1]) / 16.0f, z);
-                }
-                cover[s] = test(s, cover[s], z);
-            }
-            uint32_t seen[4] = {};
-            for (uint32_t s = from; s < to; s++) seen[s] = cover[s];
-            count(seen);
-        }
-        for (uint32_t k = 0; k < kMaxColorOutputs; k++) {
-            if ((d.written >> k & 1) == 0 || p_.color[k].data == nullptr || d.blend[k].channels == 0) continue;
-            for (uint32_t s = from; s < to; s++) {
-                if (cover[s] == 0) continue;
-                target::lay(p_.color[k], d.blend[k], q_, p_.samples, s, cover[s], &outputs_[kOutColors + 4 * k], d.dual ? &outputs_[kOutDualSource] : nullptr);
-            }
-        }
-    }
-    // of the lanes of MASK, those whose pixel the window has: a quad at the edge of an odd window has helpers outside it
-    uint32_t inside(uint32_t mask) const {
-        uint32_t in = 0;
-        for (uint32_t i = 0; i < 4 * q_.count; i++) {
-            in |= uint32_t(q_.x[i >> 2] + int32_t(i & 1) < int32_t(p_.width) && q_.y[i >> 2] + int32_t(i >> 1 & 1) < int32_t(p_.height)) << i;
-        }
-        return mask & in;
-    }
-    void systems(float px, float py, const uint32_t* cover, uint32_t from, uint32_t to, uint32_t any) {
-        const Code& c = *d_->fs;
-        auto floats = [&](System s) { return reinterpret_cast<f32*>(systems_[s]); };
-        const uint32_t count = 4 * q_.count;
-        if (c.reads(kSysFragX)) for (uint32_t i = 0; i < count; i++) floats(kSysFragX)[i] = float(q_.x[i >> 2] + int32_t(i & 1)) + px;
-        if (c.reads(kSysFragY)) for (uint32_t i = 0; i < count; i++) floats(kSysFragY)[i] = float(q_.y[i >> 2] + int32_t(i >> 1 & 1)) + py;
-        if (c.reads(kSysFragZ)) depthsAt(px, py, reinterpret_cast<float*>(systems_[kSysFragZ]));
-        if (c.reads(kSysFragW)) memcpy(systems_[kSysFragW], v_.w, sizeof v_.w);
-        if (c.reads(kSysFrontFace)) for (uint32_t i = 0; i < count; i++) systems_[kSysFrontFace][i] = q_.tri[i >> 2]->front ? ~0u : 0;
-        if (c.reads(kSysPrimitiveId)) for (uint32_t i = 0; i < count; i++) systems_[kSysPrimitiveId][i] = q_.tri[i >> 2]->primitive;
-        if (c.reads(kSysSampleId)) LANES systems_[kSysSampleId][i] = from;
-        if (c.reads(kSysSampleMaskIn)) {
-            LANES {
-                uint32_t m = 0;
-                for (uint32_t s = from; s < to; s++) m |= (cover[s] >> i & 1) << s;
-                systems_[kSysSampleMaskIn][i] = m;
-            }
-        }
-        if (c.reads(kSysHelper)) LANES systems_[kSysHelper][i] = any >> i & 1 ? 0 : ~0u;
-        if (c.reads(kSysPointX) || c.reads(kSysPointY)) {
-            for (uint32_t i = 0; i < count; i++) {
-                const Tri& t = *q_.tri[i >> 2];
-                const float side = t.square != 0 ? t.square : 1.0f;
-                floats(kSysPointX)[i] = t.square == 0 ? 0 : (float(q_.x[i >> 2] + int32_t(i & 1)) + px - t.ox) / side;
-                floats(kSysPointY)[i] = t.square == 0 ? 0 : (float(q_.y[i >> 2] + int32_t(i >> 1 & 1)) + py - t.oy) / side;
-            }
-        }
-        if (c.reads(kSysBaryX)) for (uint32_t i = 0; i < count; i++) floats(kSysBaryX)[i] = 1 - v_.correct[0][i] - v_.correct[1][i];
-        if (c.reads(kSysBaryY)) memcpy(systems_[kSysBaryY], v_.correct[0], sizeof v_.correct[0]);
-        if (c.reads(kSysBaryZ)) memcpy(systems_[kSysBaryZ], v_.correct[1], sizeof v_.correct[1]);
-    }
-
-    const PassJob& p_;
-    FragmentRoom& room_;
-    const DrawJob* d_ = nullptr;
-    int32_t x0_ = 0, y0_ = 0;
-    pixels::Quads q_ = {};          // what waits; `whole` when all of it is covered too
-    pixels::Values v_ = {};
-    const bool short_ = shortWays();
-    depth::Tests asked_ = {};      // the draw's depth and stencil test, or that it writes the depth
-    bool washes_ = false, ran_ = false;
-    bool lined_ = false;           // v_.line is of what waits, at lineX_ and lineY_ of a pixel
-    float lineX_ = 0, lineY_ = 0;
-    Wash wash_[kMaxColorOutputs];
-    uint32_t cover_[4] = {};
-    cover::Block blocks_[cover::kMostBlocks] = {};
-    Batch batch_;
-    alignas(64) uint32_t systems_[kSystemCount][kLanes];
-    alignas(64) uint32_t outputs_[kMaxFragmentOutputs][kLanes];
-    alignas(64) uint32_t targets_[4 * kMaxColorOutputs][kLanes];
-};
+    const auto& [depth, stencil] = std::tie(j.d.depth, j.d.stencil);
+    if (p.depth.data != nullptr && (depth.compare != 7 || depth.write)) d.tests.is |= depth::Tests::kDepth;
+    if (p.stencil.data != nullptr && stencil.enabled) d.tests.is |= depth::Tests::kStencil;
+    d.tests.compare = depth.compare;
+    auto face = [](const StencilFace& f, uint32_t reference) {
+        return depth::Face{f.compare, {f.stencilFail, f.depthFail, f.pass}, f.readMask, f.writeMask, reference};
+    };
+    d.tests.faces[0] = face(stencil.front, stencil.frontReference), d.tests.faces[1] = face(stencil.back, stencil.backReference);
+    d.low = float(std::min(j.d.viewport.znear, j.d.viewport.zfar)), d.high = float(std::max(j.d.viewport.znear, j.d.viewport.zfar));
+    d.toOne = j.toOne, d.hides = j.hides;
+    d.is = bit(j.dual, Draw::kDual) | bit(j.writesDepth, Draw::kWritesDepth) | bit(j.writesMask, Draw::kWritesMask) | bit(j.early, Draw::kEarly) | bit(j.fetchesTarget, Draw::kFetches) |
+           bit(j.perSample, Draw::kPerSample) | bit(j.toCoverage, Draw::kToCoverage) | bit(j.onlyColours, Draw::kOnlyColours) | bit(j.fs->moves, Draw::kMoves) | bit(depth.write, Draw::kKeepsDepth);
+    // a triangle of one colour may be laid down as one where nothing is asked of a pixel but that it is covered
+    bool washes = p.shortWays && j.fs->steady && p.samples == 1 && d.counter == nullptr && d.toOne == 0 && d.tests.is == 0 &&
+                  (d.is & (Draw::kDual | Draw::kWritesDepth | Draw::kWritesMask | Draw::kToCoverage)) == 0;
+    for (uint32_t k = 0; k < kMaxColorOutputs && washes; k++) washes = (d.lands >> k & 1) == 0 || target::washes(p.color[k], d.blend[k]);
+    d.is |= bit(washes, Draw::kWashes);
+    return d;
+}
 
 void PassJob::run() {
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
@@ -1027,7 +637,9 @@ void PassJob::run() {
     if ((clears >> 9 & 1) && stencil.data != nullptr) fillRect(stencil.data, stencil.pitch, stencil.width * samples, stencil.height, &clearStencil, 1);
 
     const uint32_t across = (width + kTile - 1) / kTile, down = (height + kTile - 1) / kTile;
-    std::vector<std::vector<std::pair<const DrawJob*, const Tri*>>> bins(size_t(across) * down);
+    std::vector<std::vector<tile::Item>> bins(size_t(across) * down);
+    size_t slots = 0, scratch = 0;  // the most any stage in them needs
+    shortWays = cpu::shortWays(), watched = load::byProgram.load(std::memory_order_relaxed);
     size_t waiting = 0, first = 0;
     static std::atomic<uint64_t> serials{0};
     auto tiles = [&](size_t end) {
@@ -1038,10 +650,10 @@ void PassJob::run() {
         // (the fullest first: the last to finish is then a small one)
         std::sort(used.begin(), used.end(), [&](uint32_t a, uint32_t b) { return bins[a].size() != bins[b].size() ? bins[a].size() > bins[b].size() : a < b; });
         parallel(uint32_t(used.size()), [&](uint32_t i, uint32_t) {
-            static thread_local FragmentRoom room;
-            Painter painter(*this, room);
+            static thread_local Room<uint32_t> words;
+            static thread_local Room<uint8_t> bytes;
             const auto& bin = bins[used[i]];
-            painter.tile(used[i] % across, used[i] / across, bin.data(), bin.size());
+            tile::paint(*this, used[i] % across, used[i] / across, bin.data(), bin.size(), tile::Room{words.take(slots), bytes.take(scratch)});
         });
         for (auto& b : bins) b.clear();
         for (size_t i = first; i < end; i++) {
@@ -1056,11 +668,14 @@ void PassJob::run() {
         d.serial = ++serials;
         if (d.counter != nullptr && d.d.visibilityReset) memset(d.counter, 0, 8);
         if (!d.geometry()) continue;
+        d.look = lookOf(*this, d);
+        const ProgramHeader& h = d.fs->header();
+        slots = std::max(slots, size_t(h.slots) * kLanes), scratch = std::max(scratch, size_t(h.scratchBytes) * kLanes + 64);
         for (const Piece& piece : d.pieces) {
             for (const Piece::Part& part : piece.parts) {
                 for (const Tri* t = part.tris.get(); t != part.tris.get() + part.count; t++) {
                     for (uint32_t ty = uint32_t(t->y0) / kTile; ty <= uint32_t(t->y1 - 1) / kTile; ty++) {
-                        for (uint32_t tx = uint32_t(t->x0) / kTile; tx <= uint32_t(t->x1 - 1) / kTile; tx++) bins[size_t(ty) * across + tx].emplace_back(&d, t);
+                        for (uint32_t tx = uint32_t(t->x0) / kTile; tx <= uint32_t(t->x1 - 1) / kTile; tx++) bins[size_t(ty) * across + tx].push_back({&d.look, t});
                     }
                 }
                 waiting += part.count;
