@@ -5,6 +5,7 @@
 #ifdef ARCTURUS_ENGINE_RUST
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -12,6 +13,7 @@
 #include <random>
 
 #include "core/core_rs.hpp"
+#include "adreno/draw_packets.hpp"
 #include "adreno/gmem_tiles.hpp"
 #include "core/gpu_lists.hpp"
 #include "core/layout.hpp"
@@ -422,6 +424,133 @@ TEST(rust_writes_a_passs_packets_as_cpp_does) {
         time("...within a command buffer", [](auto& s) { startCpp(s, 9, 9, 64, 0xb7); }, [](auto& s) { startRust(s, 9, 9, 64, 0xb7); });
         time("a pass's tail", [](auto& s) { tailCpp(s, 64, 0x17); }, [](auto& s) { tailRust(s, 64, 0x17); });
         time("a copy", [&](auto& s) { copyCpp(s, c, after); }, [&](auto& s) { copyRust(s, c, after); });
+    }
+}
+
+TEST(rust_writes_a_draws_packets_as_cpp_does) {
+    namespace dp = draw_packets;
+    std::mt19937_64 random(17);
+    // numbers of every size: a field cuts off what it has no room for, in both alike
+    auto word = [&] { return uint32_t(random() >> (32 + random() % 32)); };
+    auto at = [&] { return random() >> random() % 40; };
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    auto reg = [&]() -> uint32_t { return one(3) ? a6xx::kRegidNone : uint32_t(random() % 192); };
+    auto fill = [&](auto& of) { for (auto& v : of) v = std::remove_reference_t<decltype(v)>(word()); };
+    auto real = [&] { return float(int64_t(random() % 20001) - 10000) / float(1 + random() % 64); };
+
+    uint32_t wrong = 0, shared = 0;
+    size_t most = 0;
+    std::vector<uint32_t> pushed(6000);
+    fill(pushed);
+    auto some = [&](size_t up) { return dp::Span<uint32_t>{pushed.data() + random() % 64, size_t(random() % (up + 1))}; };
+    for (int round = 0; round < 60000; round++) {
+        dp::Range ranges[2][4];
+        auto shader = [&](dp::Shader& s, dp::Range* of) {
+            s.code = at(), s.privateAt = one(2) ? 0 : at();
+            s.immediates = one(3) ? dp::Span<uint32_t>{} : some(one(50) ? 2000 : 40);
+            s.ubos = {pushed.data() + random() % 64, 2 * size_t(random() % 9)};
+            s.ranges = {of, size_t(random() % 5)};
+            for (size_t i = 0; i < s.ranges.count; i++) {
+                dp::Range& r = of[i];
+                r = {}, r.from = at(), r.to = word(), r.units = uint32_t(random() % 64), r.copyAt = one(3) ? dp::kCopiesAt + 16 * uint32_t(random() % 64) : 0;
+                if (r.copyAt == 0 && one(2) && r.units != 0) r.words = {pushed.data() + random() % 64, size_t(r.units) * 4};
+            }
+            for (uint32_t* v : {&s.privatePerFiber, &s.privatePerSp, &s.instructions, &s.constants, &s.samplers, &s.buffers, &s.full, &s.half, &s.branches, &s.immediatesAt}) *v = word();
+            s.privatePerWave = one(2), s.is = uint32_t(random() % 32), s.textures = uint32_t(random() % 17), s.textureSamplers = uint32_t(random() % 17);
+        };
+        dp::Draw d;
+        shader(d.vs, ranges[0]), shader(d.fs, ranges[1]);
+
+        dp::Fragment f;
+        for (uint32_t& v : f.ij) v = reg();
+        for (uint32_t& v : f.colours) v = reg();
+        f.face = reg(), f.sample = reg(), f.sampleMask = reg(), f.coordinate = reg(), f.coordinateMask = uint32_t(random() % 16), f.depth = reg();
+        f.varyings = one(3) ? 0 : word(), f.half = word(), f.is = uint32_t(random() % 16), f.prefetches = uint32_t(random() % (kMaxSamplerPrefetch + 1));
+        for (SamplerPrefetch& p : f.prefetch) p = {uint8_t(random()), uint8_t(random()), uint8_t(random()), uint8_t(random()), uint8_t(random()), one(2), uint8_t(random() % 8), 0};
+        dp::VertexFetch v;
+        v.count = uint32_t(random() % (kMaxVertexAttributes + 1)), v.usedMask = word() & 0x7fffffff;
+        fill(v.decode), fill(v.stepRate), fill(v.dest), fill(v.size), fill(v.stride);
+        for (uint64_t& b : v.base) b = at();
+        Linkage l;
+        for (Linkage::Var& e : l.var) e = {uint8_t(random()), uint8_t(random()), uint8_t(random()), uint8_t(random())};
+        l.cnt = 1 + uint32_t(random() % std::size(l.var)), l.maxLoc = word(), l.positionLoc = word(), l.psizeLoc = one(2) ? 0xff : word(), l.mrtComponents = word();
+        fill(l.varmask), fill(l.interpMode), fill(l.psReplMode);
+        dp::Depth z{at(), one(2) ? 0 : at(), word(), word(), word(), word(), word(), word()};
+        dp::Colour colours[kMaxColorOutputs];
+        for (dp::Colour& c : colours) c = {word(), word(), word(), word(), word(), word(), word(), word(), word(), one(2) ? 0 : word()};
+        dp::Blend blends[kMaxColorOutputs];
+        for (dp::Blend& b : blends) b = {word(), word()};
+
+        d.fragment = &f, d.fetch = &v, d.link = &l, d.depth = one(3) ? nullptr : &z;
+        d.targets = uint32_t(random() % (kMaxColorOutputs + 1)), d.outputs = uint32_t(random() % (kMaxColorOutputs + 1));
+        d.colours = {colours, d.targets}, d.blends = {blends, d.targets};
+        d.blocks = one(4) ? 0xfffff : uint32_t(random()) & 0xfffff;
+        d.apart = one(2) ? 0 : uint32_t(random()) & dp::kShareable;
+        d.table = at(), d.indices = at(), d.arguments = one(2) ? 0 : at(), d.counted = one(2) ? 0 : at();
+        // (what encode lets through: finite, both sides positive, over the target somewhere)
+        d.width = 1 + uint32_t(random() % 16384), d.height = 1 + uint32_t(random() % 16384);
+        auto along = [&](double size, double& from, double& length) {
+            const double part = one(2) ? 1.0 : 1.0 / double(1 + random() % 97);
+            from = std::floor(size * double(random() % 1000) / 1000) * part, length = double(1 + random() % 20000) * part;
+            if (one(3)) from -= length / 2;
+        };
+        along(d.width, d.viewport.x, d.viewport.width), along(d.height, d.viewport.y, d.viewport.height);
+        d.viewport.znear = one(2) ? 0 : double(random() % 100) / 99, d.viewport.zfar = one(2) ? 1 : double(random() % 100) / 99;
+        d.scissor = {uint32_t(random() % 16384), uint32_t(random() % 16384), uint32_t(random() % 16384), uint32_t(random() % 16384)};
+        for (float& c : d.blendColour) c = one(20) ? -NAN : real();
+        d.biasSlope = real(), d.bias = real(), d.biasClamp = one(20) ? INFINITY : real();
+        d.is = uint32_t(random() % 16384), d.barrier = uint32_t(random() % 4), d.order = uint32_t(random() % 3), d.samples = 1u << random() % 3;
+        d.srgb = word(), d.written = word(), d.blended = word(), d.ibos = uint32_t(random() % 65), d.cull = uint32_t(random() % 3), d.winding = uint32_t(random() % 2);
+        d.vertexId = reg(), d.instanceId = reg(), d.params = one(2) ? -1 : int32_t(random() % 512), d.primitive = uint32_t(random() % 32);
+        d.count = word(), d.instances = word(), d.start = word(), d.baseInstance = word();
+        d.indexSize = 2 * uint32_t(random() % 3), d.maxIndices = word(), d.compare = uint32_t(random() % 8);
+        for (StencilFace* s : {&d.front, &d.back}) *s = {word(), word(), word(), word(), word(), one(2) ? 0 : word()};
+        d.frontReference = word(), d.backReference = word();
+
+        pm4::Stream a, b, aApart, bApart;
+        a.nop(3), b.nop(3);
+        dp::writeCpp(a, d.apart != 0 ? &aApart : nullptr, d), dp::writeRust(b, d.apart != 0 ? &bApart : nullptr, d);
+        if (a.words() != b.words() || aApart.words() != bApart.words()) {
+            if (wrong++ == 0) {
+                const bool own = a.words() != b.words();
+                const std::vector<uint32_t>&x = own ? a.words() : aApart.words(), &y = own ? b.words() : bApart.words();
+                size_t i = 0;
+                while (i < x.size() && i < y.size() && x[i] == y[i]) i++;
+                printf("  round %d, %s: %zu words and %zu, first apart at %zu", round, own ? "its own" : "the shared", x.size(), y.size(), i);
+                for (size_t n = i < 6 ? 0 : i - 6; n < i + 2 && n < x.size() && n < y.size(); n++) printf(" %08x/%08x", x[n], y[n]);
+                printf("\n");
+            }
+        }
+        shared += aApart.size() != 0, most = std::max(most, a.size() + aApart.size());
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(shared > 20000 && most > 2000);   // (more than there is room for at first, too)
+
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) {
+        dp::Fragment f;
+        f.colours[0] = 4;
+        dp::VertexFetch v;
+        v.count = 2, v.usedMask = 1;
+        Linkage l{};
+        l.cnt = 2;
+        const dp::Colour c;
+        const dp::Blend b;
+        dp::Draw d;
+        d.fragment = &f, d.fetch = &v, d.link = &l, d.targets = d.outputs = 1, d.colours = {&c, 1}, d.blends = {&b, 1};
+        d.width = d.height = 64, d.viewport = {0, 0, 64, 64, 0, 1}, d.scissor = {0, 0, 64, 64}, d.count = 3, d.instances = 1;
+        auto time = [&](const char* what, uint32_t blocks) {
+            d.blocks = blocks;
+            double took[2];
+            for (int which = 0; which < 2; which++) {
+                pm4::Stream s;
+                const auto t0 = std::chrono::steady_clock::now();
+                for (int i = 0; i < 200000; i++) s.clear(), which == 0 ? dp::writeCpp(s, nullptr, d) : dp::writeRust(s, nullptr, d);
+                took[which] = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / 200000;
+            }
+            printf("  %s: %.0f ns by C++, %.0f ns by Rust\n", what, took[0], took[1]);
+        };
+        time("a draw with all its state", 0xfffff);
+        time("...with its program's and pass's in groups", dp::kVsConstants | dp::kFsConstants | dp::kBuffers | dp::kFsTextures | dp::kVsTextures | dp::kFetch | dp::kRaster | dp::kViewport | dp::kBlending);
     }
 }
 

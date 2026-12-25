@@ -1,5 +1,6 @@
 // A draw's packets, written from numbers alone: the state its program and pass decide, the state of its own, the draw.
-// Whether the draw may be, and which buffers and textures the numbers come from, is render.cpp's.
+// Whether the draw may be, and which buffers and textures the numbers come from, is render.cpp's. In C++ (draw_packets.cpp)
+// and, with RUST=1, in Rust (rust/src/draw_packets.rs), which is then what it is.
 //
 // SPDX-License-Identifier: MIT
 #pragma once
@@ -43,6 +44,9 @@ enum Block : uint32_t {
     kViewport = 1 << 18,
     kBlending = 1 << 19,
 };
+// Those the program and the pass decide alone, so that many draws can share them: only these may be written apart. The
+// rest reads the draw's table or its own numbers.
+constexpr uint32_t kShareable = 2 * kFsCode - 1;
 
 // Where in the draw's table its descriptors are: the buffers' in kTableVsAt's part, the textures' and samplers' in
 // kTableFsAt's, and past them the constants the command processor copies there
@@ -135,7 +139,7 @@ struct Draw {
     // GRAS_SC_CNTL's order of primitives over each other
     enum Order : uint32_t { kNoOrder = 0, kOrderInTile = 1, kOrderInMemory = 2 };
 
-    uint32_t blocks = 0, apart = 0;   // of Block: which are written, and which of those apart
+    uint32_t blocks = 0, apart = 0;   // of Block: which are written, and which of those apart (of kShareable)
     uint64_t table = 0;
     Shader vs, fs;
     const Fragment* fragment = nullptr;
@@ -143,7 +147,7 @@ struct Draw {
     const Linkage* link = nullptr;   // (read by kVaryings, kFsInputs and kFsOutputs alone)
     const Depth* depth = nullptr;            // (by kDepth)
     Span<Colour> colours;                    // (by kColours and kRenderControl)
-    const Blend* blends = nullptr;           // TARGETS of them
+    Span<Blend> blends;                      // (by kBlending: TARGETS of them)
     // the indices, the words of an indirect draw, the word the samples are counted into: 0 for none
     uint64_t indices = 0, arguments = 0, counted = 0;
     Viewport viewport{};
@@ -167,6 +171,12 @@ struct Draw {
 };
 
 // D's packets at STREAM's end, the blocks named in D.apart at APART's instead (null where D names none)
-void write(pm4::Stream& stream, pm4::Stream* apart, const Draw& d);
+void writeCpp(pm4::Stream& stream, pm4::Stream* apart, const Draw& d);
+#ifdef ARCTURUS_ENGINE_RUST
+void writeRust(pm4::Stream& stream, pm4::Stream* apart, const Draw& d);
+inline void write(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) { writeRust(stream, apart, d); }
+#else
+inline void write(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) { writeCpp(stream, apart, d); }
+#endif
 
 }  // namespace arcturus::engine::draw_packets

@@ -1,8 +1,7 @@
 //! The Adreno command processor's packets (PM4) as the A6xx reads them: headers written and read back, and a stream
 //! cut into what one `CP_INDIRECT_BUFFER` takes. `adreno/pm4.hpp` says where the forms come from.
 //!
-//! [`Words`] writes packets for the encoders that are here. C++'s `Stream` writes a draw's: they are some two hundred, and
-//! a call from C++ into here for each would cost more than the packet. It moves with that encoder.
+//! [`Words`] writes packets for the encoders that are here; C++'s `Stream` for those that are not yet.
 
 /// The most registers one type-4 packet writes: its count has 7 bits, and Mesa keeps it below 0x7f.
 pub const MAX_TYPE4_COUNT: u32 = 0x7e;
@@ -127,6 +126,31 @@ impl<'a> Words<'a> {
     pub fn registers<const N: usize>(&mut self, reg: u32, values: [u32; N]) {
         const { assert!(N > 0 && N <= MAX_TYPE4_COUNT as usize) };
         self.packet(type4(reg, N as u32), values);
+    }
+    /// The same for as many `values` as there are: none is no packet, and more than one header can count are several, each
+    /// from where the one before stopped.
+    pub fn registers_all(&mut self, reg: u32, values: &[u32]) {
+        for (n, values) in (0u32..).zip(values.chunks(MAX_TYPE4_COUNT as usize)) {
+            let from = reg.wrapping_add(n * MAX_TYPE4_COUNT);
+            self.append(&[type4(from, values.len() as u32)]);
+            self.append(values);
+        }
+    }
+    /// `opcode` with `words` and `data` after it, and `zeros` more words.
+    pub fn command_with<const N: usize>(&mut self, opcode: u32, words: [u32; N], data: &[u32], zeros: usize) {
+        self.append(&[type7(opcode, (N + data.len() + zeros) as u32)]);
+        self.append(&words);
+        self.append(data);
+        if let Some(rest) = self.to.get_mut(self.len..self.len + zeros) {
+            rest.fill(0);
+        }
+        self.len += zeros;
+    }
+    fn append(&mut self, words: &[u32]) {
+        if let Some(to) = self.to.get_mut(self.len..self.len + words.len()) {
+            to.copy_from_slice(words);
+        }
+        self.len += words.len();
     }
     /// `opcode` with `words` after it.
     pub fn command<const N: usize>(&mut self, opcode: u32, words: [u32; N]) {

@@ -1192,7 +1192,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         d.depth = &depth;
     }
     d.colours = {colours, (blocks & kColours) != 0 ? numRt : 0u};
-    d.blends = blends;
+    d.blends = {blends, numRt};
     d.viewport = vp;
     d.scissor = sc;
     d.width = W;

@@ -16,6 +16,7 @@
 #include "core/gpu_lists.hpp"
 #include "core/layout.hpp"
 #include "compiler/link.hpp"
+#include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
@@ -228,6 +229,34 @@ void rowsRust(pm4::Stream& stream, const render::Rows* copies, size_t count) {
 }
 
 }  // namespace pass_packets
+
+namespace draw_packets {
+
+static_assert(sizeof(Span<Range>) == 16 && sizeof(Range) == 40 && sizeof(Shader) == 120 && sizeof(Fragment) == 132 && sizeof(VertexFetch) == 880 &&
+                  sizeof(Colour) == 40 && sizeof(Depth) == 40 && sizeof(Blend) == 8 && sizeof(Draw) == 592 && offsetof(Draw, fragment) == 256 &&
+                  offsetof(Draw, viewport) == 344 && offsetof(Draw, is) == 444 && offsetof(Draw, front) == 536,
+              "rust/src/draw_packets.rs");
+static_assert(render::kTableFbReadFlushAt == 56 && render::kFbReadFlushValue == 8 && render::kTableVisibilityAt == 96 && render::kVisibilityEndAt == 16 &&
+                  kIbosAt == 1024 && kFsTexturesAt == 4096 && kMaxDrawTextureSlots == 16 && a6xx::kLocNone == 0xff && a6xx::kInstrCacheSize == 127,
+              "rust/src/draw_packets.rs");
+
+void writeRust(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) {
+    // (kept: a draw is some 350 words, and up to 4096 of constants more)
+    static thread_local std::vector<uint32_t> own(1024), shared(1024);
+    for (;;) {
+        size_t beside = 0;
+        const size_t count = arcturus_rs_draw(own.data(), own.size(), shared.data(), shared.size(), &beside, &d);
+        if (count <= own.size() && beside <= shared.size()) {
+            stream.appendWords(own.data(), count);
+            if (beside != 0) apart->appendWords(shared.data(), beside);
+            return;
+        }
+        own.resize(std::max(own.size(), count));
+        shared.resize(std::max(shared.size(), beside));
+    }
+}
+
+}  // namespace draw_packets
 
 void pvrtc::decodeRust(const uint8_t* data, uint32_t w, uint32_t h, uint32_t bpp, uint8_t* rgba) {
     (void)arcturus_rs_pvrtc_decode(data, arcturus_rs_pvrtc_blocks_reached(w, h, bpp), w, h, bpp, rgba, size_t(w) * h);

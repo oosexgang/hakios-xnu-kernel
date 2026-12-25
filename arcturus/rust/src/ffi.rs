@@ -7,8 +7,9 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, rows, spirv, tiles, to_spirv};
+use crate::{draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, rows, spirv, tiles, to_spirv};
 use core::ffi::c_char;
+use core::marker::PhantomData;
 use core::slice;
 
 /// The process ended, through C's `abort`.
@@ -43,6 +44,28 @@ unsafe fn given_mut<'a, T>(p: *mut T, n: usize) -> &'a mut [T] {
     }
     // SAFETY: the caller's word.
     unsafe { slice::from_raw_parts_mut(p, n) }
+}
+
+/// `count` of them at `at`, as C++ hands a list over inside a struct (draw_packets.hpp: `Span`). Only C++ and
+/// [`Span::new`] make one, and both name what is there.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct Span<'a, T> {
+    at: *const T,
+    count: usize,
+    of: PhantomData<&'a [T]>,
+}
+
+impl<'a, T> Span<'a, T> {
+    /// All of `list`.
+    pub fn new(list: &'a [T]) -> Self {
+        Span { at: list.as_ptr(), count: list.len(), of: PhantomData }
+    }
+    /// The list.
+    pub fn get(&self) -> &'a [T] {
+        // SAFETY: what it was made of, which outlives it.
+        unsafe { given(self.at, self.count) }
+    }
 }
 
 /// A function of a library, as C++ takes it. The name is a place in the file, not a string that ends in a zero.
@@ -401,6 +424,28 @@ pub unsafe extern "C" fn arcturus_rs_copy(to: *mut u32, room: usize, copy: *cons
     unsafe { packets(to, room, |w| pass_packets::copy(w, &*copy, &*after)) }
 }
 
+/// [`draw_packets::write`]: how many words the draw's own packets are, and at `apart_size` how many those apart. Where
+/// either is more than its room, none of both are whole, and it is asked again with more.
+///
+/// # Safety
+/// As [`packets`], of both; `draw` and all it names are there.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_draw(
+    to: *mut u32,
+    room: usize,
+    apart: *mut u32,
+    apart_room: usize,
+    apart_size: *mut usize,
+    draw: *const draw_packets::Draw,
+) -> usize {
+    // SAFETY: the caller's word.
+    unsafe {
+        packets(to, room, |own| {
+            apart_size.write(packets(apart, apart_room, |apart| draw_packets::write(own, apart, &*draw)));
+        })
+    }
+}
+
 /// [`pass_packets::rows`]: the words written; `more` false where these are the last.
 ///
 /// # Safety
@@ -517,6 +562,14 @@ mod tests {
         assert_eq!((size_of::<crate::rows::Rows>(), size_of::<crate::pass_packets::RowsAt>()), (48, 80));
         assert_eq!((size_of::<crate::pass_packets::Surface>(), size_of::<crate::pass_packets::Settle>()), (40, 24));
         assert_eq!((size_of::<crate::pass_packets::Fill>(), size_of::<crate::pass_packets::Copy>()), (72, 144));
+        assert_eq!((size_of::<crate::draw_packets::Range>(), size_of::<crate::draw_packets::Shader>()), (40, 120));
+        assert_eq!((size_of::<crate::draw_packets::Fragment>(), size_of::<crate::draw_packets::VertexFetch>()), (132, 880));
+        assert_eq!((size_of::<crate::draw_packets::Colour>(), size_of::<crate::draw_packets::Depth>()), (40, 40));
+        assert_eq!(size_of::<crate::draw_packets::Draw>(), 592);
+        assert_eq!(core::mem::offset_of!(crate::draw_packets::Draw, fragment), 256);
+        assert_eq!(core::mem::offset_of!(crate::draw_packets::Draw, viewport), 344);
+        assert_eq!(core::mem::offset_of!(crate::draw_packets::Draw, is), 444);
+        assert_eq!(core::mem::offset_of!(crate::draw_packets::Draw, front), 536);
         assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));
         assert_eq!((size_of::<crate::to_spirv::Slot>(), size_of::<crate::spirv::Constant>()), (76, 12));
         assert_eq!((size_of::<crate::to_spirv::Options>(), size_of::<crate::to_spirv::Interface>()), (196, 56));

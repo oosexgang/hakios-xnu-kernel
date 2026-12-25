@@ -6,13 +6,15 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | Here | In place of | What |
 | --- | --- | --- |
 | `src/metallib.rs` | `core/metallib.cpp` | An Apple shader library taken apart. Its bytes come from any program, so no read may leave them |
-| `src/pm4.rs` | part of `adreno/pm4.cpp` | The Adreno's packet headers, a stream cut into what one indirect buffer takes, and the writer of the packets made here. The C++ `Stream` still writes a draw's |
+| `src/pm4.rs` | part of `adreno/pm4.cpp` | The Adreno's packet headers, a stream cut into what one indirect buffer takes, and the writer of the packets made here. |
 | `src/gpu_lists.rs` | `core/gpu_lists.cpp` | The GPU's memory as lists: which buffer kept for a next time serves a request, which go when there are too many, and each buffer a submission names once |
 | `src/pvrtc.rs` | `core/pvrtc.cpp` | PVRTC textures decoded, to the bit what an Apple GPU reads (`make compare-pvrtc RUST=1` on a Mac) |
 | `src/layout.rs` | `core/layout.cpp` | Where a texture's bytes lie: pitches, levels, depth and stencil planes; and how much of a program's memory a copy reaches |
 | `src/link.rs` | `compiler/link.cpp` | What a vertex stage writes joined to what a fragment stage reads: registers, locations, interpolation |
 | `src/rows.rs` | `core/rows.cpp` | Rows of bytes cut into the rectangles the 2D engine copies |
 | `src/pass_packets.rs` | `adreno/pass_packets.cpp` | The packets around a pass's draws: how it starts, how what it drew gets into memory, and the 2D engine's fills and copies |
+| `src/draw_packets.rs` | `adreno/draw_packets.cpp` | A draw's packets, from the numbers `render.cpp` has made of it |
+| `src/packets.rs` | `adreno/packets.hpp` | A register, an event, a wait: what every encoder writes the same way |
 | `src/a6xx.rs` | part of `arcturus/adreno/a6xx.hpp` | The registers and packets those write, by Mesa's names |
 | `src/tiles.rs` | part of `adreno/render_gmem.cpp` | How a pass's bins lie in the memory inside the GPU, and that memory given again among what was drawn into |
 | `src/program.rs` | `verify` in `cpu/exec.cpp`, for a second reader | The processor's program: its instructions, and what a program has to be before anybody reads it |
@@ -55,13 +57,13 @@ It says that a module means what the shader meant. It does not say that some pho
   process on the phone, and pass every test on a Mac. A test of `ffi.rs` looks for one.
 - **`unsafe` is in `ffi.rs` alone**, where pointers become slices. The compiler refuses it anywhere else.
 - **No dependencies, no allocation, `core` alone.** What needs memory is given it.
-- **A border costs a call.** A draw is some two hundred packets, so what writes them moves together with the encoders
-  that ask for them, not before.
+- **A border costs a call.** So it is crossed with a whole thing: a draw is one call with a struct of numbers, not one for
+  each of its two hundred packets.
 
 ## What is next
 
-A draw's encoder (`render.cpp`), with the tiles' (`encodeGmem`): the largest part, and one that moves whole. The packets around
-the draws went first, so that a phone can say whether packets written from here are right before a draw depends on it.
+What decides whether a draw may be, and makes it into numbers (the rest of `render.cpp`), and the tiles' stream
+(`encodeGmem`).
 `gpu.cpp` stays: its calculations have moved, and what is left of it is calls of the driver. The compiled stages'
 files (`shader_cache.cpp`) wait for a change of the compiler: the cache's key is made of that source and of the headers it
 reads (the Makefile's `IOS_CACHE_HEADERS`), so any edit of one has every phone compile its shaders again. Mesa's compiler stays in C, and the plug-in in Objective-C.

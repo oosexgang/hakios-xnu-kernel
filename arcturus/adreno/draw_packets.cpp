@@ -87,7 +87,7 @@ void constants(pm4::Stream& stream, const Stage& s, const Shader& shader, uint64
 
 }  // namespace
 
-void write(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) {
+void writeCpp(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) {
     auto has = [&](Block b) { return (d.blocks & b) != 0; };
     auto to = [&](Block b) -> pm4::Stream& { return (d.apart & b) != 0 ? *apart : stream; };
     auto is = [&](Draw::Is bit) { return (d.is & bit) != 0; };
@@ -493,8 +493,8 @@ void write(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) {
         reg(stream, REG_A6XX_RB_BLEND_CNTL,
             rbBlendCntl(true) | A6XX_RB_BLEND_CNTL_ENABLE_BLEND(d.blended) | (dual ? A6XX_RB_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u) |
                 (toCoverage ? A6XX_RB_BLEND_CNTL_ALPHA_TO_COVERAGE : 0u) | (is(Draw::kToOne) ? A6XX_RB_BLEND_CNTL_ALPHA_TO_ONE : 0u));
-        for (uint32_t i = 0; i < d.targets; i++) {
-            regs(stream, regRbMrt(REG_A6XX_RB_MRT_CONTROL, i), {d.blends[i].control, d.blends[i].factors});
+        for (uint32_t i = 0; i < d.blends.count; i++) {
+            regs(stream, regRbMrt(REG_A6XX_RB_MRT_CONTROL, i), {d.blends.at[i].control, d.blends.at[i].factors});
         }
         // the blend constants as floats (tu6_emit_blend_constants), RB_ALPHA_CONTROL 0 after them
         regs(stream, REG_A6XX_RB_BLEND_RED_F32, {fui(d.blendColour[0]), fui(d.blendColour[1]), fui(d.blendColour[2]), fui(d.blendColour[3]), 0});

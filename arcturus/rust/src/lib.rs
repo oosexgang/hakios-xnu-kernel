@@ -10,11 +10,13 @@
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn, missing_docs)]
 
 pub mod a6xx;
+pub mod draw_packets;
 pub mod ffi;
 pub mod gpu_lists;
 pub mod layout;
 pub mod link;
 pub mod metallib;
+pub mod packets;
 pub mod pass_packets;
 pub mod pm4;
 pub mod program;
