@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{attributes, blend, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
+use crate::{attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -195,6 +195,54 @@ pub(crate) fn of_bytes(texels: [u32; 4]) -> [[f32; 4]; 4] {
     }
     #[cfg(not(target_arch = "aarch64"))]
     [0, 8, 16, 24].map(|by| texels.map(|t| crate::float::of_byte(t >> by & 0xff)))
+}
+/// Four channels as texels of four bytes, as [`crate::float::to_byte`] has them.
+#[inline(always)]
+pub(crate) fn to_bytes(channels: [[f32; 4]; 4]) -> [u32; 4] {
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{uint8x16_t, vdupq_n_f32, vfmaq_f32, vld1q_f32, vmaxnmq_f32, vminnmq_f32, vreinterpretq_u8_f32, vst1q_u8, vst4_u8, vuzp1q_u8, uint8x8x4_t, vget_low_u8};
+        let mut to = [0; 4];
+        // SAFETY: as in [`of_bytes`].
+        unsafe {
+            // (the low byte of what is rounded, brought together: a 1 is 255 there)
+            let byte = |v: &[f32; 4]| {
+                let v = vminnmq_f32(vmaxnmq_f32(vld1q_f32(v.as_ptr()), vdupq_n_f32(0.0)), vdupq_n_f32(1.0));
+                vreinterpretq_u8_f32(vfmaq_f32(vdupq_n_f32(8388608.0), v, vdupq_n_f32(255.0)))
+            };
+            let four = |v: uint8x16_t| {
+                let v = vuzp1q_u8(v, v);
+                vget_low_u8(vuzp1q_u8(v, v))
+            };
+            let mut eight = [0u8; 32];
+            vst4_u8(eight.as_mut_ptr(), uint8x8x4_t(four(byte(&channels[0])), four(byte(&channels[1])), four(byte(&channels[2])), four(byte(&channels[3]))));
+            vst1q_u8(to.as_mut_ptr().cast(), core::arch::aarch64::vld1q_u8(eight.as_ptr()));
+        }
+        to
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let mut to = [0; 4];
+        for (c, channel) in channels.iter().enumerate() {
+            to.iter_mut().zip(channel).for_each(|(to, v)| *to |= crate::float::to_byte(*v) << (8 * c));
+        }
+        to
+    }
+}
+/// Four channels as texels of four halves, cut off towards 0 as a target is given them (core/texel.hpp: `halfToward0`).
+#[inline(always)]
+pub(crate) fn to_halves(channels: [[f32; 4]; 4]) -> [u64; 4] {
+    let mut to = [0; 4];
+    for (c, f) in channels.into_iter().enumerate() {
+        // (the nearest, and where that is further from 0 the one before it)
+        let near = half_of(f);
+        let back = of_half(near);
+        for i in 0..4 {
+            let cut = near[i].wrapping_sub(u32::from(back[i].abs() > f[i].abs()));
+            to[i] |= u64::from(if f[i].is_nan() { 0x7e00 } else { cut } & 0xffff) << (16 * c);
+        }
+    }
+    to
 }
 /// The words at four places, and the ones after them.
 ///
@@ -862,6 +910,108 @@ impl<'a> Memory<'a> {
     }
 }
 
+/// How a rectangle is written from another (blit.hpp: `Way`).
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Way { Copy, Turn, Nearest, Linear, First, Mean }
+/// A rectangle of pixels and the one it is written from (blit.hpp: `Blit`). The two may be of one memory and overlap, so neither
+/// is ever a slice.
+#[derive(Debug)]
+#[repr(C)]
+pub struct Blit {
+    from: *const u8,
+    to: *mut u8,
+    from_pitch: u64,
+    to_pitch: u64,
+    pub(crate) from_width: u32,
+    pub(crate) from_height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) bpp: u32,
+    pub(crate) samples: u32,
+    pub(crate) turn: u32,
+    format: u32,
+    pub(crate) way: Way,
+    /// 1: four bytes from 0 to 1, in any order; 2: four halves; 0: any other
+    pub(crate) plain: u32,
+}
+impl Blit {
+    /// Where `n` samples from `x` on of row `y` are, if they are all there.
+    #[inline(always)]
+    fn source(&self, x: u32, y: u32, n: u32) -> Option<*const u8> {
+        let inside = u64::from(x) + u64::from(n) <= u64::from(self.from_width) * u64::from(self.samples) && y < self.from_height;
+        inside.then(|| self.from.wrapping_add((u64::from(y).wrapping_mul(self.from_pitch) + u64::from(x) * u64::from(self.bpp)) as usize))
+    }
+    #[inline(always)]
+    fn target(&self, x: u32, y: u32, n: u32) -> Option<*mut u8> {
+        let inside = u64::from(x) + u64::from(n) <= u64::from(self.width) && y < self.height;
+        inside.then(|| self.to.wrapping_add((u64::from(y).wrapping_mul(self.to_pitch) + u64::from(x) * u64::from(self.bpp)) as usize))
+    }
+    /// The `N` samples from `x` on of row `y` of what is read; `T` is of a sample's size.
+    #[inline(always)]
+    pub(crate) fn read<T: Copy + Default, const N: usize>(&self, x: u32, y: u32) -> [T; N] {
+        match self.source(x, y, N as u32) {
+            // SAFETY: inside the rectangle, as whoever made this promised it.
+            Some(p) if size_of::<T>() == self.bpp as usize => unsafe { p.cast::<[T; N]>().read_unaligned() },
+            _ => [T::default(); N],
+        }
+    }
+    /// And into what is written.
+    #[inline(always)]
+    pub(crate) fn write<T: Copy, const N: usize>(&self, x: u32, y: u32, v: [T; N]) {
+        if let Some(p) = self.target(x, y, N as u32).filter(|_| size_of::<T>() == self.bpp as usize) {
+            // SAFETY: as above.
+            unsafe { p.cast::<[T; N]>().write_unaligned(v) }
+        }
+    }
+    /// `n` pixels as they are, to `x`, `y` from `u`, `v`.
+    #[inline(always)]
+    pub(crate) fn carry(&self, [x, y]: [u32; 2], [u, v]: [u32; 2], n: u32) {
+        if let (Some(to), Some(from)) = (self.target(x, y, n), self.source(u, v, n)) {
+            // SAFETY: as above, and the two may overlap.
+            unsafe { core::ptr::copy(from, to, n as usize * self.bpp as usize) }
+        }
+    }
+    /// The channels of the samples `x` of row `y`, by the format, `n` of them.
+    pub(crate) fn texels(&self, x: &Row, y: u32, n: u32, out: &mut [Row; 4]) {
+        let last = u64::from(self.from_width) * u64::from(self.samples);
+        let (Some(row), true) = (self.source(0, y, 1), x.iter().all(|x| u64::from(*x) < last)) else { return };
+        let (at, mask) = (x.map(|x| u64::from(x) * u64::from(self.bpp)), first_of(n));
+        #[cfg(not(test))]
+        {
+            unsafe extern "C" {
+                fn arcturus_cpp_texels(format: u32, base: *const u8, at: *const u64, mask: u32, out: *mut Row);
+            }
+            // SAFETY: samples that are there, and four rows.
+            unsafe { arcturus_cpp_texels(self.format, row, at.as_ptr(), mask, out.as_mut_ptr()) }
+        }
+        #[cfg(test)]
+        let _ = (row, at, mask, out, self.format);
+    }
+    /// Those of the `n` pixels from `x`, `y` on, 32 at most, written by the format.
+    pub(crate) fn put_texels(&self, x: u32, y: u32, n: u32, texels: &[Row; 4]) {
+        let n = n.min(32);
+        let Some(first) = self.target(x, y, n) else { return };
+        let mut at = [0; exec::LANES];
+        at.iter_mut().zip(0..n).for_each(|(at, i)| *at = u64::from(i) * u64::from(self.bpp));
+        #[cfg(not(test))]
+        {
+            unsafe extern "C" {
+                fn arcturus_cpp_put_texels(format: u32, base: *mut u8, at: *const u64, mask: u32, texels: *const Row);
+            }
+            // SAFETY: as above.
+            unsafe { arcturus_cpp_put_texels(self.format, first, at.as_ptr(), first_of(n), texels.as_ptr()) }
+        }
+        #[cfg(test)]
+        let _ = (first, texels, first_of(n));
+    }
+}
+/// The lowest `n` bits.
+fn first_of(n: u32) -> u32 {
+    u32::MAX.checked_shl(n).map_or(u32::MAX, |above| !above)
+}
+
 /// How a format is read by a short way of its own, or that it is in two planes (cpu.hpp: `Plain`).
 #[allow(missing_docs)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1241,6 +1391,16 @@ pub unsafe extern "C" fn arcturus_rs_run(b: *mut Batch) -> u32 {
     unsafe { exec::run(&mut *b) as u32 }
 }
 
+/// [`blit::rows`].
+///
+/// # Safety
+/// `b` is there, and so are both its rectangles: rows of so many pixels of so many bytes, a pitch apart.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_blit(b: *const Blit, first: u32, last: u32) {
+    // SAFETY: the caller's word.
+    blit::rows(unsafe { &*b }, first, last);
+}
+
 /// [`attributes::fetch`].
 ///
 /// # Safety
@@ -1565,6 +1725,7 @@ mod tests {
         assert_eq!(size_of::<crate::blend::How>(), 52);
         assert_eq!((size_of::<super::Texture>(), core::mem::offset_of!(super::Texture, plain), size_of::<super::Sampler>()), (464, 460, 48));
         assert_eq!((size_of::<super::Batch>(), core::mem::offset_of!(super::Batch, frames)), (1280, 468));
+        assert_eq!((size_of::<super::Blit>(), core::mem::offset_of!(super::Blit, from_width), core::mem::offset_of!(super::Blit, way)), (72, 32, 64));
         assert_eq!((size_of::<crate::attributes::Attribute>(), core::mem::offset_of!(crate::attributes::Attribute, number)), (40, 32));
         assert_eq!((size_of::<super::RsQuads>(), size_of::<crate::pixels::Values>()), (136, 1664));
         assert_eq!((size_of::<crate::depth::Face>(), size_of::<crate::depth::Tests>()), (28, 64));
@@ -1594,6 +1755,12 @@ mod tests {
             assert_eq!(all.map(|c| c[0]), [crate::float::of_byte(v); 4]);
             assert_eq!((all[0][1], all[1][2], all[2][3], all[3][3]), (all[0][0], all[0][0], 0.0, all[0][0]));
         }
+        for v in [-1.0, -0.0, 0.0, 0.1, 0.5, 0.501, 0.9999, 1.0, 7.0, f32::NAN] {
+            let byte = crate::float::to_byte(v);
+            assert_eq!(super::to_bytes([[v; 4], [0.0, v, 0.0, 0.0], [0.0, 0.0, v, 0.0], [0.0, 0.0, 0.0, v]]), [byte, byte * 0x101, byte * 0x1_0001, byte * 0x100_0001]);
+        }
+        let halves = super::to_halves([[1.0, -1.0, 65535.0, f32::INFINITY], [f32::NAN; 4], [1.0003; 4], [1e-9; 4]]);
+        assert_eq!(halves, [0x0000_3c00_7e00_3c00, 0x0000_3c00_7e00_bc00, 0x0000_3c00_7e00_7bff, 0x0000_3c00_7e00_7c00]);
         let all = super::of_halves([0x3c00_0000_4000_bc00, 0, 0x7c00, 1]);
         assert_eq!(all.map(|c| c[0]), [-1.0, 2.0, 0.0, 1.0]);
         assert_eq!((all[0][2], all[0][3]), (f32::INFINITY, 1.0 / 16777216.0));

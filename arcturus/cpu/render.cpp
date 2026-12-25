@@ -25,6 +25,7 @@
 #include "cpu/attributes.hpp"
 #include "cpu/cpu.hpp"
 #include "cpu/blend.hpp"
+#include "cpu/blit.hpp"
 #include "cpu/cover.hpp"
 #include "cpu/depth.hpp"
 #include "cpu/pixels.hpp"
@@ -229,108 +230,16 @@ void clearColor(const Target& t, uint32_t samples, const double c[4]) {
 
 // --- pixel for pixel, scaled and turned copies ------------------------------------------------------------------------------------
 
-struct Blit {
-    Target src, dst;
-    render::BlitRect s, d;
-    uint32_t samples = 1, rotation = 0, blockW = 1, blockH = 1;
-    bool linear = false, average = false;
-};
+using blit::Blit;
 
-void runRows(uint32_t height, uint64_t rowBytes, const std::function<void(uint32_t)>& row) {
+// HEIGHT rows of so many bytes, RUN given the first of some and the last, as many as are worth a worker's while
+void runRows(uint32_t height, uint64_t rowBytes, const std::function<void(uint32_t, uint32_t)>& run) {
     const uint32_t rows = uint32_t(std::max<uint64_t>(1, (1 << 17) / std::max<uint64_t>(rowBytes, 1))), parts = (height + rows - 1) / rows;
-    parallel(parts, [&](uint32_t part, uint32_t) {
-        for (uint32_t y = part * rows; y < std::min(height, (part + 1) * rows); y++) row(y);
-    });
+    parallel(parts, [&](uint32_t part, uint32_t) { run(part * rows, std::min(height, (part + 1) * rows)); });
 }
-
 void runBlit(const Blit& b) {
-    const uint32_t bpp = b.dst.bpp;
-    auto from = [&](uint32_t x, uint32_t y) { return b.src.data + y * b.src.pitch + uint64_t(x) * bpp; };
-    auto to = [&](uint32_t x, uint32_t y) { return b.dst.data + y * b.dst.pitch + uint64_t(x) * bpp; };
-    const bool scaled = b.rotation == 0 && (b.s.w != b.d.w || b.s.h != b.d.h);
-    if (b.samples > 1) {
-        // a resolve: the mean of a pixel's samples, of linear values, or its first where the numbers are whole
-        runRows(b.d.h, uint64_t(b.d.w) * bpp * b.samples, [&](uint32_t y) {
-            for (uint32_t x = 0; x < b.d.w; x += kLanes) {
-                const uint32_t count = std::min(kLanes, b.d.w - x), mask = count == kLanes ? ~0u : (1u << count) - 1;
-                float sum[4][kLanes] = {};
-                uint32_t v[4][kLanes] = {};
-                uint64_t at[kLanes] = {};
-                for (uint32_t k = 0; k < (b.average ? b.samples : 1); k++) {
-                    for (uint32_t i = 0; i < count; i++) at[i] = (uint64_t(b.s.x + x + i) * b.samples + k) * bpp;
-                    decodeTexels(b.src.format, from(0, b.s.y + y), at, mask, v);
-                    if (!b.average) break;
-                    for (uint32_t c = 0; c < 4; c++) LANES sum[c][i] += reinterpret_cast<const f32*>(v[c])[i];
-                }
-                const float share = 1.0f / float(b.samples);
-                if (b.average) {
-                    for (uint32_t c = 0; c < 4; c++) LANES reinterpret_cast<f32*>(v[c])[i] = sum[c][i] * share;
-                }
-                for (uint32_t i = 0; i < count; i++) at[i] = uint64_t(i) * bpp;
-                encodeTexels(b.src.format, to(b.d.x + x, b.d.y + y), at, mask, v);
-            }
-        });
-        return;
-    }
-    if (!scaled && b.rotation == 0) {
-        const uint32_t w = (b.d.w + b.blockW - 1) / b.blockW, h = (b.d.h + b.blockH - 1) / b.blockH;
-        runRows(h, uint64_t(w) * bpp, [&](uint32_t y) {
-            memmove(to(b.d.x / b.blockW, b.d.y / b.blockH + y), from(b.s.x / b.blockW, b.s.y / b.blockH + y), uint64_t(w) * bpp);
-        });
-        return;
-    }
-    if (!b.linear || !scaled) {
-        // where each pixel comes from: turned (0, 90, 180, 270 degrees, mirrored across, mirrored down) or the nearest
-        runRows(b.d.h, uint64_t(b.d.w) * bpp, [&](uint32_t y) {
-            uint8_t* out = to(b.d.x, b.d.y + y);
-            for (uint32_t x = 0; x < b.d.w; x++, out += bpp) {
-                uint32_t u, v;
-                switch (b.rotation) {
-                case 1: u = y, v = b.s.h - 1 - x; break;
-                case 2: u = b.s.w - 1 - x, v = b.s.h - 1 - y; break;
-                case 3: u = b.s.w - 1 - y, v = x; break;
-                case 4: u = b.s.w - 1 - x, v = y; break;
-                case 5: u = x, v = b.s.h - 1 - y; break;
-                default:
-                    u = uint32_t((uint64_t(2 * x + 1) * b.s.w) / (2 * uint64_t(b.d.w)));
-                    v = uint32_t((uint64_t(2 * y + 1) * b.s.h) / (2 * uint64_t(b.d.h)));
-                    break;
-                }
-                memcpy(out, from(b.s.x + u, b.s.y + v), bpp);
-            }
-        });
-        return;
-    }
-    const float sx = float(b.s.w) / float(b.d.w), sy = float(b.s.h) / float(b.d.h);
-    runRows(b.d.h, uint64_t(b.d.w) * bpp * 4, [&](uint32_t y) {
-        const float fy = (float(y) + 0.5f) * sy - 0.5f, y0 = std::floor(fy), wy = fy - y0;
-        const int32_t last = int32_t(b.s.h) - 1;
-        const uint32_t rows[2] = {uint32_t(std::clamp(int32_t(y0), 0, last)), uint32_t(std::clamp(int32_t(y0) + 1, 0, last))};
-        for (uint32_t x = 0; x < b.d.w; x += kLanes) {
-            const uint32_t count = std::min(kLanes, b.d.w - x), mask = count == kLanes ? ~0u : (1u << count) - 1;
-            uint64_t at[2][kLanes] = {};
-            float wx[kLanes] = {}, sum[4][kLanes] = {};
-            for (uint32_t i = 0; i < count; i++) {
-                const float fx = (float(x + i) + 0.5f) * sx - 0.5f, x0 = std::floor(fx);
-                wx[i] = fx - x0;
-                for (int32_t k = 0; k < 2; k++) at[k][i] = uint64_t(b.s.x + uint32_t(std::clamp(int32_t(x0) + k, 0, int32_t(b.s.w) - 1))) * bpp;
-            }
-            uint32_t v[4][kLanes] = {};
-            for (uint32_t r = 0; r < 2; r++) {
-                for (uint32_t k = 0; k < 2; k++) {
-                    decodeTexels(b.src.format, from(0, b.s.y + rows[r]), at[k], mask, v);
-                    const float down = r ? wy : 1 - wy;
-                    for (uint32_t c = 0; c < 4; c++) {
-                        const f32* f = reinterpret_cast<const f32*>(v[c]);
-                        LANES sum[c][i] += f[i] * down * (k ? wx[i] : 1 - wx[i]);
-                    }
-                }
-            }
-            memcpy(v, sum, sizeof v);
-            for (uint32_t i = 0; i < count; i++) at[0][i] = uint64_t(i) * bpp;
-            encodeTexels(b.src.format, to(b.d.x + x, b.d.y + y), at[0], mask, v);
-        }
-    });
+    // (a pixel read as four and filtered counts as four)
+    runRows(b.height, uint64_t(b.width) * b.bpp * (b.way == blit::Way::kLinear ? 4 : b.samples), [&](uint32_t first, uint32_t last) { blit::rows(b, first, last); });
 }
 
 // --- a dispatch ---------------------------------------------------------------------------------------------------------------------
@@ -1538,14 +1447,20 @@ bool blitOf(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Tex
     const FormatInfo& sf = src.info();
     const bool filtered = src.samples() != 1 || (linear && (s.w != d.w || s.h != d.h));
     if (filtered && !formatServed(src.format())) return refuse(why, std::string("a filtered copy of ") + sf.name + ": the processor has no decoder for it");
-    out->src = targetOf(src, srcLevel, s.slice);
-    out->dst = targetOf(dst, dstLevel, d.slice);
-    out->s = s, out->d = d;
-    out->samples = src.samples();
-    out->average = sf.element == kElemFloat && !sf.depth;
-    out->rotation = rotation;
-    out->linear = linear;
-    out->blockW = sf.blockW, out->blockH = sf.blockH;
+    *out = Blit{};
+    const Target from = targetOf(src, srcLevel, s.slice), to = targetOf(dst, dstLevel, d.slice);
+    const bool resolves = src.samples() > 1, scales = !resolves && rotation == 0 && (s.w != d.w || s.h != d.h);
+    out->way = resolves ? (sf.element == kElemFloat && !sf.depth ? blit::Way::kMean : blit::Way::kFirst)
+               : scales ? (linear ? blit::Way::kLinear : blit::Way::kNearest)
+               : rotation != 0 ? blit::Way::kTurn : blit::Way::kCopy;
+    const uint32_t bw = out->way == blit::Way::kCopy ? sf.blockW : 1, bh = out->way == blit::Way::kCopy ? sf.blockH : 1;
+    out->bpp = to.bpp, out->samples = src.samples(), out->turn = rotation;
+    out->format = src.format(), out->plain = blit::plainOf(src.format());
+    out->fromPitch = from.pitch, out->toPitch = to.pitch;
+    out->from = from.data + uint64_t(s.y / bh) * from.pitch + uint64_t(s.x / bw) * out->samples * out->bpp;
+    out->to = to.data + uint64_t(d.y / bh) * to.pitch + uint64_t(d.x / bw) * out->bpp;
+    out->fromWidth = (s.w + bw - 1) / bw, out->fromHeight = (s.h + bh - 1) / bh;
+    out->width = (d.w + bw - 1) / bw, out->height = (d.h + bh - 1) / bh;
     return true;
 }
 
@@ -1577,9 +1492,8 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
         }
         if (a.resolve != nullptr) {
             Blit b;
-            const render::BlitRect all{0, 0, p->color[i].width, p->color[i].height};
-            if (!blitOf(*a.texture, a.level, all, *a.resolve, a.resolveLevel, all, false, 0, &b, why)) return false;
-            b.src = p->color[i];   // (the slice drawn into)
+            const render::BlitRect from{0, 0, p->color[i].width, p->color[i].height, a.slice}, to{0, 0, from.w, from.h};
+            if (!blitOf(*a.texture, a.level, from, *a.resolve, a.resolveLevel, to, false, 0, &b, why)) return false;
             p->resolves.push_back(b);
         }
     }
@@ -1647,7 +1561,9 @@ bool Recorder::copyRows(const render::RowsCopy& c, const Texture& t, bool intoTe
     s_->jobs.push_back([a, b, rows = std::move(rows)] {
         for (const render::Rows& r : rows) {
             const uint64_t row = r.width * r.bytes;
-            runRows(r.height, row, [&](uint32_t y) { memmove(b + r.to + y * r.toPitch, a + r.from + y * r.fromPitch, row); });
+            runRows(r.height, row, [&](uint32_t y, uint32_t last) {
+                for (; y < last; y++) memmove(b + r.to + y * r.toPitch, a + r.from + y * r.fromPitch, row);
+            });
         }
     });
     return true;

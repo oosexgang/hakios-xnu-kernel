@@ -31,6 +31,7 @@
 #include "cpu/cpu.hpp"
 #include "cpu/depth.hpp"
 #include "cpu/attributes.hpp"
+#include "cpu/blit.hpp"
 #include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
 
@@ -369,6 +370,8 @@ bool run(Batch& b) { return runRust(b); }
 extern "C" {
 void arcturus_cpp_decode(const cpu::TextureView* t, const uint64_t* at, uint32_t mask, uint32_t (*out)[cpu::kLanes]) { cpu::decodeTexels(t->format, t->data, at, mask, out); }
 void arcturus_cpp_encode(const cpu::TextureView* t, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[cpu::kLanes]) { cpu::encodeTexels(t->format, t->data, at, mask, texels); }
+void arcturus_cpp_texels(uint32_t format, const uint8_t* base, const uint64_t* at, uint32_t mask, uint32_t (*out)[cpu::kLanes]) { cpu::decodeTexels(PixelFormat(format), base, at, mask, out); }
+void arcturus_cpp_put_texels(uint32_t format, uint8_t* base, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[cpu::kLanes]) { cpu::encodeTexels(PixelFormat(format), base, at, mask, texels); }
 void arcturus_cpp_planes(const cpu::TextureView* t, cpu::TextureView* two) { cpu::planesOf(*t, two); }
 }
 
@@ -399,6 +402,15 @@ void colours(const How& h, const uint32_t color[4][32], const uint32_t (*second)
 void words(const How& h, bool bgra, const uint32_t color[4][32], const uint32_t (*second)[32], uint32_t raw[32]) { wordsRust(h, bgra, color, second, raw); }
 
 }  // namespace cpu::blend
+
+namespace cpu::blit {
+
+static_assert(sizeof(Blit) == 72 && offsetof(Blit, fromWidth) == 32 && offsetof(Blit, way) == 64, "rust/src/ffi.rs: Blit");
+
+void rowsRust(const Blit& b, uint32_t first, uint32_t last) { arcturus_rs_blit(&b, first, last); }
+void rows(const Blit& b, uint32_t first, uint32_t last) { rowsRust(b, first, last); }
+
+}  // namespace cpu::blit
 
 namespace cpu::attributes {
 

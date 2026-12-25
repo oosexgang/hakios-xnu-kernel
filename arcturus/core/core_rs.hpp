@@ -65,6 +65,9 @@ struct Run;
 namespace cpu::blend {
 struct How;           // (cpu/blend.hpp)
 }
+namespace cpu::blit {
+struct Blit;          // (cpu/blit.hpp)
+}  // namespace cpu::blit
 namespace cpu::attributes {
 struct Attribute;     // (cpu/attributes.hpp)
 }  // namespace cpu::attributes
@@ -175,6 +178,10 @@ uint32_t arcturus_rs_run(arcturus::engine::cpu::Batch* b);
 void arcturus_cpp_decode(const arcturus::engine::cpu::TextureView* t, const uint64_t* at, uint32_t mask, uint32_t (*out)[32]);
 void arcturus_cpp_encode(const arcturus::engine::cpu::TextureView* t, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[32]);
 void arcturus_cpp_planes(const arcturus::engine::cpu::TextureView* t, arcturus::engine::cpu::TextureView* two);
+// blit.hpp's, and what it calls for the formats it does not read itself: texels at BASE + AT
+void arcturus_rs_blit(const arcturus::engine::cpu::blit::Blit* b, uint32_t first, uint32_t last);
+void arcturus_cpp_texels(uint32_t format, const uint8_t* base, const uint64_t* at, uint32_t mask, uint32_t (*out)[32]);
+void arcturus_cpp_put_texels(uint32_t format, uint8_t* base, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[32]);
 // attributes.hpp's
 void arcturus_rs_attribute(const arcturus::engine::cpu::attributes::Attribute* f, const uint32_t* element, uint32_t count, uint32_t (*out)[32]);
 // pixels.hpp's, one for one

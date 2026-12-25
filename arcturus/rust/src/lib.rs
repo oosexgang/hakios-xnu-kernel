@@ -12,6 +12,7 @@
 pub mod a6xx;
 pub mod attributes;
 pub mod blend;
+pub mod blit;
 pub mod cover;
 pub mod depth;
 pub mod descriptors;

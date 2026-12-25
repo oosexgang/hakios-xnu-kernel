@@ -32,6 +32,7 @@
 #include "cpu/cpu.hpp"
 #include "cpu/depth.hpp"
 #include "cpu/attributes.hpp"
+#include "cpu/blit.hpp"
 #include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
 #include "adreno/a6xx.hpp"
@@ -1109,6 +1110,58 @@ TEST(rust_blends_as_cpp_does) {
     CHECK_EQ(wrongWords, 0u);
     CHECK_EQ(unlike, 0u);
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  a block's floats: %.0f ns by C++, %.0f by Rust; its words: %.0f and %.0f\n", cpp[0], rust[0], cpp[1], rust[1]);
+}
+
+TEST(rust_writes_rectangles_as_cpp_does) {
+    using namespace cpu;
+    using blit::Way;
+    using Clock = std::chrono::steady_clock;
+    const bool bench = getenv("ARCTURUS_ENGINE_BENCH") != nullptr;
+    std::mt19937 random(28);
+    static const struct { PixelFormat format; uint32_t bpp; } kinds[] = {{PixelFormat::kRGBA8Unorm, 4}, {PixelFormat::kBGRA8Unorm, 4}, {PixelFormat::kRGBA8UnormSrgb, 4}, {PixelFormat::kR8Unorm, 1},
+                                                                         {PixelFormat::kRG8Unorm, 2}, {PixelFormat::kRGBA16Float, 8}, {PixelFormat::kRGBA32Float, 16}, {PixelFormat::kRG11B10Float, 4}};
+    static const char* const names[] = {"copied", "turned", "nearest", "filtered", "first samples", "resolved"};
+    for (uint32_t w = 0; w < 6; w++) {
+        uint32_t wrong = 0;
+        for (uint32_t round = 0; round < 1500; round++) {
+            const auto& kind = kinds[random() % 8];
+            blit::Blit b{};
+            b.way = Way(w), b.format = kind.format, b.plain = blit::plainOf(kind.format), b.bpp = kind.bpp;
+            b.samples = w >= 4 ? 2u << random() % 2 : 1;
+            b.width = 1 + random() % 80, b.height = 1 + random() % 40, b.fromWidth = b.width, b.fromHeight = b.height;
+            if (b.way == Way::kTurn && (b.turn = 1 + random() % 5) % 2 == 1 && b.turn != 5) std::swap(b.fromWidth, b.fromHeight);
+            if (b.way == Way::kNearest || b.way == Way::kLinear) b.fromWidth = 1 + random() % 80, b.fromHeight = 1 + random() % 40;
+            b.fromPitch = uint64_t(b.fromWidth) * b.samples * b.bpp + random() % 32, b.toPitch = uint64_t(b.width) * b.bpp + random() % 32;
+            // (floats of any bits but no infinities or what is no number, whose bits an addition may choose)
+            std::vector<uint8_t> from(b.fromPitch * b.fromHeight), x(b.toPitch * b.height, 0xa5), y = x;
+            for (uint8_t& v : from) v = uint8_t(random());
+            if (b.bpp >= 8) for (size_t i = 0; i < from.size(); i++) from[i] = uint8_t(0x30 + random() % 16);
+            b.from = from.data();
+            const uint32_t first = random() % b.height, last = first + 1 + random() % (b.height - first);
+            b.to = x.data(), blit::rowsCpp(b, first, last);
+            b.to = y.data(), blit::rowsRust(b, first, last);
+            wrong += x != y;
+        }
+        if (wrong != 0) printf("  %s: %u of 1500 differ\n", names[w], wrong);
+        CHECK_EQ(wrong, 0u);
+        for (uint32_t k = 0; bench && k < 2; k++) {
+            blit::Blit b{};
+            b.way = Way(w), b.format = k ? PixelFormat::kRGBA16Float : PixelFormat::kBGRA8Unorm, b.plain = blit::plainOf(b.format), b.bpp = k ? 8 : 4, b.samples = w >= 4 ? 4 : 1;
+            const bool scales = b.way == Way::kNearest || b.way == Way::kLinear;
+            b.width = 1024, b.height = 1024, b.fromWidth = scales ? 700 : 1024, b.fromHeight = scales ? 700 : 1024, b.turn = 1;
+            b.fromPitch = uint64_t(b.fromWidth) * b.samples * b.bpp, b.toPitch = uint64_t(b.width) * b.bpp;
+            std::vector<uint8_t> from(b.fromPitch * b.fromHeight, 0x32), to(b.toPitch * b.height);
+            b.from = from.data(), b.to = to.data();
+            blit::rowsCpp(b, 0, 1024);
+            const auto t0 = Clock::now();
+            blit::rowsCpp(b, 0, 1024);
+            const auto t1 = Clock::now();
+            blit::rowsRust(b, 0, 1024);
+            const auto t2 = Clock::now();
+            printf("  %-14s %s 1024 x 1024: %6.2f ms by C++, %6.2f by Rust\n", names[w], k ? "RGBA16Float" : "BGRA8      ", std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                   std::chrono::duration<double, std::milli>(t2 - t1).count());
+        }
+    }
 }
 
 TEST(rust_fetches_attributes_as_cpp_does) {
