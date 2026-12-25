@@ -6,6 +6,19 @@ tags yet, so the current work is one section.
 
 ## Unreleased: one image for a phone, a phone's own repository, Bluetooth, the kernel's own UFS driver
 
+- **Heavy frames in half the time on an Adreno, and no "compiling shaders" plate.** Passes over the whole screen that should have
+  been drawn in tiles were drawn straight into memory, for three reasons: the bar of draws was the same for a small target and
+  a large one; a pass narrower than its texture was refused; and a draw that reads what is under it, as the glass does, counted as
+  any other (`metal_gmem_off=512`: as before). The slowest took 23 to 164 ms. Every wallpaper's program is shown the GPU now:
+  one that was not listed ended by a signal as soon as it drew and was started again, 235 times in a run, heating the phone.
+  The same gestures on a POCO X5 Pro, before and after: Settings' list 89 and 104 frames a second, an application closed 43 and 95,
+  the Control Center opened 37 and 46; the slowest pass seen 40.6 ms and 8.2. The phone was at 76 C in the first run and 65 in the second,
+  so part of the difference may be the heat's. The plate over the screen while shaders were compiled is gone.
+
+- **The same gestures in every run.** `JOBS_MORE=com.darwin.gestures` in the small image unlocks the phone, turns the home screen's pages,
+  scrolls Settings, opens Contacts and the Control Center, three times over, so that two builds can be compared.
+  `JOBS_ENV="LABEL NAME=VALUE"` gives one of Apple's jobs a variable.
+
 - **All of iOS from the phone's storage, and its animations with fewer stops.** Apple's own launchd was process 1 with 726 of
   its 732 jobs on a POCO X5 Pro on 2026-12-25; the engine drew on the GPU. Three things held frames up. The compiled shaders were
   thrown away at every build, as the archives they are keyed by had their dates in them: the window server compiled for 35 seconds
