@@ -818,8 +818,11 @@
 		if (at == NULL || offset % bytes != 0 || offset > arcturus_engine_buffer_length(from) || arcturus_engine_buffer_length(from) - offset < 6 * bytes) {
 			return NO;
 		}
+		/* (read at once: it is the GPU's memory, which the processor's cache does not hold) */
+		uint32_t given[6];
+		memcpy(given, at + offset, 6 * bytes);
 		for (unsigned i = 0; i < 6; i++) {
-			const NSInteger v = base + (NSInteger)(bytes == 2 ? ((const uint16_t *)(at + offset))[i] : ((const uint32_t *)(at + offset))[i]);
+			const NSInteger v = base + (NSInteger)(bytes == 2 ? ((const uint16_t *)given)[i] : given[i]);
 
 			if (v < 0 || v > 0xffff) {
 				return NO;

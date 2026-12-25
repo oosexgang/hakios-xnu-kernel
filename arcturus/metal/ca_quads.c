@@ -20,15 +20,27 @@ ca_quads_reads(const char *program)
 }
 
 int
-ca_quads_covers(const uint8_t *vertices, const unsigned index[6], const float matrix[16], const struct ca_paths_viewport *viewport,
+ca_quads_covers(const uint8_t *vertices, const unsigned index[6], const float given[16], const struct ca_paths_viewport *viewport,
 	double width, double height)
 {
 	double x[6], y[6], left, right, top, bottom;
 	unsigned missing[2];
+	float matrix[16];
 
+	/* (the matrix and the vertices are in the GPU's memory, which no processor's cache holds: each word is read once, and as
+	 * few of them as tell -- a rectangle that covers has a corner of the target, or lies past one, at every vertex) */
+	memcpy(matrix, given, sizeof(matrix));
 	for (unsigned i = 0; i < 6; i++) {
 		float p[4];
+		unsigned same = 0;
 
+		while (index[same] != index[i]) {
+			same++;
+		}
+		if (same < i) {
+			x[i] = x[same], y[i] = y[same];
+			continue;
+		}
 		memcpy(p, vertices + (size_t)index[i] * CA_QUADS_STRIDE, sizeof(p));
 		/* (flat and not in perspective: w stays 1 and the depth is between the near plane and the far one) */
 		const double w = (double)p[0] * matrix[3] + (double)p[1] * matrix[7] + (double)p[2] * matrix[11] + (double)p[3] * matrix[15];
@@ -42,6 +54,9 @@ ca_quads_covers(const uint8_t *vertices, const unsigned index[6], const float ma
 
 		x[i] = viewport->x + (cx + 1) * 0.5 * viewport->w;
 		y[i] = viewport->y + (1 - cy) * 0.5 * viewport->h;
+		if (!((x[i] <= 0.0625 || x[i] >= width - 0.0625) && (y[i] <= 0.0625 || y[i] >= height - 0.0625))) {
+			return 0;
+		}
 	}
 	left = right = x[0], top = bottom = y[0];
 	for (unsigned i = 1; i < 6; i++) {
