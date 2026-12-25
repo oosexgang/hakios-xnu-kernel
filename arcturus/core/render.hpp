@@ -655,7 +655,7 @@ constexpr uint64_t kVscTraceAt = 0x800;   // (in the sizes page, past the 32 pip
 constexpr uint64_t vscBytes() { return 32ull * (kVscDrawPitch + kVscPrimPitch) + kVscSizesBytes; }
 // A Clear done in a tile by the event blit rather than by the 2D engine into memory and loaded back: the colour packed
 // as turnip packs it for RB_BLIT_CLEAR_COLOR (pack_blit_event_clear_value: the format's base, RGBA order, sRGB encoded)
-// -- 8-bit four-channel unorm and sRGB, and RGBA16Float; false for a format left to the fill
+// -- every format a tile takes (gmemPlan); false for a colour that is no number, left to the fill to refuse
 bool gmemClearWords(const FormatInfo& f, const double rgba[4], uint32_t out[4]);
 
 // Everything into STREAM, nothing on refusal. VS_PROGRAM / FS_PROGRAM are the GPU addresses of the two stages' words,

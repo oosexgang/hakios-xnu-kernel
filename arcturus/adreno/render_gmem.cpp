@@ -11,6 +11,7 @@
 #include "adreno/a6xx.hpp"
 #include "core/texture.hpp"
 #include "core/colour.hpp"
+#include "core/texel.hpp"
 #include "adreno/gmem_tiles.hpp"
 #include "core/refusal.hpp"
 #include "core/render_shared.hpp"
@@ -249,24 +250,44 @@ uint64_t tuneKeyOf(const RenderPass& pass) {
     return k | 1;   // (never 0, which says "not tuned")
 }
 
+// (as util_pack_color_union packs the format in its first order, WZYX, whatever the texture's: fd6_gmem.cc's
+// emit_clears. The store into memory puts the others' back)
 bool gmemClearWords(const FormatInfo& f, const double rgba[4], uint32_t out[4]) {
     out[0] = out[1] = out[2] = out[3] = 0;
     for (int c = 0; c < 4; c++) {
         if (!std::isfinite(rgba[c])) return false;
     }
-    if (f.fmt6 == FMT6_8_8_8_8_UNORM && f.bytesPerPixel == 4 && f.element == kElemFloat) {
-        for (int c = 0; c < 4; c++) {
-            const double v = f.srgb && c < 3 ? linearToSrgb(float(rgba[c])) : rgba[c];
-            out[0] |= unorm8Of(float(v)) << (8 * c);
-        }
+    const auto channel = [&](int c) { return float(rgba[c]); };
+    // V, LEAST to 1, as so many of MOST, in the low BITS
+    const auto norm = [&](int c, uint32_t bits, double least) {
+        const double most = std::ldexp(1.0, int(bits) - (least < 0 ? 1 : 0)) - 1.0;
+        return uint32_t(int32_t(std::nearbyint(std::clamp(rgba[c], least, 1.0) * most))) & ((1u << bits) - 1);
+    };
+    const auto pairs = [&](uint32_t channels, auto&& half) {
+        for (uint32_t c = 0; c < channels; c++) out[c / 2] |= half(int(c)) << (16 * (c % 2));
         return true;
-    }
-    if (f.fmt6 == FMT6_16_16_16_16_FLOAT && f.bytesPerPixel == 8) {
-        out[0] = halfOf(float(rgba[0])) | halfOf(float(rgba[1])) << 16;
-        out[1] = halfOf(float(rgba[2])) | halfOf(float(rgba[3])) << 16;
+    };
+    switch (f.fmt6) {
+    case FMT6_8_8_8_8_UNORM:
+        for (int c = 0; c < 4; c++) out[0] |= unorm8Of(f.srgb && c < 3 ? linearToSrgb(channel(c)) : channel(c)) << (8 * c);
         return true;
+    case FMT6_8_8_8_8_SNORM:
+        for (int c = 0; c < 4; c++) out[0] |= norm(c, 8, -1.0) << (8 * c);
+        return true;
+    case FMT6_10_10_10_2_UNORM: out[0] = norm(0, 10, 0.0) | norm(1, 10, 0.0) << 10 | norm(2, 10, 0.0) << 20 | norm(3, 2, 0.0) << 30; return true;
+    case FMT6_11_11_10_FLOAT:
+        out[0] = texel::smallToward0(channel(0), 6) | texel::smallToward0(channel(1), 6) << 11 | texel::smallToward0(channel(2), 5) << 22;
+        return true;
+    case FMT6_16_16_FLOAT: return pairs(2, [&](int c) { return halfOf(channel(c)); });
+    case FMT6_16_16_16_16_FLOAT: return pairs(4, [&](int c) { return halfOf(channel(c)); });
+    case FMT6_16_16_UNORM: return pairs(2, [&](int c) { return norm(c, 16, 0.0); });
+    case FMT6_16_16_16_16_UNORM: return pairs(4, [&](int c) { return norm(c, 16, 0.0); });
+    case FMT6_16_16_SNORM: return pairs(2, [&](int c) { return norm(c, 16, -1.0); });
+    case FMT6_16_16_16_16_SNORM: return pairs(4, [&](int c) { return norm(c, 16, -1.0); });
+    case FMT6_32_32_FLOAT: out[1] = fui(channel(1)); [[fallthrough]];
+    case FMT6_32_FLOAT: out[0] = fui(channel(0)); return true;
+    default: return false;
     }
-    return false;
 }
 
 bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]) {

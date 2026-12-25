@@ -8,6 +8,7 @@
 
 #include "adreno/a6xx.hpp"
 #include "adreno/pm4.hpp"
+#include "core/texel.hpp"
 
 namespace arcturus::engine {
 
@@ -1126,6 +1127,14 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
             memcpy(&v, &c[i], 4);
             norm.put(pixel, i, v * norm.most());
         }
+    } else if (fmt == FMT6_10_10_10_2_UNORM_DEST || fmt == FMT6_11_11_10_FLOAT) {
+        float v[4];
+        for (uint32_t i = 0; i < 4; i++) v[i] = half::toFloat(c[i]);
+        if (swap == WXYZ) std::swap(v[0], v[2]);
+        const uint32_t w = fmt == FMT6_11_11_10_FLOAT
+                               ? texel::smallToward0(v[0], 6) | texel::smallToward0(v[1], 6) << 11 | texel::smallToward0(v[2], 5) << 22
+                               : texel::unorm(v[0], 1023) | texel::unorm(v[1], 1023) << 10 | texel::unorm(v[2], 1023) << 20 | texel::unorm(v[3], 3) << 30;
+        memcpy(pixel, &w, 4);
     } else if (ifmt == R2D_FLOAT16 || ifmt == R2D_INT16) {
         for (uint32_t i = 0; i < bpp / 2; i++) { uint16_t v = uint16_t(c[i]); memcpy(pixel + 2 * i, &v, 2); }
     } else {
@@ -1386,8 +1395,9 @@ bool FakeGpu::eventBlit() {
     if (x1 > x2 || y1 > y2) return true;
     const uint64_t rowBytes = uint64_t(x2 - x1 + 1) * bpp * ds;   // (in memory: the destination's samples)
     const uint64_t gpix = uint64_t(bpp) * gs;                      // (a pixel in GMEM: the bins' samples)
-    const bool swapBR = bpp == 4 && fieldOf(dstInfo, A6XX_RB_BLIT_DST_INFO_COLOR_SWAP__MASK, A6XX_RB_BLIT_DST_INFO_COLOR_SWAP__SHIFT) == WXYZ &&
-                        fieldOf(dstInfo, A6XX_RB_BLIT_DST_INFO_COLOR_FORMAT__MASK, A6XX_RB_BLIT_DST_INFO_COLOR_FORMAT__SHIFT) == FMT6_8_8_8_8_UNORM;
+    const uint32_t bfmt = fieldOf(dstInfo, A6XX_RB_BLIT_DST_INFO_COLOR_FORMAT__MASK, A6XX_RB_BLIT_DST_INFO_COLOR_FORMAT__SHIFT);
+    const bool swapped = fieldOf(dstInfo, A6XX_RB_BLIT_DST_INFO_COLOR_SWAP__MASK, A6XX_RB_BLIT_DST_INFO_COLOR_SWAP__SHIFT) == WXYZ;
+    const bool swapBR = swapped && bfmt == FMT6_8_8_8_8_UNORM, swapTens = swapped && bfmt == FMT6_10_10_10_2_UNORM_DEST;
     if (uint64_t(gbase) + uint64_t(binW) * binH * gpix > gmem_.size() || pitch < rowBytes) {
         fault("an event blit past GMEM's end, or a destination pitch shorter than its rows");
         return false;
@@ -1415,6 +1425,12 @@ bool FakeGpu::eventBlit() {
             memcpy(to, type == BLIT_EVENT_LOAD ? m : g, rowBytes);
         }
         for (uint64_t o = 0; swapBR && o < rowBytes; o += 4) std::swap(to[o], to[o + 2]);
+        for (uint64_t o = 0; swapTens && o < rowBytes; o += 4) {
+            uint32_t w;
+            memcpy(&w, to + o, 4);
+            w = (w & 0xc00ffc00u) | (w & 0x3ff) << 20 | (w >> 20 & 0x3ff);
+            memcpy(to + o, &w, 4);
+        }
         // (a UBWC image's row decompressed into the bin -- zeros where nothing wrote the image -- or the bin's
         // compressed into it)
         if (image != nullptr && type == BLIT_EVENT_LOAD && !image->written) memset(g, 0, rowBytes);

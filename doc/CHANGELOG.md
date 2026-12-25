@@ -39,6 +39,11 @@ tags yet, so the current work is one section.
   tiles, a draw could read the buffers of the one before it, or run a program whose words had since changed. **Not on a phone
   yet.**
 
+- **A pass that starts with a clear costs one trip to memory less on an Adreno, whatever its format.** Drawn in tiles, a target
+  is cleared in the memory inside the GPU. Only RGBA8, BGRA8 and RGBA16Float were: the 10- and 11-bit formats games draw HDR
+  into, the 16-bit ones and the 32-bit floats were filled in the phone's memory first and read back tile by tile. **Not seen on
+  a phone yet.**
+
 - **iOS as an Android GSI, built in layers.** The kernel can be compiled as a Linux program and run on the Linux an Android
   phone already has: a system image DSU installs, the phone's own boot image and vendor partition untouched, the hardware
   driven through Android's HALs. It comes from hakios-gsi (vcvkk). `gsi/build.sh` makes it in six layers (Google's

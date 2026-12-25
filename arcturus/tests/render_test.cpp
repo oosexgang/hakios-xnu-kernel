@@ -7169,10 +7169,11 @@ TEST(a_dontcare_attachment_is_loaded_only_when_the_granules_pass_its_last_row) {
 
 // A Clear in a GMEM pass is done in each tile by the event blit (RB_BLIT_CLEAR_COLOR, packed RGBA as the base format)
 // rather than by the 2D engine into memory and loaded back. What the tiles store must be what the fill writes: the
-// same bytes for BGRA8 (whose swap the store puts back), sRGB RGBA8 and RGBA16Float. A format gmemClearWords does not
-// pack (R32Float) is filled as before and loaded.
+// same bytes for every format of four or eight bytes, BGRA8 and BGR10A2 among them (whose swap the store puts back).
 TEST(a_clear_in_gmem_comes_out_as_the_fill_does) {
-    for (const PixelFormat f : {PixelFormat::kBGRA8Unorm, PixelFormat::kRGBA8UnormSrgb, PixelFormat::kRGBA16Float, PixelFormat::kR32Float}) {
+    using P = PixelFormat;
+    for (const PixelFormat f : {P::kBGRA8Unorm, P::kRGBA8UnormSrgb, P::kRGBA8Snorm, P::kRGB10A2Unorm, P::kBGR10A2Unorm, P::kRG11B10Float, P::kRG16Float,
+                                P::kRG16Unorm, P::kRG16Snorm, P::kR32Float, P::kRGBA16Float, P::kRGBA16Unorm, P::kRGBA16Snorm, P::kRG32Float}) {
         std::vector<uint8_t> got[2];
         uint32_t clears = 0, fills = 0;
         for (int gm = 0; gm < 2; gm++) {
@@ -7197,9 +7198,9 @@ TEST(a_clear_in_gmem_comes_out_as_the_fill_does) {
             if (gm) clears = r.fake->stats().tileClears, fills = r.fake->stats().fills;
         }
         CHECK(got[0] == got[1]);
-        const bool packed = f != PixelFormat::kR32Float;
-        CHECK_EQ(clears, packed ? 1u : 0u);
-        CHECK_EQ(fills, packed ? 0u : 1u);
+        if (got[0] != got[1]) std::printf("       %s: %02x%02x%02x%02x and %02x%02x%02x%02x\n", formatInfo(f)->name, got[0][3], got[0][2], got[0][1], got[0][0], got[1][3], got[1][2], got[1][1], got[1][0]);
+        CHECK_EQ(clears, 1u);
+        CHECK_EQ(fills, 0u);
     }
 }
 
