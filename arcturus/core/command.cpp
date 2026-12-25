@@ -546,6 +546,8 @@ std::vector<CommandBuffer::PassTime> CommandBuffer::passTimes() const {
     return out;
 }
 
+Gpu& CommandBuffer::gpu() const { return queue_.gpu(); }
+
 bool CommandBuffer::refuseWork(const std::string& why) {
     if (!skipRefused_) {
         return fail(why);

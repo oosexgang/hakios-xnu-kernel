@@ -1206,6 +1206,54 @@ TEST(c_api_a_grid_in_threads_may_end_in_partial_groups) {
 
 // a depth resolve: a draw over the window that samples the samples, whole on the Adreno of the tests; what is no depth
 // resolve refused by name
+TEST(c_api_a_depth_texture_is_copied) {
+    if (!arcturus_engine_has_compiler()) return;
+    arcturus_engine_device* d = arcturus_engine_open_fake();
+    arcturus_engine_queue* q = arcturus_engine_queue_new(d);
+    arcturus_engine_texture* from = arcturus_engine_texture_new(d, 2, 252, 200, 120, 5);
+    arcturus_engine_texture* to = arcturus_engine_texture_new(d, 2, 252, 100, 60, 5);
+    arcturus_engine_texture* both = arcturus_engine_texture_new(d, 2, 260, 200, 120, 5);
+    arcturus_engine_texture* many = arcturus_engine_texture_new_multisample(d, 252, 200, 120, 4, 4);
+    arcturus_engine_buffer* rows = arcturus_engine_buffer_new(d, 200 * 120 * 4);
+    CHECK(from != nullptr && to != nullptr && both != nullptr && many != nullptr && rows != nullptr);
+    if (from == nullptr || to == nullptr || both == nullptr || many == nullptr || rows == nullptr) return;
+    arcturus_engine_cb* cb = arcturus_engine_cb_new(q);
+    arcturus_engine_render_pass pass{};
+    pass.depth = from, pass.depth_load_action = 2, pass.clear_depth = 0.5, pass.depth_store_action = 1;
+    CHECK_EQ(arcturus_engine_cb_clear(cb, &pass), 0);
+    CHECK_EQ(arcturus_engine_cb_copy_slice(cb, from, 0, 0, 100, 60, 100, 60, to, 0, 0, 0, 0), 0);
+    CHECK_EQ(arcturus_engine_cb_copy_slice(cb, from, 0, 0, 7, 9, 30, 20, to, 0, 0, 70, 40), 0);
+    CHECK_EQ(arcturus_engine_cb_copy_rows_out(cb, rows, 0, 800, 0, from, 0, 0, 0, 0, 200, 120, 1), 0);
+    CHECK_EQ(arcturus_engine_cb_copy_rows_out(cb, rows, 200 * 120 * 4 - 40, 0, 0, from, 0, 190, 119, 0, 10, 1, 1), 0);
+    arcturus_engine_cb_commit(cb, nullptr, nullptr);
+    arcturus_engine_cb_wait(cb);
+    CHECK(arcturus_engine_cb_status(cb) == ARCTURUS_ENGINE_COMPLETED);
+    if (arcturus_engine_cb_status(cb) != ARCTURUS_ENGINE_COMPLETED) std::printf("       %s\n", arcturus_engine_cb_error(cb));
+    arcturus_engine_cb_free(cb);
+    // what does not lie inside, and what would lose something, is refused, and the command buffer with it
+    const auto refuses = [&](const char* why, auto copy) {
+        arcturus_engine_cb* bad = arcturus_engine_cb_new(q);
+        CHECK_EQ(copy(bad), -1);
+        CHECK(std::strstr(arcturus_engine_error(), why) != nullptr);
+        if (std::strstr(arcturus_engine_error(), why) == nullptr) std::printf("       %s\n", arcturus_engine_error());
+        arcturus_engine_cb_commit(bad, nullptr, nullptr);
+        CHECK(arcturus_engine_cb_status(bad) == ARCTURUS_ENGINE_ERROR);
+        arcturus_engine_cb_free(bad);
+    };
+    refuses("outside it", [&](auto* c) { return arcturus_engine_cb_copy_slice(c, from, 0, 0, 150, 0, 60, 60, to, 0, 0, 0, 0); });
+    refuses("of its size", [&](auto* c) { return arcturus_engine_cb_copy_slice(c, from, 0, 0, 0, 0, 60, 60, to, 0, 0, 50, 0); });
+    refuses("into itself", [&](auto* c) { return arcturus_engine_cb_copy_slice(c, from, 0, 0, 0, 0, 60, 60, from, 0, 0, 100, 0); });
+    refuses("stencil", [&](auto* c) { return arcturus_engine_cb_copy_slice(c, both, 0, 0, 0, 0, 60, 60, to, 0, 0, 0, 0); });
+    refuses("one sample", [&](auto* c) { return arcturus_engine_cb_copy_rows_out(c, rows, 0, 800, 0, many, 0, 0, 0, 0, 200, 120, 1); });
+    refuses("do not lie", [&](auto* c) { return arcturus_engine_cb_copy_rows_out(c, rows, 4, 800, 0, from, 0, 0, 0, 0, 200, 120, 1); });
+    refuses("do not lie", [&](auto* c) { return arcturus_engine_cb_copy_rows_out(c, rows, 0, 796, 0, from, 0, 0, 0, 0, 200, 2, 1); });
+    refuses("do not lie", [&](auto* c) { return arcturus_engine_cb_copy_rows_out(c, rows, ~0ull - 3, 800, 0, from, 0, 0, 0, 0, 200, 1, 1); });
+    for (arcturus_engine_texture* t : {from, to, both, many}) arcturus_engine_texture_free(t);
+    arcturus_engine_buffer_free(rows);
+    arcturus_engine_queue_free(q);
+    arcturus_engine_close(d);
+}
+
 TEST(c_api_a_multisample_depth_is_resolved) {
     if (!arcturus_engine_has_compiler()) return;
     arcturus_engine_device* d = arcturus_engine_open_fake();

@@ -296,6 +296,11 @@ HM_REFUSES_OUT_LOUD
 		arcturus_engine_cb_refuse(cb, "a texture-to-buffer copy named a buffer that is not this device's");
 		return;
 	}
+	if ([sourceTexture pixelFormat] == MTLPixelFormatDepth16Unorm) {
+		hm_refuse_copy(cb, "a texture-to-buffer copy", sourceSize, sourceSlice, sourceOrigin.z,
+			       "a Depth16Unorm texture is kept in floats here, twice the bytes the buffer is to get");
+		return;
+	}
 	if (!hm_place(from, sourceSlice, sourceOrigin.z, sourceSize.depth, &first)) {
 		hm_refuse_copy(cb, "a texture-to-buffer copy", sourceSize, sourceSlice, sourceOrigin.z,
 			       "a depth and a z are a 3D texture's, a slice any other's");
@@ -307,6 +312,26 @@ HM_REFUSES_OUT_LOUD
 					  (unsigned)sourceSize.height, (unsigned)sourceSize.depth) != 0) {
 		hm_refuse_copy(cb, "a texture-to-buffer copy", sourceSize, sourceSlice, sourceOrigin.z, arcturus_engine_error());
 	}
+}
+
+/* the same with blit options: the depth of a Depth32Float_Stencil8 is what the copy above writes of one; its stencil, and
+ * PVRTC's rows, are refused by name */
+- (void)copyFromTexture:(id)sourceTexture sourceSlice:(NSUInteger)sourceSlice sourceLevel:(NSUInteger)sourceLevel
+	   sourceOrigin:(MTLOrigin)sourceOrigin sourceSize:(MTLSize)sourceSize toBuffer:(id)destinationBuffer
+      destinationOffset:(NSUInteger)destinationOffset destinationBytesPerRow:(NSUInteger)destinationBytesPerRow
+    destinationBytesPerImage:(NSUInteger)destinationBytesPerImage options:(MTLBlitOption)options
+{
+	if (options != MTLBlitOptionNone && options != MTLBlitOptionDepthFromDepthStencil) {
+		char why[140];
+
+		snprintf(why, sizeof(why), "a texture-to-buffer copy with blit options %#lx: none and DepthFromDepthStencil are served", (unsigned long)options);
+		hm_print("refused: %s\n", why);
+		arcturus_engine_cb_refuse([_commandBuffer darwinCommandBuffer], why);
+		return;
+	}
+	[self copyFromTexture:sourceTexture sourceSlice:sourceSlice sourceLevel:sourceLevel sourceOrigin:sourceOrigin sourceSize:sourceSize
+		     toBuffer:destinationBuffer destinationOffset:destinationOffset destinationBytesPerRow:destinationBytesPerRow
+     destinationBytesPerImage:destinationBytesPerImage];
 }
 
 /* indirect command buffers: every one of those selectors is declared by <MTLBlitCommandEncoder>, so each is refused

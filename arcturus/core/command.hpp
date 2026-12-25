@@ -86,6 +86,7 @@ public:
     // run after completion (or error), on the queue's thread, in the order of commit; only before commit
     void addCompletedHandler(std::function<void(CommandBuffer&)> handler);
     void enqueue();
+    Gpu& gpu() const;   // its queue's
     void commit();
     void waitUntilCompleted();
     // how long the GPU had it: from commit to the fence, in nanoseconds (Metal's GPUStartTime..GPUEndTime, roughly)
