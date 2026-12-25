@@ -145,7 +145,7 @@ What draws with an image of `GSI_GPU=arcturus`, by the phone's GPU:
 without installing anything and without root:
 
 ```bash
-make -C arcturus compare MESA=1 RUST=1     # on a Mac
+make -C userland/arcturus compare MESA=1 RUST=1     # on a Mac
 gsi/try-gpu.sh scenes scenes.arv           # the engine's test scenes, written down there
 gsi/try-gpu.sh scenes.arv report.txt       # and drawn by the phone adb sees
 ```

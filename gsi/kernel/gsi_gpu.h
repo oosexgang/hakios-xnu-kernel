@@ -41,7 +41,7 @@
  * whose calls go to gpud whole as reims-vgpu's do.
  *
  * Or the GPU is whatever the phone's own Vulkan driver draws with (GSI_GPU_KIND_VULKAN), for Arcturus Engine: a client of
- * type GSI_GPU_VULKAN_CLIENT for each process that draws, whose calls go to gpud whole (arcturus/vulkan/wire.hpp says what
+ * type GSI_GPU_VULKAN_CLIENT for each process that draws, whose calls go to gpud whole (userland/arcturus/vulkan/wire.hpp says what
  * they are) and are carried out on a device of the process's own (gsi/gpud/vulkan.cpp). The region is the memory of all of
  * them. Nothing here is a GPU's in particular: an Adreno's, a Mali's and a PowerVR's drivers are asked the same.
  *

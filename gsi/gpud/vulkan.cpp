@@ -2,8 +2,8 @@
  * Darwin GSI: whatever GPU the phone has through its own Vulkan driver, for Arcturus Engine (gsi_gpu.h,
  * GSI_GPU_KIND_VULKAN).
  *
- * The engine records what is to be drawn as streams (arcturus/vulkan/stream.hpp) and its driver of Vulkan's plays them
- * (arcturus/vulkan/driver/, which is linked in here). This file is what is Android's in it: the region, a buffer of
+ * The engine records what is to be drawn as streams (userland/arcturus/vulkan/stream.hpp) and its driver of Vulkan's plays them
+ * (userland/arcturus/vulkan/driver/, which is linked in here). This file is what is Android's in it: the region, a buffer of
  * Android's the GPU, gpud and every process of the machine see; and the channels, each call of a process handed to its
  * side here (arcturus::engine::vulkan::Served, a VkDevice of its own) with the kernel's help to put its memory into it.
  *
@@ -463,7 +463,7 @@ vulkan_start(int channels, uint64_t *region_size)
 
 /*
  * darwin-gpud --try SCENES: no kernel and no iOS, only whether the phone's driver draws the engine's test scenes as they
- * should come out (arcturus/vulkan/driver/replay.hpp). 0: every one of them; else 1. The report is on the standard output.
+ * should come out (userland/arcturus/vulkan/driver/replay.hpp). 0: every one of them; else 1. The report is on the standard output.
  */
 int
 vulkan_try(const char *path)

@@ -2,7 +2,7 @@
 # Darwin GSI: darwin-gpud, the GPU's host, into OUT (default gsi/gpud/build): gpud.cpp, which takes one of the ways to the
 # phone's GPU; kgsl.cpp, its Adreno through kgsl for Arcturus Engine, with Linux's msm_kgsl.h; kbase.cpp, its Mali through
 # kbase, with kbase/mali_kbase_uapi.h; vulkan.cpp, any GPU through its Vulkan driver, with the engine's side of that
-# (arcturus/vulkan/driver); gles.cpp, its OpenGL ES.
+# (userland/arcturus/vulkan/driver); gles.cpp, its OpenGL ES.
 #
 #   gsi/gpud/build.sh [OUT]
 #   REIMS=~/darwin/reims-vgpu gsi/gpud/build.sh [OUT]
@@ -18,7 +18,7 @@ OUT=$(mkdir -p "${1:-$HERE/build}" && cd "${1:-$HERE/build}" && pwd)
 # shellcheck source=../sdk.sh
 source "$HERE/../sdk.sh"
 gsi_ndk
-ENGINE=$(cd "$HERE/../../arcturus" && pwd)
+ENGINE=$(cd "$HERE/../../userland/arcturus" && pwd)
 TC=$(dirname "$NDK_BIN")
 reims=()
 if [ -n "${REIMS:-}" ]; then

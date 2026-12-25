@@ -36,9 +36,9 @@ HOSTOUT   = out/host$(if $(SAN),-$(SAN))
 # the flags are settled when the rules are read.
 # the darwin tree (DARWIN_TREE=) and what its builds put beside it (XNUDEPS=: the cross compiler, the Mesa builds), named
 # before the fragments: compiler.mk reads the iOS Mesa build's -D set from $(XNUDEPS)/build/mesa at parse time, which
-# an unset one would turn into a silent empty set. As arcturus/ of the kernel's tree, that tree, and XNUDEPS as its
+# an unset one would turn into a silent empty set. As userland/arcturus/ of the kernel's tree, that tree, and XNUDEPS as its
 # makedefs/env.sh sets it (source that first); anywhere else DARWIN_TREE= says where the tree is
-DARWIN_TREE    ?= $(if $(wildcard ../makedefs/env.sh),..,../workspace)
+DARWIN_TREE    ?= $(if $(wildcard ../../makedefs/env.sh),../..,../../workspace)
 XNUDEPS   ?= $(abspath $(DARWIN_TREE))/xnu-deps
 # arm64 for iOS 16.5; arm64e for iOS 26 and 27, whose processes load no other (userland/darwin/userland/arcturus.sh)
 IOS_ARCH  ?= arm64

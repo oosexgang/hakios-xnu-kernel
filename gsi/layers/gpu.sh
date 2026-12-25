@@ -6,7 +6,7 @@
 #                   userland/darwin/userland/arcturus.sh), for the Adreno it knows: the A635 family (gsi/gpud/kgsl.cpp asks
 #                   chip.hpp). Another phone's GPU: its OpenGL ES, for CoreAnimation alone, or, asked for on the phone
 #                   (start.sh, the file "vulkan"), the same engine over its Vulkan driver. Nothing but this repository
-#                   and Mesa's shader compiler, which arcturus/tools/mk-mesa.sh gets
+#                   and Mesa's shader compiler, which userland/arcturus/tools/mk-mesa.sh gets
 #                   RUST=1: the engine with its core in Rust, without which there is no Vulkan in it (cargo and rustc)
 #   GSI_GPU=gpud    darwin-gpud over reims-vgpu (REIMS=its checkout, built for aarch64-linux-android; not part of this
 #                   repository) on the phone's Vulkan, with its Metal plug-in (MACOS_SDK=a macOS 26.5 SDK)

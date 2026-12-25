@@ -387,8 +387,8 @@ class Repository(unittest.TestCase):
         # the kernel reads (doc/boot/boot-args.md) or Darwin's side of ours does (its sources say "NAME=")
         defconfig = tool('defconfig')
         documented = set(re.findall(r'(?m)^\| `([^`]+)` \|', (ROOT / 'doc/boot/boot-args.md').read_text()))
-        darwin_side = '\n'.join(p.read_text(errors='replace') for d in ('userland/components', 'userland/userland/src', 'userland/darwin', 'arcturus/metal',
-                                                                          'arcturus/core', 'arcturus/cpu', 'arcturus/adreno')
+        darwin_side = '\n'.join(p.read_text(errors='replace') for d in ('userland/components', 'userland/userland/src', 'userland/darwin', 'userland/arcturus/metal',
+                                                                          'userland/arcturus/core', 'userland/arcturus/cpu', 'userland/arcturus/adreno')
                                 for p in (ROOT / d).rglob('*') if p.suffix in ('.c', '.cpp', '.m', '.h') and p.is_file())
         # (and the loader takes some for itself before the kernel starts: its sources look for "NAME=" too)
         loader_side = '\n'.join(p.read_text(errors='replace') for p in (ROOT / 'boot/loader/src').rglob('*.c'))

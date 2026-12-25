@@ -62,7 +62,7 @@ tags yet, so the current work is one section.
   the same. What moved commands: `kernel/build.sh` is `makedefs/build.sh`, `./bench` is `tools/bench`, `./envsetup.sh` is
   `SETUP/envsetup.sh`. The whole table is in [migrating.md](building/migrating.md).
 
-- **The graphics engine has a place of its own.** `graphics/arcturus/` is `arcturus/`, and its sources lie by what they are
+- **The graphics engine has a place of its own.** `graphics/arcturus/` is `userland/arcturus/`, and its sources lie by what they are
   for: `core/`, `compiler/`, and an executor each in `adreno/` and `cpu/`. Its tests with the shader compiler in, and the
   comparison with a Mac's GPU, now run on a Mac, and found shaders that were compiled wrong: `clz`, `ctz`, `popcount`,
   `reverse_bits` and the bit-field functions of anything but a 32-bit integer. A phone compiles its shaders again once.
@@ -202,9 +202,9 @@ tags yet, so the current work is one section.
   bit but for sRGB's curve and 5-bit targets, which that GPU has more coarsely. **Not seen on a phone yet.**
 
 - **The graphics engine begins to move to Rust.** The reader of Apple's shader libraries, the cutting of command
-  streams, the lists of the GPU's memory, the layout of its tiles and of textures, the link of two stages, the packets around a pass's draws and of the 2D engine's copies, and the PVRTC decoder are in `arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
+  streams, the lists of the GPU's memory, the layout of its tiles and of textures, the link of two stages, the packets around a pass's draws and of the 2D engine's copies, and the PVRTC decoder are in `userland/arcturus/rust/`, behind the same interfaces, built with `RUST=1` and off without it. Both versions get
   the same bytes in the tests and have to give the same answer. It makes nothing faster to look at: what it is for is that a
-  spoiled file cannot make the engine read outside it. **Not seen on a phone yet.** ([the crate's README](../arcturus/rust/README.md))
+  spoiled file cannot make the engine read outside it. **Not seen on a phone yet.** ([the crate's README](../userland/arcturus/rust/README.md))
 
 - **The GSI's drivers, tried without a phone.** Disks, touch, sound, sensors, cameras, positions and Wi-Fi of the kernel that
   runs as a Linux program had no test; a Linux played by the build machine found twelve faults, now mended. A write that had
@@ -286,7 +286,7 @@ tags yet, so the current work is one section.
   `metal_cpu=1` asks for the processor anywhere and `metal_cpu=0` forbids it. It runs the same shaders and passes and is
   slower than a GPU. Against a Mac's real GPU 177 comparisons of shaders, textures and pictures agree. On the POCO X5 Pro
   with its GPU off iOS starts and draws this way, at 10 to 20 frames a second: usable, not smooth. Mali and other GPUs
-  still have no driver of their own; where one goes is in [the engine's README](../arcturus/README.md). The
+  still have no driver of their own; where one goes is in [the engine's README](../userland/arcturus/README.md). The
   Adreno's machine code is what it was, on the 3398 iOS shaders compared before and after.
 - **Metal, nearer to what Apple's does.** A buffer copy or fill past the end is left out like any other refused work, and no longer
   takes the frame it was in with it; nor does a depth resolve, which is not served, take its pass. Kernels store into 1D

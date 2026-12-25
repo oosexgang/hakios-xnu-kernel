@@ -280,14 +280,14 @@ F:	iokit/Kernel/MiniIOMobileFramebuffer.cpp
 F:	iokit/Kernel/MiniIOMobileFramebuffer.h
 F:	iokit/Kernel/MiniIOMobileFramebufferUserClient.cpp
 F:	iokit/Kernel/MiniIOAccelerator.cpp
-F:	arcturus/
+F:	userland/arcturus/
 T:	tests/board_gpu_test.cpp
 T:	tests/framebuffer_test.cpp
 T:	tests/adreno_address_test.c
 T:	tests/adreno_driver_test.c
 T:	tests/board_test.c
 T:	tests/iosurface_test.cpp
-T:	arcturus/Makefile (make -C arcturus test)
+T:	userland/arcturus/Makefile (make -C userland/arcturus test)
 D:	doc/graphics/metal-glass.md
 D:	doc/graphics/metal-plugin.md
 K:	gpu-a660; gpu=, metal=, metal_cpu=

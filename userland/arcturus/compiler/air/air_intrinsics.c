@@ -13,7 +13,7 @@
  * What each name means is not guessed: it is read off Apple's own compiler.
  * AGXCompilerCore carries the whole vocabulary as a table of names at
  * 0x16d082..0x16d400 of the library in this device's shared cache (the list is
- * in arcturus/docs/air.md section 3.2), and that table distinguishes exactly the
+ * in docs/air.md section 3.2), and that table distinguishes exactly the
  * functions the Metal Shading Language Specification defines -- round from
  * rint, exp from exp2, fmod from mod, pow from powr. Two of this file's
  * handlers were guesses before that table was read; one of them was wrong.
@@ -147,7 +147,7 @@ is_signed_part(const char *s)
  * difference, that difference reaches 253 for two normal floats, so twelve
  * passes of about ten instructions each would be the price, and its exactness
  * ON THE ADRENO could not be established from this machine at all for the
- * frcp reason above. It is not done here; section 4 of arcturus/docs/air.md carries
+ * frcp reason above. It is not done here; section 4 of docs/air.md carries
  * the condition and the measurement.
  *
  * Over the reference pool this leaves 7 of 264 cases differing, every one of
@@ -777,7 +777,7 @@ math_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n, 
        * that the 6-bit field is in the middle; which end component 0 is at is
        * in neither, and the two readings exchange red and blue. A draw through
        * air_run cannot separate them either: the pack and the number read back
-       * would both be ours. (arcturus/docs/air.md 5e has what a draw on the DEVICE
+       * would both be ours. (docs/air.md 5e has what a draw on the DEVICE
        * could and could not say, which is not what the refusal here used to
        * claim.) What settles it is the lowering in AGXCompilerCore -- this
        * device's own, ios165/20F66__iPhone10,3_6 -- read as instructions:
@@ -1143,7 +1143,7 @@ barrier_op(struct air_ctx *c, const struct air_inst *in, bool simdgroup)
     * fifteen are exactly the fifteen CMImaging modules with an explicit
     * imageblock, which stop at the interface (air_to_nir.c) and so never
     * arrive here. No module of the corpus calls air.simdgroup.barrier; 509 of
-    * the image's 10 242 do, and 106 of those stop here (arcturus/docs/air.md 10).
+    * the image's 10 242 do, and 106 of those stop here (docs/air.md 10).
     */
    uint64_t flags = 2;
    if (in->num_operands > 1)
@@ -1572,16 +1572,16 @@ simd_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n,
        * which is why the rotate refusal below is this same wall and not another
        * one. Reading `...Core` out is what would settle the fill's source lane;
        * it has not been read, and inventing the formula instead is the thing
-       * this frontend does not do (arcturus/docs/air.md 10.3).
+       * this frontend does not do (docs/air.md 10.3).
        */
       /* INSIDE air_error's 255 BYTES, counted rather than hoped: the name is 30
        * of them and the tail is 198, so the whole sentence arrives. The detail
-       * that does not fit is the comment above and arcturus/docs/air.md 10.3.
+       * that does not fit is the comment above and docs/air.md 10.3.
        */
       return air_error(c, "intrinsic: air.%s -- the `modulo` lane window (Apple passes "
                           "32, 4 and 8). Which lane of `filling_data` fills is settled "
                           "by AGXCompilerCore buildShuffleAndFillCore 0x1bbefaa1c, "
-                          "unread: arcturus/docs/air.md 10.3", n->part[0]);
+                          "unread: docs/air.md 10.3", n->part[0]);
    }
 
    if (!strcmp(op, "simd_shuffle_rotate_down") || !strcmp(op, "simd_shuffle_rotate_up")) {
@@ -1600,7 +1600,7 @@ simd_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *n,
       return air_error(c, "intrinsic: air.%s -- a rotation in the SIMD group, which "
                           "AGXCompilerCore builds out of shuffle-and-fill "
                           "(AGC_SIMD_ROTATE_AS_SHUFFLE_AND_FILL), so it is that "
-                          "operation's wall: arcturus/docs/air.md 10.3", n->part[0]);
+                          "operation's wall: docs/air.md 10.3", n->part[0]);
    }
 
    if (!strcmp(op, "quad_shuffle") || !strcmp(op, "quad_broadcast")) {
@@ -1872,7 +1872,7 @@ llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name)
  *
  * The largest family and the one with the long tail. Its vocabulary is
  * Apple's, read off AGXCompilerCore the same way the arithmetic was
- * (arcturus/docs/air.md section 3.2): the names there end in an underscore --
+ * (docs/air.md section 3.2): the names there end in an underscore --
  * air.sample_texture_, air.gather_compare_depth_, air.get_num_mip_levels_texture_
  * -- because the dimensionality is appended to them. That is why the earlier
  * survey counted "about 117 get_*_texture_* variants": it is some twenty
@@ -2364,7 +2364,7 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
     * RESERVED INDEX in that table. This frontend's textures are indices too
     * (Metal's own `[[texture(n)]]`, resolved while translating), so the
     * analogue is exact -- a zero-filled 1x1 texture the metal binds at an
-    * index past the module's last. arcturus/docs/air.md 3 costs it: for
+    * index past the module's last. docs/air.md 3 costs it: for
     * fixed_frag_lph_cph that index is 15, because it declares 0..14, and
     * RWA_MAX_TEXTURES is 16, so it fits with nothing to spare. The frontend's
     * half is small and the metal's is not this file's.
@@ -2512,7 +2512,7 @@ texture_op(struct air_ctx *c, const struct air_inst *in, const struct air_name *
     * compute_average_luma and the compute blurs). A texel fetch has no use for a sampler -- no
     * filter, no addressing beyond the texture's own size -- so it is passed over, and the offset
     * is taken when it is zero, which is every call seen; another is refused. (The first
-    * generation's front end, arcturus/compiler/air, found this on iOS 26.)
+    * generation's front end, compiler/air, found this on iOS 26.)
     */
    bool read_with_sampler = false;
    if (!strcmp(t.op, "read") && in->num_operands > arg &&

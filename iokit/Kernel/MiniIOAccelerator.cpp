@@ -29,7 +29,7 @@
  * over by both, which leaves CoreAnimation with its software renderer, as before.
  *
  * With boot-arg metal=1 the service names our Metal plug-in from the start: MetalPluginName
- * "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (arcturus/metal/plugin/, installed as
+ * "DarwinMetal", MetalPluginClassName "DarwinMetalDevice" (userland/arcturus/metal/plugin/, installed as
  * /System/Library/Extensions/DarwinMetal.bundle), and a program that asks Metal for a device gets
  * ours -- CoreAnimation in backboardd among them, which then draws the screen with the GPU. A user
  * process may also remove the two, or put them back as they were (setProperties below): removing
@@ -59,7 +59,7 @@
 static bool gAcceleratorArcturus;               /* so: darwin_gsi_kgsl_start() said the GPU is kgsl's */
 /*
  * ... or, where gpud's GPU is the phone's Mali through kbase (bsd/dev/gsi/gsi_mali.c: DarwinMali then serves it),
- * Arcturus Engine's plug-in over its Mali backend (arcturus/mali, userland/darwin/userland/arcturus-mali.sh): the
+ * Arcturus Engine's plug-in over its Mali backend (userland/arcturus/mali, userland/darwin/userland/arcturus-mali.sh): the
  * same plug-in's code over the other backend, one more bundle within the same one (mkroot.sh ARCTURUS_MALI=). Its
  * class has the Adreno's name, and only one of the two is ever loaded.
  */

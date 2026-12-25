@@ -2,8 +2,8 @@
 
 <!-- paths of the old layout -->
 > This was written with the first Metal driver (`components/metal/`), whose compiler front end is now
-> `arcturus/compiler/air/`. The numbers are of the day they were taken; the checks it names by
-> `tools/air/` are in the history of `components/metal` unless `arcturus/tools/air/` has them.
+> `compiler/air/`. The numbers are of the day they were taken. The checks it names by `tools/air/` were that
+> driver's and are in the history of `components/metal`.
 
 This is the compiler third of running Metal on the Adreno of this port: a translator from Apple's
 shader bitcode (AIR, the contents of a `.metallib`) to Mesa's NIR, so that ir3 - the same compiler
@@ -285,7 +285,7 @@ of counted. The numbers above are from suites where 11 of each conversion's 22 i
 
   **The prediction that followed has been tested and holds, by a peer session rather than here.**
   The port's OpenGL ES goes through the same ir3 and the same instruction, so a GLES shader should
-  truncate identically - and `../../userland/userland/src/u2f_test.c` (`RC=rc.u2f`) asks GLSL ES 3.0 the same
+  truncate identically - and `../../userland/src/u2f_test.c` (`RC=rc.u2f`) asks GLSL ES 3.0 the same
   question through the same Mesa, with no AIR anywhere in it. Four of its six inputs disagree with
   C on `freedreno; Adreno 7c+ Gen 3; OpenGL ES 3.2 Mesa 25.0.7`, and the two that agree are exactly
   the two where truncation and rounding give the same answer - so agreement there is the absence of
@@ -657,7 +657,7 @@ of counted. The numbers above are from suites where 11 of each conversion's 22 i
   resets the 3D core's own half after a timeout, brings it back with the same two steps the boot
   uses, gives up the submission that hung and lets `gpuWait` wait again, so a hang costs one
   dispatch instead of the rest of a boot. the first generation's metal.md (Documentation/ of hakios-xnu-userland) section 10.36 has what is done and
-  which source says so; `../../userland/userland/rc.jobs.metalrecover` is the measurement - the canary before
+  which source says so; `../../userland/rc.jobs.metalrecover` is the measurement - the canary before
   and after three hangs of two different shapes, with both outcomes written down in advance.
   Until a boot says it works, every number in this section stands as it is and the ordering rules
   above - hangers last, a canary between jobs, nothing below a wedge is evidence - stay in force.
@@ -2443,7 +2443,7 @@ Three references, each independent of the translator:
    figure above is from the run that executed them.)
 
    **Two more things had to be found before the suite would report anything, and neither was in the
-   GPU.** The first was in `init` and is written up where it belongs (`../../userland/userland/src/init.c`,
+   GPU.** The first was in `init` and is written up where it belongs (`../../userland/src/init.c`,
    `read_whole`): three configuration files were each read with one `read()` into a fixed buffer
    with no check, so a file longer than its buffer silently lost its tail. The job list is 21 KB
    against a 8 KB buffer, so 94 of its 244 lines were read and about 150 modules did not run -
@@ -2854,7 +2854,7 @@ an unhandled metadata key), so "features not yet handled" is a ranked list, not 
   **What still needs a boot**: whether the Adreno's blender agrees, which no log can say. The
   photograph is that measurement - icon labels as white text on the wallpaper with no box behind
   them, the Search pill translucent, the dock without its dark red border
-  (`../../userland/userland/rc.jobs.blend` has the greps and the two ways it could come back still wrong).
+  (`../../userland/rc.jobs.blend` has the greps and the two ways it could come back still wrong).
 
   **Six texture shaders have now been run and return the exact texel**
   (`tools/air/texcheck.sh`). `air_run` binds a texture whose texel is
@@ -2940,7 +2940,7 @@ Mesa cross build (`AIR=1 tools/mk-mesa.sh`), so it links Gallium's own static li
 the Adreno itself - `drmOpenWithType("msm", …)` through `compiler/mesa/darwin-drm`, then
 `fd_drm_screen_create_renderonly()`, exactly as `osmesa_create_gpu_screen()` does. It needs
 nothing exported from `libOSMesa` and does not load it: a 9.8 MB arm64 Mach-O against libSystem,
-libz and IOKit alone. `../../userland/userland/build.sh` puts it in `/hakios/bin`, and `rc.jobs.air` runs it.
+libz and IOKit alone. `../../userland/build.sh` puts it in `/hakios/bin`, and `rc.jobs.air` runs it.
 
 The same source takes the GPU where there is one and falls back to software where there is not,
 so it is the binary tested on this machine - not a variant of it. Its first line says which it
@@ -3139,7 +3139,7 @@ leaves on a count or a sentinel from a buffer does not leave when the harness fi
 noise. That is no longer the whole truth. `tools/air/kinput.py` works the exit values out of each
 module's own metadata -- the struct layouts are in `air.struct_type_info`, so the harness can be
 told where a `rowCount` and a `nextSpanID` live without being told what they mean -- and prints
-them as `air_run --zero --buffer N@OFF=HEX` job lines (`../../userland/userland/rc.jobs.kinput`). Eleven of the
+them as `air_run --zero --buffer N@OFF=HEX` job lines (`../../userland/rc.jobs.kinput`). Eleven of the
 fourteen have a line; with it, the kernels do end.
 
 What the lines then bought was not a column of agreements. They bought **three compiler bugs, each
@@ -4383,7 +4383,7 @@ stamp on `compiler/air/` is what enforces it.
 
 - **No draw goes through an argument buffer on the device.** That needs a `.metallib` holding a
   shader that declares one, and this port has no container writer: Apple's libraries have none
-  (0 of 456) and the game's are not something a job list can reach. `../../userland/userland/rc.jobs.argbuf`
+  (0 of 456) and the game's are not something a job list can reach. `../../userland/rc.jobs.argbuf`
   measures the three things the phone *can* answer - whose answer `newArgumentEncoderWithBufferIndex:`
   gives, the descriptor-built encoder's length, alignment and record count, and the window
   server's own offset through Apple's own shader against the host's reference words - and says so
@@ -4649,7 +4649,7 @@ also how `info.fs.uses_discard` is checked (the refusal reads that flag and noth
 ir3 compiles it, the Adreno instruction is `kill` - and `--emit` writes the two modules that would
 settle the rest on the phone: one that discards every fragment (the attachment must still hold the
 clear colour) and one that keeps the pixel at (0, 0), discards its three quad partners and takes a
-derivative (3 if the neighbour's value was still there). `../../userland/userland/rc.jobs.airdiscard` is that job
+derivative (3 if the neighbour's value was still there). `../../userland/rc.jobs.airdiscard` is that job
 list, with the greps that read its log.
 
 #### `llvm.fmuladd` is translated fused, and the fast-math flag is not what licenses it
@@ -4885,7 +4885,7 @@ shlg    r48.w, 16, r48.w, r48.z ; (high << 16) | low
 So the a6xx takes the low half of the word as element 0 of the vector, which is the thing the
 transposition would have got wrong, and it is in the instruction stream rather than inferred. It
 is still not a measurement: nobody has read a pixel back. That half is written as a job list
-rather than claimed: `../../userland/userland/rc.jobs.pack16`, emitted by
+rather than claimed: `../../userland/rc.jobs.pack16`, emitted by
 `loweringcheck.py --emit <dir>` and judged afterwards by `loweringcheck.py --check <dir> <log>`
 against expectations that are not in the image. The greps are in its header, and one of them is
 `grep -ac 'Unknown NIR opcode' LOG` - which must be 0, because that sentence is `nir_to_tgsi`, so

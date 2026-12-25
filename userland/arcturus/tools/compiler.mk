@@ -79,7 +79,7 @@ ARCTURUS_ENGINE_IOS_MESA_LIBS = $(IOS_MESA_BUILD)/src/compiler/air/libair.a $(ad
 
 # The cross compiler as the main Makefile names it; these are no-ops when it is
 # included from there, and let `make -f tools/compiler.mk` work alone.
-DARWIN_TREE    ?= ../workspace
+DARWIN_TREE    ?= ../../workspace
 XNUDEPS   ?= $(abspath $(DARWIN_TREE))/xnu-deps
 IOS_ARCH  ?= arm64
 SDK       ?= $(abspath $(firstword $(wildcard $(DARWIN_SDK) $(THEOS)/sdks/iPhoneOS16.5.sdk $(DARWIN_TREE)/xnu-deps/theos-mac/sdks/iPhoneOS16.5.sdk $(HOME)/theos/sdks/iPhoneOS16.5.sdk)))

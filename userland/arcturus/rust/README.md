@@ -46,7 +46,7 @@ hang and nothing refused; nobody has compared its picture with the C++ engine's.
 | `src/draw_groups.rs` | `adreno/draw_groups.cpp` | A draw's state in draw-state groups, which a tile the draw misses does not read |
 | `src/descriptors.rs` | `adreno/descriptors.cpp` | What a texture and a sampler are to the GPU: the words its tables hold |
 | `src/packets.rs` | `adreno/packets.hpp` | A register, an event, a wait: what every encoder writes the same way |
-| `src/a6xx.rs` | part of `arcturus/adreno/a6xx.hpp` | The registers and packets those write, by Mesa's names |
+| `src/a6xx.rs` | part of `adreno/a6xx.hpp` | The registers and packets those write, by Mesa's names |
 | `src/tiles.rs` | part of `adreno/render_gmem.cpp` | How a pass's bins lie in the memory inside the GPU, who has how much of it, first and once it is known what was drawn into; the pixels a draw can touch |
 | `src/program.rs` | `verify` in `cpu/exec.cpp`, for a second reader | The processor's program: its instructions, and what a program has to be before anybody reads it |
 | `src/spirv.rs` | | A SPIR-V module written section by section, its types and constants each once |
@@ -70,7 +70,7 @@ the crate, out of the sources that component brings. Nothing is downloaded by an
 
 There is no Vulkan driver on the build machine, so a module is checked by going back. Mesa's own reader (`spirv_to_nir`, the
 one its Vulkan drivers use) takes it, its validator looks at the result, and the engine compiles that for the processor
-and runs it in place of the original (`arcturus/tests/spirv/read_back.cpp`):
+and runs it in place of the original (`userland/arcturus/tests/spirv/read_back.cpp`):
 
 ```sh
 make compare MESA=1 RUST=1                                  # on a Mac: straight, and then through SPIR-V
@@ -81,7 +81,7 @@ It says that a module means what the shader meant. It does not say that some pho
 
 ## Rules
 
-- **A part moves whole and its C++ stays** until a phone has run the Rust one. `arcturus/tests/rust_test.cpp` gives both the
+- **A part moves whole and its C++ stays** until a phone has run the Rust one. `userland/arcturus/tests/rust_test.cpp` gives both the
   same bytes, good and spoiled, and wants the same answer, a refusal's words with it.
 - **No pointer to a function goes between C++ and Rust, in either direction.** iOS's processes are arm64e, where C++ signs
   such a pointer and checks it at the call. Rust's compiler does neither for this target: a callback would end the

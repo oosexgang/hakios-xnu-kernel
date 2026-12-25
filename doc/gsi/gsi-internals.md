@@ -665,7 +665,7 @@ from Mesa 25.0.7's `freedreno_devices.py`; its A8XX rows are Mesa 26.3.2's). A c
 | The other generations' rows, or no row (A308, A418) | Unsupported | reims-vgpu's (`DARWIN_GPU_ANY_CHIP=1` as above) |
 
 This is narrower than in hakios-gsi, whose engine reads each chip's values from the table: the whole A6XX, with the
-A7XX's and the A8XX's streams under way. The engine of this tree writes the A635's (`arcturus/`), so no other
+A7XX's and the A8XX's streams under way. The engine of this tree writes the A635's (`userland/arcturus/`), so no other
 chip is given to it unasked.
 
 ### A GPU that does not see the caches
@@ -825,7 +825,7 @@ built with `RUST=1`, and never taken otherwise: **no phone has run it yet**. It 
 of all, and it asks less of a driver than reims-vgpu does: Vulkan 1.1.
 
 A process that draws opens a client of the accelerator (`GSI_GPU_VULKAN_CLIENT`), and the kernel takes its calls to gpud as
-they are. What they say is `arcturus/vulkan/wire.hpp`: open, allocate, release, play a stream. Each process has a `VkDevice`
+they are. What they say is `userland/arcturus/vulkan/wire.hpp`: open, allocate, release, play a stream. Each process has a `VkDevice`
 of its own, so one that hangs or is refused takes nobody with it. A GPU that has not answered for 5 seconds is given up on,
 for that process alone.
 
@@ -1052,7 +1052,7 @@ With the camera open the machine ran short of memory (2304 MB): cameracaptured s
 of the camera's '420f' frames as Metal's format 540, and Arcturus Engine read each through an RGBA8 copy of its own --
 64 of about 8 MB, 507 MB of the GPU's memory, at the camera's first start -- until the kernel ended backboardd for
 vm-page shortage. 540 is now read where the frame lies, the GPU's NV12 format with its channels swizzled
-(`arcturus/metal/plugin/texture.m`; boot-arg `metal_ycbcr_copy=1` goes back to the copy), the kernel
+(`userland/arcturus/metal/plugin/texture.m`; boot-arg `metal_ycbcr_copy=1` goes back to the copy), the kernel
 describing a two-plane surface by its first plane's rows (`BoardGPU.cpp`'s `describePixels()`: CoreVideo's 1654x1240
 '420f' says 2516 bytes a row, its planes have 1664). redwood, the same first start from a fresh boot on each: through
 the copy jetsam ended 250 processes, 45 of them for vm-page shortage, backboardd and cameracaptured among them; read in

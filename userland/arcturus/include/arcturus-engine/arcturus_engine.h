@@ -1,5 +1,5 @@
 /*
- * The Arcturus Engine C ABI, for darwin's metal plug-in (arcturus/metal/plugin/), which is C and
+ * The Arcturus Engine C ABI, for darwin's metal plug-in (metal/plugin/), which is C and
  * Objective-C and does not take C++ classes. Every object is an opaque pointer, every call says by its result whether
  * it worked, and a failure leaves its reason for arcturus_engine_error().
  *

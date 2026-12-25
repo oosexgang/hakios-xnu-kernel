@@ -266,7 +266,7 @@ class Layers(unittest.TestCase):
         said = self.run_(bash(), GSI / 'gpud/build.sh', self.tmp / 'gpud', ANDROID_NDK=str(ndk))
         sources = {Path(p) for p in re.findall(r'\S+\.cpp', said)}
         # (and of the engine what plays its streams, all of it)
-        engine = {p.name for p in (GSI.parent / 'arcturus/vulkan/driver').glob('*.cpp')}
+        engine = {p.name for p in (GSI.parent / 'userland/arcturus/vulkan/driver').glob('*.cpp')}
         self.assertIn('serve.cpp', engine)
         self.assertEqual({p.name for p in sources}, {'gpud.cpp', 'kgsl.cpp', 'kbase.cpp', 'gles.cpp', 'vulkan.cpp'} | engine)
         for p in [*sources, GSI / 'gpud/gpud.h']:

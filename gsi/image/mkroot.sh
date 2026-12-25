@@ -16,9 +16,9 @@
 # link leads to the outer bundle, the name to the inner. With it ARCTURUS_SEED=DIR (default: none): the stages the
 # plug-in compiled, as userland/darwin/tools/arcturus-cache-pull.sh or gsi/image/cache-pull.sh leave them, baked into
 # share/arcturus-engine-cache, where the plug-in looks after its own cache
-# (arcturus/metal/plugin/plugin.h: HM_CACHE_SEED): a first boot draws without compiling them --
+# (userland/arcturus/metal/plugin/plugin.h: HM_CACHE_SEED): a first boot draws without compiling them --
 # CoreAnimation's warm-up 10 s on redwood's GSI against 576 s with none. A stage is found only by the compiler that made
-# it (arcturus/compiler/compiler.cpp: kCacheBuild, a hash of what the compiler is made of, in the plug-in's strings): a seed whose BUILD (cache-pull.sh writes it) is another compiler's is refused.
+# it (userland/arcturus/compiler/compiler.cpp: kCacheBuild, a hash of what the compiler is made of, in the plug-in's strings): a seed whose BUILD (cache-pull.sh writes it) is another compiler's is refused.
 #
 # The empty data volume (etc/var-apfs.tmpl, which init writes the first time /private/var is kept: var_apfs=1) made
 # again at the GSI's size: the phone's build sizes it for the board's darwin partition (8 GiB on the POCO X5 Pro), and
@@ -76,7 +76,7 @@ if [ -n "${ARCTURUS:-}" ]; then
 	mkdir -p "$B/ArcturusEngine.bundle"
 	cp "$ARCTURUS" "$B/ArcturusEngine.bundle/ArcturusEngine"
 	chmod 0755 "$B/ArcturusEngine.bundle/ArcturusEngine"
-	cp "$HERE/../../arcturus/metal/ArcturusEngine.plist" "$B/ArcturusEngine.bundle/Info.plist"
+	cp "$HERE/../../userland/arcturus/metal/ArcturusEngine.plist" "$B/ArcturusEngine.bundle/Info.plist"
 	# the plug-in's cache of compiled stages, kept in /private/var (var.apfs): made at the first boot as the phone's is
 	grep -q '/private/var/db/arcturus-engine-cache$' "$work/darwin/etc/var.skel" 2> /dev/null ||
 		printf 'd\t1777\t0\t0\t/private/var/db/arcturus-engine-cache\n' >> "$work/darwin/etc/var.skel"

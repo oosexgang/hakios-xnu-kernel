@@ -206,7 +206,7 @@ opencore:
 	tools/opencore.sh $(CMD)
 
 arcturus:
-	$(MAKE) -C arcturus check helper-test helper
+	$(MAKE) -C userland/arcturus check helper-test helper
 
 clean-out:
 	rm -rf out

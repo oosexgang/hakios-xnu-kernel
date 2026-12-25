@@ -287,13 +287,13 @@ cp "$RN/../../userland/components/audio/audio_plugin.plist" "$T/lib/DarwinAudio.
 if [ -f "$OBJ/ArcturusEngine" ]; then
 	mkdir -p "$T/lib/ArcturusEngine.bundle"
 	cp "$OBJ/ArcturusEngine" "$T/lib/ArcturusEngine.bundle/ArcturusEngine"
-	cp "$IOS_REPO/arcturus/metal/ArcturusEngine.plist" "$T/lib/ArcturusEngine.bundle/Info.plist"
+	cp "$IOS_REPO/userland/arcturus/metal/ArcturusEngine.plist" "$T/lib/ArcturusEngine.bundle/Info.plist"
 	ln -sfn ArcturusEngine.bundle "$T/lib/DarwinMetal.bundle"
 	echo "  Arcturus Engine: lib/ArcturusEngine.bundle (DarwinMetal.bundle -> ArcturusEngine.bundle)"
 elif [ -f "$OBJ/DarwinMetal" ]; then
 	mkdir -p "$T/lib/DarwinMetal.bundle"
 	cp "$OBJ/DarwinMetal" "$T/lib/DarwinMetal.bundle/DarwinMetal"
-	cp "$IOS_REPO/arcturus/metal/ArcturusEngine.plist" "$T/lib/DarwinMetal.bundle/Info.plist"
+	cp "$IOS_REPO/userland/arcturus/metal/ArcturusEngine.plist" "$T/lib/DarwinMetal.bundle/Info.plist"
 	echo "  the Metal plug-in: lib/DarwinMetal.bundle"
 fi
 

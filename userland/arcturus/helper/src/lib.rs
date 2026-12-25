@@ -308,11 +308,11 @@ pub fn analyze_log_str(contents: &str) -> LogMetrics {
 /// Verify that expected Arcturus Engine files exist under `repo_root`.
 pub fn doctor_check(repo_root: &Path) -> Vec<(&'static str, bool)> {
     let checks = [
-        ("arcturus/Makefile", "arcturus/Makefile"),
-        ("arcturus/assets/banner.jpg", "arcturus/assets/banner.jpg"),
-        ("arcturus/metal/ArcturusEngine.plist", "arcturus/metal/ArcturusEngine.plist"),
-        ("arcturus/metal/plugin/plugin.h", "arcturus/metal/plugin/plugin.h"),
-        ("arcturus/compiler/compiler.cpp", "arcturus/compiler/compiler.cpp"),
+        ("userland/arcturus/Makefile", "userland/arcturus/Makefile"),
+        ("userland/arcturus/assets/banner.jpg", "userland/arcturus/assets/banner.jpg"),
+        ("userland/arcturus/metal/ArcturusEngine.plist", "userland/arcturus/metal/ArcturusEngine.plist"),
+        ("userland/arcturus/metal/plugin/plugin.h", "userland/arcturus/metal/plugin/plugin.h"),
+        ("userland/arcturus/compiler/compiler.cpp", "userland/arcturus/compiler/compiler.cpp"),
         ("userland/darwin/userland/arcturus.sh", "userland/darwin/userland/arcturus.sh"),
     ];
     checks

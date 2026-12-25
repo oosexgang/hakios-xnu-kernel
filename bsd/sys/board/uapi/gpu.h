@@ -4,8 +4,8 @@
  * user client: the selector is the request's number, its structure goes in and comes back as it is. A buffer's memory
  * is the client memory of the type that is its handle (what Linux does with mmap() on the device).
  *
- * The programs that speak it: Arcturus Engine (arcturus/core/gpu.hpp) and the stand-in for
- * libdrm inside Mesa (arcturus/compiler/mesa/darwin-drm). Both keep their own copies of what they use; the sizes
+ * The programs that speak it: Arcturus Engine (userland/arcturus/core/gpu.hpp) and the stand-in for
+ * libdrm inside Mesa (userland/arcturus/compiler/mesa/darwin-drm). Both keep their own copies of what they use; the sizes
  * asserted at the end are the ones they assert too.
  */
 #ifndef _UAPI_BOARD_GPU_H_

@@ -69,7 +69,7 @@ def parts(hakios: Path | None, name: str) -> dict[str, Path]:
         'loader': loader,
         'kernel': xnu,
         'device-tree.dtb': hakios / 'firmware' / name / 'uefi' / 'device-tree.dtb',
-        'arcturus-helper': hakios / 'arcturus/helper/target/release/arcturus-helper',
+        'arcturus-helper': hakios / 'userland/arcturus/helper/target/release/arcturus-helper',
         'arcturus-bundle': ios_dir / 'root26-darwin-tree/lib/ArcturusEngine.bundle/ArcturusEngine',
     }
     return {k: v for k, v in found.items() if v.is_file()}

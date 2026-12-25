@@ -3,7 +3,7 @@
 # scenes on that driver, held to what a Mac's GPU made of them (gsi/gpud/vulkan.cpp). For any Android phone with adb, as it
 # is: no root, nothing flashed, nothing left behind.
 #
-#   gsi/try-gpu.sh scenes OUT          the scenes written down, on a Mac: `make compare MESA=1 RUST=1` in arcturus/ first
+#   gsi/try-gpu.sh scenes OUT          the scenes written down, on a Mac: `make compare MESA=1 RUST=1` in userland/arcturus/ first
 #   gsi/try-gpu.sh SCENES [REPORT]     on the phone; the report on the screen, and in REPORT
 #
 # GPUD=FILE: a darwin-gpud that is built already (default: gsi/gpud/build.sh makes one, which takes the NDK). ADB= another
@@ -19,8 +19,8 @@ case ${1:-} in
 -h | --help) usage ;;
 scenes)
 	[ -n "${2:-}" ] || usage 2 >&2
-	compare=$HERE/../arcturus/out/host-mesa-rust/compare
-	[ -x "$compare" ] || die "no $compare: make compare MESA=1 RUST=1 in arcturus/"
+	compare=$HERE/../userland/arcturus/out/host-mesa-rust/compare
+	[ -x "$compare" ] || die "no $compare: make compare MESA=1 RUST=1 in userland/arcturus/"
 	# (what a phone with few features cannot be asked is said to differ, and is not in the file)
 	ARCTURUS_ENGINE_THROUGH_VULKAN=1 ARCTURUS_ENGINE_CAPTURE=$2 "$compare" > "$2.log" || true
 	[ -s "$2" ] || die "nothing was written: $2.log"

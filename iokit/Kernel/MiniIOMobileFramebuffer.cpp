@@ -905,7 +905,7 @@ IOMobileFramebuffer::flipStart(void)
 	/*
 	 * ... or reims-vgpu's (darwin-gpud's device over the phone's Vulkan): its bundle copies each frame the GPU drew back
 	 * from the frame's block into the frame's own pages, which are then the display's memory -- neither drawn here nor
-	 * copied on by the launcher and the layer. Arcturus Engine over the phone's Vulkan does the same (arcturus/vulkan/).
+	 * copied on by the launcher and the layer. Arcturus Engine over the phone's Vulkan does the same (userland/arcturus/vulkan/).
 	 */
 	uint64_t displayBase = 0;
 	bool copied = false;

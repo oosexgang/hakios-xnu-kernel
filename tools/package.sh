@@ -29,7 +29,7 @@ if [ -n "$BUILD_ALL" ]; then
 	echo "package.sh: building loader, kernel, Arcturus Engine, and helper..."
 	"$R/boot/loader/build.sh"
 	"$R/makedefs/build.sh"
-	make -C "$R/arcturus" helper
+	make -C "$R/userland/arcturus" helper
 fi
 
 PY=python3
