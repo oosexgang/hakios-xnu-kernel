@@ -22,6 +22,14 @@
 
 namespace arcturus::engine {
 
+namespace {
+// The draws from which a large target's pass is worth its tiles' loads and stores, of BAR for any other. Up to 64 bins and
+// not 38: a pass is planned among all its attachments until its like has been seen in tiles (CommandQueue::likelyTouched),
+// CoreAnimation's main one in 56 bins and not 38, and held to the full bar by that one of 22 draws stayed in sysmem at 18 to
+// 20 ms -- and so was never seen in tiles. 88 draws in 56 bins take 4.3 ms, 93 in 38 of them 4.1.
+uint32_t largeTargetBar(uint32_t tiles, uint32_t bar) { return tiles <= 16 ? std::min(bar, 10u) : tiles <= 64 ? std::min(bar, 12u) : bar; }
+}  // namespace
+
 using registers::appendChanged;
 
 // a pass's words onto the command buffer's stream, packet by packet, behind a NOP that marks where an encoder began
@@ -367,10 +375,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             ordinal = ordinals_[kind]++;
             const bool largeTarget = pass.color0 != nullptr && pass.color0->width() >= 512 && pass.color0->height() >= 512 &&
                                      !(gmemOff_ & kGmemAlwaysDual);
-            const uint32_t effMin = largeTarget
-                                        ? (plan.tiles() <= 16 ? std::min(gmemMinDraws_, 10u)
-                                                              : plan.tiles() <= 38 ? std::min(gmemMinDraws_, 12u) : gmemMinDraws_)
-                                        : gmemMinDraws_;
+            const uint32_t effMin = largeTarget ? largeTargetBar(plan.tiles(), gmemMinDraws_) : gmemMinDraws_;
             const uint32_t peak = queue_.peakDraws(kind, ordinal), last = queue_.lastDraws(kind, ordinal);
             // (and by what the GPU took for its like, either way: CommandQueue::likeVerdict; keyed by draw-count tier
             // as well as ordinal so heavy multi-draw passes don't trap 1-5 draw passes in 38 GMEM tiles)
@@ -390,9 +395,12 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
                 // the second the window server's processor time in the frame's chain, which waits for the GPU and then
                 // encodes. One that comes out light after all is drawn in tiles this once, as the bar's other side of
                 // the same guess.
-            } else if (peak != 0 && peak < effMin && !(gmemOff_ & kGmemAlwaysDual)) {
+            } else if (peak != 0 && peak < effMin && !largeTarget && !(gmemOff_ & kGmemAlwaysDual)) {
                 // Passes whose peak never cleared effMin should encode once in sysmem rather than paying 2x CPU
                 // double-encoding on every frame; likeVerdict will promote them if sysmem turns out slow.
+                // (not a large target's: an application opening has passes of 2 to 13 draws grow to 25 and to 109 from one
+                // frame to the next, and held to sysmem by their like they took 18 to 20 ms of a frame's 8.3, where 93
+                // draws in tiles take 4. A few draws recorded twice are some 40 us of the recording thread's)
                 gmem = false;
                 gmemWhy_ = "its like weighed " + std::to_string(last) + " lately (draws, fetching ones weighted)";
             } else {
@@ -962,8 +970,7 @@ void CommandBuffer::closePass(bool flushCache) {
     }
     const uint32_t effMinClose = (open_->pass.color0 != nullptr && open_->pass.color0->width() >= 512 &&
                                   open_->pass.color0->height() >= 512 && !(gmemOff_ & kGmemAlwaysDual))
-                                     ? (open_->plan.tiles() <= 16 ? std::min(gmemMinDraws_, 10u)
-                                                                   : open_->plan.tiles() <= 38 ? std::min(gmemMinDraws_, 12u) : gmemMinDraws_)
+                                     ? largeTargetBar(open_->plan.tiles(), gmemMinDraws_)
                                      : gmemMinDraws_;
     if (open_->dual) {
         // recorded both ways: tiles for a pass of enough draws (gmemWeight), else the sysmem words, head and all
@@ -1030,7 +1037,10 @@ void CommandBuffer::closePass(bool flushCache) {
             const StoreAction sa = i == 0 ? open_->pass.store : open_->pass.more[i - 1].store;
             // (a Load of undefined memory loads nothing, as DontCare: Buffer::discarded)
             const bool undefinedLoad = la == LoadAction::kLoad && ((open_->undefined >> i) & 1) != 0;
-            if (!cleared && (every || !((la == LoadAction::kDontCare || undefinedLoad) && inside))) load |= 1u << i;
+            // (nor past the edge of a window narrower than its texture: those columns are the texture's own)
+            const uint32_t level = i == 0 ? open_->pass.level : open_->pass.more[i - 1].level;
+            const bool kept = inside && (t->level(level).width == W || render::alignUp(plan.area[2] + 1, a6xx::kGmemAlignW) <= W);
+            if (!cleared && (every || !((la == LoadAction::kDontCare || undefinedLoad) && kept))) load |= 1u << i;
             if ((every || cleared || ((open_->written >> i) & 1)) && (sa != StoreAction::kDontCare || open_->goesOn)) store |= 1u << i;
         }
         // Binned only with the grid's corner at the window's: the hardware bins the binning pass's primitives on a grid from

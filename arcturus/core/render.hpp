@@ -596,7 +596,7 @@ struct GmemPlan {
     bool square = false;
     uint32_t tiles() const { return cols * rows; }
 };
-// whether PASS can be drawn in GMEM and how: its colour attachments the window's size, linear, 4 or 8 bytes a pixel, of
+// whether PASS can be drawn in GMEM and how: its colour attachments no smaller than the window, linear, 4 or 8 bytes a pixel, of
 // one sample count (1, 2 or 4: a multisample pass keeps its samples in the bins and resolves them as it stores, which
 // is what makes MSAA cheap on a tiler), their rows with room for the event blit's 16 x 4 granules past the edges; a
 // depth (and stencil) attachment loaded by nothing (DontCare or Clear) and kept by nothing (DontCare): it lives in the

@@ -6516,15 +6516,18 @@ TEST(the_gmem_plan_fits_the_bins_in_gmem_and_covers_the_target) {
         CHECK(render::gmemPlan(a, &p, nullptr));
         CHECK(p.cols == 2 && p.rows == 12 && p.binW == 576 && p.binH == 208);
     }
-    // what stays in sysmem: a second colour attachment of another size, an integer target
+    // a texture larger than the window: the bins cover the window; what stays in sysmem: an integer target
     {
-        auto t = target(r), u = target(r, 32, 32);
+        auto t = target(r, 896, 1856), u = target(r, 32, 32);
         RenderPass a;
         a.color0 = t.get();
-        a.more[0].texture = u.get();
+        a.width = 837, a.height = 1797;
         render::GmemPlan p;
         std::string why;
-        CHECK(!render::gmemPlan(a, &p, &why) && !why.empty());
+        CHECK(render::gmemPlan(a, &p, &why));
+        CHECK(p.cols * p.binW >= 837 && (p.cols - 1) * p.binW < 837 && p.rows * p.binH >= 1797 && (p.rows - 1) * p.binH < 1797);
+        a.more[0].texture = u.get();
+        CHECK(render::gmemPlan(a, &p, &why) && p.cols == 1 && p.rows == 1);
         auto i = target(r, 64, 64, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kR32Uint);
         RenderPass b;
         b.color0 = i.get();
@@ -6570,6 +6573,37 @@ TEST(a_pass_in_gmem_loads_and_stores_every_tile_in_place) {
 
 // the twin of the test above: the same pass without its loads (gmemLoad off) stores the 0xcd GMEM held, every pixel
 // wrong -- so the coordinates surviving above is the loads' doing, not the model leaving memory alone
+// A pass narrower than its texture (renderTargetWidth), in tiles: what its draws leave is what they leave in sysmem, and
+// past its edge the texture keeps its pixels, whether they were loaded or not cared for; a Clear reaches the granule's edge
+// (16 columns, 4 rows) and no farther, as an M1's reaches its tile's
+TEST(a_pass_narrower_than_its_texture_in_tiles_keeps_what_is_past_its_edge) {
+    for (const LoadAction load : {LoadAction::kLoad, LoadAction::kDontCare, LoadAction::kClear}) {
+        Rig r;
+        auto t = target(r, 100, 60, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+        fillCoords(*t);
+        RenderPass a;
+        a.color0 = t.get();
+        a.load = load;
+        a.width = 37, a.height = 21;
+        auto cb = r.queue->commandBuffer();
+        CHECK(cb->draw(flatProgram(), a, wholeDraw(3, 37, 21), Bindings{}, Bindings{}));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cb->counts().gmemPasses, 1u);
+        const uint32_t w = load == LoadAction::kClear ? 48 : 37, h = load == LoadAction::kClear ? 24 : 21;
+        uint32_t wrong = 0;
+        for (uint32_t y = 0; y < 60; y++) {
+            for (uint32_t x = 0; x < 100; x++) {
+                const uint32_t v = y << 16 | x;
+                if (x >= w || y >= h) wrong += std::memcmp(static_cast<const uint8_t*>(t->contents()) + y * t->bytesPerRow() + x * 4, &v, 4) != 0;
+            }
+        }
+        CHECK_EQ(wrong, 0u);
+    }
+}
+
 TEST(a_gmem_store_without_its_load_shows) {
     Rig r;
     auto t = target(r, 100, 37, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
@@ -7166,6 +7200,28 @@ TEST(a_pass_whose_like_was_light_is_recorded_for_sysmem_alone) {
 // is a light one after it (3 draws, drawn in tiles this once); the next one, after that light one, is recorded both ways
 // again and closes in sysmem. With metal_gmem_off=32768 every one is recorded both ways, as before.
 TEST(a_pass_whose_like_was_heavy_is_recorded_for_tiles_alone) {
+    // a large target's: a like of 3 draws that grows to 22 is in tiles the first time it does, and light again in sysmem; and
+    // 56 bins (as three attachments' plan has) are no reason against them
+    {
+        Rig r;
+        auto t = target(r, 828, 1792, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+        auto u = target(r, 828, 1792, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kRGBA16Float);
+        auto v = target(r, 828, 1792, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+        RenderPass a;
+        a.color0 = t.get(), a.more[0].texture = u.get(), a.more[1].texture = v.get();
+        render::GmemPlan p;
+        CHECK(render::gmemPlan(a, &p, nullptr) && p.tiles() > 38 && p.tiles() <= 64);
+        for (const auto& [draws, want] : {std::pair<int, uint32_t>{3, 0}, {3, 0}, {22, 1}, {22, 1}, {3, 1}, {3, 0}}) {
+            auto cb = r.queue->commandBuffer();
+            cb->setGmemMinDraws(32);
+            for (int i = 0; i < draws; i++) CHECK(cb->draw(flatProgram(), a, wholeDraw(3, 828, 1792), Bindings{}, Bindings{}));
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            CHECK_EQ(cb->counts().gmemPasses, want);
+        }
+        CHECK_EQ(r.fake->stats().faults, 0u);
+    }
     for (const bool off : {false, true}) {
         Rig r;
         auto t = target(r);
@@ -7793,11 +7849,17 @@ TEST(a_pass_smaller_than_its_attachments_leaves_the_rest_of_them) {
     RenderPass pass = clearPass(t.get(), 0.25, 0.5, 0.75, 1.0);
     pass.width = 20, pass.height = 12;
     std::memset(t->contents(), 0xa5, t->bytesPerRow() * 64);
-    auto drawn = r.queue->commandBuffer();
-    CHECK(drawn->draw(flatProgram(), pass, wholeDraw(), Bindings{}, Bindings{}));
-    CHECK(ran(*drawn));
-    CHECK_EQ(drawn->counts().gmemPasses, 0u);
-    CHECK_EQ(wrong(*t, 0, 20, 12), 0u);
+    // (in tiles the Clear goes on to the granule's edge: 32 columns)
+    for (const bool tiles : {false, true}) {
+        render::Options o;
+        o.gmem = tiles;
+        std::memset(t->contents(), 0xa5, t->bytesPerRow() * 64);
+        auto drawn = r.queue->commandBuffer();
+        CHECK(drawn->draw(flatProgram(), pass, wholeDraw(), Bindings{}, Bindings{}, o));
+        CHECK(ran(*drawn));
+        CHECK_EQ(drawn->counts().gmemPasses, tiles ? 1u : 0u);
+        CHECK_EQ(wrong(*t, 0, tiles ? 32 : 20, 12), 0u);
+    }
     auto cleared = r.queue->commandBuffer();
     CHECK(cleared->clear(pass));
     CHECK(ran(*cleared));

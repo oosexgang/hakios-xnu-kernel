@@ -83,11 +83,13 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
         if (a.level >= t.levels()) return refuse(why, which + ": no such level");
         // (a compressed one is loaded and stored by the same event blit, told the UBWC layout: encodeGmem)
         const TextureLevel L = t.level(a.level);
-        if (L.width != W || L.height != H) return refuse(why, which + ": not the window's size, " + n(W) + "x" + n(H));
+        // (one larger than the window, renderTargetWidth's: the tiles reach the window's edge and no farther but for the
+        // granules below -- CoreAnimation draws 837 x 1797 into a texture of 896 x 1856, kept for several sizes)
         // The event blit moves whole 16 x 4 granules: past the right edge it reads and writes the row's padding, past
         // the bottom the rows after the last (turnip: tu_attachment_store_unaligned, "x2/y2 can be unaligned if equal
         // to the size of the image, since it will write into padding space"). What it stores there is what it
-        // loaded, but both must lie inside the texture's buffer.
+        // loaded, but both must lie inside the texture's buffer. (Of a larger texture they are its own pixels: loaded and
+        // stored back as they were, or cleared with a Clear, up to 15 columns and 3 rows of them -- to a tile's edge, as an M1.)
         const uint64_t base = t.levelAddress(a.level) + (a.slice != 0 ? uint64_t(a.slice) * t.sliceBytes() : 0);
         const uint64_t start = base - t.buffer()->gpuAddress();
         if (L.pitch < uint64_t(alignUp(W, kGmemAlignW)) * f.bytesPerPixel * S || L.pitch % 64 != 0 ||
