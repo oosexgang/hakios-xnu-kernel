@@ -341,6 +341,69 @@ resolves(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	[flatDepth release];
 }
 
+/* says that what it is attached to has gone */
+static int let_go;
+@interface LetGo : NSObject
+@end
+@implementation LetGo
+- (void)dealloc
+{
+	let_go++;
+	[super dealloc];
+}
+@end
+
+/* a program lets go of everything of a pass as soon as it has the encoder: a second colour, the depth and the stencil in one
+ * texture, the buffer of visibility results. They are there until the pass is over, by itself and in a parallel one */
+static void
+attachments_stay(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	static char key;
+
+	for (int parallel = 0; parallel < 2; parallel++) {
+		__block int early = -1;
+
+		let_go = 0;
+		const MTLCommandBufferStatus ended = run(queue, ^(id<MTLCommandBuffer> cb) {
+			id encoder;
+
+			@autoreleasepool {
+				MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:16 height:16 mipmapped:NO];
+				d.usage = MTLTextureUsageRenderTarget;
+				id<MTLTexture> first = [device newTextureWithDescriptor:d], second = [device newTextureWithDescriptor:d];
+				d.pixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+				d.storageMode = MTLStorageModePrivate;
+				id<MTLTexture> depth = [device newTextureWithDescriptor:d];
+				id<MTLBuffer> seen = [device newBufferWithLength:64 options:0];
+				MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+
+				pass.colorAttachments[0].texture = first;
+				pass.colorAttachments[1].texture = second;
+				pass.depthAttachment.texture = pass.stencilAttachment.texture = depth;
+				pass.visibilityResultBuffer = seen;
+				encoder = [(parallel ? (id)[cb parallelRenderCommandEncoderWithDescriptor:pass] : (id)[cb renderCommandEncoderWithDescriptor:pass]) retain];
+				for (id object in @[ first, second, depth, seen ]) {
+					LetGo *last = [[LetGo alloc] init];
+
+					objc_setAssociatedObject(object, &key, last, OBJC_ASSOCIATION_RETAIN);
+					[last release];
+					[object release];
+				}
+				/* (empty again: a descriptor may be used for the next pass) */
+				pass.colorAttachments[0].texture = pass.colorAttachments[1].texture = nil;
+				pass.depthAttachment.texture = pass.stencilAttachment.texture = nil;
+				pass.visibilityResultBuffer = nil;
+			}
+			early = let_go;
+			[encoder endEncoding];
+			[encoder release];
+		});
+		check(parallel ? "... and a parallel pass" : "a pass keeps its attachments and its visibility buffer until it ends",
+		    early == 0 && ended == MTLCommandBufferStatusCompleted);
+		check("... and no longer", let_go == 4);
+	}
+}
+
 /* the texel at X, Y of a level and a layer or plane of T */
 static uint32_t
 texel(id<MTLTexture> t, NSUInteger level, NSUInteger slice, NSUInteger x, NSUInteger y)
@@ -1158,6 +1221,7 @@ main(void)
 		pictures(device, queue);
 		slices(device, queue);
 		resolves(device, queue);
+		attachments_stay(device, queue);
 		resolves_into_parts(device, queue);
 		stencil_resolves(device, queue);
 		views(device, queue);

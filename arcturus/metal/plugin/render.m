@@ -79,6 +79,21 @@
 	return self;
 }
 
+/*
+ * _pass has the core's textures, which are the Metal objects' own: they stay for as long as the encoder does, as Metal has
+ * it. Only colour attachment 0 did, and a wallpaper of iOS 27 (Unity2025Poster), which gives up its depth texture as soon as
+ * it has the encoder, had every draw of the pass read a texture that was no more.
+ */
+- (void)darwinKeepAttachments:(MTLRenderPassDescriptor *)descriptor
+{
+	for (NSUInteger i = 1; i < 8; i++) {
+		_attached[i - 1] = [[[[descriptor colorAttachments] objectAtIndexedSubscript:i] texture] retain];
+	}
+	_attached[7] = [[[descriptor depthAttachment] texture] retain];
+	_attached[8] = [[[descriptor stencilAttachment] texture] retain];
+	_attached[9] = [[descriptor visibilityResultBuffer] retain];
+}
+
 - (void)darwinTakeResolves:(MTLRenderPassDescriptor *)descriptor
 {
 	hm_depth_resolve_take(&_depthResolve, descriptor);
@@ -104,6 +119,9 @@
 	hm_depth_resolve_drop(&_depthResolve);
 	hm_depth_resolve_drop(&_stencilResolve);
 	[_colorTexture release];
+	for (unsigned i = 0; i < sizeof(_attached) / sizeof(_attached[0]); i++) {
+		[_attached[i] release];
+	}
 	[_pipeline release];
 	for (unsigned i = 0; i < HM_MAX_BUFFERS; i++) {
 		[_vsBuffers[i] release];

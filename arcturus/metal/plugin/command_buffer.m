@@ -481,6 +481,7 @@ HM_REFUSES_OUT_LOUD
 
 		hm_shadow_targets(descriptor, (id<MTLCommandBuffer>)self);
 
+		[encoder darwinKeepAttachments:descriptor];
 		[encoder darwinTakeResolves:descriptor];   /* hm_read_render_pass judged them */
 		return encoder;
 	}

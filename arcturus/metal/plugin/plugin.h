@@ -768,6 +768,8 @@ struct hm_color_resolve { ArcturusTexture *from, *to; unsigned level, slice; };
 	arcturus_engine_cb *_sub;                      /* a parallel encoder's sub-encoder: its own core command buffer, which
 	                                             * the parallel encoder appends in creation order; NULL otherwise */
 	ArcturusTexture *_colorTexture;          /* colour attachment 0, retained until the encoder goes */
+	id _attached[10];                           /* the pass's other attachments -- colours 1 to 7, the depth, the stencil -- and its
+	                                             * visibility buffer, retained as long: a program may let go of them at once */
 	struct hm_color_resolve _resolve[8];        /* each colour attachment's samples and its resolveTexture, retained */
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
 	struct hm_depth_resolve _depthResolve, _stencilResolve;
@@ -807,6 +809,7 @@ struct hm_color_resolve { ArcturusTexture *from, *to; unsigned level, slice; };
 			       colorTexture:(ArcturusTexture *)texture;
 - (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer pass:(const struct arcturus_engine_render_pass *)pass
 			       colorTexture:(ArcturusTexture *)texture sub:(arcturus_engine_cb *)sub;
+- (void)darwinKeepAttachments:(MTLRenderPassDescriptor *)descriptor;
 - (void)darwinTakeResolves:(MTLRenderPassDescriptor *)descriptor;
 @end
 #define CA_PROF_DEPTH   10
