@@ -135,6 +135,7 @@
 		speeds-khz = <315000 450000 550000>;
 		speed-levels = <64 128 192>;
 		default-speed = <3>;
+		speed-bins = <117 3 96 2 172 3>;
 	};
 
 	// The cameras (feature "camera-sm7325"). The PM8008 whose regulators feed the sensors is on the I2C bus of

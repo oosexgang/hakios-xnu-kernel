@@ -701,9 +701,9 @@ uint32_t adreno_core_khz;               /* the 3D core's speed, as asked of the 
 
 /*
  * What the vendor's driver sends at this point (a6xx_hfi_start; Linux the same with fewer
- * levels): the table of speeds of the 3D core with the supply level each needs -- the phone's
- * three lowest (dt: qcom,gpu-pwrlevels: 315, 450, 550 MHz at "levels" 64, 128, 192) -- and of the
- * GMU itself; the table of bus bandwidth votes, of which Linux gets by with the one for "off"
+ * levels): the table of speeds of the 3D core with the supply level each needs -- those the part's
+ * speed bin may have (dt: qcom,gpu-pwrlevel-bins; on the first phone, bin 117: 315, 450, 550 MHz at
+ * "levels" 64, 128, 192, and that is the most of it) -- and of the GMU itself; the table of bus bandwidth votes, of which Linux gets by with the one for "off"
  * (a6xx_hfi.c: adreno_7c3_build_bw_table); "start"; and the speed wanted now. Then the request
  * to keep the 3D core powered while we use it (a6xx_gmu_oob_set), and its registers can be read.
  */
@@ -730,8 +730,11 @@ adreno_step_core_power(void)
 		step_say("RPMh's list lacks one of the rails\n");
 		return false;
 	}
-	perf.gpu_levels = adreno_profile->speed_count;
-	vote[2] = adreno_profile->default_speed;
+	/* (the speeds past the part's own are not even told to the GMU) */
+	vote[2] = adreno_speed_for_bin(adreno_profile, adreno_speed_bin);
+	perf.gpu_levels = adreno_profile->speed_bin_count != 0 ? vote[2] + 1 : adreno_profile->speed_count;
+	step_say("speed bin %u: %u speeds, up to %u MHz\n", adreno_speed_bin, perf.gpu_levels - 1,
+	    speeds[perf.gpu_levels - 1].khz / 1000);
 	for (unsigned i = 0; i < perf.gpu_levels; i++) {
 		perf.gpu[i].khz = speeds[i].khz;
 		perf.gpu[i].acd = 0xffffffff;           /* no adaptive clocking */

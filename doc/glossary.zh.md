@@ -85,7 +85,7 @@ Apple 的内核和 Darwin 的词。每个条目说明该术语的一般含义，
 | **shima, yupik** | Qualcomm 对 SM7350（Snapdragon 780G）和 SM7325（Snapdragon 778G）的代号，Android 设备树和 Linux 文件名中使用。即这两种芯片的设备包中的 `soc.dtsi`。 |
 | **SMMU**（系统内存管理单元） | Arm 的 IOMMU：它转换设备使用的地址，使设备只能访问为它映射的内存。`adreno { }` 中的 `smmu` 是 GPU 自己的。 |
 | **SoundWire** | MIPI 在 SoC 与编解码器之间的双线音频总线；麦克风的编解码器（WCD938x）就在一条 SoundWire 上。 |
-| **Speed bin**（速度分档） | 芯片在工厂被分到的等级，记录在熔丝中，决定它可以运行的频率。板级文件 `gpu { }` 中的 `speed-fuse`、`speeds-khz` 和 `alt-bins`。 |
+| **Speed bin**（速度分档） | 芯片在工厂被分到的等级，记录在熔丝中，决定它可以运行的频率。板级文件 `gpu { }` 中的 `speed-fuse`、`speeds-khz`、`speed-bins` 和 `alt-bins`。 |
 | **SPMI**（System Power Management Interface） | MIPI 在 SoC 与其 PMIC 之间的双线总线。`buttons { }` 用从设备号左移 8 位，加上寄存器地址的高字节，来指定一个外设。 |
 | **TCS**（触发命令集） | RSC 中的一组命令槽；写入同一组的命令会一起发送给 RPMh。有 active、sleep 和 wake 三种。`rpmh { }` 中的 `tcs-offset`；文档称之为 slot sets（槽组）。 |
 | **TrustZone** | Arm 的安全世界，SoC 的安全固件在其中运行，操作系统无法触及。它校验签名固件，例如 zap shader：`gpu { }` 中的 `zap-must-authenticate`。 |

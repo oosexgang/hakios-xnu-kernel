@@ -153,7 +153,12 @@ struct darwin_board {
 		uint32_t gcc_debug_gpucc;       /* the GPU clock controller's place in GCC's debug multiplexer */
 		uint8_t zap_must_authenticate;  /* stop when TrustZone does not confirm the zap shader */
 		uint8_t speed_count, default_speed;     /* how many of speeds_khz; the one to run at, counted from 1 */
-		uint32_t speeds_khz[5], speed_levels[5];        /* the core clock's steps and their supply levels */
+		uint32_t speeds_khz[6], speed_levels[6];        /* the core clock's steps and their supply levels */
+		uint8_t speed_bin_count;        /* 0: every part may run at every step */
+		struct {
+			uint16_t bin;
+			uint16_t speeds;        /* how many of the steps, from the slowest, a part of this speed bin may run at */
+		} speed_bins[8];
 	} gpu;
 
 	/* the PMICs' bus (soc: spmi { }): the blocks of the SPMI arbiter this system reads and writes through */

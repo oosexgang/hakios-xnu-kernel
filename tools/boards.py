@@ -172,7 +172,7 @@ BOARD_SCHEMA = {
             'primitive_fifo': (int, True), 'hang_cycles': (int, True), 'uche_cmdq_config': (int, False),
             'speed_fuse': (int, True), 'gaming_fuse': (int, True), 'highest_bank_bit': (int, True),
             'gcc_debug_gpucc': (int, True), 'zap_must_authenticate': (bool, False),
-            'speeds_khz': ([int], True), 'speed_levels': ([int], True), 'default_speed': (int, True),
+            'speeds_khz': ([int], True), 'speed_levels': ([int], True), 'default_speed': (int, True), 'speed_bins': ([int], False),
             'alt_model': (str, False), 'alt_bins': ([int], False)},
     'mic': {'codec_reset': (int, True)},
     'camera': {'pmic_pins': ([int], True), 'pmic_reset': (int, True), 'sensors': ([CAMERA_SENSOR], True), 'test_sensor': (str, False),
@@ -262,7 +262,8 @@ TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-spi', 'touch-synaptics', 
 # analog supply its data sheets allow, 2.6 to 3.6 V
 FT5X06_CONTACTS, FT5X06_COORDINATE_MAX, FT5X06_ANALOG_MV = 10, 0xfff, (2600, 3600)
 MODEM_BUFFER_SIZE = 0x280000    # (bsd/dev/board/modem/rmtfs.c: RMTFS_BUFFER_SIZE)
-GPU_SPEEDS = 5          # (struct darwin_board: gpu.speeds_khz)
+GPU_SPEEDS = 6          # (struct darwin_board: gpu.speeds_khz)
+GPU_SPEED_BINS = 8      # (... gpu.speed_bins)
 # the accelerometer's ranges an LSM6DSO has (bsd/dev/board/sensors/lsm6dso_core.h), in g; a BMI160 has the same four (bsd/dev/board/sensors/bmi160_core.h)
 IMU_FULL_SCALES = (2, 4, 8, 16)
 # the motion sensor's chips, each a feature: bsd/dev/board/sensors/imu.c drives the one the board lists, on the one [imu]
@@ -865,6 +866,11 @@ def load(problems=None):
                 problems.add(f'{rel} [gpu]', 'speeds_khz: from the slowest up, none of them 0')
             elif not 1 <= gpu['default_speed'] <= len(speeds):
                 problems.add(f'{rel} [gpu]', f'default_speed: which of speeds_khz, 1 to {len(speeds)}')
+            pairs = list(zip(gpu.get('speed_bins', [])[::2], gpu.get('speed_bins', [])[1::2]))
+            if 'speed_bins' in gpu and (len(gpu['speed_bins']) % 2 or not 1 <= len(pairs) <= GPU_SPEED_BINS):
+                problems.add(f'{rel} [gpu]', f'speed_bins: one to {GPU_SPEED_BINS} pairs, a speed bin and how many of speeds_khz it may have')
+            elif len({b for b, _ in pairs}) != len(pairs) or any(b > 0xff or not 1 <= n <= len(speeds) for b, n in pairs):
+                problems.add(f'{rel} [gpu]', f'speed_bins: each bin (0 to 255) once, with 1 to {len(speeds)} of speeds_khz')
             if not re.fullmatch(r'[A-Za-z0-9._-]+', gpu['firmware']):
                 problems.add(f'{rel} [gpu]', 'firmware: the name of a directory of the small image, without slashes')
             if gpu['chip_id'] == 0:
@@ -1273,8 +1279,12 @@ def table_text(socs, boards):
                 f'\t\t\t.speed_count = {len(gpu["speeds_khz"])}, .default_speed = {gpu["default_speed"]},',
                 f'\t\t\t.speeds_khz = {{ {", ".join(str(v) for v in gpu["speeds_khz"])} }},',
                 f'\t\t\t.speed_levels = {{ {", ".join(str(v) for v in gpu["speed_levels"])} }},',
-                '\t\t},',
             ]
+            if 'speed_bins' in gpu:
+                pairs = list(zip(gpu['speed_bins'][::2], gpu['speed_bins'][1::2]))
+                out.append(f'\t\t\t.speed_bin_count = {len(pairs)}, '
+                           f'.speed_bins = {{ {", ".join(f"{{ {b}, {n} }}" for b, n in pairs)} }},')
+            out.append('\t\t},')
         if has_thermal:
             floors = ', '.join(str(v) for v in thermal.get('floor_mhz', [])) or '0'
             out += [

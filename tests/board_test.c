@@ -153,6 +153,7 @@ gpu_a642(void)
 	CHECK(p->zap_must_authenticate, "nothing to fall back on when the zap shader is refused");
 	CHECK(p->alt_model == NULL, "one name");
 	CHECK(p->speed_count == 5 && p->default_speed == 4, "%u speeds, default %u", p->speed_count, p->default_speed);
+	CHECK(adreno_speed_for_bin(p, 117) == 4, "a board that does not tell its bins apart: the default");
 	CHECK(p->speeds[0].khz == 0 && p->speeds[0].level == 0, "speed 0 is off");
 	CHECK(p->speeds[1].khz == 285000 && p->speeds[1].level == 64 && p->speeds[2].khz == 365000 && p->speeds[2].level == 80 &&
 	    p->speeds[3].khz == 443000 && p->speeds[3].level == 128 && p->speeds[4].khz == 490000 && p->speeds[4].level == 144,
@@ -185,6 +186,8 @@ gpu_a642l(void)
 	CHECK(strcmp(darwin_board()->adsp.firmware, "fw-audio-video") == 0 && darwin_board()->adsp.memory_size == 0x04000000 &&
 	    darwin_board()->adsp.charge_counter_divisor == 1, "its adsp { }");
 	CHECK(p->speed_count == 4 && p->default_speed == 3, "%u speeds, default %u", p->speed_count, p->default_speed);
+	CHECK(adreno_speed_for_bin(p, 117) == 3 && adreno_speed_for_bin(p, 96) == 2, "each speed bin's own speed");
+	CHECK(adreno_speed_for_bin(p, 0) == 2, "a bin nobody knows: what the slowest known one may have, not %u", adreno_speed_for_bin(p, 0));
 	CHECK(p->speeds[1].khz == 315000 && p->speeds[1].level == 64 && p->speeds[2].khz == 450000 && p->speeds[2].level == 128 &&
 	    p->speeds[3].khz == 550000 && p->speeds[3].level == 192, "the speeds and their supply levels");
 }
@@ -308,10 +311,10 @@ table(void)
 		    b->name);
 		if (b->features & DARWIN_HAS_GPU_A660) {
 			CHECK(b->gpu.chip_id != 0 && b->gpu.model != NULL && b->gpu.firmware != NULL, "%s: gpu-a660 without gpu { }", b->name);
-			CHECK(b->gpu.speed_count >= 1 && b->gpu.speed_count <= 5 && b->gpu.default_speed >= 1 &&
+			CHECK(b->gpu.speed_count >= 1 && b->gpu.speed_count <= 6 && b->gpu.default_speed >= 1 &&
 			    b->gpu.default_speed <= b->gpu.speed_count, "%s: %u GPU speeds, default %u", b->name, b->gpu.speed_count,
 			    b->gpu.default_speed);
-			for (unsigned s = 1; s < b->gpu.speed_count && s < 5; s++) {
+			for (unsigned s = 1; s < b->gpu.speed_count && s < 6; s++) {
 				CHECK(b->gpu.speeds_khz[s - 1] < b->gpu.speeds_khz[s], "%s: GPU speeds from the slowest up", b->name);
 			}
 		}

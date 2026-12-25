@@ -83,7 +83,7 @@ the term is in general and, where it helps, where it shows in this repository.
 | **shima, yupik** | Qualcomm's code names for the SM7350 (Snapdragon 780G) and the SM7325 (Snapdragon 778G), as Android device trees and Linux file names use them. The `soc.dtsi` of the packages for those chips. |
 | **SMMU** (system memory management unit) | Arm's IOMMU: it translates the addresses a device uses, so that the device reaches only the memory mapped for it. `smmu` in `adreno { }` is the GPU's own. |
 | **SoundWire** | MIPI's two-wire audio bus between the SoC and a codec; the microphones' codec (WCD938x) is on one. |
-| **Speed bin** | The grade a chip was sorted into at the factory, recorded in fuses, which decides the frequencies it may run at. `speed-fuse`, `speeds-khz` and `alt-bins` in `gpu { }` of the board file. |
+| **Speed bin** | The grade a chip was sorted into at the factory, recorded in fuses, which decides the frequencies it may run at. `speed-fuse`, `speeds-khz`, `speed-bins` and `alt-bins` in `gpu { }` of the board file. |
 | **SPMI** (System Power Management Interface) | MIPI's two-wire bus between the SoC and its PMICs. `buttons { }` names a peripheral by its slave number, shifted left by 8, plus the high byte of its register addresses. |
 | **TCS** (trigger command set) | A set of command slots in an RSC; the commands written into one are sent to RPMh together. There are active, sleep and wake sets. `tcs-offset` in `rpmh { }`; the documents call them slot sets. |
 | **TrustZone** | Arm's secure world, in which the SoC's secure firmware runs out of the operating system's reach. It checks signed firmware such as the zap shader: `zap-must-authenticate` in `gpu { }`. |

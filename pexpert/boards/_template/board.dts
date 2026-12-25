@@ -263,6 +263,8 @@
 		// speeds-khz = <285000 365000 443000 490000>; // qcom,gpu-pwrlevels of the phone's speed bin, slowest first
 		// speed-levels = <64 80 128 144>; // the supply level of each (qcom,level / the OPP table's opp-level)
 		// default-speed = <4>;         // which of them to run at, counted from 1
+		// speed-bins = <0 6 117 3>;    // instead, for a board sold with several grades of the chip: a speed bin
+		//                              // (qcom,speed-bin) and how many of speeds-khz it may have, and so on
 		// alt-model = "Adreno 643";    // qcom,gpu-models: another name for the parts with the speed bins
 		// alt-bins = <0xac 0xbe>;      // ... listed here
 	// };
