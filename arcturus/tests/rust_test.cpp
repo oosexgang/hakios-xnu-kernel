@@ -28,6 +28,7 @@
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
 #include "cpu/cover.hpp"
+#include "cpu/depth.hpp"
 #include "cpu/setup.hpp"
 #include "adreno/a6xx.hpp"
 #include "core/metallib.hpp"
@@ -998,6 +999,59 @@ TEST(rust_covers_a_tile_as_cpp_does) {
     CHECK_EQ(off, 0u);
     CHECK(found > 300000 && wholes > 100);
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %llu blocks, %llu tiles whole: %.1f ms by C++, %.1f ms by Rust\n", (unsigned long long)found, (unsigned long long)wholes, cpp, rust);
+}
+
+TEST(rust_tests_depth_and_stencil_as_cpp_does) {
+    using namespace cpu;
+    std::mt19937 random(17);
+    const float some[] = {0.0f, -0.0f, 0.25f, 0.5f, 0.5f, 0.75f, 1.0f, INFINITY, NAN};
+    // a lane at a time, as Metal's table has it
+    auto passes = [](uint32_t function, float a, float b) {
+        const bool all[] = {false, a < b, a == b, a <= b, a > b, a != b, a >= b};
+        return function > 6 || all[function];
+    };
+    auto becomes = [](uint32_t operation, uint8_t v, uint8_t reference) {
+        const int all[] = {v, 0, reference, std::min(v + 1, 255), std::max(v - 1, 0), ~v, v + 1, v - 1};
+        return uint8_t(all[operation]);
+    };
+    uint64_t wrong = 0, off = 0, passed = 0, changed = 0;
+    double cpp = 0, rust = 0;
+    constexpr int kRounds = 200000;
+    for (int round = 0; round < kRounds; round++) {
+        depth::Tests t{uint32_t(random() % 4), uint32_t(random() % 9), {}};
+        for (depth::Face& f : t.faces) {
+            f = {uint32_t(random() % 9), {uint32_t(random() % 8), uint32_t(random() % 8), uint32_t(random() % 8)}, uint32_t(random() % 2 ? ~0u : random()),
+                 uint32_t(random() % 2 ? 0xff : random()), uint32_t(random() % 2 ? random() % 4 : random())};
+        }
+        const uint32_t mask = random() % 3 ? uint32_t(random()) : ~0u, front = random() % 3 ? uint32_t(random()) : random() % 2 ? 0 : ~0u;
+        float z[32], was[32];
+        uint8_t before[32], a[32], b[32];
+        for (int i = 0; i < 32; i++) z[i] = some[random() % 9], was[i] = some[random() % 9], before[i] = uint8_t(random() % 2 ? random() % 4 : random() % 3 ? random() : 255);
+        memcpy(a, before, 32), memcpy(b, before, 32);
+        const auto t0 = std::chrono::steady_clock::now();
+        const uint32_t pa = depth::runCpp(t, mask, front, z, was, a);
+        const auto t1 = std::chrono::steady_clock::now();
+        const uint32_t pb = depth::runRust(t, mask, front, z, was, b);
+        const auto t2 = std::chrono::steady_clock::now();
+        cpp += std::chrono::duration<double, std::nano>(t1 - t0).count() / kRounds, rust += std::chrono::duration<double, std::nano>(t2 - t1).count() / kRounds;
+        wrong += pa != pb || memcmp(a, b, 32) != 0;
+        for (int i = 0; i < 32; i++) {
+            const depth::Face& f = t.faces[front >> i & 1 ? 0 : 1];
+            const bool here = mask >> i & 1, near = (t.is & 1) == 0 || passes(t.compare, z[i], was[i]);
+            const bool through = (t.is & 2) == 0 || passes(f.compare, float(f.reference & f.readMask & 0xff), float(before[i] & f.readMask & 0xff));
+            uint8_t v = before[i];
+            if (here && (t.is & 2)) {
+                const uint8_t made = becomes(f.operations[!through ? 0 : !near ? 1 : 2], v, uint8_t(f.reference));
+                v = uint8_t((v & ~f.writeMask) | (made & f.writeMask));
+            }
+            off += v != a[i] || (pa >> i & 1) != (here && near && through);
+            changed += v != before[i], passed += pa >> i & 1;
+        }
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK_EQ(off, 0u);
+    CHECK(passed > 100000 && changed > 100000);
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  a block's: %.0f ns by C++, %.0f ns by Rust\n", cpp, rust);
 }
 
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {

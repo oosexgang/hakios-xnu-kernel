@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{cover, descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
+use crate::{cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::slice;
@@ -505,6 +505,23 @@ pub unsafe extern "C" fn arcturus_rs_cover_runs(t: *const setup::Tri, r: *const 
     }
 }
 
+/// [`depth::run`]: the lanes that pass.
+///
+/// # Safety
+/// `t` is there, and each of the rest has 32.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_depth(
+    t: *const depth::Tests,
+    mask: u32,
+    front: u32,
+    z: *const [f32; 32],
+    was: *const [f32; 32],
+    stencil: *mut [u8; 32],
+) -> u32 {
+    // SAFETY: the caller's word.
+    unsafe { depth::run(&*t, mask, front, &*z, &*was, &mut *stencil) }
+}
+
 /// Where a draw's triangles go (setup.hpp: `Room`).
 #[repr(C)]
 pub struct RsRoom {
@@ -769,6 +786,7 @@ mod tests {
         assert_eq!(size_of::<crate::registers::Held>(), 27400);
         assert_eq!((size_of::<crate::setup::Tri>(), size_of::<crate::setup::Draw>(), size_of::<super::RsRoom>()), (160, 144, 32));
         assert_eq!(core::mem::offset_of!(crate::setup::Tri, at), 112);
+        assert_eq!((size_of::<crate::depth::Face>(), size_of::<crate::depth::Tests>()), (28, 64));
         assert_eq!((size_of::<crate::cover::Rect>(), size_of::<crate::cover::Block>(), size_of::<crate::cover::Run>()), (16, 24, 8));
         assert_eq!(core::mem::offset_of!(crate::setup::Draw, seen), 108);
         assert_eq!((size_of::<crate::layout::Format>(), size_of::<crate::layout::Level>(), size_of::<crate::layout::Plane>()), (20, 24, 16));

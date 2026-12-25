@@ -58,6 +58,9 @@ struct Rect;          // (cpu/cover.hpp)
 struct Block;
 struct Run;
 }  // namespace cpu::cover
+namespace cpu::depth {
+struct Tests;         // (cpu/depth.hpp)
+}
 namespace vulkan {
 struct ShaderOptions;   // (vulkan/shader.hpp)
 struct ShaderUses;
@@ -149,6 +152,8 @@ bool arcturus_rs_layout_reach(uint64_t rows, uint64_t row, uint64_t bytes_per_ro
 // the link in OUT and 0 in refused[0], or link.hpp's LinkRefusal in REFUSED and OUT as it was
 void arcturus_rs_link(const arcturus_rs_stages* stages, arcturus::engine::Linkage* out, uint32_t refused[3]);
 
+// depth.hpp's
+uint32_t arcturus_rs_depth(const arcturus::engine::cpu::depth::Tests* t, uint32_t mask, uint32_t front, const float* z, const float* was, uint8_t* stencil);
 // cover.hpp's, one for one
 uint32_t arcturus_rs_cover_blocks(const arcturus::engine::cpu::setup::Tri* t, const arcturus::engine::cpu::cover::Rect* r, uint32_t samples,
                                   arcturus::engine::cpu::cover::Block* out);

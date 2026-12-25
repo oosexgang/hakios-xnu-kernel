@@ -24,6 +24,7 @@
 #include "core/compute.hpp"
 #include "cpu/cpu.hpp"
 #include "cpu/cover.hpp"
+#include "cpu/depth.hpp"
 #include "cpu/setup.hpp"
 #include "core/half.hpp"
 #include "core/job_checks.hpp"
@@ -889,16 +890,53 @@ void blendInto(const Target& t, const Blend& b, const float* k, const uint32_t (
     encodeTexels(t.format, t.data, at, mask, bits, b.channels);
 }
 
-// a block of eight by four pixels of four bytes, in the order of the lanes (a quad's two pixels of a row lie side by side)
-inline void loadBlock(const uint8_t* at, uint64_t pitch, uint32_t raw[kLanes]) {
-    for (uint32_t y = 0; y < kBlockH; y++) {
-        for (uint32_t q = 0; q < 4; q++) memcpy(&raw[(y >> 1) * 16 + 4 * q + (y & 1) * 2], at + y * pitch + 8 * q, 8);
+// a block of eight by four pixels of four bytes, or of one, in the order of the lanes (a quad's two pixels of a row lie side
+// by side)
+template <typename T> inline void loadBlock(const uint8_t* at, uint64_t pitch, T raw[kLanes]) {
+    static_assert(sizeof(T) == 4 || sizeof(T) == 1);
+#if defined(__ARM_NEON)
+    // (whole vectors written: two halves are not to be had back as one until both have left the processor's queue)
+    uint8_t* to = reinterpret_cast<uint8_t*>(raw);
+    for (uint32_t y = 0; y < kBlockH; y += 2, at += 2 * pitch) {
+        if constexpr (sizeof(T) == 1) {
+            const uint16x4_t a = vreinterpret_u16_u8(vld1_u8(at)), b = vreinterpret_u16_u8(vld1_u8(at + pitch));
+            vst1q_u8(to + 8 * y, vreinterpretq_u8_u16(vcombine_u16(vzip1_u16(a, b), vzip2_u16(a, b))));
+            continue;
+        }
+        for (uint32_t x = 0; x < 2; x++) {
+            const uint64x2_t a = vreinterpretq_u64_u8(vld1q_u8(at + 16 * x)), b = vreinterpretq_u64_u8(vld1q_u8(at + pitch + 16 * x));
+            vst1q_u8(to + 32 * y + 32 * x, vreinterpretq_u8_u64(vzip1q_u64(a, b)));
+            vst1q_u8(to + 32 * y + 32 * x + 16, vreinterpretq_u8_u64(vzip2q_u64(a, b)));
+        }
     }
+#else
+    for (uint32_t y = 0; y < kBlockH; y++) {
+        for (uint32_t q = 0; q < 4; q++) memcpy(&raw[(y >> 1) * 16 + 4 * q + (y & 1) * 2], at + y * pitch + 2 * sizeof(T) * q, 2 * sizeof(T));
+    }
+#endif
 }
-inline void storeBlock(uint8_t* at, uint64_t pitch, const uint32_t raw[kLanes]) {
-    for (uint32_t y = 0; y < kBlockH; y++) {
-        for (uint32_t q = 0; q < 4; q++) memcpy(at + y * pitch + 8 * q, &raw[(y >> 1) * 16 + 4 * q + (y & 1) * 2], 8);
+template <typename T> inline void storeBlock(uint8_t* at, uint64_t pitch, const T raw[kLanes]) {
+    static_assert(sizeof(T) == 4 || sizeof(T) == 1);
+#if defined(__ARM_NEON)
+    const uint8_t* from = reinterpret_cast<const uint8_t*>(raw);
+    for (uint32_t y = 0; y < kBlockH; y += 2, at += 2 * pitch) {
+        if constexpr (sizeof(T) == 1) {
+            const uint16x8_t v = vreinterpretq_u16_u8(vld1q_u8(from + 8 * y));
+            vst1_u8(at, vreinterpret_u8_u16(vuzp1_u16(vget_low_u16(v), vget_high_u16(v))));
+            vst1_u8(at + pitch, vreinterpret_u8_u16(vuzp2_u16(vget_low_u16(v), vget_high_u16(v))));
+            continue;
+        }
+        for (uint32_t x = 0; x < 2; x++) {
+            const uint64x2_t a = vreinterpretq_u64_u8(vld1q_u8(from + 32 * y + 32 * x)), b = vreinterpretq_u64_u8(vld1q_u8(from + 32 * y + 32 * x + 16));
+            vst1q_u8(at + 16 * x, vreinterpretq_u8_u64(vzip1q_u64(a, b)));
+            vst1q_u8(at + pitch + 16 * x, vreinterpretq_u8_u64(vzip2q_u64(a, b)));
+        }
     }
+#else
+    for (uint32_t y = 0; y < kBlockH; y++) {
+        for (uint32_t q = 0; q < 4; q++) memcpy(at + y * pitch + 2 * sizeof(T) * q, &raw[(y >> 1) * 16 + 4 * q + (y & 1) * 2], 2 * sizeof(T));
+    }
+#endif
 }
 // blendInto() for 32 texels of RGBA8Unorm or BGRA8Unorm held as words (the same arithmetic, the words' bytes for a gather)
 void blendBytes(bool bgra, const Blend& b, const float* k, const uint32_t (*color)[kLanes], const uint32_t (*second)[kLanes], uint32_t raw[kLanes]) {
@@ -1025,45 +1063,6 @@ struct FragmentRoom {
     Room<uint8_t> scratch;
 };
 
-inline bool passes(uint32_t function, float a, float b) {
-    switch (function) {
-    case 0: return false;
-    case 1: return a < b;
-    case 2: return a == b;
-    case 3: return a <= b;
-    case 4: return a > b;
-    case 5: return a != b;
-    case 6: return a >= b;
-    default: return true;
-    }
-}
-// the lanes where A compares so with B
-uint32_t compare(uint32_t function, const float* a, const float* b) {
-    uint32_t m = 0;
-    switch (function) {
-    case 0: return 0;
-    case 1: LANES m |= uint32_t(a[i] < b[i]) << i; return m;
-    case 2: LANES m |= uint32_t(a[i] == b[i]) << i; return m;
-    case 3: LANES m |= uint32_t(a[i] <= b[i]) << i; return m;
-    case 4: LANES m |= uint32_t(a[i] > b[i]) << i; return m;
-    case 5: LANES m |= uint32_t(a[i] != b[i]) << i; return m;
-    case 6: LANES m |= uint32_t(a[i] >= b[i]) << i; return m;
-    default: return ~0u;
-    }
-}
-uint8_t stencilled(uint32_t operation, uint8_t was, uint8_t reference) {
-    switch (operation) {
-    case 1: return 0;
-    case 2: return reference;
-    case 3: return was == 255 ? 255 : uint8_t(was + 1);
-    case 4: return was == 0 ? 0 : uint8_t(was - 1);
-    case 5: return uint8_t(~was);
-    case 6: return uint8_t(was + 1);
-    case 7: return uint8_t(was - 1);
-    default: return was;
-    }
-}
-
 // the quads of one tile waiting for their fragment stage, and all it works with
 class Painter {
 public:
@@ -1164,9 +1163,8 @@ private:
         runPreamble(batch_);
 
         // whether a triangle of one colour may be laid down as one: nothing is asked of a pixel but that it is covered
-        const Draw& a = d->d;
-        tests_ = (a.stencil.enabled && p_.stencil.data != nullptr) || (p_.depth.data != nullptr && (a.depth.compare != 7 || a.depth.write));
-        washes_ = short_ && d->fs->steady && p_.samples == 1 && d->counter == nullptr && !d->dual && !d->writesDepth && !d->writesMask && !d->toCoverage && d->toOne == 0 && !tests_;
+        asked_ = asked(p_, d->d);
+        washes_ = short_ && d->fs->steady && p_.samples == 1 && d->counter == nullptr && !d->dual && !d->writesDepth && !d->writesMask && !d->toCoverage && d->toOne == 0 && asked_.is == 0;
         for (uint32_t k = 0; k < kMaxColorOutputs && washes_; k++) {
             wash_[k].made = false;
             if (writes(k)) washes_ = washes(p_.color[k], d->blend[k]);
@@ -1304,6 +1302,11 @@ private:
         planes(sx, sy, l1, l2);
         const Viewport& v = d_->d.viewport;
         const float lo = float(std::min(v.znear, v.zfar)), hi = float(std::max(v.znear, v.zfar));
+        if (whole_) {
+            const float z0 = tri_[0]->z[0], z1 = tri_[0]->z[1] - z0, z2 = tri_[0]->z[2] - z0;
+            LANES z[i] = std::min(std::max(z0 + z1 * l1[i] + z2 * l2[i], lo), hi);
+            return;
+        }
         for (uint32_t q = 0; q < quads_; q++) {
             const Tri& t = *tri_[q];
             for (uint32_t i = 4 * q; i < 4 * q + 4; i++) z[i] = std::min(std::max(t.z[0] + (t.z[1] - t.z[0]) * l1[i] + (t.z[2] - t.z[0]) * l2[i], lo), hi);
@@ -1317,43 +1320,66 @@ private:
 
     // the depth and the stencil test of sample S at the lanes of MASK: those that pass, and what is written meanwhile
     uint32_t test(uint32_t s, uint32_t mask, const float* z) const {
-        const Draw& d = d_->d;
-        const bool stencil = d.stencil.enabled && p_.stencil.data != nullptr;
-        const bool depth = p_.depth.data != nullptr && (d.depth.compare != 7 || d.depth.write);
-        if (!stencil && !depth) return mask;
-        uint32_t pass = mask;
-        alignas(64) float was[kLanes] = {};
-        if (depth) {
+        if (asked_.is == 0) return mask;
+        const bool depth = asked_.is & depth::Tests::kDepth, stencil = asked_.is & depth::Tests::kStencil;
+        // (a block whole is rows of pixels, else each lane has a place of its own)
+        const bool rows = whole_ && p_.samples == 1;
+        alignas(64) uint32_t was[kLanes] = {};
+        alignas(64) float there[kLanes];
+        alignas(64) uint8_t held[kLanes] = {}, now[kLanes];
+        uint8_t* at = p_.depth.data;
+        if (depth && rows) {
+            at += offsetOf(p_.depth, 0, 0);
+            loadBlock(at, p_.depth.pitch, was);
+        } else if (depth) {
             for (uint32_t m = mask; m != 0; m &= m - 1) {
                 const uint32_t i = uint32_t(__builtin_ctz(m));
-                memcpy(&was[i], p_.depth.data + offsetOf(p_.depth, i, s), 4);
+                memcpy(&was[i], at + offsetOf(p_.depth, i, s), 4);
             }
-            pass &= compare(d.depth.compare, z, was);
         }
+        memcpy(there, was, sizeof there);
+        uint32_t front = 0;
         if (stencil) {
-            uint32_t through = 0;
-            for (uint32_t m = mask; m != 0; m &= m - 1) {
+            for (uint32_t q = 0; q < quads_; q++) front |= tri_[q]->front ? 15u << (4 * q) : 0;
+            for (uint32_t m = rows ? 0 : mask; m != 0; m &= m - 1) {
                 const uint32_t i = uint32_t(__builtin_ctz(m));
-                const bool front = tri_[i >> 2]->front;
-                const StencilFace& f = front ? d.stencil.front : d.stencil.back;
-                const uint8_t reference = uint8_t(front ? d.stencil.frontReference : d.stencil.backReference);
-                uint8_t* at = p_.stencil.data + offsetOf(p_.stencil, i, s);
-                const uint8_t old = *at;
-                const bool ok = passes(f.compare, float(reference & f.readMask & 0xff), float(old & f.readMask & 0xff));
-                const uint32_t operation = !ok ? f.stencilFail : (pass >> i & 1) == 0 ? f.depthFail : f.pass;
-                const uint8_t made = stencilled(operation, old, reference), writes = uint8_t(f.writeMask);
-                if (operation != 0) *at = uint8_t((old & ~writes) | (made & writes));
-                through |= uint32_t(ok) << i;
+                held[i] = p_.stencil.data[offsetOf(p_.stencil, i, s)];
             }
-            pass &= through;
+            if (rows) loadBlock(p_.stencil.data + offsetOf(p_.stencil, 0, 0), p_.stencil.pitch, held);
+            memcpy(now, held, sizeof now);
         }
-        if (depth && d.depth.write) {
-            for (uint32_t m = pass; m != 0; m &= m - 1) {
+        const uint32_t pass = depth::run(asked_, mask, front, z, there, now);
+        if (stencil && memcmp(now, held, sizeof now) != 0) {
+            for (uint32_t m = rows ? 0 : mask; m != 0; m &= m - 1) {
                 const uint32_t i = uint32_t(__builtin_ctz(m));
-                memcpy(p_.depth.data + offsetOf(p_.depth, i, s), &z[i], 4);
+                p_.stencil.data[offsetOf(p_.stencil, i, s)] = now[i];
             }
+            if (rows) storeBlock(p_.stencil.data + offsetOf(p_.stencil, 0, 0), p_.stencil.pitch, now);
+        }
+        if (!depth || !d_->d.depth.write || pass == 0) return pass;
+        if (rows) {
+            uint32_t bits[kLanes];
+            memcpy(bits, z, sizeof bits);
+            LANES was[i] = pass >> i & 1 ? bits[i] : was[i];
+            storeBlock(at, p_.depth.pitch, was);
+            return pass;
+        }
+        for (uint32_t m = pass; m != 0; m &= m - 1) {
+            const uint32_t i = uint32_t(__builtin_ctz(m));
+            memcpy(at + offsetOf(p_.depth, i, s), &z[i], 4);
         }
         return pass;
+    }
+    static depth::Tests asked(const PassJob& p, const Draw& d) {
+        depth::Tests t{};
+        if (p.depth.data != nullptr && (d.depth.compare != 7 || d.depth.write)) t.is |= depth::Tests::kDepth;
+        if (p.stencil.data != nullptr && d.stencil.enabled) t.is |= depth::Tests::kStencil;
+        t.compare = d.depth.compare;
+        auto face = [](const StencilFace& f, uint32_t reference) {
+            return depth::Face{f.compare, {f.stencilFail, f.depthFail, f.pass}, f.readMask, f.writeMask, reference};
+        };
+        t.faces[0] = face(d.stencil.front, d.stencil.frontReference), t.faces[1] = face(d.stencil.back, d.stencil.backReference);
+        return t;
     }
 
     void flush() {
@@ -1364,7 +1390,7 @@ private:
         if (d.early) {
             alignas(64) float z[kLanes] = {};
             for (uint32_t s = 0; s < p_.samples; s++) {
-                if (cover[s] == 0 || !tests_) continue;
+                if (cover[s] == 0 || asked_.is == 0) continue;
                 depthsAt(float(kAt[p_.samples][s][0]) / 16.0f, float(kAt[p_.samples][s][1]) / 16.0f, z);
                 cover[s] = test(s, cover[s], z);
             }
@@ -1471,7 +1497,7 @@ private:
         if (!d.early) {
             alignas(64) float z[kLanes] = {};
             for (uint32_t s = from; s < to; s++) {
-                if (cover[s] == 0 || !tests_) continue;
+                if (cover[s] == 0 || asked_.is == 0) continue;
                 if (d.writesDepth) {
                     const Viewport& v = d.d.viewport;
                     const float lo = float(std::min(v.znear, v.zfar)), hi = float(std::max(v.znear, v.zfar));
@@ -1579,7 +1605,7 @@ private:
     uint32_t quads_ = 0;
     const bool short_ = shortWays();
     bool whole_ = false;           // what waits is one block of one triangle, every pixel of it covered
-    bool tests_ = false;           // the draw has a depth or a stencil test, or writes the depth
+    depth::Tests asked_ = {};      // the draw's depth and stencil test, or that it writes the depth
     bool washes_ = false, ran_ = false;
     Wash wash_[kMaxColorOutputs];
     int32_t qx_[kQuads] = {}, qy_[kQuads] = {};

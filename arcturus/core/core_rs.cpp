@@ -27,6 +27,7 @@
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
 #include "cpu/cover.hpp"
+#include "cpu/depth.hpp"
 #include "cpu/setup.hpp"
 
 namespace arcturus::engine {
@@ -363,6 +364,19 @@ uint32_t blocks(const Tri& t, const Rect& r, uint32_t samples, Block* out) { ret
 bool runs(const Tri& t, const Rect& r, Run* out) { return runsRust(t, r, out); }
 
 }  // namespace cpu::cover
+
+namespace cpu::depth {
+
+static_assert(sizeof(Face) == 28 && sizeof(Tests) == 64 && offsetof(Tests, faces) == 8, "rust/src/depth.rs");
+
+uint32_t runRust(const Tests& t, uint32_t mask, uint32_t front, const float z[32], const float was[32], uint8_t stencil[32]) {
+    return arcturus_rs_depth(&t, mask, front, z, was, stencil);
+}
+uint32_t run(const Tests& t, uint32_t mask, uint32_t front, const float z[32], const float was[32], uint8_t stencil[32]) {
+    return runRust(t, mask, front, z, was, stencil);
+}
+
+}  // namespace cpu::depth
 
 namespace dispatch_packets {
 

@@ -11,6 +11,7 @@
 
 pub mod a6xx;
 pub mod cover;
+pub mod depth;
 pub mod descriptors;
 pub mod dispatch_packets;
 pub mod draw_groups;
