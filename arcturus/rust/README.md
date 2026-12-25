@@ -1,7 +1,8 @@
 # The engine's core in Rust
 
 Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces it has. This crate is what has moved.
-**It is off unless asked for (`RUST=1`), and no phone has run it yet.**
+**It is off unless asked for (`RUST=1`).** One phone has run it, a POCO X5 Pro on 2026-12-25: iOS from RAM for seven minutes, with no
+hang and nothing refused; nobody has compared its picture with the C++ engine's.
 
 | Here | In place of | What |
 | --- | --- | --- |
