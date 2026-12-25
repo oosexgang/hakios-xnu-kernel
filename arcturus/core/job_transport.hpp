@@ -17,7 +17,12 @@
 
 #include "core/gpu.hpp"
 
+struct arcturus_engine_device;
+
 namespace arcturus::engine {
+
+// the C API's device over T, which takes jobs and stages compiled for the processor
+arcturus_engine_device* openOver(std::unique_ptr<Transport> t);
 
 // (the calling thread's work is what somebody waits for)
 void workIsInteractive();

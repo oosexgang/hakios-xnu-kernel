@@ -23,6 +23,7 @@
 
 #include "core/command.hpp"
 #include "compiler/compiler.hpp"
+#include "core/job_transport.hpp"
 #include "cpu/cpu.hpp"
 #include "core/target.hpp"
 #include "adreno/fake_gpu.hpp"
@@ -375,12 +376,13 @@ arcturus_engine_device* arcturus_engine_open_fake(void) {
     return deviceOn(std::make_unique<FakeGpu>(true));
 }
 
-arcturus_engine_device* arcturus_engine_open_processor(void) {
+extern "C++" arcturus_engine_device* arcturus::engine::openOver(std::unique_ptr<Transport> t) {
     setTarget(Target{Executor::kProcessor, 0});
-    arcturus_engine_device* d = deviceOn(cpu::openProcessor());
+    arcturus_engine_device* d = deviceOn(std::move(t));
     d->gpu->setPoolEnabled(true);
     return d;
 }
+arcturus_engine_device* arcturus_engine_open_processor(void) { return openOver(cpu::openProcessor()); }
 unsigned arcturus_engine_processor_threads(const char* bootargs) {
     static const char key[] = "metal_threads=";
     unsigned n = 0;

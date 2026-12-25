@@ -15,7 +15,9 @@
 #include <vector>
 
 #include "arcturus-engine/arcturus_engine.h"
+#include "core/job_transport.hpp"
 #include "tests/spirv/read_back.hpp"
+#include "tests/vulkan/driver.hpp"
 
 namespace {
 id<MTLDevice> gMetal;
@@ -735,6 +737,18 @@ int main(int argc, char** argv) {
 #endif
         gMetal = MTLCreateSystemDefaultDevice();
         gMetalQueue = [gMetal newCommandQueue];
+#ifdef ARCTURUS_ENGINE_RUST
+        if (arcturus::engine::vulkan::test::asked()) {
+            std::string why;
+            auto over = arcturus::engine::vulkan::test::openDevice(&why);
+            if (over == nullptr) {
+                std::printf("no device over Vulkan: %s\n", why.c_str());
+                return 1;
+            }
+            gDevice = arcturus::engine::openOver(std::move(over));
+            std::printf("by way of Vulkan, ");
+        } else
+#endif
         gDevice = arcturus_engine_open_processor();
         gQueue = arcturus_engine_queue_new(gDevice);
         std::mt19937 rng(42);
@@ -754,6 +768,10 @@ int main(int argc, char** argv) {
 #ifdef ARCTURUS_ENGINE_RUST
         const auto spirv = arcturus::engine::vulkan::readSoFar();
         if (spirv.read != 0) std::printf("%u stages went through SPIR-V, %u refused\n", spirv.read, spirv.refused);
+        if (const unsigned wrong = arcturus::engine::vulkan::test::complaints()) {
+            std::printf("%u calls that Vulkan does not allow\n", wrong);
+            gFailed++;
+        }
 #endif
     }
     return gFailed == 0 ? 0 : 1;

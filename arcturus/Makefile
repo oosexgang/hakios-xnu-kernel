@@ -88,6 +88,10 @@ INTERNAL  = $(wildcard core/*.hpp compiler/*.hpp cpu/*.hpp adreno/*.hpp vulkan/*
 HOST      = $(CORE) adreno/fake_gpu.cpp
 # (what reads SPIR-V back, for the comparisons with a Mac's GPU too)
 READ_BACK = tests/spirv/read_back.cpp
+# The other side of vulkan/, which speaks to a Vulkan driver, and a driver to test it with (tests/vulkan/driver.hpp)
+ifneq ($(and $(strip $(MESA)),$(strip $(RUST))),)
+READ_BACK += $(wildcard vulkan/driver/*.cpp tests/vulkan/*.cpp)
+endif
 TESTS     = $(wildcard tests/*_test.cpp) tests/main.cpp $(READ_BACK)
 
 # (what a build of the core for this machine takes, for a script that makes its own: tests/plugin/arcturus-plugin-test.sh)
@@ -165,10 +169,11 @@ $(HOSTOUT)/texels: $(call objects,tests/metal/texels.mm $(HOST)) $(LIBRARIES)
 compare-texels: $(HOSTOUT)/texels
 	$(HOSTOUT)/texels
 
-# (with the parts in Rust a second time, every shader by way of SPIR-V)
+# (with the parts in Rust a second time, every shader by way of SPIR-V, and a third, everything by way of Vulkan)
 compare: $(HOSTOUT)/compare
 	$(HOSTOUT)/compare
 	$(if $(strip $(RUST)),ARCTURUS_ENGINE_THROUGH_SPIRV=1 $(HOSTOUT)/compare)
+	$(if $(strip $(RUST)),ARCTURUS_ENGINE_THROUGH_VULKAN=1 $(HOSTOUT)/compare)
 
 tsan:
 	$(MAKE) test SAN=thread

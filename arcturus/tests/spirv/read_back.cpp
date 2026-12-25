@@ -5,6 +5,7 @@
 #if defined(ARCTURUS_ENGINE_MESA) && defined(ARCTURUS_ENGINE_RUST)
 #include "tests/spirv/read_back.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -60,6 +61,11 @@ bool buffers(nir_builder* b, nir_instr* instr, void*) {
     switch (in->intrinsic) {
     case nir_intrinsic_load_ssbo: case nir_intrinsic_get_ssbo_size: case nir_intrinsic_ssbo_atomic: case nir_intrinsic_ssbo_atomic_swap: at = 0; break;
     case nir_intrinsic_store_ssbo: at = 1; break;
+    case nir_intrinsic_load_push_constant:
+        b->cursor = nir_before_instr(instr);
+        nir_def_replace(&in->def, nir_load_ubo(b, in->def.num_components, in->def.bit_size, nir_imm_int(b, kPushBlock), nir_iadd_imm(b, in->src[0].ssa, nir_intrinsic_base(in)),
+                                               .align_mul = 4, .align_offset = 0, .range_base = 0, .range = ~0u));
+        return true;
     default: return false;
     }
     if (!blockOf(&in->src[at], &n)) return false;
@@ -112,7 +118,39 @@ bool textures(nir_builder* b, nir_instr* instr, void*) {
     }
 }
 
-nir_shader* fromSpirv(const std::vector<uint32_t>& spirv, gl_shader_stage stage, bool sizeKnown, const nir_shader_compiler_options* options) {
+// what the instructions take the textures for, as compiler.cpp notes it of Metal's
+void shapesOf(nir_shader* nir, Kernel* k) {
+    nir_foreach_variable_with_modes(v, nir, nir_variable_mode(nir_var_uniform | nir_var_image)) {
+        const glsl_type* t = glsl_without_array(v->type);
+        const uint32_t binding = v->data.binding;
+        if (binding >= kInputAttachments) continue;
+        if (binding >= kSamplers) {
+            k->samplerMask |= 1u << (binding - kSamplers);
+            continue;
+        }
+        const bool image = binding >= kStorageImages;
+        KernelTexture& x = k->textures[binding % kStorageImages];
+        x = KernelTexture{};
+        x.kind = image ? kTexImage : kTexSampled;
+        switch (glsl_get_sampler_dim(t)) {
+        case GLSL_SAMPLER_DIM_1D: x.dim = kTexDim1D; break;
+        case GLSL_SAMPLER_DIM_3D: x.dim = kTexDim3D; break;
+        case GLSL_SAMPLER_DIM_CUBE: x.dim = kTexDimCube; break;
+        case GLSL_SAMPLER_DIM_MS: x.dim = kTexDimMS; break;
+        default: x.dim = kTexDim2D; break;
+        }
+        x.isArray = glsl_sampler_type_is_array(t);
+        const glsl_base_type of = glsl_get_sampler_result_type(t);
+        x.element = of == GLSL_TYPE_UINT ? kElemUint : of == GLSL_TYPE_INT ? kElemInt : kElemFloat;
+        x.bits = image ? 32 : 0;
+        x.read = !image || (v->data.access & ACCESS_NON_READABLE) == 0, x.write = image && (v->data.access & ACCESS_NON_WRITEABLE) == 0;
+        if (!image) k->numTextureSlots = std::max(k->numTextureSlots, binding + 1);
+    }
+}
+
+// LOCAL: a kernel's threadgroup as the pipeline gives it; nullptr: known when it is dispatched. SHAPES: its textures, where asked for
+nir_shader* fromSpirv(const std::vector<uint32_t>& spirv, gl_shader_stage stage, const uint32_t* local, const nir_shader_compiler_options* options,
+                      Kernel* shapes = nullptr) {
     static const spirv_capabilities all = [] {
         spirv_capabilities c;
         memset(&c, 1, sizeof c);   // (a bool each)
@@ -122,17 +160,18 @@ nir_shader* fromSpirv(const std::vector<uint32_t>& spirv, gl_shader_stage stage,
     o.environment = NIR_SPIRV_VULKAN;
     o.capabilities = &all;
     o.ubo_addr_format = o.ssbo_addr_format = nir_address_format_32bit_index_offset;
-    o.shared_addr_format = nir_address_format_32bit_offset;
+    o.shared_addr_format = o.push_const_addr_format = nir_address_format_32bit_offset;
     o.skip_os_break_in_debug_build = true;
     o.debug.func = [](void*, nir_spirv_debug_level level, size_t at, const char* what) {
         if (level >= NIR_SPIRV_DEBUG_LEVEL_WARNING) std::fprintf(stderr, "SPIR-V word %zu: %s\n", at / 4, what);
     };
     nir_spirv_specialization sizes[3] = {};
-    for (uint32_t i = 0; i < 3; i++) sizes[i].id = i, sizes[i].value.u32 = kSizeUnknown + i;
-    nir_shader* nir = spirv_to_nir(spirv.data(), spirv.size(), sizes, sizeKnown ? 0 : 3, stage, "main", &o, options);
+    for (uint32_t i = 0; i < 3; i++) sizes[i].id = i, sizes[i].value.u32 = local != nullptr ? local[i] : kSizeUnknown + i;
+    nir_shader* nir = spirv_to_nir(spirv.data(), spirv.size(), sizes, 3, stage, "main", &o, options);
     if (nir == nullptr) return nullptr;
     nir_validate_shader(nir, "after spirv_to_nir");
-    if (!sizeKnown) nir->info.workgroup_size_variable = true;
+    if (local == nullptr) nir->info.workgroup_size_variable = true;
+    if (shapes != nullptr) shapesOf(nir, shapes);
     NIR_PASS(_, nir, nir_shader_instructions_pass, descriptors, nir_metadata_control_flow, nullptr);
     NIR_PASS(_, nir, nir_lower_variable_initializers, nir_var_all);
     NIR_PASS(_, nir, nir_lower_returns);
@@ -141,6 +180,7 @@ nir_shader* fromSpirv(const std::vector<uint32_t>& spirv, gl_shader_stage stage,
     NIR_PASS(_, nir, nir_opt_deref);
     nir_remove_non_entrypoints(nir);
     NIR_PASS(_, nir, nir_lower_explicit_io, nir_variable_mode(nir_var_mem_ubo | nir_var_mem_ssbo), nir_address_format_32bit_index_offset);
+    NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_push_const, nir_address_format_32bit_offset);
     NIR_PASS(_, nir, nir_copy_prop);
     NIR_PASS(_, nir, nir_opt_constant_folding);
     NIR_PASS(_, nir, nir_shader_instructions_pass, buffers, nir_metadata_control_flow, nullptr);
@@ -168,7 +208,7 @@ nir_shader* again(gl_shader_stage stage, const Kernel& k, const nir_shader_compi
         const std::string path = std::string(dir) + "/" + std::to_string(n++) + "-" + (k.name ? k.name : "stage") + ".spv";
         if (FILE* f = std::fopen(path.c_str(), "wb")) std::fwrite(spirv.data(), 4, spirv.size(), f), std::fclose(f);
     }
-    nir_shader* nir = fromSpirv(spirv, compute ? MESA_SHADER_COMPUTE : stage, !(compute && k.localSizeVariable), options);
+    nir_shader* nir = fromSpirv(spirv, compute ? MESA_SHADER_COMPUTE : stage, compute && k.localSizeVariable ? nullptr : o.local, options);
     if (nir == nullptr) *why = std::string(k.name ? k.name : "a stage") + ": Mesa does not read the SPIR-V made of it";
     return nir;
 }
@@ -177,6 +217,40 @@ nir_shader* again(gl_shader_stage stage, const Kernel& k, const nir_shader_compi
 
 void readBack(bool on) { cpu::secondWay() = on ? again : nullptr; }
 ReadBack readSoFar() { return {gRead, gRefused}; }
+
+std::shared_ptr<CompiledStage> compileSpirv(const std::vector<uint32_t>& spirv, ShaderStage stage, const uint32_t local[3], uint32_t samples, std::string* why) {
+    Backend* to = processorBackend();
+    const nir_shader_compiler_options* options = to->options(why);
+    auto out = std::make_shared<CompiledStage>();
+    const gl_shader_stage kind = stage == kVertex ? MESA_SHADER_VERTEX : stage == kFragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_COMPUTE;
+    nir_shader* nir;
+    if (spirv.empty()) {
+        // (a pipeline with no fragment stage: one that writes nothing)
+        nir = nir_builder_init_simple_shader(kind, options, "nothing").shader;
+    } else if ((nir = fromSpirv(spirv, kind, local, options, &out->stage.k)) == nullptr) {
+        *why = "Mesa does not read this SPIR-V";
+        return nullptr;
+    }
+    Translation t;
+    t.mem = ralloc_context(nullptr);
+    ralloc_steal(t.mem, nir);
+    t.nir = nir;
+    t.fbSamples = samples;
+    nir->info.num_ubos = nir->info.num_ssbos = 32;   // (whatever is bound, by its number)
+    OutputClasses classes;
+    if (stage == kFragment) {
+        nir_foreach_shader_out_variable(v, nir) {
+            const glsl_base_type of = glsl_get_base_type(glsl_without_array(v->type));
+            if (v->data.location < 0 || v->data.location >= int(kOutputLocations)) continue;
+            classes.known[v->data.location] = true;
+            classes.cls[v->data.location] = of == GLSL_TYPE_FLOAT ? kElemFloat : kElemUint;
+        }
+    }
+    const KernelHome home{out->stage.k, out->words, out->immediates, out->resources, out->name, out->listing};
+    if (!to->compile(t, stage != kKernel, why) || !to->fillKernel(t, home, 31, why)) return nullptr;
+    if (stage != kKernel && !to->fillStage(t, classes, out->stage, why)) return nullptr;
+    return out;
+}
 
 }  // namespace arcturus::engine::vulkan
 #endif
