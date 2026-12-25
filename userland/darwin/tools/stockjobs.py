@@ -2,7 +2,7 @@
 """The job list of a system whose /sbin/launchd is Apple's and is process 1 from the start: Apple's own, from the job cache
 of the IPSW, with as little changed as a phone without Apple's hardware needs.
 
-usage: stockjobs.py [--console] [--job NAME.plist]... ROOTFS OUT.plist
+usage: stockjobs.py [--console] [--env LABEL NAME=VALUE]... [--job NAME.plist]... ROOTFS OUT.plist
 
 launchd takes its jobs from /System/Library/xpc/launchd.plist, which the system image of mkimage26.py --ram has as a link
 to OUT in the port's own volume (/darwin/xpc/launchd.plist): the list can change without the system's gigabytes being made
@@ -10,6 +10,8 @@ and sent again. Every job of Apple's is in it with all it says of itself, when i
 the changes are CHANGES and LEFT_OUT below, each with its reason, and are printed.
 
   --console          a job that says nothing of its standard output and error has them on the console, the only log there is
+  --env LABEL NAME=VALUE  a job of Apple's with one more variable (CA_PRINT_DETACHING=1 of com.apple.backboardd: why a layer is
+                     not the display's to blend)
   --job NAME.plist   a job of the port's own beside them
 """
 import os
@@ -59,7 +61,7 @@ def label_of(path, job):
     return job.get('Label') or os.path.basename(path)[:-len('.plist')]
 
 
-def stock_jobs(jobs, console=False):
+def stock_jobs(jobs, console=False, env=()):
     """JOBS (path: job) as a phone here gets them, and a line of text for each job that is not Apple's to the letter."""
     out, said = {}, []
     for path, job in jobs.items():
@@ -73,6 +75,10 @@ def stock_jobs(jobs, console=False):
         done = [change.__name__ for labels, change in CHANGES if (labels is None or label in labels) and change(job)]
         if done:
             said.append(f'{label}: {", ".join(done).replace("_", " ")}')
+        for of, name, value in env:
+            if of == label:
+                job.setdefault('EnvironmentVariables', {})[name] = value
+                said.append(f'{label}: {name}={value}')
         if console:
             for key in ('StandardOutPath', 'StandardErrorPath'):
                 job.setdefault(key, CONSOLE)
@@ -81,11 +87,16 @@ def stock_jobs(jobs, console=False):
 
 
 def main():
-    args, console, ours = [], False, []
+    args, console, ours, env = [], False, [], []
     given = iter(sys.argv[1:])
     for a in given:
         if a == '--console':
             console = True
+        elif a == '--env':
+            label, (name, is_, value) = next(given, ''), next(given, '').partition('=')
+            if not label or not name or not is_:
+                sys.exit(__doc__)
+            env.append((label, name, value))
         elif a == '--job':
             ours.append(next(given, None))
         elif a.startswith('-'):
@@ -97,7 +108,7 @@ def main():
     with open(os.path.join(args[0], CACHE), 'rb') as f:
         cache = plistlib.load(f)
     apple = len(cache['LaunchDaemons'])
-    cache['LaunchDaemons'], said = stock_jobs(cache['LaunchDaemons'], console)
+    cache['LaunchDaemons'], said = stock_jobs(cache['LaunchDaemons'], console, env)
     kept = len(cache['LaunchDaemons'])
     for path in ours:
         with open(path, 'rb') as f:

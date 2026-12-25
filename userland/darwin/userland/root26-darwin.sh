@@ -658,13 +658,18 @@ fi
 # ours runs before it. The kernel mounts this image on /darwin and makes /private/var from etc/var.skel (early_boot.c),
 # logd's markers with it, and launchd takes Apple's job list from xpc/launchd.plist here (stockjobs.py). JOBS_QUIET=1: what
 # the jobs print goes where Apple's list says, not to the console. One job of ours beside them hands the shaders compiled
-# in this run to the host, as the last line of rc.jobs does.
+# in this run to the host, as the last line of rc.jobs does. JOBS_ENV="LABEL NAME=VALUE ...": more of a job's environment.
+# JOBS_MORE="NAME ...": more of launchd/'s jobs (com.darwin.gestures: the same gestures in every run, for measuring).
 : > "$T/etc/empty"
 for d in db/diagnostics db/diagnostics/timesync db/uuidtext; do
 	printf 'f\t644\t272\t272\t/private/var/%s/.migrated\t/etc/empty\n' "$d"
 done >> "$T/etc/var.skel"
 mkdir -p "$T/xpc"
-python3 "$RN/tools/stockjobs.py" $([ -n "${JOBS_QUIET:-}" ] || echo --console) --job "$US/launchd/com.darwin.shaders.plist" \
+JOB_OPTS=()
+set -- ${JOBS_ENV:-}
+while [ $# -ge 2 ]; do JOB_OPTS+=(--env "$1" "$2"); shift 2; done
+for j in ${JOBS_MORE:-}; do JOB_OPTS+=(--job "$US/launchd/$j.plist"); done
+python3 "$RN/tools/stockjobs.py" $([ -n "${JOBS_QUIET:-}" ] || echo --console) ${JOB_OPTS[@]+"${JOB_OPTS[@]}"} --job "$US/launchd/com.darwin.shaders.plist" \
 	"$IOS/rootfs" "$T/xpc/launchd.plist" | tail -n 1
 # The image is what somebody would be handed to run this on a second phone, and two of the things put in it
 # are secrets: the Wi-Fi network's name and passphrase, and this machine's ssh keys. One small file each in
