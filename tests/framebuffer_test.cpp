@@ -20,6 +20,7 @@
 #pragma GCC diagnostic ignored "-Wconversion-null"
 #pragma GCC diagnostic ignored "-Wpointer-arith"
 #endif
+#include "DisplayPlanes.cpp"
 #include "MiniIOMobileFramebuffer.cpp"
 #undef IOLog
 #include "MiniIOMobileFramebufferUserClient.cpp"
@@ -201,6 +202,40 @@ void loader_screen_shown_frame(uint64_t, uint32_t, uint32_t, uint32_t) {}
 uint64_t loader_recording[3];
 }
 
+/*
+ * What is behind the pipe of a controller whose planes are used: its version, mixer 0, and two pipes with no scaler, each with
+ * the registers it has and those it works by, taken at the refresh after its bit in CTL_FLUSH. The numbers are Linux's
+ * (drivers/gpu/drm/msm/disp/dpu1), written down here once more and not taken from DisplayPlanes.cpp.
+ */
+static uint32_t top_registers[0x400], mixer_registers[0x400], dma_registers[2][0x400];
+static struct {
+	uint32_t pipe[3][0x400], ctl[0x400], mixer[0x400];
+} by;
+static const struct { uint32_t * registers; unsigned flush, layer, shift, wide, fetch, clock_at, clock_bit; } pipes_there[3] = {
+	{ pipe_registers, 0, 0x00, 0, 7, 16, 0, 0 },            /* VIG0 */
+	{ dma_registers[0], 11, 0x00, 18, 7, 0, 0x2ac, 8 },     /* DMA0 */
+	{ dma_registers[1], 12, 0x00, 21, 7, 1, 0x2b4, 8 },     /* DMA1 */
+};
+static volatile bool planes_there;
+static volatile unsigned unclocked;     /* registers of a pipe taken whose clock is off */
+
+static void
+planes_taken(uint32_t flush)
+{
+	for (unsigned i = 0; i < 3; i++) {
+		if (flush & 1u << pipes_there[i].flush) {
+			memcpy(by.pipe[i], pipes_there[i].registers, sizeof(by.pipe[i]));
+			unclocked += i != 0 && !(top_registers[pipes_there[i].clock_at / 4] >> pipes_there[i].clock_bit & 1);
+		}
+	}
+	if (flush & 1u << 17) {
+		memcpy(by.ctl, ctl_registers, sizeof(by.ctl));
+	}
+	if (flush & 1u << 6) {
+		memcpy(by.mixer, mixer_registers, sizeof(by.mixer));
+	}
+}
+
 /* the display controller: at a refresh, some every millisecond here, what was flushed is taken */
 static void *
 refreshes(void *)
@@ -208,6 +243,9 @@ refreshes(void *)
 	while (refreshing) {
 		if (!refresh_held && __atomic_load_n(&ctl_registers[CTL_FLUSH / 4], __ATOMIC_ACQUIRE) != 0) {
 			fetched = pipe_registers[SSPP_SRC0_ADDR / 4];
+			if (planes_there) {
+				planes_taken(ctl_registers[CTL_FLUSH / 4]);
+			}
 			__atomic_store_n(&ctl_registers[CTL_FLUSH / 4], 0, __ATOMIC_RELEASE);
 		}
 		usleep(1000);
@@ -843,6 +881,267 @@ flipping(void)
 	refreshing = false;
 }
 
+/* ---- several layers, each by a pipe of its own ---- */
+
+/* the pixel of the panel at X, Y as the controller makes it: the pipes of each stage over those below */
+static uint32_t
+blended_at(uint32_t x, uint32_t y)
+{
+	uint32_t made = 0;
+
+	for (unsigned stage = 2; stage < 8; stage++) {
+		for (unsigned i = 0; i < 3; i++) {
+			const uint32_t * r = by.pipe[i], * blend = &by.mixer[(0x20 + 0x18 * (stage - 2)) / 4];
+			const uint32_t size = r[0], from = r[2], out = r[3], at = r[4];
+			const uint32_t ox = at & 0xffff, oy = at >> 16, ow = out & 0xffff, oh = out >> 16;
+			uint32_t pixel, sum = 0;
+
+			if ((by.ctl[pipes_there[i].layer / 4] >> pipes_there[i].shift & pipes_there[i].wide) != stage ||
+			    !(by.ctl[0xfc / 4] >> pipes_there[i].fetch & 1) || x < ox || y < oy || x >= ox + ow || y >= oy + oh) {
+				continue;
+			}
+			const uint32_t sx = (from & 0xffff) + (x - ox) * (size & 0xffff) / ow, sy = (from >> 16) + (y - oy) * (size >> 16) / oh;
+			const uint8_t * pixels = fake_at_physical(r[5] + (uint64_t) sy * r[9] + sx * 4, 4);
+
+			if (pixels == NULL) {
+				CHECK(0, "pipe %u fetches from %#x, where there is nothing", i, r[5]);
+				return 0;
+			}
+			memcpy(&pixel, pixels, 4);
+			CHECK(blend[0] == (2u << 8 | 1u << 10) && blend[1] == 0xffu << 16, "stage %u blends by %#x %#x", stage, blend[0], blend[1]);
+			CHECK((r[0x30 / 4] >> 8 & 1) == 1 && r[0x34 / 4] == 0x03020001, "pipe %u takes no alpha", i);
+			for (unsigned shift = 0; shift < 32; shift += 8) {
+				sum |= MIN((pixel >> shift & 0xff) + (made >> shift & 0xff) * (255 - (pixel >> 24)) / 255, 255u) << shift;
+			}
+			made = sum;
+		}
+	}
+	return made;
+}
+
+/* the panel is the same as when the processor puts the layers of SWAP together, but for what rounding makes of it */
+static void
+same_as_drawn(IOMobileFramebufferUserClient * client, const struct swap & s, const char * what)
+{
+	uint32_t * made = (uint32_t *) malloc(panel_width * panel_height * 4);
+	unsigned wrong = 0;
+
+	for (uint32_t i = 0; i < panel_width * panel_height; i++) {
+		made[i] = blended_at(i % panel_width, i / panel_width);
+	}
+	fb->fPlanesOK = false;
+	shown(client, s);
+	CHECK(!fb->fPlanesUp, "%s: put together in RAM", what);
+	for (uint32_t i = 0; i < panel_width * panel_height; i++) {
+		const uint32_t drawn = shown_at(i % panel_width, i / panel_width);
+
+		for (unsigned shift = 0; shift < 24; shift += 8) {
+			const int off = (int) (made[i] >> shift & 0xff) - (int) (drawn >> shift & 0xff);
+
+			if ((off > 2 || off < -2) && wrong++ == 0) {
+				fprintf(stderr, "  at %u,%u: %#x, not %#x\n", i % panel_width, i / panel_width, made[i], drawn);
+			}
+		}
+	}
+	CHECK(wrong == 0, "%s: %u components wrong", what, wrong);
+	fb->fPlanesOK = true;
+	free(made);
+}
+
+static MiniIOSurface *
+scanned_surface(uint32_t pixel)
+{
+	static uint64_t next = 0xb0000000ull;
+	MiniIOSurface * s = filled(100, 100, pixel);
+
+	s->scanoutPhys = next;
+	next += 0x100000;
+	fake_physical(s->scanoutPhys, s->kpixels, s->info.allocSize);
+	return s;
+}
+
+/* a controller of VERSION which the firmware left showing its picture by VIG0 on mixer 0, ENOUGH frames of one layer behind it */
+static IOMobileFramebufferUserClient *
+planes_display(uint32_t version)
+{
+	planes_there = true;
+	scanout_there = true;
+	top_registers[0] = version;
+	ctl_registers[0] = 1u << 24 | 2;
+	ctl_registers[0xfc / 4] = 1u << 16;
+	mixer_registers[0x20 / 4] = 0x100;
+	mixer_registers[0x24 / 4] = 0xff0000;
+	pipe_registers[0] = pipe_registers[3] = 100 << 16 | 100;
+	pipe_registers[9] = (100 + 12) * 4;
+	pipe_registers[0x30 / 4] = 0x000236ff;
+	pipe_registers[0x34 / 4] = 0x03020001;
+	pipe_registers[0x60 / 4] = 0x1111;
+	fake_physical(0x0ae01000, top_registers, sizeof(top_registers));
+	fake_physical(0x0ae45000, mixer_registers, sizeof(mixer_registers));
+	fake_physical(0x0ae25000, dma_registers[0], sizeof(dma_registers[0]));
+	fake_physical(0x0ae27000, dma_registers[1], sizeof(dma_registers[1]));
+	flipping_display(100, 100);
+
+	IOMobileFramebufferUserClient * client = opened(fake_program());
+
+	for (int i = 0; i < 34; i++) {
+		MiniIOSurface * s = scanned_surface(BLUE);
+
+		shown(client, swap().set(0, s));
+		MiniIOSurfaceDrop(s);
+	}
+	CHECK(gPlanes == 2 || (!fb->fPlanesUp && dma_registers[0][5] == 0), "one layer: no pipe but the firmware's");
+	return client;
+}
+
+#define VERSION_7_2     0x70020000u
+
+static void
+planes(void)
+{
+	IOMobileFramebufferUserClient * client = planes_display(VERSION_7_2);
+	MiniIOSurface * window = scanned_surface(BLUE), * panel = filled(40, 20, 0x80800000u), * other = scanned_surface(GREEN);
+	const struct rect where = { 30, 50, 40, 20 };
+
+	CHECK(fb->fPlanesOK && fb->fPlanePipes == 2, "a controller of 7.2 has two pipes to spare: %u", fb->fPlanePipes);
+	for (uint32_t i = 0; i < 40; i++) {
+		((uint32_t *) (void *) panel->kpixels)[i] = WHITE;
+	}
+	shown(client, swap().set(0, window).set(1, panel, all, where));
+	CHECK(fb->fPlanesUp && fetched == (uint32_t) window->scanoutPhys, "the window server's surface is fetched itself");
+	CHECK(fb->fStatPlanesDrawn == 1, "%u layers drawn", fb->fStatPlanesDrawn);
+	CHECK(blended_at(0, 0) == BLUE && blended_at(31, 50) == WHITE && blended_at(31, 60) == 0xff80007fu, "blended: %#x %#x %#x",
+	    blended_at(0, 0), blended_at(31, 50), blended_at(31, 60));
+	CHECK(by.pipe[1][0x60 / 4] == 0x1111, "as urgent as the firmware's pipe");
+	/* the frame below changes, the layer over it does not: it is not drawn again */
+	shown(client, swap().set(0, other));
+	CHECK(fb->fStatPlanesDrawn == 1 && blended_at(0, 0) == GREEN && blended_at(31, 50) == WHITE, "drawn %u times", fb->fStatPlanesDrawn);
+	/* ... moved, and partly off the panel */
+	const struct swap moved = swap().set(0, other).set(1, panel, all, { 80, -10, 40, 40 });
+
+	shown(client, moved);
+	CHECK(fb->fPlanesUp && fb->fStatPlanesDrawn == 2, "a layer that moved: %u", fb->fStatPlanesDrawn);
+	same_as_drawn(client, moved, "moved");
+	/* one layer again: the registers are the firmware's */
+	shown(client, swap().set(0, window).clear(1));
+	CHECK(!fb->fPlanesUp && by.ctl[0] == (1u << 24 | 2) && by.ctl[0xfc / 4] == 1u << 16 && by.mixer[0x20 / 4] == 0x100 &&
+	    by.pipe[0][0x30 / 4] == 0x000236ff, "one layer: %#x %#x %#x %#x", by.ctl[0], by.ctl[0xfc / 4], by.mixer[0x20 / 4], by.pipe[0][0x30 / 4]);
+	/* more layers than pipes: put together in RAM, as ever */
+	struct swap many = swap().set(0, window);
+
+	for (unsigned layer = 1; layer < 4; layer++) {
+		many.set(layer, panel, all, { 0, (int32_t) layer * 20, 40, 20 });
+	}
+	shown(client, many);
+	CHECK(!fb->fPlanesUp && shown_at(1, 60) == WHITE && shown_at(99, 99) == BLUE, "four layers");
+	CHECK(unclocked == 0, "%u times a pipe without a clock was written", unclocked);
+	/* back to the loader with two layers on the panel: one picture, by the firmware's pipe alone */
+	usleep(5000);
+	shown(client, swap().set(0, window).set(1, panel, all, where));
+	shown(client, swap().set(0, window).set(1, panel, all, where));
+	fake_no_waiting = true;
+	darwin_display_quiesce();
+	fake_no_waiting = false;
+	usleep(5000);
+	CHECK(fetched == 0x90000000u && by.ctl[0] == (1u << 24 | 2) && by.pipe[0][0x30 / 4] == 0x000236ff, "the firmware's: %#x %#x", fetched, by.ctl[0]);
+	refreshing = false;
+}
+
+/* a video under the window server's frame, seen through its hole */
+static void
+planes_video(void)
+{
+	gYUV = 1;
+	IOMobileFramebufferUserClient * client = planes_display(VERSION_7_2);
+	MiniIOSurface * window = scanned_surface(WHITE), * v = surface(64, 48);
+
+	v->info.planeCount = 2;
+	v->info.bytesPerElement = 0;
+	v->info.pixelFormat = '420f';
+	v->planes[0].width = 64;
+	v->planes[0].height = 48;
+	v->planes[0].bytesPerRow = v->planes[1].bytesPerRow = 64;
+	v->planes[1].width = 32;
+	v->planes[1].height = 24;
+	v->planes[1].offset = 64 * 48;
+	for (uint32_t i = 0; i < 64 * 48; i++) {
+		v->kpixels[i] = (uint8_t) (i * 3);
+	}
+	memset(v->kpixels + 64 * 48, 100, 64 * 24);
+	for (uint32_t y = 0; y < 80; y++) {
+		for (uint32_t x = 0; x < 100; x++) {    /* (a hole, with a half-clear edge) */
+			((uint32_t *) (void *) window->kpixels)[y * 100 + x] = x < 10 ? 0x80404040u : 0;
+		}
+	}
+	const struct swap s = swap().set(0, window).set(1, v, all, { 0, 10, 100, 60 });
+
+	for (int i = 0; i < 4; i++) {
+		v->drawn++;
+		shown(client, s);
+		CHECK(fb->fPlanesUp && fetched == (uint32_t) window->scanoutPhys, "frame %d of the video", i);
+	}
+	CHECK(blended_at(50, 90) == WHITE && blended_at(50, 5) == 0, "the window, and the hole past the video");
+	same_as_drawn(client, s, "video");
+	refreshing = false;
+}
+
+/* a controller not known, two mixers, an underrun: frames are put together in RAM */
+static void
+planes_refused(void)
+{
+	IOMobileFramebufferUserClient * client = planes_display(0x40010000u);
+	MiniIOSurface * window = scanned_surface(BLUE), * small = filled(40, 20, RED);
+
+	CHECK(!fb->fPlanesOK, "a controller of 4.1");
+	shown(client, swap().set(0, window).set(1, small, all, { 0, 0, 40, 20 }));
+	CHECK(!fb->fPlanesUp && shown_at(1, 1) == RED && shown_at(50, 50) == BLUE, "in RAM");
+	CHECK(top_registers[0x2ac / 4] == 0 && dma_registers[0][0] == 0, "and nothing of it is touched");
+	refreshing = false;
+}
+
+static void
+planes_two_mixers(void)
+{
+	ctl_registers[1] = 2;
+	IOMobileFramebufferUserClient * client = planes_display(VERSION_7_2);
+
+	(void) client;
+	CHECK(!fb->fPlanesOK && top_registers[0x2ac / 4] == 0, "a panel of two mixers");
+	refreshing = false;
+}
+
+static void
+planes_underrun(void)
+{
+	IOMobileFramebufferUserClient * client = planes_display(VERSION_7_2);
+	MiniIOSurface * window = scanned_surface(BLUE), * small = filled(40, 20, RED);
+	const struct swap s = swap().set(0, window).set(1, small, all, { 0, 0, 40, 20 });
+
+	shown(client, s);
+	CHECK(fb->fPlanesUp, "two layers");
+	intf_registers[INTF_INTR_STATUS / 4] = 1;
+	shown(client, s);
+	intf_registers[INTF_INTR_STATUS / 4] = 0;
+	shown(client, s);
+	shown(client, s);
+	CHECK(!fb->fPlanesOK && !fb->fPlanesUp && fb->fFlipCount == 3 && shown_at(1, 1) == RED, "one layer at a time, still by address");
+	refreshing = false;
+}
+
+/* fb_planes=2: the square to see it by */
+static void
+planes_square(void)
+{
+	gPlanes = 2;
+	planes_there = true;
+	IOMobileFramebufferUserClient * client = planes_display(VERSION_7_2);
+
+	CHECK(fb->fPlanesUp && blended_at(0, 90) == BLUE, "the frame beside it");
+	CHECK((blended_at(50, 50) >> 8 & 0xff) >= 0x7f && (blended_at(50, 50) & 0xff) - 0x7e < 3, "half green over blue: %#x", blended_at(50, 50));
+	closed(client);
+	refreshing = false;
+}
+
 /* the refreshes told to who asks: counted, no closer together than they are, and none once the connection is closed */
 static void
 refreshes_told(void)
@@ -887,6 +1186,8 @@ main(int argc, char **argv)
 		{ "one_frame", one_frame }, { "scaled", scaled }, { "behind_the_layers", behind_the_layers },
 		{ "layer_that_stands", layer_that_stands }, { "swap_given_up", swap_given_up }, { "strange_numbers", strange_numbers },
 		{ "rows_that_wrap", rows_that_wrap },		{ "video", video }, { "light", light }, { "flipping", flipping }, { "refreshes_told", refreshes_told },
+		{ "planes", planes }, { "planes_video", planes_video }, { "planes_refused", planes_refused },
+		{ "planes_two_mixers", planes_two_mixers }, { "planes_underrun", planes_underrun }, { "planes_square", planes_square },
 	};
 
 	if (argc < 2) {

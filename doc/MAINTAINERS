@@ -274,6 +274,8 @@ F:	iokit/Kernel/MiniIOSurface.h
 F:	iokit/Kernel/MiniIOSurfacePrivate.h
 F:	iokit/Kernel/MiniIOSurfaceUserClient.cpp
 F:	iokit/Kernel/MiniIOSurfaceEvent.cpp
+F:	iokit/Kernel/DisplayPlanes.cpp
+F:	iokit/Kernel/DisplayPlanes.h
 F:	iokit/Kernel/MiniIOMobileFramebuffer.cpp
 F:	iokit/Kernel/MiniIOMobileFramebuffer.h
 F:	iokit/Kernel/MiniIOMobileFramebufferUserClient.cpp

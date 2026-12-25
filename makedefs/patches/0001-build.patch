@@ -293,7 +293,7 @@ diff --git a/iokit/IOKit/IOCircularDataQueueImplementation.h b/iokit/IOKit/IOCir
 diff --git a/iokit/conf/files b/iokit/conf/files
 --- a/iokit/conf/files
 +++ b/iokit/conf/files
-@@ -80,6 +80,27 @@ iokit/Kernel/IOSubMemoryDescriptor.cpp			optional iokitcpp
+@@ -80,6 +80,28 @@ iokit/Kernel/IOSubMemoryDescriptor.cpp			optional iokitcpp
  iokit/Kernel/IOGuardPageMemoryDescriptor.cpp		optional iokitcpp
  
  iokit/Kernel/IOPlatformExpert.cpp			optional iokitcpp
@@ -302,6 +302,7 @@ diff --git a/iokit/conf/files b/iokit/conf/files
 +iokit/Kernel/MiniIOSurfaceUserClient.cpp			optional iokitcpp
 +iokit/Kernel/MiniIOSurfaceEvent.cpp			optional iokitcpp
 +iokit/Kernel/MiniIOMobileFramebuffer.cpp		optional iokitcpp
++iokit/Kernel/DisplayPlanes.cpp			optional iokitcpp
 +iokit/Kernel/MiniIOAccelerator.cpp		optional iokitcpp
 +iokit/Kernel/MiniIOMobileFramebufferUserClient.cpp		optional iokitcpp
 +iokit/Kernel/BoardGPU.cpp				optional iokitcpp

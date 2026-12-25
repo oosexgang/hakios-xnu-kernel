@@ -14,6 +14,13 @@ tags yet, so the current work is one section.
   `/private/var` from a template. It is too big for a phone's RAM, so it lies in the room Android makes for a second
   system. `--ram` makes a smaller one of the same kind. **Not seen on a phone yet.**
 
+- **Several layers of a frame are put together by the display controller.** A video under the interface, or a layer over it, was
+  drawn into one picture by the processor for every frame. On a Snapdragon each layer can now have a source pipe of its own, and the
+  controller blends them as it fetches them; a layer that did not change is not drawn again. The controller is known by its version register
+  (DPU 5.0 to 10.0, 20 chips), so no phone's file has to say anything. On another controller, on a panel driven by two mixers, with more layers than
+  free pipes or after an underrun, frames are put together in RAM as before. `fb_planes=2` shows a half-clear green square
+  by a second pipe, to see it work; `fb_planes=0` turns it off. **Not seen on a phone yet.**
+
 - **The name is HackiOS.** The documents say so, and link the repository as `hackios-xnu-kernel`; what the code calls itself
   stays `darwin` (`darwin_board()`, `/dev/darwin-touch`), and the documents now use those names too. Licences, copyright
   lines and other people's repositories keep theirs.

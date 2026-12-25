@@ -259,6 +259,17 @@ static TUNABLE(uint32_t, gFlip, "fb_flip", 1);
  * no such memory, every frame copied).
  */
 static TUNABLE(uint32_t, gScanout, "fb_scanout", 1);
+/*
+ * Boot-arg fb_planes=1 (the default, with fb_scanout): a frame of several layers -- a video under the window server's frame, a
+ * layer over it -- is not put together by the processor: the display controller fetches each from where it is, by a pipe of its
+ * own, and blends them itself at every refresh. The window server's surface over the display is fetched as it is; another layer
+ * is drawn into a buffer of its own, at the panel's size, when it has changed. Which pipes there are is known of the
+ * controller's version (DisplayPlanes.cpp); on a controller not known, with two mixers for the panel, too few pipes or
+ * buffers, or for a frame it cannot show so, frames are put together in RAM as before. fb_planes=2: a square is shown over every
+ * frame by a second pipe, to see that it works on a phone whose window server never has two layers. fb_planes=0: off.
+ */
+static TUNABLE(uint32_t, gPlanes, "fb_planes", 1);
+#define PLANE_SQUARE            96
 #define INTF_INTR_CLEAR         0x1c8
 #define CTL_INTF_FLUSH          0x110
 #define CTL_FLUSH_INTF          (1u << 31)              /* (dpu_hw_ctl.c: INTF_IDX, with CTL_INTF_FLUSH's bit for the interface) */
@@ -864,6 +875,9 @@ IOMobileFramebuffer::flipStart(void)
 
 	fFront = 0;
 	fPending = FLIP_NONE;
+	for (unsigned i = 0; i < PLANE_DRAWN; i++) {
+		fFrontDrawn[i].buffer = fPendingDrawn[i].buffer = FLIP_NONE;
+	}
 #if DARWIN_GSI
 	/*
 	 * the GSI: the display controller is Android's, the launcher's to tell (osfmk/gsi/gsi_boot.h's struct gsi_display): a
@@ -1040,6 +1054,140 @@ IOMobileFramebuffer::flipStart(void)
 		IOLog("MiniIOMobileFramebuffer: flipping: the interface's interrupt status %#x before the first flip\n", fIntfRegs[INTF_INTR_STATUS / 4]);
 		fIntfRegs[INTF_INTR_CLEAR / 4] = 1;
 	}
+	fFlushMask = 1u << fFlipBit;
+	if (gPlanes != 0 && fScanoutOK) {
+		planesStart();
+	}
+}
+
+/*
+ * Whether several layers can be shown at once, and by what: the controller's version, the one mixer the firmware's pipe is on and
+ * nothing beside it, pipes nobody uses. What is changed of the firmware's registers later is read first (fPlaneBack).
+ */
+void
+IOMobileFramebuffer::planesStart(void)
+{
+	/* (the MDP's first register is its version; its pipes, mixers and control paths are at the same distances from it in every
+	 * controller of DisplayPlanes.cpp's) */
+	const uint32_t mdp = (fPipePhys & ~0xfffffu) + 0x1000;
+	uint32_t layers[PLANE_LAYERS], version, taken;
+	unsigned mixers = 0;
+
+	fPlaneRegs[PLANE_TOP] = (volatile uint32_t *) mapPhysical(mdp, 0x1000, kIOMapInhibitCache);
+	fPlanePhys[PLANE_TOP] = mdp;
+	fPlaneRegs[PLANE_CTL] = fCtlRegs;
+	fPlanePhys[PLANE_CTL] = fCtlPhys;
+	if (fPlaneRegs[PLANE_TOP] == NULL) {
+		return;
+	}
+	darwin_mmio_watch("the display controller's version", mdp);
+	version = fPlaneRegs[PLANE_TOP][0];
+	darwin_mmio_watch(NULL, 0);
+	fPlaneFirst = planePipeOf(fPipePhys - mdp);
+	if (!planeChip(version, &fPlaneChip) || !(fPlaneChip.pipes & 1u << fPlaneFirst)) {
+		IOLog("MiniIOMobileFramebuffer: planes: a display controller of version %#x is not known: one layer at a time\n", version);
+		return;
+	}
+	for (unsigned mixer = 0; mixer < PLANE_MIXERS; mixer++) {
+		uint32_t here[PLANE_LAYERS] = {};
+
+		for (unsigned i = 0; i < (fPlaneChip.major >= 9 ? PLANE_LAYERS : PLANE_LAYERS - 1); i++) {
+			const uint32_t at = planeLayerAt(mixer, i);
+
+			darwin_mmio_watch("the control path's layers", fCtlPhys + at);
+			here[i] = fCtlRegs[at / 4];
+			darwin_mmio_watch(NULL, 0);
+		}
+		taken = planeStaged(here);
+		if (taken != 0) {
+			mixers++;
+			fPlaneMixer = mixer;
+			memcpy(layers, here, sizeof(layers));
+		}
+	}
+	taken = mixers == 1 ? planeStaged(layers) : 0;
+	if (taken != 1u << fPlaneFirst) {
+		IOLog("MiniIOMobileFramebuffer: planes: the firmware shows its picture by %u mixers, pipes %#x: one layer at a time\n", mixers, taken);
+		return;
+	}
+	fPlaneRegs[PLANE_MIXER] = (volatile uint32_t *) mapPhysical(mdp + planeMixerAt(fPlaneMixer), 0x1000, kIOMapInhibitCache);
+	fPlanePhys[PLANE_MIXER] = mdp + planeMixerAt(fPlaneMixer);
+	fPlaneRegs[PLANE_PIPE + fPlaneFirst] = fPipeRegs;
+	fPlanePhys[PLANE_PIPE + fPlaneFirst] = fPipePhys;
+	for (fPlanePipes = 0; fPlanePipes < PLANE_DRAWN && fPlaneRegs[PLANE_MIXER] != NULL; fPlanePipes++) {
+		const unsigned pipe = planeFree(&fPlaneChip, taken);
+
+		if (pipe == PIPE_NONE) {
+			break;
+		}
+		fPlanePhys[PLANE_PIPE + pipe] = mdp + planePipeAt(pipe);
+		fPlaneRegs[PLANE_PIPE + pipe] = (volatile uint32_t *) mapPhysical(mdp + planePipeAt(pipe), 0x1000, kIOMapInhibitCache);
+		if (fPlaneRegs[PLANE_PIPE + pipe] == NULL) {
+			break;
+		}
+		fPlanePipe[fPlanePipes] = pipe;
+		taken |= 1u << pipe;
+	}
+	if (fPlanePipes == 0) {
+		IOLog("MiniIOMobileFramebuffer: planes: the controller has no pipe free: one layer at a time\n");
+		return;
+	}
+	/* what the frames of several layers change, as it is now: the registers they write, read, but for the added pipes' own */
+	{
+		unsigned all[1 + PLANE_DRAWN];
+
+		all[0] = fPlaneFirst;
+		for (unsigned i = 0; i < fPlanePipes; i++) {
+			all[1 + i] = fPlanePipe[i];
+		}
+		planeAlpha(&fPlaneBack, fPlaneFirst);
+		planeStack(&fPlaneBack, &fPlaneChip, fPlaneMixer, all, 1 + fPlanePipes);
+		for (unsigned i = 0; i < fPlaneBack.count; i++) {
+			struct plane_write * w = &fPlaneBack.list[i];
+
+			darwin_mmio_watch(w->name, fPlanePhys[w->block] + w->at);
+			w->value = fPlaneRegs[w->block][w->at / 4];
+			darwin_mmio_watch(NULL, 0);
+		}
+	}
+	{
+		uint32_t * const urgency[5] = { &fPlaneUrgency.danger, &fPlaneUrgency.safe, &fPlaneUrgency.creq[0], &fPlaneUrgency.creq[1],
+						&fPlaneUrgency.control };
+		static const uint32_t at[5] = { 0x60, 0x64, 0x74, 0x78, 0x6c };
+
+		for (unsigned i = 0; i < 5; i++) {
+			darwin_mmio_watch("the scanout pipe's urgency", fPipePhys + at[i]);
+			*urgency[i] = fPipeRegs[at[i] / 4];
+			darwin_mmio_watch(NULL, 0);
+		}
+	}
+	/* (a pipe that does not fetch has no clock, and an access to it hangs the bus: held on from here) */
+	for (unsigned i = 0; i < fPlanePipes; i++) {
+		uint32_t block, at, bit;
+
+		planeClock(&fPlaneChip, fPlanePipe[i], &block, &at, &bit);
+		darwin_mmio_watch("a plane's clock", fPlanePhys[block] + at);
+		fPlaneRegs[block][at / 4] |= 1u << bit;
+		darwin_mmio_watch(NULL, 0);
+	}
+	IODelay(50);
+	fPlanesOK = true;
+	IOLog("MiniIOMobileFramebuffer: planes: a controller of version %u.%u: %u layers beside the window server's frame, by pipes %u and %u, on "
+	    "mixer %u (its layers %#x %#x %#x); urgency %#x %#x %#x %#x %#x\n", fPlaneChip.major, fPlaneChip.minor, fPlanePipes, fPlanePipe[0],
+	    fPlanePipes > 1 ? fPlanePipe[1] : PIPE_NONE, fPlaneMixer, layers[0], layers[1], layers[2], fPlaneUrgency.danger, fPlaneUrgency.safe,
+	    fPlaneUrgency.creq[0], fPlaneUrgency.creq[1], fPlaneUrgency.control);
+}
+
+void
+IOMobileFramebuffer::planeWrites(const struct plane_writes * writes)
+{
+	for (unsigned i = 0; i < writes->count; i++) {
+		const struct plane_write * w = &writes->list[i];
+
+		darwin_mmio_watch(w->name, fPlanePhys[w->block] + w->at);
+		fPlaneRegs[w->block][w->at / 4] = w->value;
+		darwin_mmio_watch(NULL, 0);
+	}
 }
 
 /* a register of the scanout pipe written, watched for a bus that does not answer (bsd/dev/board/core/bus_watch.c) */
@@ -1125,7 +1273,7 @@ IOMobileFramebuffer::flipTaken(void)
 	return (int32_t) (gsi_display_taken() - fUmPendingSeq) >= 0;
 #else
 	darwin_mmio_watch("ctl0 CTL_FLUSH (flipTaken)", fCtlPhys + CTL_FLUSH);
-	const bool taken = (fCtlRegs[CTL_FLUSH / 4] & (1u << fFlipBit)) == 0;
+	const bool taken = (fCtlRegs[CTL_FLUSH / 4] & fFlushMask) == 0;
 	darwin_mmio_watch(NULL, 0);
 	return taken;
 #endif
@@ -1162,6 +1310,7 @@ IOMobileFramebuffer::pollFlipSettle(void)
 			fFrontSurface = fPendingSurface;
 			fPending = FLIP_NONE;
 			fPendingSurface = NULL;
+			planesTaken();
 		}
 	}
 	IOLockUnlock(fFlipLock);
@@ -1243,6 +1392,7 @@ IOMobileFramebuffer::flipSettle(void)
 			fFrontSurface = fPendingSurface;
 			fPending = FLIP_NONE;
 			fPendingSurface = NULL;
+			planesTaken();
 		}
 		if (!fFlipQuiescing && fFlipLock != NULL) {
 			IOLockUnlock(fFlipLock);
@@ -1263,7 +1413,14 @@ IOMobileFramebuffer::flipSettle(void)
 	if (fIntfRegs != NULL && (intr & 1) != 0) {
 		fIntfRegs[INTF_INTR_CLEAR / 4] = 1;
 		fStatUnderruns++;
-		if (fFlipChecks < 30) {
+		if (fPlanesUp || fPlaneGrace != 0) {
+			/* (more than the memory gives the controller in time, or a pipe that cannot fetch from here) */
+			if (fPlanesOK && fPlaneChecks < 30) {
+				fPlanesOK = false;
+				IOLog("MiniIOMobileFramebuffer: planes: AN UNDERRUN after %u frames of several layers: one layer at a time from here on\n",
+				    fPlaneChecks);
+			}
+		} else if (fFlipChecks < 30) {
 			IOLog("MiniIOMobileFramebuffer: flipping: AN UNDERRUN after %u flips (%s on the panel): undone, the firmware's buffer shown "
 			    "again\n", fFlipChecks, fFrontSurface != NULL ? "the window server's surface" : "a buffer of this driver's");
 			pipeUnscaled();
@@ -1277,6 +1434,8 @@ IOMobileFramebuffer::flipSettle(void)
 		}
 	}
 	fFlipChecks++;
+	fPlaneChecks += fPlanesUp;
+	fPlaneGrace -= fPlaneGrace != 0;
 }
 
 /* The buffer the next frame is drawn into: not the one on the panel (flipSettle first). With the lock held. */
@@ -1284,9 +1443,9 @@ unsigned
 IOMobileFramebuffer::flipBack(void)
 {
 	for (unsigned i = 1; i <= fFlipCount; i++) {
-		const unsigned b = (fFront == FLIP_NONE ? 0 : fFront + i) % fFlipCount;
+		const unsigned b = (fFront == FLIP_NONE ? i - 1 : fFront + i) % fFlipCount;
 
-		if (b != fFront) {
+		if (b != fFront && b != fFrontDrawn[0].buffer && b != fFrontDrawn[1].buffer) {
 			return b;
 		}
 	}
@@ -1296,7 +1455,7 @@ IOMobileFramebuffer::flipBack(void)
 /* the new address into the pipe and its flush: the pipe's bit and the interface's (a video interface takes the flush at
  * its frame start: dpu_encoder_phys_vid flushes its interface with every frame, CTL_INTF_FLUSH first, then CTL_FLUSH) */
 static inline void
-flushAddress(volatile uint32_t * pipe, volatile uint32_t * ctl, uint32_t pipePhys, uint32_t ctlPhys, uint64_t address, uint32_t bit,
+flushAddress(volatile uint32_t * pipe, volatile uint32_t * ctl, uint32_t pipePhys, uint32_t ctlPhys, uint64_t address, uint32_t bits,
     uint32_t intf)
 {
 	__builtin_arm_dsb(0xf); /* (the frame in memory before the pipe is told to fetch it) */
@@ -1305,7 +1464,7 @@ flushAddress(volatile uint32_t * pipe, volatile uint32_t * ctl, uint32_t pipePhy
 	darwin_mmio_watch("ctl0 CTL_INTF_FLUSH", ctlPhys + CTL_INTF_FLUSH);
 	ctl[CTL_INTF_FLUSH / 4] = 1u << intf;
 	darwin_mmio_watch("ctl0 CTL_FLUSH", ctlPhys + CTL_FLUSH);
-	ctl[CTL_FLUSH / 4] = (1u << bit) | CTL_FLUSH_INTF;
+	ctl[CTL_FLUSH / 4] = bits | CTL_FLUSH_INTF;
 	__builtin_arm_dsb(0xf);
 	darwin_mmio_watch(NULL, 0);
 }
@@ -1326,8 +1485,11 @@ IOMobileFramebuffer::flipShow(unsigned buffer)
 	fStatFlips++;
 	return;
 #endif
+	planesDown();
 	pipeUnscaled();
-	flushAddress(fPipeRegs, fCtlRegs, fPipePhys, fCtlPhys, fFlipPhys[buffer], fFlipBit, fIntfIndex);
+	fFlushMask = 1u << fFlipBit | (fFlushExtra & planeFlush(~0u));
+	flushAddress(fPipeRegs, fCtlRegs, fPipePhys, fCtlPhys, fFlipPhys[buffer], 1u << fFlipBit | fFlushExtra, fIntfIndex);
+	fFlushExtra = 0;
 	if (!fFlipQuiescing && fFlipLock != NULL) {
 		IOLockLock(fFlipLock);
 	}
@@ -1372,7 +1534,9 @@ IOMobileFramebuffer::flipShowSurface(MiniIOSurface * s, uint64_t address)
 	return;
 #endif
 	pipeScaled(held);
-	flushAddress(fPipeRegs, fCtlRegs, fPipePhys, fCtlPhys, address, fFlipBit, fIntfIndex);
+	fFlushMask = 1u << fFlipBit | (fFlushExtra & planeFlush(~0u));
+	flushAddress(fPipeRegs, fCtlRegs, fPipePhys, fCtlPhys, address, 1u << fFlipBit | fFlushExtra, fIntfIndex);
+	fFlushExtra = 0;
 	if (!fFlipQuiescing && fFlipLock != NULL) {
 		IOLockLock(fFlipLock);
 	}
@@ -1396,7 +1560,6 @@ MiniIOSurface *
 IOMobileFramebuffer::scanoutOf(const uint8_t * swap, MiniIOSurface ** surfaces, uint64_t * address)
 {
 	MiniIOSurface * s = surfaces[0];
-	int32_t src[4], dst[4];
 
 	if (!fScanoutOK || fRecBase != NULL || fDiff || s == NULL || swapWord(swap, SWAP_SURFACE(0)) == 0) {
 		return NULL;
@@ -1411,25 +1574,34 @@ IOMobileFramebuffer::scanoutOf(const uint8_t * swap, MiniIOSurface ** surfaces, 
 			return NULL;
 		}
 	}
+	return scannable(swap, 0, s, address) ? s : NULL;
+}
+
+/* ... S, a swap's LAYER, whatever is beside it */
+bool
+IOMobileFramebuffer::scannable(const uint8_t * swap, unsigned layer, MiniIOSurface * s, uint64_t * address)
+{
+	int32_t src[4], dst[4];
+
 	if (s->info.bytesPerElement != 4 || s->info.planeCount != 0) {
-		return NULL;
+		return false;
 	}
-	memcpy(src, swap + SWAP_SOURCE(0), sizeof(src));
-	memcpy(dst, swap + SWAP_DEST(0), sizeof(dst));
+	memcpy(src, swap + SWAP_SOURCE(layer), sizeof(src));
+	memcpy(dst, swap + SWAP_DEST(layer), sizeof(dst));
 	if (!((src[2] <= 0 || src[3] <= 0) || (src[0] == 0 && src[1] == 0 && src[2] == (int32_t) s->info.width && src[3] == (int32_t) s->info.height)) ||
 	    !((dst[2] <= 0 || dst[3] <= 0) ||
 	    (dst[0] == 0 && dst[1] == 0 && dst[2] == (int32_t) fDisplayWidth && dst[3] == (int32_t) fDisplayHeight))) {
-		return NULL;
+		return false;
 	}
 #if DARWIN_GSI
 	if (fGpuShow) {
 		/* (the buffer the GPU holds, which has no address here: flipShowSurface() tells the launcher the surface's number) */
 		*address = 0;
-		return s->gpuHeld ? s : NULL;
+		return s->gpuHeld;
 	}
 #endif
 	*address = MiniIOSurfaceScanoutAddress(s);
-	return *address != 0 && (*address & 63) == 0 ? s : NULL;
+	return *address != 0 && (*address & 63) == 0;
 }
 
 /* Before the kernel gives the phone back to the loader: the frame on the panel put into the firmware's buffer, which is
@@ -2148,9 +2320,9 @@ IOMobileFramebuffer::blendRows(uint32_t width)
 /*
  * Put a rectangle of a 32-bit surface on the screen. `dst` is in display coordinates; the
  * panel may be of another size, and the layer itself may be scaled: both are done in one
- * step, bilinear (or nearest neighbour: fb_filter=0).
+ * step, bilinear (or nearest neighbour: fb_filter=0). Whether any of it is on the screen.
  */
-void
+bool
 IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int32_t * dst)
 {
 	int32_t sx = src[0], sy = src[1], sw = src[2], sh = src[3];
@@ -2170,17 +2342,17 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 		dh = (int32_t) fDisplayHeight;
 	}
 	if (!layerSpan(sx, sw, s->info.width) || !layerSpan(sy, sh, s->info.height)) {
-		return;
+		return false;
 	}
 	/* (the rows read are in the surface's memory: its last row's last pixel, four bytes a pixel, is) */
 	if (!s->holds((uint64_t) (sy + sh - 1) * s->info.bytesPerRow, (uint64_t) (sx + sw) * 4)) {
 		outside(s, "a layer");
-		return;
+		return false;
 	}
 	/* the rectangle on the panel, and the part of it that is on the panel: none, nothing is drawn */
 	if (!panelSpan(dx, dw, fDisplayWidth, fPanelWidth, &px0, &px1) ||
 	    !panelSpan(dy, dh, fDisplayHeight, fPanelHeight, &py0, &py1)) {
-		return;
+		return false;
 	}
 	/*
 	 * (a layer wholly left or right of the panel has no columns, cx1 <= cx0: drawRows() would blend its rows from
@@ -2192,7 +2364,7 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 	cy0 = py0 < 0 ? 0 : py0;
 	cy1 = py1 > (int32_t) fPanelHeight ? (int32_t) fPanelHeight : py1;
 	if (cx1 <= cx0 || cy1 <= cy0) {
-		return;
+		return false;
 	}
 	filter = filter && blendRows((uint32_t) sw);
 	/* which pixel of a source row each pixel of a panel row takes: worked out once, not 2.6 million times */
@@ -2226,7 +2398,7 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 	job.over = fOver;
 	if (fThreads <= 1 || fDiff || fHelpersStarted + 1 < fThreads) {
 		drawRows(&job, cy0, cy1, fBlendRow);
-		return;
+		return true;
 	}
 	/* shared out: the helpers take their rows, this thread the first share, then waits for them */
 	IOLockLock(fHelperLock);
@@ -2241,6 +2413,221 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
 		IOLockSleep(fHelperLock, &fHelpersBusy, THREAD_UNINT);
 	}
 	IOLockUnlock(fHelperLock);
+	return true;
+}
+
+/*
+ * How a swap's frame of several layers is shown by the controller (gPlanes), from the bottom up as they are drawn otherwise (show()):
+ * the videos, then the others in their order. One of them is fetched itself; for each of the rest there is a pipe. False: it
+ * is put together in RAM.
+ */
+bool
+IOMobileFramebuffer::planesOf(const uint8_t * swap, MiniIOSurface ** surfaces, struct plane_plan * plan)
+{
+	const bool square = gPlanes == 2;
+
+	/* (one layer by its address first, for a while: that the controller can fetch from here at all) */
+	if (!fPlanesOK || fFlipChecks < 30 || fBackBuffer != NULL || fRecBase != NULL || fDiff) {
+		return false;
+	}
+	plan->count = 0;
+	plan->scanned = FLIP_NONE;
+	for (unsigned at = 0; at < 2 * SWAP_LAYERS + square; at++) {
+		const unsigned layer = at < 2 * SWAP_LAYERS ? at % SWAP_LAYERS : SWAP_LAYERS;
+		MiniIOSurface * s = layer < SWAP_LAYERS ? surfaces[layer] : NULL;
+		auto * picture = &plan->pictures[plan->count];
+		int32_t x0, y0, x1, y1;
+		uint64_t address;
+
+		if (layer < SWAP_LAYERS) {
+			if (s == NULL || !(at < SWAP_LAYERS ? gYUV != 0 && s->info.planeCount == 2 :
+			    s->info.bytesPerElement == 4 && s->info.planeCount == 0)) {
+				continue;
+			}
+		}
+		if (plan->count == 1 + PLANE_DRAWN) {
+			return false;
+		}
+		bzero(picture, sizeof(*picture));
+		picture->layer = layer;
+		if (s != NULL) {
+			int32_t * dst = picture->drawn.dest;
+
+			memcpy(picture->drawn.source, swap + SWAP_SOURCE(layer), sizeof(picture->drawn.source));
+			memcpy(dst, swap + SWAP_DEST(layer), sizeof(picture->drawn.dest));
+			picture->drawn.sid = s->sid;
+			picture->drawn.drawn = s->drawn;
+			if (scannable(swap, layer, s, &address)) {
+				/* (the topmost, of several: the window server's own is over an app's) */
+				plan->scanned = plan->count;
+				plan->address = address;
+			}
+			if (dst[2] <= 0 || dst[3] <= 0) {
+				x0 = y0 = 0;
+				x1 = (int32_t) fPanelWidth;
+				y1 = (int32_t) fPanelHeight;
+			} else if (!panelSpan(dst[0], dst[2], fDisplayWidth, fPanelWidth, &x0, &x1) ||
+			    !panelSpan(dst[1], dst[3], fDisplayHeight, fPanelHeight, &y0, &y1)) {
+				continue;
+			}
+		} else {
+			x0 = (int32_t) (fPanelWidth - PLANE_SQUARE) / 2;
+			y0 = (int32_t) fPanelHeight / 8;
+			x1 = x0 + PLANE_SQUARE;
+			y1 = y0 + PLANE_SQUARE;
+		}
+		x0 = MAX(x0, 0);
+		y0 = MAX(y0, 0);
+		x1 = MIN(x1, (int32_t) fPanelWidth);
+		y1 = MIN(y1, (int32_t) fPanelHeight);
+		if (x1 <= x0 || y1 <= y0) {
+			continue;               /* (none of it is on the panel) */
+		}
+		picture->drawn.buffer = FLIP_NONE;
+		picture->at = { 0, fRowBytes, (uint32_t) x0, (uint32_t) y0, (uint32_t) (x1 - x0), (uint32_t) (y1 - y0) };
+		plan->count++;
+	}
+	return plan->scanned != FLIP_NONE && plan->count > 1 && plan->count - 1 <= fPlanePipes;
+}
+
+/* A buffer of flipping's that is neither on the panel nor in the plan already (FLIP_NONE: there is none) */
+unsigned
+IOMobileFramebuffer::planeBuffer(const struct plane_plan * plan) const
+{
+	/* (the firmware's last: it is device memory on some phones, and slow to write) */
+	for (unsigned b = fFlipCount; b-- > 0;) {
+		bool used = b == fFront;
+
+		for (unsigned i = 0; i < PLANE_DRAWN; i++) {
+			used = used || fFrontDrawn[i].buffer == b;
+		}
+		for (unsigned i = 0; i < plan->count; i++) {
+			used = used || (i != plan->scanned && plan->pictures[i].drawn.buffer == b);
+		}
+		if (!used) {
+			return b;
+		}
+	}
+	return FLIP_NONE;
+}
+
+/*
+ * The plan's layers but the one fetched itself, each in a buffer: the one it is in on the panel, where nothing of it changed, or
+ * drawn into a free one. False: too few of those, or a layer that cannot be drawn.
+ */
+bool
+IOMobileFramebuffer::planesDraw(struct plane_plan * plan, MiniIOSurface ** surfaces)
+{
+	uint8_t * const base = fBase;
+	bool draw[1 + PLANE_DRAWN] = {}, fine = true;
+
+	for (unsigned i = 0; i < plan->count; i++) {
+		struct plane_drawn * want = &plan->pictures[i].drawn;
+		const unsigned layer = plan->pictures[i].layer;
+
+		if (i == plan->scanned || (layer < SWAP_LAYERS && (fShowFresh & 1u << layer) != 0)) {
+			continue;
+		}
+		for (unsigned d = 0; d < PLANE_DRAWN; d++) {
+			const struct plane_drawn * has = &fFrontDrawn[d];
+
+			if (has->buffer != FLIP_NONE && has->sid == want->sid && has->drawn == want->drawn &&
+			    memcmp(has->source, want->source, sizeof(want->source)) == 0 && memcmp(has->dest, want->dest, sizeof(want->dest)) == 0) {
+				want->buffer = has->buffer;
+			}
+		}
+	}
+	for (unsigned i = 0; i < plan->count; i++) {
+		if (i != plan->scanned && plan->pictures[i].drawn.buffer == FLIP_NONE) {
+			plan->pictures[i].drawn.buffer = planeBuffer(plan);
+			if (plan->pictures[i].drawn.buffer == FLIP_NONE) {
+				return false;
+			}
+			draw[i] = true;
+		}
+	}
+	for (unsigned i = 0; i < plan->count && fine; i++) {
+		const struct plane_drawn * want = &plan->pictures[i].drawn;
+		const struct plane_picture * at = &plan->pictures[i].at;
+
+		if (!draw[i]) {
+			continue;
+		}
+		fBase = fFlipVirt[want->buffer];
+		fStatPlanesDrawn++;
+		if (plan->pictures[i].layer == SWAP_LAYERS) {
+			for (uint32_t y = at->y; y < at->y + at->height; y++) {
+				volatile uint32_t * row = (volatile uint32_t *) (fBase + (size_t) y * fRowBytes);
+
+				for (uint32_t x = at->x; x < at->x + at->width; x++) {
+					row[x] = 0x80008000u;           /* (green, half of what is below through it) */
+				}
+			}
+			continue;
+		}
+		MiniIOSurface * s = surfaces[plan->pictures[i].layer];
+
+		fOver = false;                  /* (as it is, its alpha with it: the controller blends) */
+		OSIncrementAtomic((volatile SInt32 *) &s->shownReading);
+		fine = s->info.planeCount == 2 ? drawYUV(s, want->source, want->dest) : drawLayer(s, want->source, want->dest);
+		OSDecrementAtomic((volatile SInt32 *) &s->shownReading);
+	}
+	fBase = base;
+	return fine;
+}
+
+/* The plan's pictures onto the panel at the next refresh, all of them at that one */
+void
+IOMobileFramebuffer::planesShow(struct plane_plan * plan, MiniIOSurface * scanned)
+{
+	unsigned pipes[1 + PLANE_DRAWN], drawn = 0;
+	uint32_t added = 0;
+
+	fPlaneWrites.count = 0;
+	for (unsigned i = 0; i < plan->count; i++) {
+		pipes[i] = fPlaneFirst;
+		if (i != plan->scanned) {
+			pipes[i] = fPlanePipe[drawn];
+			added |= 1u << pipes[i];
+			plan->pictures[i].at.address = (uint32_t) fFlipPhys[plan->pictures[i].drawn.buffer];
+			planeShow(&fPlaneWrites, pipes[i], &plan->pictures[i].at, &fPlaneUrgency);
+			fPendingDrawn[drawn++] = plan->pictures[i].drawn;
+		}
+	}
+	planeAlpha(&fPlaneWrites, fPlaneFirst);
+	planeStack(&fPlaneWrites, &fPlaneChip, fPlaneMixer, pipes, plan->count);
+	planeWrites(&fPlaneWrites);
+	fFlushExtra = planeFlush(added) | planeMixerFlush(fPlaneMixer);
+	if (!fPlanesUp && fStatPlanes == 0 && fPlaneChecks == 0) {
+		IOLog("MiniIOMobileFramebuffer: planes: the first frame of %u layers, the window server's the %u. from below, blended by the display "
+		    "controller\n", plan->count, plan->scanned + 1);
+	}
+	fPlanesUp = true;
+	fStatPlanes++;
+	flipShowSurface(scanned, plan->address);
+}
+
+/* The registers as the firmware had them, for a frame of one picture: taken with that frame */
+void
+IOMobileFramebuffer::planesDown(void)
+{
+	if (!fPlanesUp) {
+		return;
+	}
+	planeWrites(&fPlaneBack);
+	fFlushExtra = planeMixerFlush(fPlaneMixer);
+	fPlanesUp = false;
+	fPlaneGrace = 2;
+}
+
+/* What was flushed last is on the panel: the buffers of the layers drawn before it are free */
+void
+IOMobileFramebuffer::planesTaken(void)
+{
+	for (unsigned i = 0; i < PLANE_DRAWN; i++) {
+		fFrontDrawn[i] = fPendingDrawn[i];
+		fPendingDrawn[i].buffer = FLIP_NONE;
+	}
 }
 
 /*
@@ -2666,11 +3053,16 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	unsigned flipTo = FLIP_NONE;
 	MiniIOSurface * scanned = NULL;
 	uint64_t scannedAt = 0;
+	struct plane_plan plan;
+	bool planes = false;            /* (or several layers, each by a pipe of its own: planesOf()) */
 	if (fFlipCount != 0 && fGraphics) {
 		flipSettle();
 		if (fFlipCount != 0) {
 			scanned = scanoutOf(swap, surfaces, &scannedAt);
-			if (scanned == NULL) {
+			if (scanned == NULL || gPlanes == 2) {
+				planes = planesOf(swap, surfaces, &plan) && planesDraw(&plan, surfaces);
+			}
+			if (scanned == NULL && !planes) {
 				flipTo = flipBack();
 				fBase = fFlipVirt[flipTo];
 			}
@@ -2678,7 +3070,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 	}
 	/* more than one layer of pixels: the frame is put together in RAM first (fComposeBuffer) */
 	fComposing = false;
-	if (scanned != NULL) {
+	if (planes) {
+		for (unsigned layer = 0; layer < SWAP_LAYERS; layer++) {
+			layers |= surfaces[layer] != NULL ? 1u << layer : 0;
+		}
+	} else if (scanned != NULL) {
 		layers = 1;
 	} else {
 	/*
@@ -2840,16 +3236,19 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 			}
 		}
 	}
-	}       /* (scanned == NULL) */
+	}       /* (drawn here) */
 	composed = mach_absolute_time();
-	if (scanned == NULL) {
+	if (scanned == NULL && !planes) {
 		copyBackBuffer();
 	}
 	if (fComposing) {
 		fBackBuffer = NULL;
 		fComposing = false;
 	}
-	if (scanned != NULL) {
+	if (planes) {
+		planesShow(&plan, surfaces[plan.pictures[plan.scanned].layer]);
+	} else if (scanned != NULL) {
+		planesDown();
 		flipShowSurface(scanned, scannedAt);
 	} else if (flipTo != FLIP_NONE) {
 		flipShow(flipTo);
@@ -2926,6 +3325,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
 		if (fFlipCount != 0) {
 			IOLog("MiniIOMobileFramebuffer: flipping: %u frames shown by address, %u of them the window server's surfaces as they are "
 			    "(scanout); %u flushes not taken in 25 ms; %u underruns\n", fStatFlips, fStatScanned, fStatFlushLate, fStatUnderruns);
+			if (fStatPlanes != 0) {
+				IOLog("MiniIOMobileFramebuffer: planes: %u of them of several layers the display controller blended, %u layers drawn "
+				    "for them\n", fStatPlanes, fStatPlanesDrawn);
+			}
+			fStatPlanes = fStatPlanesDrawn = 0;
 			fStatFlips = fStatFlipsOver = fStatUnderruns = fStatScanned = fStatFlushLate = 0;
 		}
 		if (surfaces[0] != NULL) {

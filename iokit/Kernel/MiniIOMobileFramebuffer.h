@@ -41,6 +41,7 @@ extern struct vc_info vinfo;            /* the boot framebuffer, as the text con
 
 #include "MiniDrivers.h"
 #include "MiniIOSurface.h"
+#include "DisplayPlanes.h"
 
 /* IOConnectCallMethod selectors of the framebuffer user client (Darwin 16.5) */
 enum {
@@ -98,6 +99,7 @@ enum {
 #define kFBNotGiven             0xffffffffu
 #define SWAP_QUEUE              2                       /* frames that may wait for the panel at most (fb_queue) */
 #define FLIP_BUFFERS            3
+#define PLANE_DRAWN             2       /* layers drawn for planes of their own, beside the one the controller fetches (planesOf()) */
 
 /* the display's one mode, as "the current mode" (block 0x40) answers with it */
 #define kFBTimingID     1
@@ -256,6 +258,38 @@ public:
 #endif
 	uint32_t        fScaledW, fScaledH, fScaledStride;
 	uint32_t        fStatScanned, fStatFlushLate;
+	/*
+	 * Several layers at once (gPlanes): the window server's surface over the display is fetched as with scanout, and each
+	 * layer beside it, drawn alone into a buffer of flipping's at the panel's size, by a pipe of its own; the controller
+	 * blends them at every refresh. A layer that has not changed is not drawn again, however often the others do.
+	 */
+	struct plane_drawn {
+		unsigned        buffer;                 /* FLIP_NONE: none */
+		uint32_t        sid, drawn;             /* of which surface, and after which of its GPU submissions */
+		int32_t         source[4], dest[4];
+	};
+	struct plane_plan {
+		unsigned        count, scanned;         /* the pictures, from the bottom up; which of them is fetched itself, at ADDRESS */
+		uint64_t        address;
+		struct {
+			unsigned        layer;          /* the swap's; SWAP_LAYERS: the square of fb_planes=2 */
+			struct plane_picture at;
+			struct plane_drawn drawn;
+		}               pictures[1 + PLANE_DRAWN];
+	};
+	bool            fPlanesOK, fPlanesUp;           /* they can be used; the controller has more than the one pipe now */
+	struct plane_chip fPlaneChip;
+	unsigned        fPlaneMixer, fPlaneFirst;       /* the mixer, and the pipe the firmware left running */
+	unsigned        fPlanePipe[PLANE_DRAWN];
+	unsigned        fPlanePipes;
+	volatile uint32_t * fPlaneRegs[PLANE_PIPE + PIPES];
+	uint32_t        fPlanePhys[PLANE_PIPE + PIPES];
+	struct plane_urgency fPlaneUrgency;
+	struct plane_writes fPlaneWrites, fPlaneBack;   /* the frame's; and what brings the firmware's registers back */
+	struct plane_drawn fFrontDrawn[PLANE_DRAWN], fPendingDrawn[PLANE_DRAWN];        /* on the panel, and on their way there */
+	uint32_t        fFlushExtra, fFlushMask;        /* CTL_FLUSH's bits beside the first pipe's; those the last flush waits for */
+	uint32_t        fPlaneChecks, fPlaneGrace;      /* refreshes looked at with several layers, and still to come after them */
+	uint32_t        fStatPlanes, fStatPlanesDrawn;  /* frames of several layers, and the layers drawn for them */
 	/* boot-arg fb_diff=1: which pixels of the panel each frame changed (it costs: the panel's memory is slow to read) */
 	bool            fDiff;
 	uint64_t        fDiffPixels;
@@ -286,7 +320,7 @@ public:
 	void reportFrameTimes(void);
 	bool wholeDisplay(const int32_t * dst) const;
 	bool blendRows(uint32_t width);
-	void drawLayer(MiniIOSurface * s, const int32_t * src, const int32_t * dst);
+	bool drawLayer(MiniIOSurface * s, const int32_t * src, const int32_t * dst);
 	bool drawYUV(MiniIOSurface * s, const int32_t * src, const int32_t * dst);
 	void drawRows(const struct RowJob * job, int32_t y0, int32_t y1, uint32_t * blendRow);
 	void drawShare(const struct RowJob * job, unsigned share, uint32_t * blendRow);
@@ -322,6 +356,15 @@ public:
 	void pipeScaled(MiniIOSurface * s);
 	void pipeUnscaled(void);
 	MiniIOSurface * scanoutOf(const uint8_t * swap, MiniIOSurface ** surfaces, uint64_t * address);
+	bool scannable(const uint8_t * swap, unsigned layer, MiniIOSurface * s, uint64_t * address);
+	void planesStart(void);
+	bool planesOf(const uint8_t * swap, MiniIOSurface ** surfaces, struct plane_plan * plan);
+	bool planesDraw(struct plane_plan * plan, MiniIOSurface ** surfaces);
+	void planesShow(struct plane_plan * plan, MiniIOSurface * scanned);
+	void planesDown(void);
+	void planeWrites(const struct plane_writes * writes);
+	void planesTaken(void);
+	unsigned planeBuffer(const struct plane_plan * plan) const;
 public:
 	void flipQuiesce(void);
 	virtual IOReturn configureReport(IOReportChannelList * channels, IOReportConfigureAction action, void * result,
