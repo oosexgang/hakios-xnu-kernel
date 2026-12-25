@@ -482,6 +482,7 @@ struct Scene {
     uint32_t size = 240;
     int resolveDepth = -1;                       // an MTLMultisampleDepthResolveFilter: the depth resolved with it and compared too
     double depthTolerance = 1e-3;
+    uint32_t stencil = 0;                        // not 0: a stencil test of each face, what it asks and does drawn from this seed
     bool copyDepth = false;                      // the depth drawn copied: a part of it into another texture, and that into a buffer
 };
 
@@ -504,6 +505,7 @@ void draws(const Scene& x) {
     id<MTLFunction> vf = [l newFunctionWithName:@"v"], ff = [l newFunctionWithName:@"f"];
     MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
     pd.vertexFunction = vf, pd.fragmentFunction = ff, pd.rasterSampleCount = x.samples, pd.depthAttachmentPixelFormat = x.depth;
+    if (x.stencil != 0) pd.stencilAttachmentPixelFormat = x.depth;
     for (size_t k = 0; k < x.color.size(); k++) {
         pd.colorAttachments[k].pixelFormat = formatNamed(x.color[k]).format;
         if (x.blend[0] < 0) continue;
@@ -587,6 +589,26 @@ void draws(const Scene& x) {
         sd2.depthCompareFunction = x.compare, sd2.depthWriteEnabled = YES;
         ds = [gMetal newDepthStencilStateWithDescriptor:sd2];
         (void)f;
+        if (x.stencil != 0) {
+            pass.clear_depth = rd.depthAttachment.clearDepth = 0.5;
+            rd.stencilAttachment.texture = rd.depthAttachment.texture;
+            rd.stencilAttachment.loadAction = MTLLoadActionClear, rd.stencilAttachment.clearStencil = 3, rd.stencilAttachment.storeAction = MTLStoreActionDontCare;
+            pass.stencil = pass.depth, pass.stencil_load_action = 2, pass.clear_stencil = 3, pass.stencil_state_set = 1;
+            std::mt19937 faces(x.stencil);
+            // (one that never passes, or masks that leave nothing, make a dull picture: half of the masks are whole)
+            auto face = [&](decltype(pass.stencil_front)* to) {
+                const unsigned masks[4] = {0xff, 0xff, 3, 0x86};
+                *to = {1 + unsigned(faces() % 7), unsigned(faces() % 8), unsigned(faces() % 8), unsigned(faces() % 8), masks[faces() % 4], masks[faces() % 4]};
+                MTLStencilDescriptor* d = [MTLStencilDescriptor new];
+                d.stencilCompareFunction = MTLCompareFunction(to->compare), d.stencilFailureOperation = MTLStencilOperation(to->stencil_fail);
+                d.depthFailureOperation = MTLStencilOperation(to->depth_fail), d.depthStencilPassOperation = MTLStencilOperation(to->pass);
+                d.readMask = to->read_mask, d.writeMask = to->write_mask;
+                return d;
+            };
+            sd2.frontFaceStencil = face(&pass.stencil_front), sd2.backFaceStencil = face(&pass.stencil_back);
+            pass.stencil_front_reference = faces() % 6, pass.stencil_back_reference = faces() % 6;
+            ds = [gMetal newDepthStencilStateWithDescriptor:sd2];
+        }
         if (x.resolveDepth >= 0 || x.copyDepth) {
             dd.textureType = MTLTextureType2D, dd.sampleCount = 1, dd.usage |= MTLTextureUsageShaderRead;
             deep.metal = [gMetal newTextureWithDescriptor:dd];
@@ -611,6 +633,7 @@ void draws(const Scene& x) {
     id<MTLRenderCommandEncoder> en = [cb renderCommandEncoderWithDescriptor:rd];
     [en setRenderPipelineState:mp];
     if (ds != nil) [en setDepthStencilState:ds];
+    if (x.stencil != 0) [en setStencilFrontReferenceValue:pass.stencil_front_reference backReferenceValue:pass.stencil_back_reference];
     [en setCullMode:x.cull], [en setBlendColorRed:constant[0] green:constant[1] blue:constant[2] alpha:constant[3]];
     [en setVertexBuffer:vb.metal offset:0 atIndex:0], [en setVertexBuffer:ub.metal offset:0 atIndex:1], [en setFragmentBuffer:ub.metal offset:0 atIndex:0];
     [en setFragmentTexture:t.metal atIndex:0], [en setFragmentSamplerState:ms atIndex:0];
@@ -773,6 +796,13 @@ void pictures() {
         }
     }
     s = Scene{"depth-copy", "return in.color;"}; s.depth = MTLPixelFormatDepth32Float, s.copyDepth = true, draws(s);
+    // (the seeds whose picture has something to compare)
+    for (uint32_t seed : {2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 23, 24, 25, 26, 28, 30, 48, 60}) {
+        const std::string name = "stencil-" + std::to_string(seed);
+        s = Scene{name.c_str(), "return in.color;"}; s.stencil = seed, s.depth = MTLPixelFormatDepth32Float_Stencil8, s.compare = MTLCompareFunction(1 + seed % 7);
+        if (seed % 6 == 0) s.samples = 4, s.share = 0.03, s.tolerance = 3;
+        draws(s);
+    }
     s = Scene{"many", "return in.color;"}; s.triangles = 2000, s.depth = MTLPixelFormatDepth32Float, s.share = 0.02, draws(s);
     s = Scene{"loop", "float4 c = 0; for (int i = 0; i < int(in.color.r * 20); i++) c += t.sample(s, in.uv + i * 0.01f) * 0.05f; return c;"}; s.tolerance = 4, s.share = 0.02, draws(s);
     s = Scene{"cut", "return in.color;", "", "float4", "  if (i % 3 == 2) o.position.y = 0;\n"}, draws(s);
@@ -783,7 +813,7 @@ void pictures() {
 
 void speed() {
     const uint32_t W = 1080, H = 2400;
-    struct Case { const char *name, *body; bool blend, halves = false; } cases[] = {
+    struct Case { const char *name, *body; bool blend, halves = false; int tests = 0; } cases[] = {   // (TESTS: a depth test, and a stencil's with it)
         {"one colour", "return u;", false},
         {"a colour blended", "return u;", true},
         {"a gradient", "return in.color;", false},
@@ -794,6 +824,8 @@ void speed() {
         {"a half-float layer", "return in.color;", false, true},
         {"a half-float layer blended", "return in.color * u;", true, true},
         {"nine samples in half floats", "float4 c = 0; for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) c += t.sample(s, in.uv + float2(x, y) * 0.002f); return c / 9;", false, true},
+        {"a gradient, depth tested", "return in.color;", false, false, 1},
+        {"a gradient, stencil too", "return in.color;", false, false, 2},
     };
     std::mt19937 rng(1);
     const Image t = image(formatNamed("BGRA8Unorm"), MTLTextureType2D, W, H, 1, 1, rng);
@@ -815,6 +847,14 @@ void speed() {
         if (c.blend) arcturus_engine_program_set_blend(p, 1, 0, 0, 1, 5, 1, 5, 15);
         arcturus_engine_render_pass pass{};
         pass.color0 = (c.halves ? halfInto : into).ours, pass.load_action = 1, pass.store_action = 1;
+        if (c.tests != 0) {
+            pass.depth = arcturus_engine_texture_new(gDevice, 2, 260, W, H, 4);
+            pass.depth_load_action = 2, pass.clear_depth = 1, pass.depth_state_set = 1, pass.depth_compare = 3, pass.depth_write = 1;
+        }
+        if (c.tests == 2) {
+            pass.stencil = pass.depth, pass.stencil_load_action = 2, pass.clear_stencil = 1, pass.stencil_state_set = 1;
+            pass.stencil_front = pass.stencil_back = {3, 0, 0, 3, 0xff, 0xff}, pass.stencil_front_reference = pass.stencil_back_reference = 1;
+        }
         const arcturus_engine_viewport vp{0, 0, double(W), double(H), 0, 1};
         double best = 1e9;
         for (int round = 0; round < (getenv("ROUNDS") ? atoi(getenv("ROUNDS")) : 12); round++) {
