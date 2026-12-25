@@ -487,7 +487,8 @@ tile::Draw lookOf(const PassJob& p, const DrawJob& j) {
     d.low = float(std::min(j.d.viewport.znear, j.d.viewport.zfar)), d.high = float(std::max(j.d.viewport.znear, j.d.viewport.zfar));
     d.toOne = j.toOne, d.hides = j.hides;
     d.is = bit(j.dual, Draw::kDual) | bit(j.writesDepth, Draw::kWritesDepth) | bit(j.writesMask, Draw::kWritesMask) | bit(j.early, Draw::kEarly) | bit(j.fetchesTarget, Draw::kFetches) |
-           bit(j.perSample, Draw::kPerSample) | bit(j.toCoverage, Draw::kToCoverage) | bit(j.onlyColours, Draw::kOnlyColours) | bit(j.fs->moves, Draw::kMoves) | bit(depth.write, Draw::kKeepsDepth);
+           bit(j.perSample, Draw::kPerSample) | bit(j.toCoverage, Draw::kToCoverage) | bit(j.onlyColours, Draw::kOnlyColours) | bit(j.fs->moves, Draw::kMoves) | bit(depth.write, Draw::kKeepsDepth) |
+           bit(j.d.depthClamp, Draw::kPastRange);
     // a triangle of one colour may be laid down as one where nothing is asked of a pixel but that it is covered
     bool washes = p.shortWays && j.fs->steady && p.samples == 1 && d.counter == nullptr && d.toOne == 0 && d.tests.is == 0 &&
                   (d.is & (Draw::kDual | Draw::kWritesDepth | Draw::kWritesMask | Draw::kToCoverage)) == 0;

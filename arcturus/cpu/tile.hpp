@@ -33,7 +33,8 @@ struct Draw {
         kOnlyColours = 128,                 // it leaves nothing but colours
         kMoves = 256,                       // it reads a varying away from the pixel's centre
         kWashes = 512,                      // a triangle of one colour may be laid down as one
-        kKeepsDepth = 1024;                 // the depths that pass are written
+        kKeepsDepth = 1024,                 // the depths that pass are written
+        kPastRange = 2048;                  // depths beyond the range are drawn, tested at its end and told the stage as they are
     const uint32_t* words;         // the fragment stage's program
     const Environment* env;
     const uint32_t* varyings;      // the words of a vertex it reads, for one that may wash

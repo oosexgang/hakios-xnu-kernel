@@ -1927,7 +1927,7 @@ TEST(rust_paints_a_tile_as_cpp_does) {
     const auto env = std::make_unique<Environment>();
     alignas(64) static uint32_t slots[Lab::kSlots][kLanes];
     alignas(64) static uint8_t scratch[Lab::kScratch * kLanes];
-    uint32_t wrong = 0, counted = 0, washed = 0, hidden = 0, changed = 0;
+    uint32_t wrong = 0, counted = 0, washed = 0, hidden = 0, changed = 0, past = 0;
     for (uint32_t round = 0; round < 2000; round++) {
         tile::Pass pass;
         pass.width = kSide - random() % 40, pass.height = kSide - random() % 40, pass.samples = 1u << (random() % 3 ? 0 : 1 + random() % 2), pass.shortWays = random() % 4 != 0;
@@ -1999,8 +1999,9 @@ TEST(rust_paints_a_tile_as_cpp_does) {
                 reads[n].push_back(which);
             }
             if (!plain && random() % 2) {
-                const uint32_t which = kSysFragX + random() % (kSysBaryZ - kSysFragX + 1);
+                const uint32_t which = random() % 3 == 0 ? uint32_t(kSysFragZ) : kSysFragX + random() % (kSysBaryZ - kSysFragX + 1);
                 d.systems |= uint64_t(1) << which;
+                if (random() % 2) d.is |= Draw::kPastRange, past += which == kSysFragZ;
                 p.op(kSystem, {random() % 4, which});
             }
             if (!plain && random() % 4 == 0) d.is |= Draw::kMoves, p.op(kVaryingAt, {random() % 4, random() % kStride, kPerspective, 0, 1});
@@ -2075,7 +2076,7 @@ TEST(rust_paints_a_tile_as_cpp_does) {
         for (uint64_t c : counters[0]) counted += c != 0;
     }
     CHECK_EQ(wrong, 0u);
-    CHECK(changed > 1000 && counted > 150 && washed > 150 && hidden > 60);
+    CHECK(changed > 1000 && counted > 150 && washed > 150 && hidden > 60 && past > 150);
 }
 
 // what a program's instructions are, by a look at each

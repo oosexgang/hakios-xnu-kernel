@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <ctime>
+#include <limits>
 
 #define LANES for (uint32_t i = 0; i < kLanes; i++)
 
@@ -216,9 +217,10 @@ private:
         pixels::lines(q_, sx, sy, &v_);
         lined_ = true, lineX_ = sx, lineY_ = sy;
     }
-    void depthsAt(float sx, float sy, float* z) {
+    void depthsAt(float sx, float sy, float* z) { depthsAt(sx, sy, d_->low, d_->high, z); }
+    void depthsAt(float sx, float sy, float low, float high, float* z) {
         lines(sx, sy);
-        pixels::depths(q_, v_, d_->low, d_->high, z);
+        pixels::depths(q_, v_, low, high, z);
     }
 
     // the depth and the stencil test of sample S at the lanes of MASK: those that pass, and what is written meanwhile
@@ -355,7 +357,11 @@ private:
         const uint32_t count = 4 * q_.count;
         if (c.reads(kSysFragX)) for (uint32_t i = 0; i < count; i++) floats(kSysFragX)[i] = float(q_.x[i >> 2] + int32_t(i & 1)) + px;
         if (c.reads(kSysFragY)) for (uint32_t i = 0; i < count; i++) floats(kSysFragY)[i] = float(q_.y[i >> 2] + int32_t(i >> 1 & 1)) + py;
-        if (c.reads(kSysFragZ)) depthsAt(px, py, reinterpret_cast<float*>(systems_[kSysFragZ]));
+        if (c.reads(kSysFragZ)) {
+            const bool past = (c.is & Draw::kPastRange) != 0;
+            const float all = std::numeric_limits<float>::infinity();
+            depthsAt(px, py, past ? -all : c.low, past ? all : c.high, reinterpret_cast<float*>(systems_[kSysFragZ]));
+        }
         if (c.reads(kSysFragW)) memcpy(systems_[kSysFragW], v_.w, sizeof v_.w);
         if (c.reads(kSysFrontFace)) for (uint32_t i = 0; i < count; i++) systems_[kSysFrontFace][i] = q_.tri[i >> 2]->front ? ~0u : 0;
         if (c.reads(kSysPrimitiveId)) for (uint32_t i = 0; i < count; i++) systems_[kSysPrimitiveId][i] = q_.tri[i >> 2]->primitive;

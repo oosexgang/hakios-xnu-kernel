@@ -30,6 +30,11 @@ tags yet, so the current work is one section.
   draw against Metal's limits in their own code. It is one set of rules now, so a pipeline made for another sample count than
   its pass, which SiriUICore has, is drawn on all three and not on Adreno alone; a Mac's GPU draws it the same way.
 
+- **Depths beyond the range.** With `MTLDepthClipModeClamp` a fragment function drawn on the processor was told a `position.z`
+  cut to the viewport's range; it is told the depth as it is now, as on a Mac's GPU, and only the depth test sees it cut. The
+  comparison with the Mac has scenes for the rest of an encoder's state too: viewports, scissors, depth bias, fill modes,
+  restarts, base vertices and instances, indirect draws, write masks, visibility counts, every blend operation and factor.
+
 - **Metal over Vulkan.** The graphics engine can turn Metal's shaders into SPIR-V and its commands into Vulkan's, for GPUs it
   has no packets for: Mali, PowerVR, Xclipse. On a Mac, through a Vulkan driver written for the tests, 177 scenes come out as
   the Mac's own GPU draws them. **No real Vulkan driver and no phone has run it yet**, and nothing chooses it by itself.

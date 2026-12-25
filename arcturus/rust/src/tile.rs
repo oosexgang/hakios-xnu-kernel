@@ -23,6 +23,7 @@ mod bits {
     pub const MOVES: u32 = 256;
     pub const WASHES: u32 = 512;
     pub const KEEPS_DEPTH: u32 = 1024;
+    pub const PAST_RANGE: u32 = 2048;
 }
 type Cover = [u32; MOST_SAMPLES];
 /// The least of a tile a triangle has to reach for a wash to be worth it, in pixels.
@@ -286,9 +287,9 @@ impl<'a> Painter<'a, '_> {
             self.lined = Some(at);
         }
     }
-    fn depths(&mut self, d: &Draw, at: [f32; 2], z: &mut target::Lanes) {
+    fn depths(&mut self, at: [f32; 2], range: [f32; 2], z: &mut target::Lanes) {
         self.lines(at);
-        pixels::depths(&self.q, &self.stage.values, d.low, d.high, z);
+        pixels::depths(&self.q, &self.stage.values, range[0], range[1], z);
     }
     /// The depth and the stencil test of sample `s` at the lanes of `mask`: those that pass, and what is written meanwhile.
     fn test(&mut self, d: &Draw, s: u32, mask: u32, z: &target::Lanes) -> u32 {
@@ -318,7 +319,7 @@ impl<'a> Painter<'a, '_> {
             if d.tests.is != 0 {
                 let mut z = [0.0; 32];
                 for (s, cover) in cover.iter_mut().enumerate().take(samples).filter(|(_, cover)| **cover != 0) {
-                    self.depths(d, cover::place(self.pass.samples, s), &mut z);
+                    self.depths(cover::place(self.pass.samples, s), [d.low, d.high], &mut z);
                     *cover = self.test(d, s as u32, *cover, &z);
                 }
             }
@@ -390,7 +391,7 @@ impl<'a> Painter<'a, '_> {
                 }
                 for (s, cover) in cover.iter_mut().enumerate().take(to).skip(from).filter(|(_, cover)| **cover != 0) {
                     if !d.has(bits::WRITES_DEPTH) {
-                        self.depths(d, cover::place(samples, s), &mut z);
+                        self.depths(cover::place(samples, s), [d.low, d.high], &mut z);
                     }
                     *cover = self.test(d, s as u32, *cover, &z);
                 }
@@ -414,7 +415,9 @@ impl<'a> Painter<'a, '_> {
     fn systems(&mut self, d: &Draw, at: [f32; 2], cover: &[u32], first: usize, any: u32) {
         let mut z = [0.0; 32];
         if d.reads(system::Z) {
-            self.depths(d, at, &mut z);
+            // (a depth clamped is so for the test alone, as the Mac's GPU has it)
+            let range = if d.has(bits::PAST_RANGE) { [f32::NEG_INFINITY, f32::INFINITY] } else { [d.low, d.high] };
+            self.depths(at, range, &mut z);
         }
         let q = &self.q;
         let (shares, w, to) = self.stage.parts();

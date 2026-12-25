@@ -483,6 +483,14 @@ struct Scene {
     int resolveDepth = -1;                       // an MTLMultisampleDepthResolveFilter: the depth resolved with it and compared too
     double depthTolerance = 1e-3;
     uint32_t stencil = 0;                        // not 0: a stencil test of each face, what it asks and does drawn from this seed
+    float bias[3] = {0, 0, 0};                   // constant, slope, clamp
+    bool clampDepth = false, outlined = false, turned = false;   // (TURNED: counterclockwise is the front)
+    uint32_t scissor[4] = {0, 0, 0, 0};          // (no width: none set)
+    double window[6] = {0, 0, 0, 0, 0, 1};       // the viewport: no width, the whole target
+    bool wide = false, restarts = false, indirect = false;   // 32-bit indices; every ninth one that begins a strip anew; the counts in a buffer
+    uint32_t from = 0;                           // the first vertex, or added to each index
+    uint32_t fromInstance = 0, channels = 15;    // and the first instance; the write mask
+    int counting = 0;                            // an MTLVisibilityResultMode: what is counted, compared
     uint32_t madeFor = 0;                        // not 0: the samples the pipeline says, other than the pass's
     bool copyDepth = false;                      // the depth drawn copied: a part of it into another texture, and that into a buffer
 };
@@ -508,7 +516,7 @@ void draws(const Scene& x) {
     pd.vertexFunction = vf, pd.fragmentFunction = ff, pd.rasterSampleCount = x.madeFor != 0 ? x.madeFor : x.samples, pd.depthAttachmentPixelFormat = x.depth;
     if (x.stencil != 0) pd.stencilAttachmentPixelFormat = x.depth;
     for (size_t k = 0; k < x.color.size(); k++) {
-        pd.colorAttachments[k].pixelFormat = formatNamed(x.color[k]).format;
+        pd.colorAttachments[k].pixelFormat = formatNamed(x.color[k]).format, pd.colorAttachments[k].writeMask = x.channels;
         if (x.blend[0] < 0) continue;
         MTLRenderPipelineColorAttachmentDescriptor* a = pd.colorAttachments[k];
         a.blendingEnabled = YES, a.rgbBlendOperation = MTLBlendOperation(x.blend[0]), a.alphaBlendOperation = MTLBlendOperation(x.blend[1]);
@@ -521,8 +529,9 @@ void draws(const Scene& x) {
     NSData *va = airOf(vf), *fa = airOf(ff);
     arcturus_engine_program* op = arcturus_engine_program_new_bitcode_samples(va.bytes, va.length, nullptr, 0, fa.bytes, fa.length, nullptr, 0, nullptr, 0, unsigned(formatNamed(x.color[0]).format), x.madeFor != 0 ? x.madeFor : x.samples);
     if (op == nullptr) return refused(x.name, "program");
-    for (unsigned k = 0; k < x.color.size() && x.blend[0] >= 0; k++) {
-        arcturus_engine_program_set_blend_at(op, k, 1, unsigned(x.blend[0]), unsigned(x.blend[1]), unsigned(x.blend[2]), unsigned(x.blend[3]), unsigned(x.blend[4]), unsigned(x.blend[5]), 15);
+    for (unsigned k = 0; k < x.color.size(); k++) {
+        const bool on = x.blend[0] >= 0;
+        arcturus_engine_program_set_blend_at(op, k, on, on ? unsigned(x.blend[0]) : 0, unsigned(x.blend[1]), unsigned(x.blend[2]), unsigned(x.blend[3]), unsigned(x.blend[4]), unsigned(x.blend[5]), x.channels);
     }
     std::vector<Corner> c;
     std::vector<uint16_t> index;
@@ -540,7 +549,11 @@ void draws(const Scene& x) {
             index.push_back(uint16_t(x.triangles * 3 - 1 - i * 3 - k));
         }
     }
-    Both vb(c.data(), c.size() * sizeof(Corner)), ib(index.data(), index.size() * 2);
+    for (size_t i = 8; x.restarts && i < index.size(); i += 9) index[i] = 0xffff;
+    for (uint16_t& i : index) i = i == 0xffff ? i : uint16_t(i % (x.triangles * 3 - (x.indexed ? x.from : 0)));
+    std::vector<uint32_t> wide(index.begin(), index.end());
+    for (uint32_t& i : wide) i = i == 0xffff ? ~0u : i;
+    Both vb(c.data(), c.size() * sizeof(Corner)), ib(x.wide ? static_cast<const void*>(wide.data()) : index.data(), index.size() * (x.wide ? 4 : 2));
     const float uniform[4] = {0.25f, 0.5f, 0.75f, 0.6f};
     Both ub(uniform, 16);
     Image t = image(formatNamed("RGBA8Unorm"), MTLTextureType2D, 32, 32, 1, x.mips ? 6 : 1, rng);
@@ -627,8 +640,20 @@ void draws(const Scene& x) {
     const float constant[4] = {0.3f, 0.6f, 0.9f, 0.5f};
     memcpy(pass.blend_color, constant, 16);
     pass.cull_mode = unsigned(x.cull);
-    const arcturus_engine_viewport vp{0, 0, double(x.size), double(x.size), 0, 1};
-    const uint32_t count = uint32_t(c.size());
+    pass.winding = x.turned, pass.depth_clamp = x.clampDepth, pass.outlined = x.outlined;
+    pass.depth_bias = x.bias[0], pass.depth_bias_slope = x.bias[1], pass.depth_bias_clamp = x.bias[2];
+    const bool all = x.window[2] == 0;
+    const arcturus_engine_viewport vp{x.window[0], x.window[1], all ? x.size : x.window[2], all ? x.size : x.window[3], x.window[4], x.window[5]};
+    const arcturus_engine_scissor sc{x.scissor[0], x.scissor[1], x.scissor[2], x.scissor[3]};
+    const uint32_t count = uint32_t(c.size()) - x.from;
+    Both counted(nullptr, 16);
+    memset(arcturus_engine_buffer_contents(counted.ours), 0, 16);
+    if (x.counting != 0) {
+        rd.visibilityResultBuffer = counted.metal;
+        pass.visibility = counted.ours, pass.visibility_mode = unsigned(x.counting), pass.visibility_offset = 8, pass.visibility_reset = 1;
+    }
+    const uint32_t plain[4] = {count, x.instances, x.from, x.fromInstance}, named[5] = {count, x.instances, 0, x.from, x.fromInstance};
+    Both arguments(x.indexed ? named : plain, x.indexed ? sizeof named : sizeof plain);
 
     id<MTLCommandBuffer> cb = [gMetalQueue commandBuffer];
     id<MTLRenderCommandEncoder> en = [cb renderCommandEncoderWithDescriptor:rd];
@@ -638,8 +663,16 @@ void draws(const Scene& x) {
     [en setCullMode:x.cull], [en setBlendColorRed:constant[0] green:constant[1] blue:constant[2] alpha:constant[3]];
     [en setVertexBuffer:vb.metal offset:0 atIndex:0], [en setVertexBuffer:ub.metal offset:0 atIndex:1], [en setFragmentBuffer:ub.metal offset:0 atIndex:0];
     [en setFragmentTexture:t.metal atIndex:0], [en setFragmentSamplerState:ms atIndex:0];
-    if (x.indexed) [en drawIndexedPrimitives:x.primitive indexCount:count indexType:MTLIndexTypeUInt16 indexBuffer:ib.metal indexBufferOffset:0 instanceCount:x.instances];
-    else [en drawPrimitives:x.primitive vertexStart:0 vertexCount:count instanceCount:x.instances];
+    [en setFrontFacingWinding:x.turned ? MTLWindingCounterClockwise : MTLWindingClockwise], [en setDepthClipMode:x.clampDepth ? MTLDepthClipModeClamp : MTLDepthClipModeClip];
+    [en setTriangleFillMode:x.outlined ? MTLTriangleFillModeLines : MTLTriangleFillModeFill], [en setDepthBias:x.bias[0] slopeScale:x.bias[1] clamp:x.bias[2]];
+    [en setViewport:MTLViewport{vp.x, vp.y, vp.width, vp.height, vp.znear, vp.zfar}];
+    if (sc.width != 0) [en setScissorRect:MTLScissorRect{sc.x, sc.y, sc.width, sc.height}];
+    if (x.counting != 0) [en setVisibilityResultMode:MTLVisibilityResultMode(x.counting) offset:8];
+    const MTLIndexType indices = x.wide ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16;
+    if (x.indirect && x.indexed) [en drawIndexedPrimitives:x.primitive indexType:indices indexBuffer:ib.metal indexBufferOffset:0 indirectBuffer:arguments.metal indirectBufferOffset:0];
+    else if (x.indirect) [en drawPrimitives:x.primitive indirectBuffer:arguments.metal indirectBufferOffset:0];
+    else if (x.indexed) [en drawIndexedPrimitives:x.primitive indexCount:count indexType:indices indexBuffer:ib.metal indexBufferOffset:0 instanceCount:x.instances baseVertex:x.from baseInstance:x.fromInstance];
+    else [en drawPrimitives:x.primitive vertexStart:x.from vertexCount:count instanceCount:x.instances baseInstance:x.fromInstance];
     [en endEncoding];
     // (the rows of the part that goes last start off a multiple of 16 and are no multiple of 256 bytes apart)
     const uint32_t n = x.size, rowsAt = 4 * (3 * n + 5), row = 4 * n;
@@ -678,8 +711,10 @@ void draws(const Scene& x) {
     arcturus_engine_cb* mine = arcturus_engine_cb_new(gQueue);
     arcturus_engine_buffer *vbs[2] = {vb.ours, ub.ours}, *fbs[1] = {ub.ours};
     const uint64_t zero[2] = {0, 0};
-    const int ok = x.indexed ? arcturus_engine_cb_draw_indexed(mine, op, &pass, &vp, nullptr, unsigned(x.primitive), count, 0, ib.ours, 0, x.instances, 0, 0, vbs, zero, 2, fbs, zero, 1, &t.ours, 1, &os, 1)
-                             : arcturus_engine_cb_draw2(mine, op, &pass, &vp, nullptr, unsigned(x.primitive), 0, count, x.instances, vbs, zero, 2, fbs, zero, 1, &t.ours, 1, &os, 1);
+    const arcturus_engine_scissor* cut = sc.width != 0 ? &sc : nullptr;
+    if (x.indirect) arcturus_engine_cb_set_indirect(mine, arguments.ours, 0);
+    const int ok = x.indexed ? arcturus_engine_cb_draw_indexed(mine, op, &pass, &vp, cut, unsigned(x.primitive), count, x.wide, ib.ours, 0, x.instances, int(x.from), x.fromInstance, vbs, zero, 2, fbs, zero, 1, &t.ours, 1, &os, 1)
+                             : arcturus_engine_cb_draw3(mine, op, &pass, &vp, cut, unsigned(x.primitive), x.from, count, x.instances, x.fromInstance, vbs, zero, 2, fbs, zero, 1, &t.ours, 1, &os, 1);
     if (ok != 0) return refused(x.name, "draw");
     const uint64_t grid[3] = {x.size, x.size, 1}, group[3] = {8, 8, 1};
     if (x.copyDepth) {
@@ -700,6 +735,12 @@ void draws(const Scene& x) {
     arcturus_engine_cb_commit(mine, nullptr, nullptr);
     arcturus_engine_cb_wait(mine);
     if (arcturus_engine_cb_status(mine) != ARCTURUS_ENGINE_COMPLETED) return refused(x.name, "run");
+    if (x.counting != 0) {
+        const uint64_t a = counted.a<uint64_t>()[1], b = counted.b<uint64_t>()[1];
+        const uint64_t apart = a > b ? a - b : b - a;
+        const bool right = x.counting == 1 ? (a != 0) == (b != 0) : a != 0 && double(apart) <= 0.002 * double(a);
+        result((std::string(x.name) + "-counted").c_str(), right ? 0 : 1, 1, "Metal " + std::to_string(a) + ", here " + std::to_string(b));
+    }
     if (deep.metal != nil) {
         const size_t all = size_t(x.size) * x.size;
         size_t wrong = 0;
@@ -875,6 +916,60 @@ void pictures() {
         s = Scene{name.c_str(), "return in.color;"}; s.stencil = seed, s.depth = MTLPixelFormatDepth32Float_Stencil8, s.compare = MTLCompareFunction(1 + seed % 7);
         if (seed % 6 == 0) s.samples = 4, s.share = 0.03, s.tolerance = 3;
         draws(s);
+    }
+    const MTLPixelFormat deep = MTLPixelFormatDepth32Float;
+    const auto here = "return float4(in.color.rgb, 1);";
+    s = Scene{"scissor", here}; s.scissor[0] = 31, s.scissor[1] = 57, s.scissor[2] = 101, s.scissor[3] = 77, draws(s);
+    s = Scene{"viewport", here}; s.window[0] = 20.5, s.window[1] = 33.25, s.window[2] = 150.5, s.window[3] = 99, s.triangles = 20, draws(s);
+    s = Scene{"viewport-past-the-target", here}; s.window[0] = -60, s.window[1] = -31, s.window[2] = 400, s.window[3] = 300, draws(s);
+    s = Scene{"viewport-and-scissor", here}; s.window[0] = 40, s.window[1] = 10, s.window[2] = 120, s.window[3] = 200, s.scissor[0] = 90, s.scissor[1] = 0, s.scissor[2] = 150, s.scissor[3] = 101, draws(s);
+    s = Scene{"depth-range", "return float4(in.position.z, 0, 0, 1);"}; s.color = {"RGBA32Float"}, s.window[2] = s.window[3] = 240, s.window[4] = 0.25, s.window[5] = 0.75, s.depth = deep, draws(s);
+    s = Scene{"depth-range-turned", "return float4(in.position.z, 0, 0, 1);"}; s.color = {"RGBA32Float"}, s.window[2] = s.window[3] = 240, s.window[4] = 1, s.window[5] = 0, s.depth = deep, draws(s);
+    const auto beyond = "  o.position.z = o.position.z * 2.5f - 0.7f * o.position.w;\n";
+    s = Scene{"depth-clipped", here, "", "float4", beyond}; s.depth = deep, s.perspective = true, draws(s);
+    // (an M1 cuts such a triangle where it leaves the range, and keeps what is past it a few last bits off 0 or 1, here it is
+    // 0 or 1: so no test between two clamped depths, and the depths themselves are compared)
+    s = Scene{"depth-clamped", here, "", "float4", beyond}; s.depth = deep, s.perspective = true, s.clampDepth = true, s.compare = MTLCompareFunctionAlways, s.copyDepth = true, draws(s);
+    s = Scene{"depth-clamped-as-read", "return float4(in.position.z, 0, 0, 1);", "", "float4", beyond}; s.color = {"RGBA32Float"}, s.clampDepth = true, draws(s);
+    s = Scene{"depth-clamped-to-a-range", here, "", "float4", beyond}; s.depth = deep, s.clampDepth = true, s.window[2] = s.window[3] = 240, s.window[4] = 0.25, s.window[5] = 0.5, draws(s);
+    // (a plane that leans for each triangle, apart from the others')
+    const auto two = "  o.position.z = 0.5f + (c[i].p[0] + 0.01f * float(i / 3)) * (0.05f + 0.01f * float(i / 3));\n";
+    s = Scene{"depth-bias", here, "", "float4", two}; s.depth = deep, s.bias[0] = 200000, draws(s);
+    s = Scene{"depth-bias-slope", here, "", "float4", two}; s.depth = deep, s.bias[1] = -3, draws(s);
+    s = Scene{"depth-bias-clamped", here, "", "float4", two}; s.depth = deep, s.bias[0] = 100, s.bias[1] = 40, s.bias[2] = 0.01f, draws(s);
+    s = Scene{"depth-bias-clamped-below", here, "", "float4", two}; s.depth = deep, s.bias[1] = -40, s.bias[2] = -0.01f, draws(s);
+    s = Scene{"front-turned", "return front ? float4(1, 0, 0, 1) : float4(0, 1, 0, 1);"}; s.turned = true, draws(s);
+    s = Scene{"cull-back-turned", here}; s.turned = true, s.cull = MTLCullModeBack, draws(s);
+    s = Scene{"outlines", here}; s.outlined = true, s.share = 0.01, draws(s);
+    s = Scene{"line-strip", here}; s.primitive = MTLPrimitiveTypeLineStrip, s.triangles = 30, s.share = 0.01, draws(s);
+    s = Scene{"line-strip-restarts", here}; s.primitive = MTLPrimitiveTypeLineStrip, s.triangles = 30, s.indexed = s.restarts = true, s.share = 0.01, draws(s);
+    s = Scene{"strip-restarts", "return front ? in.color : in.flat_;"}; s.primitive = MTLPrimitiveTypeTriangleStrip, s.triangles = 15, s.indexed = s.restarts = true, draws(s);
+    s = Scene{"strip-restarts-wide", "return in.flat_;"}; s.primitive = MTLPrimitiveTypeTriangleStrip, s.triangles = 15, s.indexed = s.restarts = s.wide = true, draws(s);
+    s = Scene{"first-vertex", "return in.flat_;"}; s.from = 30, s.instances = 2, s.triangles = 24, draws(s);
+    s = Scene{"first-instance", "return in.flat_;"}; s.fromInstance = 2, s.instances = 3, s.triangles = 6, draws(s);
+    s = Scene{"base-vertex", "return in.flat_;"}; s.indexed = true, s.triangles = 24, s.from = 36, draws(s);
+    s = Scene{"indirect", "return in.flat_;"}; s.indirect = true, s.from = 6, s.fromInstance = 1, s.instances = 3, s.triangles = 10, draws(s);
+    s = Scene{"indirect-indexed", "return in.flat_;"}; s.indirect = s.indexed = s.wide = true, s.fromInstance = 1, s.instances = 3, s.triangles = 10, draws(s);
+    for (uint32_t mask : {8u, 5u, 2u}) {
+        const std::string name = "channels-" + std::to_string(mask);
+        s = Scene{name.c_str(), "return in.color;"}; s.channels = mask, draws(s);
+        const std::string blended = name + "-blended";
+        s = Scene{blended.c_str(), "return in.color;"}; s.channels = mask, s.blend[0] = 0, s.blend[2] = 4, s.blend[3] = 5, s.blend[4] = 1, s.blend[5] = 5, s.tolerance = 4, draws(s);
+    }
+    s = Scene{"counts", here}; s.counting = 2, s.depth = deep, draws(s);
+    s = Scene{"counts-samples", here}; s.counting = 2, s.depth = deep, s.samples = 4, s.share = 0.02, s.tolerance = 3, draws(s);
+    s = Scene{"counts-discards", "if (in.color.r < 0.5f) discard_fragment(); return in.color;"}; s.counting = 2, draws(s);
+    s = Scene{"counts-at-all", here}; s.counting = 1, draws(s);
+    // every operation and factor there is, into eight bits and into half floats
+    for (int op = 0; op < 5; op++) {
+        for (int f = 0; f < 15; f++) {
+            const std::string name = "blend-" + std::to_string(op) + "-" + std::to_string(f);
+            for (const char* into : {"RGBA8Unorm", "RGBA16Float"}) {
+                s = Scene{name.c_str(), "return in.color;"}; s.color = {into}, s.triangles = 12, s.size = 64, s.tolerance = 4, s.share = 0.01;
+                s.blend[0] = op, s.blend[1] = (op + 2) % 5, s.blend[2] = f, s.blend[3] = (f * 7 + 4) % 15, s.blend[4] = (f + 3) % 15, s.blend[5] = (f * 4 + 1) % 15;
+                draws(s);
+            }
+        }
     }
     s = Scene{"many", "return in.color;"}; s.triangles = 2000, s.depth = MTLPixelFormatDepth32Float, s.share = 0.02, draws(s);
     s = Scene{"loop", "float4 c = 0; for (int i = 0; i < int(in.color.r * 20); i++) c += t.sample(s, in.uv + i * 0.01f) * 0.05f; return c;"}; s.tolerance = 4, s.share = 0.02, draws(s);
