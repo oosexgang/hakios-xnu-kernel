@@ -3452,8 +3452,10 @@ darwin_init(void)
 		/*
 		 * No layer detached to the display: the window server hands an app's full-screen Metal layer (Maps' map) to the
 		 * display as a plane of its own under its frame. The controller does blend them (seen on a POCO X5 Pro on 2026-12-25,
-		 * over 200 frames), but Maps moved at 37 frames a second so and at 67 composited on the GPU, one run of each;
-		 * why is not known yet (the driver counted no layer drawn by the processor). caenv=CA_DISABLE_DETACHED=0 detaches again.
+		 * over 200 frames), but Maps moved at 37 frames a second so and at 67 composited on the GPU, one run of each.
+		 * The layer it was given stood still: the same surface and the same submission of the GPU in all of those frames,
+		 * while the window server drew what moved, 17.5 ms of the GPU's a command buffer against 13. Why it draws more then,
+		 * and why the map was never the layer, is not known. caenv=CA_DISABLE_DETACHED=0 detaches again.
 		 */
 		setenv("CA_DISABLE_DETACHED", "1", 0);
 		/*
