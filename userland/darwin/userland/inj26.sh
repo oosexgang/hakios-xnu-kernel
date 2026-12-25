@@ -42,8 +42,7 @@ $DYN -dynamiclib -install_name /darwin/lib/libdarwin.dylib -framework CoreFounda
 # SpringBoard's screen type for the canvas of the panel's shape: userland/components/screen/inject_screen.c
 # (what it knows of each board, user_boards.h, is made from the device packages that are there now)
 "$RN/../../tools/boards.py" gen --out "$O/boards" > /dev/null
-$DYN -fobjc-arc -c -o "$O/inject_shader_hud.o" "$RN/userland/inject_shader_hud.m"
-$DYN "${SB_DEFS[@]}" -DDARWIN_POSTER_SWITCHER=1 -dynamiclib -install_name /darwin/lib/libdarwin-sb.dylib -framework CoreFoundation -framework IOKit -framework Foundation -framework CoreGraphics -framework UIKit -framework QuartzCore -lobjc -F"$SDK/System/Library/PrivateFrameworks" -weak_framework CMPhoto -o "$O/libdarwin-sb.dylib" "$O/src/inject_sb.c" "$O/inject_shader_hud.o" -I"$O/boards" "$RN/../../userland/components/statusbar/inject_statusbar.c" "$RN/../../userland/components/screen/inject_screen.c" "$RN/userland/heic_vt.c"
+$DYN "${SB_DEFS[@]}" -DDARWIN_POSTER_SWITCHER=1 -dynamiclib -install_name /darwin/lib/libdarwin-sb.dylib -framework CoreFoundation -framework IOKit -framework Foundation -framework CoreGraphics -framework UIKit -framework QuartzCore -lobjc -F"$SDK/System/Library/PrivateFrameworks" -weak_framework CMPhoto -o "$O/libdarwin-sb.dylib" "$O/src/inject_sb.c" -I"$O/boards" "$RN/../../userland/components/statusbar/inject_statusbar.c" "$RN/../../userland/components/screen/inject_screen.c" "$RN/userland/heic_vt.c"
 # Camera.app's preview given a size where AVFoundation leaves it none (userland/components/camera/src/inject_camera_app.c)
 $DYN -dynamiclib -install_name /darwin/lib/libdarwin-camapp.dylib -framework CoreFoundation -lobjc -o "$O/libdarwin-camapp.dylib" "$RN/../../userland/components/camera/src/inject_camera_app.c"
 # (libdarwin-statusbar.dylib, in every application, also names an uncaught exception on the console: userland/darwin/userland/uncaught.c,

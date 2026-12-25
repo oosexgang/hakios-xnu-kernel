@@ -235,7 +235,6 @@ fi
 # (decided again before each run: two that failed in a row, and the next is reims-vgpu's)
 gpu_mode() {
 	arcturus=1
-	arc_args=
 	unset DARWIN_GPU DARWIN_ARCTURUS_MARK DARWIN_KGSL_UNCOHERENT
 	# ($H/arcturus: the image has Arcturus Engine's plug-in, GSI_GPU=arcturus or GSI_ARCTURUS=1; without it Metal would find none for kgsl's GPU)
 	if [ -e $LOG/noarcturus ] || [ -n "$nogpu" ] || [ ! -e $H/arcturus ]; then
@@ -260,9 +259,6 @@ gpu_mode() {
 			export DARWIN_GPU=vulkan DARWIN_VULKAN_PIPELINES=$LOG/vulkan-pipelines
 			unset DARWIN_ARCTURUS_MARK
 		fi
-		# (the Shader Cache sheet that has the window server read the compiled stages in at the start is not in this
-		# SpringBoard: they are read in at once)
-		arc_args=arcturus_hud=0
 		[ -n "$vulkan" ] && echo "start.sh: the GPU: Arcturus Engine through the phone's Vulkan driver ($LOG/vulkan)" >> $LOG/start.log
 		[ -n "$vulkan" ] || echo "start.sh: the GPU: Arcturus Engine through kgsl, where kgsl has it and gpud's table the chip (the A635 family:" \
 		    "console.log's \"kgsl: chip\"; $LOG/noarcturus: reims-vgpu's)" >> $LOG/start.log
@@ -287,7 +283,7 @@ while :; do
 	extra=$(cat $LOG/bootargs 2> /dev/null)
 	began=$(cut -d. -f1 /proc/uptime)
 	$H/darwin-launcher -c $cpus $display $gpu $haptic $audio $camera $gnss $sensors $bt $wifi -I $H/identity.idnt -r $H/flashboot.apfs -R $H/root26-ios.apfs -d system=$H/system.apfs \
-	    $var $H/kernel.gsi debug=0xa -v root_apfs=gsi_system launchd_unsecure_cache=1 $sensors_arg $metal $var_apfs $arc_args $thermal \
+	    $var $H/kernel.gsi debug=0xa -v root_apfs=gsi_system launchd_unsecure_cache=1 $sensors_arg $metal $var_apfs $thermal \
 	    $extra > $LOG/console.log 2>&1
 	status=$?
 	echo "start.sh: darwin-launcher exited with $status" >> $LOG/console.log

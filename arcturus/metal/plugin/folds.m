@@ -231,7 +231,8 @@ hm_prewarm_scan_dir(const char *dir, const char *prefix, size_t prefixLen, NSMut
 }
 
 /* Preload all current-generation fold masks into hm_folds and stream .stage binaries into the OS page
- * cache while publishing real progress to /private/var/tmp/arcturus_warmup.status for SpringBoard's HUD. */
+ * cache, at the window server's start and with nobody asked: it waited for a tap on a sheet once, and without one the
+ * first frame of each kind waited for its files instead. How far it is: /private/var/tmp/arcturus_warmup.status (helper/). */
 void
 hm_prewarm_start(void)
 {
@@ -262,21 +263,6 @@ hm_prewarm_start(void)
 		hm_warmup_write_status(0, 0, 0, 0, "none");
 		[paths release];
 		return;
-	}
-	hm_warmup_write_status(0, total, 0, 0, "waiting_for_start");
-	if (!hm_boot_arg_set("arcturus_hud=0")) {
-		for (unsigned waitMs = 0; waitMs < 300000; waitMs += 40) {
-			if (access("/private/var/tmp/arcturus_warmup.go", F_OK) == 0) break;
-			if (access("/private/var/tmp/arcturus_warmup.done", F_OK) == 0) {
-				[paths release];
-				return;
-			}
-			usleep(40000);
-		}
-		if (access("/private/var/tmp/arcturus_warmup.go", F_OK) != 0) {
-			[paths release];
-			return;
-		}
 	}
 	hm_warmup_write_status(0, total, 1, 0, "init");
 	uint8_t scratch[16384];
