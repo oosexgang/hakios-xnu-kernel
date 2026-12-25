@@ -727,7 +727,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         open_->written |= render::drawnAttachments(program, pass) & ~open_->plan.dead;   // (a dead one's writes dropped)
         for (uint32_t i = 0; i < kMaxDrawTextureSlots && i < program.fs.k.numTextureSlots; i++) {
             const uint32_t target = program.fs.k.textures[i].fbTarget;
-            if (target != 0 && render::attachmentOf(pass, target - 1u).texture != nullptr) open_->read |= 1u << (target - 1u);
+            if (target != 0 && render::attachmentOf(pass, target - 1u).texture != nullptr) {
+                open_->read |= 1u << (target - 1u);
+                if ((profile_ || tuning_) && target > 1 && open_->reader.empty()) open_->reader = std::to_string(target - 1u) + " by draw " + std::to_string(open_->draws + 1) + " " + (program.name != nullptr ? program.name : "?");
+            }
         }
     }
     // (a barrier as render::encodeInPass puts it: in tiles before the first fetch of a run of them, in sysmem before each)
@@ -1086,6 +1089,7 @@ void CommandBuffer::closePass(bool flushCache) {
             for (uint32_t i = 0; i < kMaxColorOutputs; i++) attached |= (i == 0 ? open_->pass.color0 : open_->pass.more[i - 1].texture) != nullptr ? 1u << i : 0u;
             profiled_.back().attached = attached;
             profiled_.back().touched = uint8_t(open_->written | open_->read);
+            profiled_.back().reader = open_->reader;
         }
     }
     const bool deferEnd = !flushCache && !open_->wroteSsbo && open_->pass.depth == nullptr && open_->pass.stencil == nullptr &&

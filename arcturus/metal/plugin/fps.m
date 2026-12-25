@@ -302,6 +302,17 @@ hm_fps_note(BOOL present, double gpu, double latency, arcturus_engine_cb *cb)
 					unsigned attached = 0, touched = 0;
 					arcturus_engine_cb_pass_attachments(cb, i, &attached, &touched);
 
+					if (arcturus_engine_cb_pass_reader(cb, i)[0] != 0) {
+						/* (which draw of the pass reads a later attachment, once each: that keeps its bin) */
+						static NSMutableSet *said;
+						NSString *who = [NSString stringWithFormat:@"%ux%u: attachment %s", width, height, arcturus_engine_cb_pass_reader(cb, i)];
+
+						if (said == nil) said = [[NSMutableSet alloc] init];
+						if ([said count] < 64 && ![said containsObject:who]) {
+							[said addObject:who];
+							hm_print("timeline: a pass of %s\n", [who UTF8String]);
+						}
+					}
 					[all appendFormat:@"| [%u %ux%u %ud%@ %.2f]", kind, width, height, draws,
 							  arcturus_engine_cb_pass_tiles(cb, i) > 0 ? [NSString stringWithFormat:@" %dt %#x/%#x",
 														      arcturus_engine_cb_pass_tiles(cb, i), attached, touched] : @"",

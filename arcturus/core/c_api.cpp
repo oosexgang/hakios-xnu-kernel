@@ -1522,6 +1522,11 @@ int arcturus_engine_cb_pass_attachments(arcturus_engine_cb* cb, unsigned i, unsi
     return 0;
 }
 
+const char* arcturus_engine_cb_pass_reader(arcturus_engine_cb* cb, unsigned i) {
+    syncOne(cb);
+    return cb->cb->passReader(i);
+}
+
 int arcturus_engine_cb_pass_fetches(arcturus_engine_cb* cb, unsigned i, unsigned* fetches, unsigned* barriers) {
     syncOne(cb);
     const std::vector<CommandBuffer::PassTime> t = cb->cb->passTimes();

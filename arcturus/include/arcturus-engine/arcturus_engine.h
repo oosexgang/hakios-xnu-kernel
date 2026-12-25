@@ -691,6 +691,8 @@ int arcturus_engine_cb_draw_place(arcturus_engine_cb *cb, unsigned i, unsigned *
 void arcturus_engine_cb_gmem_counts(arcturus_engine_cb *cb, unsigned *passes, unsigned *tiles);
 /* pass I's colour attachments as a mask, and those its draws wrote or read (a GMEM pass's; 0 for a sysmem one): -1 past the passes */
 int arcturus_engine_cb_pass_attachments(arcturus_engine_cb *cb, unsigned i, unsigned *attached, unsigned *touched);
+/* the first draw of that pass that read a colour attachment past the first, "ATTACHMENT by draw N PROGRAM"; "" when none did */
+const char *arcturus_engine_cb_pass_reader(arcturus_engine_cb *cb, unsigned i);
 int arcturus_engine_cb_pass_tiles(arcturus_engine_cb *cb, unsigned i);
 /* pass I's draws that read their attachments (framebuffer fetches) and those of them that had the fetch barrier: -1 past the passes */
 int arcturus_engine_cb_pass_fetches(arcturus_engine_cb *cb, unsigned i, unsigned *fetches, unsigned *barriers);
