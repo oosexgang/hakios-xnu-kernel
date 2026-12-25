@@ -18,7 +18,9 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 #include "core/command.hpp"
@@ -195,8 +197,12 @@ struct arcturus_engine_queue {
     std::shared_ptr<Deferrer> deferrer;   // arcturus_engine_queue_set_deferred's; destroyed first (its thread drains)
     ~arcturus_engine_queue() { deferrer.reset(); }
 };
+namespace { class Named; }
 struct arcturus_engine_cb {
+    arcturus_engine_cb();
+    ~arcturus_engine_cb();
     std::shared_ptr<CommandBuffer> cb;
+    std::unique_ptr<Named> named;   // deferred recording: what the draws posted name
     // arcturus_engine_cb_set_vertex_textures's tables, sticky as an encoder's state is: the texture objects held so that
     // what a later draw names is alive, the samplers copied (their four words are all a draw takes)
     std::vector<std::shared_ptr<Texture>> vsTextures;
@@ -246,10 +252,6 @@ struct Handles {
     }
     H* const* get() const { return given ? ptrs.data() : nullptr; }
 };
-template <class T>
-std::vector<T> copyOf(const T* a, unsigned n) { return a != nullptr ? std::vector<T>(a, a + n) : std::vector<T>(); }
-template <class T>
-const T* ptrOf(const std::vector<T>& v, const T* original) { return original != nullptr ? v.data() : nullptr; }
 // a render pass and the textures and buffer it names (made in place: it points into itself)
 struct PassCopy {
     arcturus_engine_render_pass pass;
@@ -272,6 +274,114 @@ struct PassCopy {
         }
     }
     const arcturus_engine_render_pass* get() const { return given ? &pass : nullptr; }
+    // whether the objects behind P's handles are those copied (its words being the same)
+    bool names(const arcturus_engine_render_pass& p) const {
+        auto same = [](const arcturus_engine_texture* t, const arcturus_engine_texture& c) { return t == nullptr || t->texture == c.texture; };
+        bool all = same(p.color0, color0) && same(p.depth, depth) && same(p.stencil, stencil) &&
+                   (p.visibility == nullptr || p.visibility->buffer == visibility.buffer);
+        for (int i = 0; i < 7; i++) all = all && same(p.more[i].texture, more[i]);
+        for (int i = 0; i < 8; i++) all = all && same(p.resolve[i], resolve[i]);
+        return all;
+    }
+};
+/*
+ * What a deferred command buffer's posted draws name, kept by the buffer and not by each draw. A draw had copies of its
+ * own, on the heap: ten allocations and more, each on the caller's thread and freed on the recording one, and a count
+ * of references for every buffer and texture, whose cache line went from one thread's core to the other's and back.
+ * That was a tenth of the window server's render thread while Control Center opened (POCO X5 Pro, 2026-12-25). Here an
+ * object named again is the copy made the first time, a pass's draws share its copy, and a draw's own words come out
+ * of a slab. Written by the caller's thread alone; read by the recording one, which is told of a draw after it is all
+ * here (Deferrer's lock). Let go when the buffer has completed, or is freed.
+ */
+class Named {
+public:
+    Named() = default;
+    Named(const Named&) = delete;
+    Named& operator=(const Named&) = delete;
+    ~Named() {
+        Spare& s = spare();
+        std::lock_guard<std::mutex> g(s.lock);
+        while (!slabs_.empty() && s.slabs.size() < kSpareSlabs) {
+            s.slabs.push_back(std::move(slabs_.back()));
+            slabs_.pop_back();
+        }
+    }
+    arcturus_engine_buffer* buffer(const arcturus_engine_buffer* b) { return b != nullptr ? named(buffers_, lastBuffers_, *b, b->buffer.get(), [](const auto& h) { return h.buffer.get(); }) : nullptr; }
+    arcturus_engine_texture* texture(const arcturus_engine_texture* t) { return t != nullptr ? named(textures_, lastTextures_, *t, t->texture.get(), [](const auto& h) { return h.texture.get(); }) : nullptr; }
+    arcturus_engine_program* program(const arcturus_engine_program* p) {
+        if (programs_.empty() || programs_.back().program != p->program || programs_.back().color != p->color) programs_.push_back(*p);
+        return &programs_.back();
+    }
+    const arcturus_engine_render_pass* pass(const arcturus_engine_render_pass* p) {
+        if (p == nullptr) return nullptr;
+        // (the same words, and the same objects still behind them: an object's handle may have been freed and its address
+        // given to another's meanwhile; the copy keeps the object itself, so that its address is no other's)
+        if (passes_.empty() || std::memcmp(&given_, p, sizeof given_) != 0 || !passes_.back().names(*p)) {
+            passes_.emplace_back();
+            passes_.back().take(p);
+            std::memcpy(&given_, p, sizeof given_);
+        }
+        return passes_.back().get();
+    }
+    template <class T>
+    T* words(size_t n) {
+        static_assert(std::is_trivially_destructible_v<T> && alignof(T) <= 16);
+        const size_t bytes = (n * sizeof(T) + 15) & ~size_t(15);
+        if (bytes > kSlab) return reinterpret_cast<T*>(large_.emplace_back(new Block[bytes / sizeof(Block)]).get());
+        if (slabs_.empty() || at_ + bytes > kSlab) {
+            slabs_.push_back(slab());
+            at_ = 0;
+        }
+        T* w = reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(slabs_.back().get()) + at_);
+        at_ += bytes;
+        return w;
+    }
+    template <class T>
+    const T* copy(const T* a, unsigned n) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        if (a == nullptr) return nullptr;
+        T* w = words<T>(n);
+        if (n != 0) std::memcpy(w, a, n * sizeof(T));
+        return w;
+    }
+private:
+    struct alignas(16) Block { uint8_t bytes[16]; };
+    static constexpr size_t kSlab = 64 << 10, kSpareSlabs = 16, kLast = 32;
+    struct Spare {
+        std::mutex lock;
+        std::vector<std::unique_ptr<Block[]>> slabs;
+    };
+    static Spare& spare() {
+        static Spare* s = new Spare;   // (never destroyed: a buffer may be destroyed as the process exits)
+        return *s;
+    }
+    static std::unique_ptr<Block[]> slab() {
+        {
+            Spare& s = spare();
+            std::lock_guard<std::mutex> g(s.lock);
+            if (!s.slabs.empty()) {
+                std::unique_ptr<Block[]> b = std::move(s.slabs.back());
+                s.slabs.pop_back();
+                return b;
+            }
+        }
+        return std::unique_ptr<Block[]>(new Block[kSlab / sizeof(Block)]);
+    }
+    template <class H, class Object, class Of>
+    static H* named(std::deque<H>& all, H* (&last)[kLast], const H& given, const Object* object, Of of) {
+        H*& l = last[(reinterpret_cast<uintptr_t>(object) >> 4) * 2654435761u >> 7 & (kLast - 1)];
+        if (l == nullptr || of(*l) != object) l = &all.emplace_back(given);
+        return l;
+    }
+    std::deque<arcturus_engine_buffer> buffers_;   // (deques: what is in them stays where it is)
+    std::deque<arcturus_engine_texture> textures_;
+    std::deque<arcturus_engine_program> programs_;
+    std::deque<PassCopy> passes_;
+    arcturus_engine_buffer* lastBuffers_[kLast] = {};
+    arcturus_engine_texture* lastTextures_[kLast] = {};
+    arcturus_engine_render_pass given_{};            // the last pass as it was given
+    std::vector<std::unique_ptr<Block[]>> slabs_, large_;
+    size_t at_ = 0;
 };
 // a draw done on the queue's thread is refused there: what the caller would have done with a refusal, done there
 void refusedThere(arcturus_engine_cb* cb, int r) {
@@ -280,6 +390,9 @@ void refusedThere(arcturus_engine_cb* cb, int r) {
     cb->cb->refuseWork(lastError);
 }
 }  // namespace
+
+arcturus_engine_cb::arcturus_engine_cb() = default;
+arcturus_engine_cb::~arcturus_engine_cb() = default;
 
 namespace arcturus::engine { extern std::atomic<uint32_t> gBuffersMade, gBuffersReused; extern std::atomic<uint64_t> gBytesMade; }
 extern "C" {
@@ -2281,40 +2394,55 @@ void arcturus_engine_cb_set_vertex_textures(arcturus_engine_cb* cb, arcturus_eng
 }
 
 namespace {
-// a draw's arguments as the C interface takes them, copied (deferred recording)
-struct DrawCopy {
-    arcturus_engine_program program;
-    PassCopy pass;
-    std::optional<arcturus_engine_viewport> viewport;
-    std::optional<arcturus_engine_scissor> scissor;
-    Handles<arcturus_engine_buffer> vs, fs;
-    std::vector<uint64_t> vsOffsets, fsOffsets;
-    const uint64_t *vsOffsetsGiven = nullptr, *fsOffsetsGiven = nullptr;
-    Handles<arcturus_engine_texture> fsTextures;
-    Handles<arcturus_engine_sampler> fsSamplers;
-    arcturus_engine_buffer index;
-    void take(arcturus_engine_program* p, const struct arcturus_engine_render_pass* rp, const struct arcturus_engine_viewport* v,
-              const struct arcturus_engine_scissor* sc, arcturus_engine_buffer* const* vsb, const uint64_t* vso, unsigned vsn,
-              arcturus_engine_buffer* const* fsb, const uint64_t* fso, unsigned fsn, arcturus_engine_texture* const* fst, unsigned fstn,
-              arcturus_engine_sampler* const* fss, unsigned fssn) {
-        program = *p;
-        pass.take(rp);
-        if (v != nullptr) viewport = *v;
-        if (sc != nullptr) scissor = *sc;
-        vs.take(vsb, vsn);
-        fs.take(fsb, fsn);
-        vsOffsets = copyOf(vso, vsn);
-        fsOffsets = copyOf(fso, fsn);
-        vsOffsetsGiven = vso;
-        fsOffsetsGiven = fso;
-        fsTextures.take(fst, fstn);
-        fsSamplers.take(fss, fssn);
-    }
-    const arcturus_engine_viewport* vp() const { return viewport ? &*viewport : nullptr; }
-    const arcturus_engine_scissor* sc() const { return scissor ? &*scissor : nullptr; }
-    const uint64_t* vso() const { return ptrOf(vsOffsets, vsOffsetsGiven); }
-    const uint64_t* fso() const { return ptrOf(fsOffsets, fsOffsetsGiven); }
+// a draw's arguments as the C interface takes them, for the recording thread: what they point at is the buffer's Named
+struct PostedDraw {
+    arcturus_engine_program* program;
+    const arcturus_engine_render_pass* pass;
+    const arcturus_engine_viewport* viewport;
+    const arcturus_engine_scissor* scissor;
+    arcturus_engine_buffer* const *vs, *const *fs;
+    const uint64_t *vsOffsets, *fsOffsets;
+    arcturus_engine_texture* const* fsTextures;
+    arcturus_engine_sampler* const* fsSamplers;
+    arcturus_engine_buffer* index;
+    uint64_t indexOffset;
+    unsigned vsCount, fsCount, fsTextureCount, fsSamplerCount;
+    unsigned primitive, start, count, instances, baseInstance, indexType;
+    int baseVertex;
 };
+PostedDraw* posted(arcturus_engine_cb* cb, arcturus_engine_program* p, const struct arcturus_engine_render_pass* pass,
+                   const struct arcturus_engine_viewport* viewport, const struct arcturus_engine_scissor* scissor, arcturus_engine_buffer* const* vsb,
+                   const uint64_t* vso, unsigned vsn, arcturus_engine_buffer* const* fsb, const uint64_t* fso, unsigned fsn,
+                   arcturus_engine_texture* const* fst, unsigned fstn, arcturus_engine_sampler* const* fss, unsigned fssn) {
+    if (cb->named == nullptr) cb->named = std::make_unique<Named>();
+    Named& n = *cb->named;
+    auto buffers = [&n](arcturus_engine_buffer* const* a, unsigned count) -> arcturus_engine_buffer* const* {
+        if (a == nullptr) return nullptr;
+        arcturus_engine_buffer** w = n.words<arcturus_engine_buffer*>(count);
+        for (unsigned i = 0; i < count; i++) w[i] = n.buffer(a[i]);
+        return w;
+    };
+    PostedDraw* d = n.words<PostedDraw>(1);
+    *d = {};
+    d->program = n.program(p);
+    d->pass = n.pass(pass);
+    d->viewport = n.copy(viewport, 1);
+    d->scissor = n.copy(scissor, 1);
+    d->vs = buffers(vsb, vsn), d->vsOffsets = n.copy(vso, vsn), d->vsCount = vsn;
+    d->fs = buffers(fsb, fsn), d->fsOffsets = n.copy(fso, fsn), d->fsCount = fsn;
+    d->fsTextureCount = fstn, d->fsSamplerCount = fssn;
+    if (fst != nullptr) {
+        arcturus_engine_texture** w = n.words<arcturus_engine_texture*>(fstn);
+        for (unsigned i = 0; i < fstn; i++) w[i] = n.texture(fst[i]);
+        d->fsTextures = w;
+    }
+    if (fss != nullptr) {
+        arcturus_engine_sampler** w = n.words<arcturus_engine_sampler*>(fssn);
+        for (unsigned i = 0; i < fssn; i++) w[i] = const_cast<arcturus_engine_sampler*>(n.copy(fss[i], 1));
+        d->fsSamplers = w;
+    }
+    return d;
+}
 }  // namespace
 
 int arcturus_engine_cb_draw2(arcturus_engine_cb* cb, arcturus_engine_program* p, const struct arcturus_engine_render_pass* pass,
@@ -2324,12 +2452,13 @@ int arcturus_engine_cb_draw2(arcturus_engine_cb* cb, arcturus_engine_program* p,
                           arcturus_engine_texture* const* fsTextures, unsigned fsTextureCount, arcturus_engine_sampler* const* fsSamplers,
                           unsigned fsSamplerCount) {
     if (deferring(cb)) {
-        auto c = std::make_shared<DrawCopy>();
-        c->take(p, pass, viewport, scissor, vsBuffers, vsOffsets, vsCount, fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount, fsSamplers, fsSamplerCount);
-        cb->deferrer->post(cb->pending, [=] {
-            refusedThere(cb, arcturus_engine_cb_draw2(cb, &c->program, c->pass.get(), c->vp(), c->sc(), primitive, vertexStart, vertexCount, instanceCount,
-                                                   c->vs.get(), c->vso(), vsCount, c->fs.get(), c->fso(), fsCount, c->fsTextures.get(), fsTextureCount,
-                                                   c->fsSamplers.get(), fsSamplerCount));
+        PostedDraw* d = posted(cb, p, pass, viewport, scissor, vsBuffers, vsOffsets, vsCount, fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount,
+                               fsSamplers, fsSamplerCount);
+        d->primitive = primitive, d->start = vertexStart, d->count = vertexCount, d->instances = instanceCount;
+        cb->deferrer->post(cb->pending, [cb, d] {
+            refusedThere(cb, arcturus_engine_cb_draw2(cb, d->program, d->pass, d->viewport, d->scissor, d->primitive, d->start, d->count, d->instances, d->vs,
+                                                   d->vsOffsets, d->vsCount, d->fs, d->fsOffsets, d->fsCount, d->fsTextures, d->fsTextureCount, d->fsSamplers,
+                                                   d->fsSamplerCount));
         });
         return 0;
     }
@@ -2381,12 +2510,13 @@ int arcturus_engine_cb_draw3(arcturus_engine_cb* cb, arcturus_engine_program* p,
                           arcturus_engine_texture* const* fsTextures, unsigned fsTextureCount, arcturus_engine_sampler* const* fsSamplers,
                           unsigned fsSamplerCount) {
     if (deferring(cb)) {
-        auto c = std::make_shared<DrawCopy>();
-        c->take(p, pass, viewport, scissor, vsBuffers, vsOffsets, vsCount, fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount, fsSamplers, fsSamplerCount);
-        cb->deferrer->post(cb->pending, [=] {
-            refusedThere(cb, arcturus_engine_cb_draw3(cb, &c->program, c->pass.get(), c->vp(), c->sc(), primitive, vertexStart, vertexCount, instanceCount,
-                                                   baseInstance, c->vs.get(), c->vso(), vsCount, c->fs.get(), c->fso(), fsCount, c->fsTextures.get(),
-                                                   fsTextureCount, c->fsSamplers.get(), fsSamplerCount));
+        PostedDraw* d = posted(cb, p, pass, viewport, scissor, vsBuffers, vsOffsets, vsCount, fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount,
+                               fsSamplers, fsSamplerCount);
+        d->primitive = primitive, d->start = vertexStart, d->count = vertexCount, d->instances = instanceCount, d->baseInstance = baseInstance;
+        cb->deferrer->post(cb->pending, [cb, d] {
+            refusedThere(cb, arcturus_engine_cb_draw3(cb, d->program, d->pass, d->viewport, d->scissor, d->primitive, d->start, d->count, d->instances,
+                                                   d->baseInstance, d->vs, d->vsOffsets, d->vsCount, d->fs, d->fsOffsets, d->fsCount, d->fsTextures,
+                                                   d->fsTextureCount, d->fsSamplers, d->fsSamplerCount));
         });
         return 0;
     }
@@ -2408,14 +2538,15 @@ int arcturus_engine_cb_draw_indexed(arcturus_engine_cb* cb, arcturus_engine_prog
         return -1;
     }
     if (deferring(cb)) {
-        auto c = std::make_shared<DrawCopy>();
-        c->take(p, pass, viewport, scissor, vsBuffers, vsOffsets, vsCount, fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount, fsSamplers, fsSamplerCount);
-        c->index = *indexBuffer;
-        cb->deferrer->post(cb->pending, [=] {
-            refusedThere(cb, arcturus_engine_cb_draw_indexed(cb, &c->program, c->pass.get(), c->vp(), c->sc(), primitive, indexCount, indexType, &c->index,
-                                                          indexOffset, instanceCount, baseVertex, baseInstance, c->vs.get(), c->vso(), vsCount,
-                                                          c->fs.get(), c->fso(), fsCount, c->fsTextures.get(), fsTextureCount, c->fsSamplers.get(),
-                                                          fsSamplerCount));
+        PostedDraw* d = posted(cb, p, pass, viewport, scissor, vsBuffers, vsOffsets, vsCount, fsBuffers, fsOffsets, fsCount, fsTextures, fsTextureCount,
+                               fsSamplers, fsSamplerCount);
+        d->primitive = primitive, d->count = indexCount, d->instances = instanceCount, d->baseVertex = baseVertex, d->baseInstance = baseInstance;
+        d->index = cb->named->buffer(indexBuffer), d->indexType = indexType, d->indexOffset = indexOffset;
+        cb->deferrer->post(cb->pending, [cb, d] {
+            refusedThere(cb, arcturus_engine_cb_draw_indexed(cb, d->program, d->pass, d->viewport, d->scissor, d->primitive, d->count, d->indexType, d->index,
+                                                          d->indexOffset, d->instances, d->baseVertex, d->baseInstance, d->vs, d->vsOffsets, d->vsCount,
+                                                          d->fs, d->fsOffsets, d->fsCount, d->fsTextures, d->fsTextureCount, d->fsSamplers,
+                                                          d->fsSamplerCount));
         });
         return 0;
     }
@@ -2433,9 +2564,9 @@ int arcturus_engine_cb_draw_indexed(arcturus_engine_cb* cb, arcturus_engine_prog
 int arcturus_engine_cb_clear(arcturus_engine_cb* cb, const struct arcturus_engine_render_pass* pass) {
     // (no pass is posted too: a clear refused records into the buffer as one served does, on the recording thread)
     if (deferring(cb)) {
-        auto c = std::make_shared<PassCopy>();
-        c->take(pass);
-        cb->deferrer->post(cb->pending, [cb, c] { refusedThere(cb, arcturus_engine_cb_clear(cb, c->get())); });
+        if (cb->named == nullptr) cb->named = std::make_unique<Named>();
+        const arcturus_engine_render_pass* p = cb->named->pass(pass);
+        cb->deferrer->post(cb->pending, [cb, p] { refusedThere(cb, arcturus_engine_cb_clear(cb, p)); });
         return 0;
     }
     if (!cb->cb->clear(passOf(pass))) {
@@ -2461,6 +2592,8 @@ void arcturus_engine_cb_fail(arcturus_engine_cb* cb, const char* why) {
 
 void arcturus_engine_cb_commit(arcturus_engine_cb* cb, void (*callback)(arcturus_engine_cb*, void*), void* context) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, callback, context] { arcturus_engine_cb_commit(cb, callback, context); });
+    // (what the posted draws named goes with the GPU's work, not with the caller's last reference to the buffer)
+    if (cb->named != nullptr) cb->cb->addCompletedHandler([cb](CommandBuffer&) { cb->named.reset(); });
     if (callback != nullptr) {
         cb->cb->addCompletedHandler([cb, callback, context](CommandBuffer&) { callback(cb, context); });
     }

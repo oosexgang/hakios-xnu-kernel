@@ -301,6 +301,42 @@ TEST(c_api_deferred_refusals_of_a_missing_argument_keep_their_order) {
     arcturus_engine_close(d);
 }
 
+// With deferred recording the draws of a pass share one copy of it, told by its words. A texture freed after a clear was
+// posted leaves its handle's address to the next one made: the words are the same then, and the texture is another.
+TEST(c_api_a_deferred_pass_of_the_same_words_may_be_another_texture) {
+    arcturus_engine_device* d = arcturus_engine_open_fake();
+    arcturus_engine_queue* q = arcturus_engine_queue_new(d);
+    arcturus_engine_queue_set_deferred(q, 1);
+    int sameAddress = 0;
+    for (int round = 0; round < 16; round++) {
+        arcturus_engine_cb* cb = arcturus_engine_cb_new(q);
+        arcturus_engine_texture* first = arcturus_engine_texture_new(d, 2, 70, 16, 16, ARCTURUS_ENGINE_TEXTURE_USAGE_RENDER_TARGET | 1);
+        struct arcturus_engine_render_pass green = passInto(first, 2, 1, {0.0, 1.0, 0.0, 0.0}, {0, 0, 0, 0});
+        const void* was = first;
+        CHECK_EQ(arcturus_engine_cb_clear(cb, &green), 0);
+        CHECK_EQ(arcturus_engine_cb_clear(cb, &green), 0);
+        arcturus_engine_texture_free(first);
+        arcturus_engine_texture* second = arcturus_engine_texture_new(d, 2, 70, 16, 16, ARCTURUS_ENGINE_TEXTURE_USAGE_RENDER_TARGET | 1);
+        std::vector<uint32_t> rows(16 * 16, 0x12345678u);
+        CHECK_EQ(arcturus_engine_texture_replace(second, 0, 0, 16, 16, rows.data(), 64), 0);
+        sameAddress += second == was;
+        green.color0 = second;
+        CHECK_EQ(arcturus_engine_cb_clear(cb, &green), 0);
+        arcturus_engine_cb_commit(cb, nullptr, nullptr);
+        arcturus_engine_cb_wait(cb);
+        CHECK(arcturus_engine_cb_status(cb) == ARCTURUS_ENGINE_COMPLETED);
+        CHECK_EQ(arcturus_engine_texture_read(second, 0, 0, 16, 16, rows.data(), 64), 0);
+        CHECK_EQ(rows[0], 0x0000ff00u);
+        CHECK_EQ(rows[255], 0x0000ff00u);
+        arcturus_engine_cb_free(cb);
+        arcturus_engine_texture_free(second);
+    }
+    std::printf("     (%d of 16 at the address of the one before)\n", sameAddress);
+    arcturus_engine_queue_set_deferred(q, 0);
+    arcturus_engine_queue_free(q);
+    arcturus_engine_close(d);
+}
+
 namespace {
 // what one queue's recording thread does to a command buffer of another queue, whose own thread is held up meanwhile
 struct TwoQueues {
