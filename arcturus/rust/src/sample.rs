@@ -384,7 +384,7 @@ fn coordinates(t: &Texture, at: [Option<&Lanes>; 3], layer: Option<&Lanes>, dim:
     c
 }
 
-/// Each lane's texel by its own whole coordinates; outside the texture: zero.
+/// Each lane's texel by its own whole coordinates; outside the texture zero, as `out` comes.
 struct Fetch<'a> {
     at: [Option<Row>; 2],
     slice: Option<Row>,
@@ -392,21 +392,19 @@ struct Fetch<'a> {
     sample: Option<&'a Lanes>,
 }
 fn fetch(t: &Texture, f: &Fetch, mask: u32, out: &mut Texels) {
-    let of = |row: &Option<Row>, i: usize| row.map_or(0, |row| row[i]);
-    let lane = |row: Option<&Lanes>, i: usize| row.map_or(0, |row| row.lane(i).get());
+    static NOTHING: Row = [0; LANES];
+    let [x, y, slice] = [&f.at[0], &f.at[1], &f.slice].map(|row| row.as_ref().unwrap_or(&NOTHING));
+    let (level, sample) = (f.level.map(Lanes::read), f.sample.map(Lanes::read));
+    let (level, sample) = (level.as_ref().unwrap_or(&NOTHING), sample.as_ref().unwrap_or(&NOTHING));
     let mut at = Places::default();
     for i in each(mask) {
-        let level = lane(f.level, i);
-        if level < t.levels {
-            t.put(&mut at, i, level, [of(&f.at[0], i), of(&f.at[1], i), of(&f.slice, i), lane(f.sample, i)]);
-        }
+        t.put(&mut at, i, level[i], [x[i], y[i], slice[i], sample[i]]);
     }
-    *out = [[0; LANES]; 4];
     if t.plain == Plain::Planes {
         let [luma, chroma] = t.planes();
         let (mut half, mut second) = (Places::default(), [[0; LANES]; 4]);
         for i in each(at.lanes()) {
-            chroma.put(&mut half, i, 0, [of(&f.at[0], i) / 2, of(&f.at[1], i) / 2, 0, 0]);
+            chroma.put(&mut half, i, 0, [x[i] / 2, y[i] / 2, 0, 0]);
         }
         luma.decode(&at, out);
         chroma.decode(&half, &mut second);
@@ -821,16 +819,16 @@ pub(crate) fn instruction(b: &Batch, s: Slots, op: Op, args: &[u32], mask: u32) 
             let [t, x, y, z, r, g, bl, a] = first(args);
             let t = b.view(t);
             let row = |n: u32| some(n).map_or([0; LANES], Lanes::read);
-            let (x, y, z) = (row(x), row(y), row(z));
+            let (x, y, z, none) = (row(x), row(y), row(z), [0; LANES]);
+            let (y, slice) = match t.kind {
+                TYPE_1D => (&none, &none),
+                TYPE_1D_ARRAY => (&none, &y),
+                TYPE_3D | TYPE_2D_ARRAY => (&y, &z),
+                _ => (&y, if t.depth == 1 { &none } else { &z }),
+            };
             let mut at = Places::default();
             for i in each(mask & b.covered) {
-                let (v, slice) = match t.kind {
-                    TYPE_1D => (0, 0),
-                    TYPE_1D_ARRAY => (0, y[i]),
-                    TYPE_3D | TYPE_2D_ARRAY => (y[i], z[i]),
-                    _ => (y[i], if t.depth == 1 { 0 } else { z[i] }),
-                };
-                t.put(&mut at, i, 0, [x[i], v, slice, 0]);
+                t.put(&mut at, i, 0, [x[i], y[i], slice[i], 0]);
             }
             t.encode(&at, &[r, g, bl, a].map(row));
         }

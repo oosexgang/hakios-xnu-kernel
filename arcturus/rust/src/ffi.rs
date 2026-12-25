@@ -887,10 +887,16 @@ pub struct Texture<'a> {
     of: PhantomData<&'a [AtomicU8]>,
 }
 /// Where the texels of a batch are, for the lanes that have one. [`Texture::put`] alone writes it.
-#[derive(Default)]
 pub struct Places {
-    at: [u64; exec::LANES],
+    /// (written in the lanes of `lanes`, which alone are read)
+    at: [MaybeUninit<u64>; exec::LANES],
     lanes: u32,
+}
+impl Default for Places {
+    #[inline(always)]
+    fn default() -> Self {
+        Places { at: [MaybeUninit::uninit(); exec::LANES], lanes: 0 }
+    }
 }
 impl Places {
     /// Those that have one.
@@ -1011,7 +1017,7 @@ impl<'a> Texture<'a> {
         if level < self.levels && x < l.width && y < l.height && slice < self.depth && sample < self.samples {
             let of = |n: u32, each: u64| u64::from(n).wrapping_mul(each);
             let across = of(x, u64::from(self.samples)).wrapping_add(u64::from(sample)).wrapping_mul(u64::from(self.texel_bytes));
-            to.at[i % exec::LANES] = l.offset.wrapping_add(of(slice, self.slice_bytes)).wrapping_add(of(y, l.pitch)).wrapping_add(across);
+            to.at[i % exec::LANES].write(l.offset.wrapping_add(of(slice, self.slice_bytes)).wrapping_add(of(y, l.pitch)).wrapping_add(across));
             to.lanes |= 1 << (i % exec::LANES);
         }
     }
@@ -1022,8 +1028,8 @@ impl<'a> Texture<'a> {
             unsafe extern "C" {
                 fn arcturus_cpp_decode(t: *const Texture, at: *const u64, mask: u32, out: *mut Row);
             }
-            // SAFETY: C++ reads the texture there and writes four rows.
-            unsafe { arcturus_cpp_decode(self, at.at.as_ptr(), at.lanes, out.as_mut_ptr()) }
+            // SAFETY: C++ reads the places of those lanes and the texture there, and writes four rows.
+            unsafe { arcturus_cpp_decode(self, at.at.as_ptr().cast(), at.lanes, out.as_mut_ptr()) }
         }
         #[cfg(test)]
         let _ = (at, out, self.format);
@@ -1036,7 +1042,7 @@ impl<'a> Texture<'a> {
                 fn arcturus_cpp_encode(t: *const Texture, at: *const u64, mask: u32, texels: *const Row);
             }
             // SAFETY: C++ writes the texture there and reads four rows.
-            unsafe { arcturus_cpp_encode(self, at.at.as_ptr(), at.lanes, texels.as_ptr()) }
+            unsafe { arcturus_cpp_encode(self, at.at.as_ptr().cast(), at.lanes, texels.as_ptr()) }
         }
         #[cfg(test)]
         let _ = (at, texels);
