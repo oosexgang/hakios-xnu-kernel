@@ -28,6 +28,7 @@
 #include "core/compute.hpp"
 #include "core/render.hpp"
 #include "core/gpu.hpp"
+#include "adreno/draw_groups.hpp"
 #include "adreno/pm4.hpp"
 #include "adreno/registers.hpp"
 
@@ -389,31 +390,11 @@ private:
         uint32_t barriers = 0;      // ...those that had the fetch barrier (command_render.cpp: draw): in tiles a run's first, in sysmem each
         uint32_t missed = 0;        // attachments a draw needed that the plan had no bin for (GmemPlan::unplanned): it ended here
         uint32_t undefined = 0;     // attachments whose memory was undefined as the pass opened (Buffer::discarded): not loaded
-        // A pass in tiles: each draw's state in draw-state groups (command_render.cpp: appendGrouped) rather than inline -- the
-        // command processor runs a group only for a draw it draws, so a tile reads a draw that misses it as a
-        // CP_SET_DRAW_STATE of a few words and the draw, not as its hundred-odd words of registers and loads. For each
-        // group: what each of its registers holds in the pass (sorted by register), and the words it was last set to.
-        struct DrawGroup {
-            std::vector<uint32_t> regs, values;
-            std::vector<uint32_t> last;
-            // the words the draw before wrote into this group (appendGrouped): the same again, the group's contents are
-            // the same as when last set, and it is neither built nor compared again
-            std::vector<uint32_t> lastSeg;
-            // where the register after the last one held is (appendGrouped's hold): draws write theirs in the same order
-            // each time, so the next register is most often there, without a search
-            size_t hint = 0;
-        };
-        static constexpr uint32_t kDrawGroups = 7;
-        DrawGroup groups[kDrawGroups];
-        // (appendGrouped) the encoding thread's copy of the groups' registers this pass's entries in it are marked with:
-        // a register packet whose values all stand there already is left out of the draw's words
-        const void* groupMirror = nullptr;
-        uint64_t groupGen = 0;
+        draw_groups::State groups;  // a pass in tiles: its draws' state, in draw-state groups rather than inline
         bool grouped = false;       // its draws went into groups (closePass: the groups put away after the tiles)
         // (grouped) the state the draws' programs and the pass alone decide, each kind a draw-state group of its own, built
         // once a pass (render::encodeInPass's STATICS): by its draws' static key (CommandBuffer::draw) and a hash of it,
-        // where its words are and how many; and the one set last (its address; 0 for none, or after a packet that made
-        // the groups be set again)
+        // where its words are and how many
         struct StaticGroup {
             uint64_t hash;
             std::vector<uint8_t> key;
@@ -425,14 +406,13 @@ private:
         };
         std::vector<StaticGroup> statics;
         int lastStaticIdx = -1;
-        uint64_t staticSet = 0;
         bool nonStatic = false;     // a draw of the pass went into the groups by register: no static group after it (command_render.cpp)
         bool lastFetched = false;   // the last draw read its attachments (render::encodeInPass's AFTER_FETCH for the next)
         bool stores = false;        // a draw's stage writes device buffers or textures: a barrier ends the pass (barrier)
         bool wroteSsbo = false;     // a shader wrote via UCHE/stib (needs CACHE_FLUSH_TS on close even before commit)
     };
     void closePass(bool flushCache = false);
-    // a draw's words onto a pass in tiles with its state in draw-state groups (command_render.cpp; OpenPass::DrawGroup)
+    // a draw's words onto a pass in tiles with its state in draw-state groups (draw_groups.hpp)
     // (a draw's static state for appendGrouped: the place of its group in the pass's statics, or -1 and its words to make
     // one of, with its key and the key's hash)
     struct StaticUse {
@@ -473,6 +453,9 @@ private:
     std::vector<const Buffer*> dirtyCcu_;
     std::shared_ptr<Texture> nullTex_;
     bool groupPiece(uint64_t bytes, Piece* out, std::string* why);
+    bool groupOwn_ = false;    // (groupRoom's last was a buffer of its own)
+    bool groupRoom(size_t words, draw_groups::Place* out);
+    void takeGroupWords(size_t words);
     uint64_t slabUsed_ = 0;
     std::vector<std::shared_ptr<Buffer>> slabs_;   // every slab this buffer took, given back to the queue when it is done
     // A program's words where they are already in this command buffer, so that every draw with the program does not

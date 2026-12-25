@@ -64,6 +64,11 @@ struct Held {
     void clear();
     // whether REG held VALUE; it holds VALUE from now on
     bool hold(uint32_t reg, uint32_t value);
+    // whether it does
+    bool holds(uint32_t reg, uint32_t v) const {
+        const uint32_t p = reg < kRegisters ? page[reg / 64] : 0;
+        return p != 0 && (written[p - 1] >> (reg % 64) & 1) != 0 && value[p - 1][reg % 64] == v;
+    }
 };
 
 // FROM's packets at TO's end, leaving out every register write that puts the value the register already holds (H, as

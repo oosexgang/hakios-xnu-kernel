@@ -249,11 +249,10 @@ void arcturus_engine_buffer_counts(unsigned* made, unsigned* reused, unsigned lo
 
 const char* arcturus_engine_error(void) { return lastError.c_str(); }
 
-void arcturus_engine_draw_stats(uint64_t out[13]) {
+void arcturus_engine_draw_stats(uint64_t out[8]) {
     namespace d = arcturus::engine::drawstats;
-    std::atomic<uint64_t>* c[13] = {&d::draws, &d::wordsIn, &d::regPackets, &d::regPacketsKept, &d::regsHeld, &d::hintMisses, &d::groupsSeen,
-                                    &d::groupsSameSeg, &d::groupsSameContent, &d::groupsBuilt, &d::wordsToGpu, &d::joined, &d::contentWords};
-    for (int i = 0; i < 13; i++) out[i] = c[i]->exchange(0, std::memory_order_relaxed);
+    std::atomic<uint64_t>* c[8] = {&d::draws, &d::wordsIn, &d::regPackets, &d::regPacketsKept, &d::groupsSame, &d::groupsBuilt, &d::wordsToGpu, &d::joined};
+    for (int i = 0; i < 8; i++) out[i] = c[i]->exchange(0, std::memory_order_relaxed);
 }
 
 void arcturus_engine_draw_group_stats(uint64_t built[8], uint64_t words[8], uint64_t own[8]) {
@@ -261,7 +260,7 @@ void arcturus_engine_draw_group_stats(uint64_t built[8], uint64_t words[8], uint
     for (int g = 0; g < 8; g++) {
         built[g] = d::builtBy[g].exchange(0, std::memory_order_relaxed);
         words[g] = d::wordsBy[g].exchange(0, std::memory_order_relaxed);
-        own[g] = d::segWordsBy[g].exchange(0, std::memory_order_relaxed);
+        own[g] = d::ownWordsBy[g].exchange(0, std::memory_order_relaxed);
     }
 }
 

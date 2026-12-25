@@ -174,14 +174,13 @@ hm_sample_report(void)
 		}
 	}
 	{
-		uint64_t d[13];
+		uint64_t d[8];
 		arcturus_engine_draw_stats(d);
 		if (d[0] != 0) {
-			hm_print("fps: ... tiled draws %llu: words %.0f a draw, register packets %.1f (kept %.1f), registers held %.1f (place "
-				 "missed %.1f), groups looked at %.2f (same words %.2f, same contents %.2f, built %.2f), contents %.0f words, "
-				 "to the GPU %.0f words a draw; joined %llu\n", (unsigned long long)d[0], (double)d[1] / d[0], (double)d[2] / d[0],
-				 (double)d[3] / d[0], (double)d[4] / d[0], (double)d[5] / d[0], (double)d[6] / d[0], (double)d[7] / d[0],
-				 (double)d[8] / d[0], (double)d[9] / d[0], (double)d[12] / d[0], (double)d[10] / d[0], (unsigned long long)d[11]);
+			hm_print("fps: ... tiled draws %llu: words %.0f a draw, register packets %.1f (kept %.1f), groups set %.2f (as "
+				 "they were %.2f), to the GPU %.0f words a draw; joined %llu\n", (unsigned long long)d[0], (double)d[1] / d[0],
+				 (double)d[2] / d[0], (double)d[3] / d[0], (double)d[5] / d[0], (double)d[4] / d[0], (double)d[6] / d[0],
+				 (unsigned long long)d[7]);
 		}
 		uint64_t b[8], w[8], o[8];
 		arcturus_engine_draw_group_stats(b, w, o);

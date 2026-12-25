@@ -22,8 +22,6 @@
 namespace arcturus::engine {
 
 using registers::appendChanged;
-using registers::programLoad;
-using registers::programRegister;
 
 // a pass's words onto the command buffer's stream, packet by packet, behind a NOP that marks where an encoder began
 // (for whoever reads the stream back)
@@ -44,376 +42,135 @@ void appendStream(pm4::Stream& to, const pm4::Stream& from) {
 // What the draws of tiled passes cost in words, for a diagnostic (arcturus_engine_draw_stats: the plug-in prints them with
 // metal_fps=sample): relaxed counters, read and cleared by whoever asks
 namespace drawstats {
-std::atomic<uint64_t> draws{0}, wordsIn{0}, regPackets{0}, regPacketsKept{0}, regsHeld{0}, hintMisses{0}, groupsSeen{0},
-    groupsSameSeg{0}, groupsSameContent{0}, groupsBuilt{0}, wordsToGpu{0}, joined{0}, contentWords{0};
-std::atomic<uint64_t> builtBy[8], wordsBy[8], segWordsBy[8];   // (by group: built, their contents' words, the draw's own words in them)
+std::atomic<uint64_t> draws{0}, wordsIn{0}, regPackets{0}, regPacketsKept{0}, groupsSame{0}, groupsBuilt{0}, wordsToGpu{0}, joined{0};
+std::atomic<uint64_t> builtBy[8], wordsBy[8], ownWordsBy[8];   // (by group: built, their contents' words, the draw's own words in them)
 std::atomic<uint64_t> staticOverlap{0};   // (registers a draw's other words wrote that its static group holds: must stay 0)
 // (kGmemVerifyStatics: draws whose static group was found by the key, those whose own static words differed from the
 // group's, and the first difference since it was last read)
 std::atomic<uint64_t> staticChecked{0}, staticMismatch{0};
 std::mutex staticMismatchLock;
 std::string staticMismatchFirst;
-uint32_t changed[0x10000];   // (how often each register's packet was kept: a value it did not hold; races are of no matter here)
+uint32_t changed[0x10000];   // (how often each register got a value it did not hold; races are of no matter here)
 uint32_t loads[256];         // (and the loads by opcode, state block and type: CP_LOAD_STATE6's word 0 bits 18-21 and 14-15)
 }  // namespace drawstats
 
-namespace {
-// The draw-state group of a register a draw writes (CommandBuffer::appendGrouped): the program (programRegister: the
-// invalidate, the stages' configuration, their code's preloads) first -- set only when the program changes, and then
-// the resources' with it --, the rest of the stages' (SP_*, TPL1_*, HLSQ_*, with the constants', textures' and
-// samplers' loads), the rasterizer's (GRAS_*), the colour and depth blocks' (RB_*), the varyings' (VPC_*), the
-// primitives' and the vertex fetch's (PC_*, VFD_*), the rest. The command processor runs the groups set for a draw in
-// the order of their ids. A group is set again only when what it holds changes: most draws of a pass change the
-// resources' (their tables) and the vertex fetch's, and little else.
-uint32_t drawGroupOf(uint32_t reg, bool oneProgram = false) {
-    if (programRegister(reg)) return oneProgram ? 1 : 0;
-    if (reg >= 0xa800 && reg < 0xc000) return 1;
-    if (reg >= 0x8000 && reg < 0x8800) return 2;
-    if (reg >= 0x8800 && reg < 0x9000) return 3;
-    if (reg >= 0x9000 && reg < 0x9800) return 4;
-    if (reg >= 0x9800 && reg < 0xa800) return 5;
-    return 6;
-}
-}  // namespace
-
 constexpr uint32_t kGroupedFromTiles = 8;   // (CommandBuffer::draw: a pass of fewer tiles keeps its draws' state inline)
-constexpr uint32_t kDrawGroupModes = a6xx::CP_SET_DRAW_STATE__0_BINNING | a6xx::CP_SET_DRAW_STATE__0_GMEM | a6xx::CP_SET_DRAW_STATE__0_SYSMEM;
 
-// registers::appendChanged for a pass in tiles: the draw's registers and loads go into draw-state groups (OpenPass::DrawGroup), and
-// what the tiles read for the draw is a CP_SET_DRAW_STATE naming the groups that changed, then the draw. The command
-// processor runs a group's words only when a draw it does not skip comes (the firmware skips the draw states of a
-// draw it skips: tu_cmd_buffer.cc's note on draws of no instances), so a tile the draw misses (the binning pass's
-// visibility, USE_VISIBILITY) costs it some ten words, not the draw's hundred-odd. Read again in every tile, the draws'
-// own words were 29% of Maps' 4x pass of 112 tiles: 3.6 ms of 12.5 when they were read twice (mapsab3, 26.11). A group
-// holds all of its registers -- those this draw leaves out (a joined draw of the same static state writes fewer) as
-// the pass's last values --, since only the last group set before a drawn draw is run. Packets the registers are not
-// safe across (anything but a draw's own: waits, events, markers, loads, draws) have every group set again.
-bool CommandBuffer::appendGrouped(pm4::Stream& to, const pm4::Stream& from, const StaticUse* su) {
-    using namespace a6xx;
-    OpenPass& p = *open_;
-    const bool oneProgram = (gmemOff_ & kGmemGroupsOneProgram) != 0, allDirty = (gmemOff_ & kGmemGroupsAllDirty) != 0;
-    static thread_local pm4::Stream seg[OpenPass::kDrawGroups], content;
-    static thread_local std::vector<uint32_t> wrote[OpenPass::kDrawGroups];
-    /*
-     * A draw's words hold all of its state, and the draw before's mostly the same: CoreAnimation's draws of a pass differ
-     * in a vertex buffer's address, a texture, a constant or two. Taking every register of every draw apart into the
-     * groups was a fifth of backboardd's processor time while the home screen's pages moved or Control Center opened
-     * (27.11, ~20 of the 32 us a draw cost). A register packet whose every value the groups' registers hold already
-     * changes nothing: in the contents those registers come among the ones the draw leaves out, with the same values --
-     * as a joined draw's registers it does not write do. So such a packet is left out, and a group no other word of the
-     * draw touches is not built again. What the groups hold is looked up in a copy indexed by register, the encoding
-     * thread's (thread_local; MIRROR.gen marks the entries of a pass: a pass taken up on another thread, or a new one,
-     * gets a new mark -- 64 bits, never reused). Never the program's registers: their order is part of the program
-     * (HLSQ_INVALIDATE_CMD, written again, is a command).
-     */
-    static constexpr uint32_t kMirrored = 0x10000;
-    // (a register's value and its pass's mark side by side, 8 bytes: one cache line for both where two arrays of 256 and
-    // 512 KB took two -- the packet check was a fifth of appendGrouped's time on the phone, smp6. The marks are this
-    // thread's own count of passes, 32 bits: at its wrap every entry is cleared, so an old pass's never passes for a new one's)
-    struct Slot {
-        uint32_t value, gen;
-    };
-    struct Mirror {
-        std::vector<Slot> slot = std::vector<Slot>(kMirrored, Slot{0, 0});
-        uint32_t last = 0;
-        uint32_t newGen() {
-            if (++last == 0) {
-                std::fill(slot.begin(), slot.end(), Slot{0, 0});
-                last = 1;
-            }
-            return last;
-        }
-    };
-    static thread_local Mirror mirror;
-    if (p.groupMirror != &mirror || p.groupGen == 0) {
-        p.groupMirror = &mirror;
-        p.groupGen = mirror.newGen();
-    }
-    const uint32_t gen = uint32_t(p.groupGen);
-    bool forgot = false;
-    for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
-        seg[g].clear();
-        wrote[g].clear();
-    }
-    const bool statsOn = profile_;
-    auto hold = [&](uint32_t g, uint32_t reg, uint32_t value) {
-        OpenPass::DrawGroup& G = p.groups[g];
-        size_t i = G.hint;
-        if (__builtin_expect(statsOn, 0)) drawstats::regsHeld.fetch_add(1, std::memory_order_relaxed);
-        // (a few places on first: a draw writes its registers in order, but leaves out some the group holds -- 36 of a
-        // CoreAnimation draw's 64 missed the place right after the last, and each then searched the whole group)
-        size_t near = i;
-        while (near < G.regs.size() && near < i + 8 && G.regs[near] < reg) near++;
-        if (near < G.regs.size() && G.regs[near] == reg) i = near;
-        if (i < G.regs.size() && G.regs[i] == reg) {
-            G.values[i] = value;
-        } else {
-            if (__builtin_expect(statsOn, 0)) drawstats::hintMisses.fetch_add(1, std::memory_order_relaxed);
-            auto it = std::lower_bound(G.regs.begin(), G.regs.end(), reg);
-            i = size_t(it - G.regs.begin());
-            if (it == G.regs.end() || *it != reg) {
-                G.regs.insert(it, reg);
-                G.values.insert(G.values.begin() + ptrdiff_t(i), value);
-            } else {
-                G.values[i] = value;
-            }
-        }
-        G.hint = i + 1;
-        wrote[g].push_back(reg);
-        if (reg < kMirrored && !programRegister(reg)) mirror.slot[reg] = Slot{value, gen};
-    };
-    /*
-     * Where a group's words go: the rest of the group slab, as groupPiece takes it, without a Piece -- its shared_ptr's
-     * release, an acquire-release atomic, came right after the copy into write-combined memory and waited for those
-     * writes to leave: an eighth of appendGrouped's time on the phone (smp6). A slab of its own when this one is full, or a
-     * group too large for one, through groupPiece (command.cpp's kSlabBytes and kPieceAlign: 256 KB and 256 bytes).
-     */
-    auto groupWords = [&](const std::vector<uint32_t>& c, uint64_t* gpu, uint8_t** cpuOut = nullptr) -> bool {
-        constexpr uint64_t kGroupSlabBytes = 256 * 1024, kGroupAlign = 256;
-        const uint64_t bytes = (4 * c.size() + kGroupAlign - 1) & ~(kGroupAlign - 1);
-        uint8_t* cpu = nullptr;
-        if (groupSlab_ != nullptr && bytes <= kGroupSlabBytes / 4 && groupSlabUsed_ <= kGroupSlabBytes && kGroupSlabBytes - groupSlabUsed_ >= bytes &&
-            groupSlab_->length() >= kGroupSlabBytes) {
-            *gpu = groupSlab_->gpuAddress() + groupSlabUsed_;
-            cpu = static_cast<uint8_t*>(groupSlab_->contents()) + groupSlabUsed_;
-            groupSlabUsed_ += bytes;
-        } else {
-            Piece at;
-            std::string why;
-            if (!groupPiece(4 * c.size(), &at, &why)) {
-                fail("no memory for a draw-state group: " + why);
-                return false;
-            }
-            *gpu = at.gpuAddress();
-            cpu = at.contents();
-        }
-        std::memcpy(cpu, c.data(), 4 * c.size());
-        if (cpuOut != nullptr) *cpuOut = cpu;
-        return true;
-    };
-    /*
-     * The draw's static state (render::encodeInPass's STATICS): group 0 whole, the program's and the pass's alone, made
-     * into a group once a pass for each kind of draw and set again by its address whenever a draw of another kind came
-     * between -- CoreAnimation's draws take turns among a few programs, and building their program group, and the
-     * colour, raster and varying groups their programs changed, for every draw was most of a draw call's time
-     * (metal_fps=sample, 28.11: 4.4 groups and 270 words a draw rebuilt for some 64 registers that changed). The
-     * other groups never hold a register of it: encodeDraw writes those into STATICS alone.
-     */
-    uint64_t staticGpu = 0;
-    uint8_t* staticCpu = nullptr;
-    uint32_t staticCount = 0;
-    const std::vector<uint32_t>* staticMark = nullptr;
-    if (su != nullptr) {
-        if (su->found >= 0 && (gmemOff_ & kGmemStaticsNewCopy) && p.statics[size_t(su->found)].gpu != p.staticSet) {
-            // (the bisect's new copy: the found group's words again, at a new address -- once a switch to it)
-            OpenPass::StaticGroup& e = p.statics[size_t(su->found)];
-            staticCount = e.words;
-            if (e.lastCopy != 0 && e.lastCopy == p.staticSet) {
-                staticGpu = e.lastCopy;
-            } else {
-                std::vector<uint32_t> again(e.words);
-                std::memcpy(again.data(), reinterpret_cast<const void*>(e.cpu), 4ull * e.words);
-                if (!groupWords(again, &staticGpu)) return true;
-                e.lastCopy = staticGpu;
-            }
-        } else if (su->found >= 0) {
-            const OpenPass::StaticGroup& e = p.statics[size_t(su->found)];
-            staticGpu = e.gpu;
-            staticCount = e.words;
-        } else if (su->words != nullptr && su->words->size() != 0) {
-            // (the registers it holds marked for the pass, this thread's: the other groups must never write one)
-            static thread_local std::vector<uint32_t> mark(kMirrored, 0);
-            const std::vector<uint32_t>& sw = su->words->words();
-            for (size_t i = 0; i < sw.size();) {
-                const pm4::Header h = packets::ownHeader(sw[i]);
-                if (h.kind == pm4::Header::kRegisters) {
-                    for (uint32_t k = 0; k < h.count; k++) {
-                        if (h.reg + k < kMirrored) mark[h.reg + k] = gen;
-                    }
-                }
-                i += 1 + h.count;
-            }
-            staticMark = &mark;
-            if (!groupWords(su->words->words(), &staticGpu, &staticCpu)) return true;
-            staticCount = uint32_t(su->words->size());
-            p.statics.push_back(OpenPass::StaticGroup{su->hash, *su->key, staticGpu, staticCount,
-                                                      (gmemOff_ & kGmemVerifyStatics) ? su->words->words() : std::vector<uint32_t>{},
-                                                      reinterpret_cast<uintptr_t>(staticCpu)});
-            p.lastStaticIdx = int(p.statics.size()) - 1;
-            if (__builtin_expect(statsOn, 0)) drawstats::wordsToGpu.fetch_add(staticCount, std::memory_order_relaxed);
-        }
-    }
-    // the groups the draw changes set, before it
-    auto setGroups = [&]() -> bool {
-        uint32_t entries[3 * OpenPass::kDrawGroups + 3], n = 0;
-        if (staticGpu != 0 && (staticGpu != p.staticSet || (gmemOff_ & kGmemStaticsEveryDraw))) {
-            // (DIRTY: it loads the program's code and immediates, as the program group's did; the resources' group is set
-            // again after it below, as after a program group)
-            entries[n++] = setDrawState0(staticCount, kDrawGroupModes | CP_SET_DRAW_STATE__0_DIRTY, 0);
-            entries[n++] = uint32_t(staticGpu);
-            entries[n++] = uint32_t(staticGpu >> 32);
-            p.staticSet = staticGpu;
-            /*
-             * Group 0 holds the static group now, not the program group the draw before may have set: that one is to be
-             * set again before the next draw that has none -- not taken for still there because its words are the same.
-             * And the other way round below: a program group set takes group 0 from the static group. Without both, a
-             * pass whose draws took turns with and without a static group (RenderBox's large text: its path and
-             * accumulator draws) ran draws with another draw's program and state -- the weather widget's temperature and
-             * its lines under it not drawn at all in WidgetRenderer (30.11; metal_gmem_off's NoStatics brought them back).
-             */
-            p.groups[0].last.clear();
-            if (gmemOff_ & kGmemStaticsAllAfter) {
-                for (uint32_t g = 1; g < OpenPass::kDrawGroups; g++) {
-                    p.groups[g].last.clear();
-                    p.groups[g].lastSeg.clear();
-                }
-            }
-            drawstats::builtBy[7].fetch_add(1, std::memory_order_relaxed);
-        }
-        for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
-            OpenPass::DrawGroup& G = p.groups[g];
-            // (a program set anew invalidates what the stages had loaded: the resources' group set again after it, as
-            // turnip's DIRTY shader states are, whatever it holds)
-            if (g == 1 && n != 0 && entries[0] >> CP_SET_DRAW_STATE__0_GROUP_ID__SHIFT == 0) G.last.clear();
-            /*
-             * The same words as the draw before wrote here: then the same registers, so the rest of the group (those it
-             * leaves out) are as they were when the group was last built -- only a draw's own words change a group's
-             * registers, and the draw before's were these --, and the contents would come out as G.last. Most draws of
-             * a pass write all of their state again and change one or two groups of the seven: building and comparing
-             * every group for each of them was a fifth of backboardd's time while Control Center opened (27.11).
-             */
-            const std::vector<uint32_t>& segWords = seg[g].words();
-            if (__builtin_expect(statsOn, 0)) drawstats::groupsSeen.fetch_add(1, std::memory_order_relaxed);
-            if (!G.last.empty() && segWords == G.lastSeg) {
-                if (__builtin_expect(statsOn, 0)) drawstats::groupsSameSeg.fetch_add(1, std::memory_order_relaxed);
-                continue;
-            }
-            G.lastSeg = segWords;
-            if (seg[g].size() == 0 && (!G.last.empty() || G.regs.empty())) continue;
-            // the registers of the group this draw left out, as the pass last had them, then the draw's own words
-            std::vector<uint32_t>& W = wrote[g];
-            if (!std::is_sorted(W.begin(), W.end())) std::sort(W.begin(), W.end());
-            content.clear();
-            // (G.regs is sorted too, and asked in order: the place in W only moves on -- a binary search for each of the
-            // group's registers was the hottest loop of a draw call, smp2)
-            size_t wi = 0;
-            auto written = [&](uint32_t r) {
-                while (wi < W.size() && W[wi] < r) wi++;
-                return wi < W.size() && W[wi] == r;
-            };
-            for (size_t i = 0; i < G.regs.size();) {
-                if (written(G.regs[i])) {
-                    i++;
-                    continue;
-                }
-                size_t j = i + 1;
-                while (j < G.regs.size() && G.regs[j] == G.regs[j - 1] + 1 && !written(G.regs[j])) j++;
-                content.registers(G.regs[i], &G.values[i], uint32_t(j - i));
-                i = j;
-            }
-            content.appendWords(segWords);
-            const std::vector<uint32_t>& c = content.words();
-            if (__builtin_expect(statsOn, 0)) drawstats::contentWords.fetch_add(c.size(), std::memory_order_relaxed);
-            if (c.empty() || c == G.last) {
-                if (__builtin_expect(statsOn, 0)) drawstats::groupsSameContent.fetch_add(1, std::memory_order_relaxed);
-                continue;
-            }
-            if (__builtin_expect(statsOn, 0)) {
-                drawstats::groupsBuilt.fetch_add(1, std::memory_order_relaxed);
-                drawstats::wordsToGpu.fetch_add(c.size(), std::memory_order_relaxed);
-                drawstats::builtBy[g].fetch_add(1, std::memory_order_relaxed);
-                drawstats::wordsBy[g].fetch_add(c.size(), std::memory_order_relaxed);
-                drawstats::segWordsBy[g].fetch_add(G.lastSeg.size(), std::memory_order_relaxed);
-            }
-            /*
-             * Where the group's words go: the rest of the group slab, as groupPiece takes it, without a Piece -- its
-             * shared_ptr's release, an acquire-release atomic, came right after the copy into write-combined memory and
-             * waited for those writes to leave: an eighth of appendGrouped's time on the phone (smp6). A slab of its own
-             * when this one is full, or a group too large for one, through groupPiece (command.cpp's kSlabBytes and
-             * kPieceAlign: 256 KB and 256 bytes).
-             */
-            uint64_t gpu = 0;
-            if (!groupWords(c, &gpu)) return false;
-            G.last = c;
-            if (g == 0) p.staticSet = 0;   // (group 0 is the program group's now: a static group is set again, above)
-            // (DIRTY on the programs': it loads state, which runs again however the group was set before -- turnip's)
-            entries[n++] = setDrawState0(uint32_t(c.size()), kDrawGroupModes | (g <= 1 || allDirty ? CP_SET_DRAW_STATE__0_DIRTY : 0u), g);
-            entries[n++] = uint32_t(gpu);
-            entries[n++] = uint32_t(gpu >> 32);
-        }
-        if (n != 0) to.packet(CP_SET_DRAW_STATE, entries, n);
-        for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
-            seg[g].clear();
-            wrote[g].clear();
-        }
-        return true;
-    };
+// what a tiled draw costs, for metal_fps=sample: the registers it writes with a value they did not hold, its loads by kind
+static void countDraw(const pm4::Stream& from, const registers::Held& held) {
     const std::vector<uint32_t>& w = from.words();
-    if (__builtin_expect(statsOn, 0)) {
-        drawstats::draws.fetch_add(1, std::memory_order_relaxed);
-        drawstats::wordsIn.fetch_add(w.size(), std::memory_order_relaxed);
-    }
-    to.packet(pm4::kNop, nullptr, 0);
     for (size_t i = 0; i < w.size();) {
         const pm4::Header h = packets::ownHeader(w[i]);
-        if (__builtin_expect(statsOn, 0) && h.kind == pm4::Header::kRegisters) drawstats::regPackets.fetch_add(1, std::memory_order_relaxed);
-        if (h.kind == pm4::Header::kRegisters && h.count != 0 && h.reg + h.count <= kMirrored) {
-            uint32_t k = 0;
-            const Slot* m = &mirror.slot[h.reg];
-            while (k < h.count && m[k].gen == gen && m[k].value == w[i + 1 + k]) k++;
-            if (k == h.count) {
-                i += 1 + h.count;
-                continue;
-            }
-            if (__builtin_expect(statsOn, 0)) {
-                drawstats::regPacketsKept.fetch_add(1, std::memory_order_relaxed);
-                for (uint32_t q = k; q < h.count; q++) {
-                    if (!(m[q].gen == gen && m[q].value == w[i + 1 + q])) drawstats::changed[h.reg + q]++;
-                }
-            }
-        }
         if (h.kind == pm4::Header::kRegisters) {
-            if (staticMark != nullptr) {
-                for (uint32_t k = 0; k < h.count; k++) {
-                    if (h.reg + k < kMirrored && (*staticMark)[h.reg + k] == gen) drawstats::staticOverlap.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
-            for (uint32_t k = 0; k < h.count;) {
-                const uint32_t g = drawGroupOf(h.reg + k, oneProgram);
-                uint32_t n = 1;
-                while (k + n < h.count && drawGroupOf(h.reg + k + n, oneProgram) == g) n++;
-                seg[g].registers(h.reg + k, &w[i + 1 + k], n);
-                for (uint32_t j = 0; j < n; j++) hold(g, h.reg + k + j, w[i + 1 + k + j]);
-                k += n;
-            }
-        } else if (h.opcode == CP_LOAD_STATE6 || h.opcode == CP_LOAD_STATE6_GEOM || h.opcode == CP_LOAD_STATE6_FRAG) {
-            if (__builtin_expect(statsOn, 0) && h.count != 0) drawstats::loads[((h.opcode & 3) << 6) | (((w[i + 1] >> 18) & 0xf) << 2) | ((w[i + 1] >> 14) & 3)]++;
-            seg[h.count != 0 && programLoad(h.opcode, w[i + 1]) && !oneProgram ? 0 : 1].packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
-        } else if (h.opcode == CP_DRAW_INDX_OFFSET || h.opcode == CP_DRAW_INDIRECT_MULTI) {
-            if (!setGroups()) return true;
-            to.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
-        } else {
-            switch (h.opcode) {
-            case pm4::kNop: case CP_WAIT_MEM_GTE: case CP_SKIP_IB2_ENABLE_GLOBAL: case CP_WAIT_FOR_IDLE: case CP_WAIT_REG_MEM:
-            case CP_EVENT_WRITE: case CP_SET_MODE: case CP_SET_VISIBILITY_OVERRIDE: case CP_SET_MARKER: case CP_REG_TO_MEM:
-            case pm4::kMemcpy: case pm4::kWaitMemWrites: case pm4::kWaitForMe:
-                break;
-            default:
-                // (what the registers hold is no longer known here: every group set again before the next draw)
-                for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) p.groups[g].last.clear();
-                p.staticSet = 0;
-                forgot = true;
-                break;
-            }
-            to.packet(h.opcode, h.count ? &w[i + 1] : nullptr, h.count);
+            for (uint32_t k = 0; k < h.count; k++) drawstats::changed[(h.reg + k) & 0xffff] += !held.holds(h.reg + k, w[i + 1 + k]);
+        } else if (h.count != 0 && (h.opcode == a6xx::CP_LOAD_STATE6 || h.opcode == a6xx::CP_LOAD_STATE6_GEOM || h.opcode == a6xx::CP_LOAD_STATE6_FRAG)) {
+            drawstats::loads[((h.opcode & 3) << 6) | (((w[i + 1] >> 18) & 0xf) << 2) | ((w[i + 1] >> 14) & 3)]++;
         }
         i += 1 + h.count;
     }
-    // (state after the last draw: in the groups' registers already, set again before the next draw)
-    for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
-        if (seg[g].size() != 0) p.groups[g].last.clear();
+}
+
+// how many registers the words of a draw write that those of its static group write too: the other groups must never
+static uint64_t overlap(const pm4::Stream& shared, const pm4::Stream& own) {
+    std::vector<bool> in(0x10000);
+    uint64_t both = 0;
+    for (const pm4::Stream* s : {&shared, &own}) {
+        const std::vector<uint32_t>& w = s->words();
+        for (size_t i = 0; i < w.size();) {
+            const pm4::Header h = packets::ownHeader(w[i]);
+            for (uint32_t k = 0; h.kind == pm4::Header::kRegisters && k < h.count && h.reg + k < in.size(); k++) {
+                if (s == &shared) in[h.reg + k] = true;
+                else both += in[h.reg + k];
+            }
+            i += 1 + h.count;
+        }
     }
-    return forgot;
+    return both;
+}
+
+// WORDS of the group slab from where it is taken up to, without taking them: takeGroupWords does
+bool CommandBuffer::groupRoom(size_t words, draw_groups::Place* out) {
+    const uint64_t bytes = 4 * uint64_t(words);
+    // (not through a Piece where the slab has them: its shared_ptr's release, an acquire-release atomic, came right after
+    // the copy into write-combined memory and waited for those writes to leave: an eighth of a draw's time here on the
+    // phone, smp6)
+    groupOwn_ = false;
+    if (groupSlab_ == nullptr || groupSlabUsed_ > groupSlab_->length() || groupSlab_->length() - groupSlabUsed_ < bytes) {
+        Piece at;
+        std::string why;
+        if (!groupPiece(bytes, &at, &why)) {
+            fail("no memory for a draw-state group: " + why);
+            return false;
+        }
+        groupOwn_ = at.buffer != groupSlab_;   // (too large for a slab: a buffer of its own)
+        if (groupOwn_) {
+            *out = {reinterpret_cast<uint32_t*>(at.contents()), words, at.gpuAddress()};
+            return true;
+        }
+        groupSlabUsed_ = at.offset;
+    }
+    *out = {reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(groupSlab_->contents()) + groupSlabUsed_), words, groupSlab_->gpuAddress() + groupSlabUsed_};
+    return true;
+}
+
+void CommandBuffer::takeGroupWords(size_t words) {
+    if (!groupOwn_) groupSlabUsed_ += 4 * uint64_t((words + draw_groups::kAlignWords - 1) / draw_groups::kAlignWords * draw_groups::kAlignWords);
+}
+
+// registers::appendChanged for a pass in tiles (draw_groups.hpp), and its static group made or found
+bool CommandBuffer::appendGrouped(pm4::Stream& to, const pm4::Stream& from, const StaticUse* su) {
+    using draw_groups::Done, draw_groups::How;
+    OpenPass& p = *open_;
+    How how;
+    how.is = ((gmemOff_ & kGmemGroupsOneProgram) ? How::kOneProgram : 0u) | ((gmemOff_ & kGmemGroupsAllDirty) ? How::kAllDirty : 0u) |
+             ((gmemOff_ & kGmemStaticsEveryDraw) ? How::kStaticsEveryDraw : 0u) | ((gmemOff_ & kGmemStaticsAllAfter) ? How::kStaticsAllAfter : 0u);
+    draw_groups::Place place;
+    if (su != nullptr && su->found >= 0) {
+        OpenPass::StaticGroup& e = p.statics[size_t(su->found)];
+        how.staticGpu = e.gpu;
+        how.staticWords = e.words;
+        if ((gmemOff_ & kGmemStaticsNewCopy) && e.gpu != (*p.groups).staticSet) {
+            // (the bisect's new copy: the found group's words again, at a new address -- once a switch to it)
+            if (e.lastCopy == 0 || e.lastCopy != (*p.groups).staticSet) {
+                if (!groupRoom(e.words, &place)) return true;
+                std::memcpy(place.words, reinterpret_cast<const void*>(e.cpu), 4ull * e.words);
+                takeGroupWords(e.words);
+                e.lastCopy = place.gpu;
+            }
+            how.staticGpu = e.lastCopy;
+        }
+    } else if (su != nullptr && su->words != nullptr && su->words->size() != 0) {
+        const std::vector<uint32_t>& w = su->words->words();
+        if (!groupRoom(w.size(), &place)) return true;
+        std::memcpy(place.words, w.data(), 4 * w.size());
+        takeGroupWords(w.size());
+        how.staticGpu = place.gpu;
+        how.staticWords = uint32_t(w.size());
+        p.statics.push_back(OpenPass::StaticGroup{su->hash, *su->key, place.gpu, how.staticWords, (gmemOff_ & kGmemVerifyStatics) ? w : std::vector<uint32_t>{},
+                                                  reinterpret_cast<uintptr_t>(place.words)});
+        p.lastStaticIdx = int(p.statics.size()) - 1;
+        if (const uint64_t both = overlap(*su->words, from)) drawstats::staticOverlap.fetch_add(both, std::memory_order_relaxed);
+    }
+    if (!groupRoom(draw_groups::mostOfDraw((*p.groups).registers, from.size()), &place)) return true;
+    if (__builtin_expect(profile_, 0)) countDraw(from, (*p.groups).held);
+    p.groups.reserve(from.size());
+    const Done done = p.groups.append(to, from, place, how);
+    takeGroupWords(done.used);
+    if (done.is & Done::kFull) {
+        fail("a draw's state is more than its room in the draw-state groups");
+        return true;
+    }
+    if (done.is & Done::kStaticSet) drawstats::builtBy[7].fetch_add(1, std::memory_order_relaxed);
+    if (__builtin_expect(profile_, 0)) {
+        auto add = [](std::atomic<uint64_t>& to, uint64_t n) { to.fetch_add(n, std::memory_order_relaxed); };
+        add(drawstats::draws, 1), add(drawstats::wordsIn, from.size()), add(drawstats::regPackets, done.packets), add(drawstats::regPacketsKept, done.kept);
+        add(drawstats::groupsSame, done.same);
+        for (uint32_t g = 0; g < draw_groups::kGroups; g++) {
+            add(drawstats::groupsBuilt, done.built[g]), add(drawstats::wordsToGpu, done.words[g]);
+            add(drawstats::builtBy[g], done.built[g]), add(drawstats::wordsBy[g], done.words[g]), add(drawstats::ownWordsBy[g], done.own[g]);
+        }
+    }
+    return (done.is & Done::kForgot) != 0;
 }
 
 bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vsBindings, const Bindings& fsBindings,
@@ -1414,18 +1171,10 @@ void CommandBuffer::retirePass() {
     pm4::Stream bodies = std::move(p.bodies), sys = std::move(p.sysStream), head = std::move(p.headGmem);
     registers::Shadow regs = std::move(p.regs), bodyRegs = std::move(p.bodyRegs);
     std::vector<uint8_t> key = std::move(p.staticKey);
-    OpenPass::DrawGroup groups[OpenPass::kDrawGroups];
-    for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) groups[g] = std::move(p.groups[g]);
+    draw_groups::State groups = std::move(p.groups);
     p = OpenPass{};
-    for (uint32_t g = 0; g < OpenPass::kDrawGroups; g++) {
-        OpenPass::DrawGroup& G = groups[g];
-        G.regs.clear();
-        G.values.clear();
-        G.last.clear();
-        G.lastSeg.clear();
-        G.hint = 0;
-        p.groups[g] = std::move(G);
-    }
+    groups.clear();
+    p.groups = std::move(groups);
     bodies.clear();
     sys.clear();
     head.clear();

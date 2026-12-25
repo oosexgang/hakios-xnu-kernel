@@ -64,10 +64,9 @@ typedef struct arcturus_engine_sampler arcturus_engine_sampler;
 /* the last failure on this thread, in words */
 const char *arcturus_engine_error(void);
 /* (a diagnostic) what the draws of tiled passes have cost in words since the last call, and the counts cleared: draws,
- * their words, register packets and those kept (not all already held), registers held and the held one's place
- * missed, draw-state groups looked at, the same words as last time, the same contents, built, words of them to the GPU,
- * draws joined to the last's static state, words of contents built */
-void arcturus_engine_draw_stats(uint64_t out[13]);
+ * their words, register packets and those kept (not all already held), draw-state groups put together that came out as
+ * they were, those set, words of them to the GPU, draws joined to the last's static state */
+void arcturus_engine_draw_stats(uint64_t out[8]);
 /* (and by draw-state group: the groups built, the words of their contents, the draw's own words among them) */
 void arcturus_engine_draw_group_stats(uint64_t built[8], uint64_t words[8], uint64_t own[8]);
 /* (the N registers most often written with a new value, most first, and the counts cleared: how many found) */

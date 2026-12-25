@@ -146,6 +146,14 @@ pub struct Words<'a> {
     len: usize,
 }
 
+/// A packet of registers that may go on: [`Words::registers_on`].
+#[derive(Debug, Default)]
+pub struct Run {
+    header: usize,
+    reg: u32,
+    count: u32,
+}
+
 impl<'a> Words<'a> {
     /// No packet yet.
     pub fn new(to: &'a mut [u32]) -> Self {
@@ -158,6 +166,14 @@ impl<'a> Words<'a> {
     /// Whether there is none.
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+    /// The words so far, or none where there was too little room.
+    pub fn written(&self) -> &[u32] {
+        self.to.get(..self.len).unwrap_or(&[])
+    }
+    /// None again.
+    pub fn clear(&mut self) {
+        self.len = 0;
     }
     /// The words there is still room for.
     pub fn room(&self) -> usize {
@@ -182,6 +198,23 @@ impl<'a> Words<'a> {
             let from = reg.wrapping_add(n * MAX_TYPE4_COUNT);
             self.append(&[type4(from, values.len() as u32)]);
             self.append(values);
+        }
+    }
+    /// `values` into the registers from `reg` on, behind those of `run` where they go on from there.
+    pub fn registers_on(&mut self, run: &mut Run, mut reg: u32, mut values: &[u32]) {
+        while !values.is_empty() {
+            if run.count == 0 || run.count == MAX_TYPE4_COUNT || run.reg + run.count != reg {
+                *run = Run { header: self.len, reg, count: 0 };
+                self.append(&[0]);
+            }
+            let (now, rest) = values.split_at(values.len().min((MAX_TYPE4_COUNT - run.count) as usize));
+            self.append(now);
+            run.count += now.len() as u32;
+            reg += now.len() as u32;
+            values = rest;
+            if let Some(header) = self.to.get_mut(run.header) {
+                *header = type4(run.reg, run.count);
+            }
         }
     }
     /// `opcode` with `words` and `data` after it, and `zeros` more words.

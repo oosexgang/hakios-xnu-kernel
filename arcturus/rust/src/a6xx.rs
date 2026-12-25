@@ -226,6 +226,9 @@ pub const CCU_TILES: u32 = 0x3c40_0000;
 pub const CCU_CONCURRENT_RESOLVE: u32 = 4;
 /// `CP_SET_DRAW_STATE`: no group of state left on
 pub const DISABLE_ALL_GROUPS: u32 = 0x4_0000;
+/// ...a group that is run again even if it was set before; and one for the binning pass, the tiles and memory
+pub const CP_SET_DRAW_STATE_DIRTY: u32 = 0x1_0000;
+pub const CP_SET_DRAW_STATE_ALL_MODES: u32 = 0x70_0000;
 /// `GRAS_BIN_CONTROL` with no bins, drawing to memory; and turnip's LRZ feedback mask
 pub const BINS_SYSMEM: u32 = 0xc0_0000;
 pub const BINS_LRZ_FEEDBACK: u32 = 0x300_0000;

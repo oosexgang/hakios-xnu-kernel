@@ -32,9 +32,8 @@ void give(void* p, void (*destroy)(void*));
 
 // what the draws of tiled passes cost (command_render.cpp says what each counts)
 namespace drawstats {
-extern std::atomic<uint64_t> draws, wordsIn, regPackets, regPacketsKept, regsHeld, hintMisses, groupsSeen, groupsSameSeg, groupsSameContent,
-    groupsBuilt, wordsToGpu, joined, contentWords;
-extern std::atomic<uint64_t> builtBy[8], wordsBy[8], segWordsBy[8];
+extern std::atomic<uint64_t> draws, wordsIn, regPackets, regPacketsKept, groupsSame, groupsBuilt, wordsToGpu, joined;
+extern std::atomic<uint64_t> builtBy[8], wordsBy[8], ownWordsBy[8];
 extern std::atomic<uint64_t> staticOverlap;
 extern std::atomic<uint64_t> staticChecked, staticMismatch;
 extern std::mutex staticMismatchLock;

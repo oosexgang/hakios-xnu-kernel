@@ -5,9 +5,9 @@ use crate::a6xx;
 use crate::pm4::{Packet, Packets, Words};
 
 /// The registers of a page: [`Held`] keeps them a page at a time.
-const PAGE: usize = 64;
+pub const PAGE: usize = 64;
 /// The pages there is room for; a draw writes registers of some 50.
-const PAGES: usize = 96;
+pub const PAGES: usize = 96;
 /// The registers that can be held.
 const REGISTERS: usize = 0x1_0000;
 /// The longest program part that is remembered.
@@ -30,7 +30,7 @@ pub struct Held {
 }
 
 /// Whether `reg` is part of a draw's program: the stages' configuration and where their code is.
-const fn of_program(reg: u32) -> bool {
+pub const fn of_program(reg: u32) -> bool {
     matches!(
         reg,
         a6xx::HLSQ_INVALIDATE_CMD
@@ -53,6 +53,33 @@ const fn of_program(reg: u32) -> bool {
     ) || reg.wrapping_sub(a6xx::SP_VS_OBJ_FIRST_EXEC_OFFSET) < 7
         || reg.wrapping_sub(a6xx::SP_FS_OBJ_FIRST_EXEC_OFFSET) < 7
 }
+/// Those of a page, a bit for each.
+pub const fn program_of_page(page: u32) -> u64 {
+    const FIRST: u32 = a6xx::SP_VS_CTRL_REG0 / PAGE as u32;
+    const ALL: [u64; 80] = {
+        let mut all = [0; 80];
+        let mut reg = *PROGRAM_REGISTERS.start();
+        while reg <= *PROGRAM_REGISTERS.end() {
+            if of_program(reg) {
+                all[(reg / PAGE as u32 - FIRST) as usize] |= 1 << (reg % PAGE as u32);
+            }
+            reg += 1;
+        }
+        all
+    };
+    let at = page.wrapping_sub(FIRST) as usize;
+    if at < ALL.len() {
+        ALL[at]
+    } else {
+        0
+    }
+}
+
+/// Whether any of the registers from `reg` on, one for each of `values`, is.
+pub fn any_of_program(reg: u32, values: &[u32]) -> bool {
+    may_be_of_program(reg, values) && (reg..).zip(values).any(|(reg, _)| of_program(reg))
+}
+
 /// All of them are among these.
 const PROGRAM_REGISTERS: core::ops::RangeInclusive<u32> = a6xx::SP_VS_CTRL_REG0..=a6xx::HLSQ_FS_CNTL;
 
@@ -62,7 +89,7 @@ fn may_be_of_program(reg: u32, values: &[u32]) -> bool {
 }
 
 /// Whether a packet loads a stage's code.
-fn loads_code(opcode: u32, words: &[u32]) -> bool {
+pub fn loads_code(opcode: u32, words: &[u32]) -> bool {
     const SHADER: u32 = 0;
     const VERTEX_CODE: u32 = 8;
     const PIXEL_CODE: u32 = 12;
@@ -71,7 +98,7 @@ fn loads_code(opcode: u32, words: &[u32]) -> bool {
 }
 
 /// Whether the registers hold after `opcode` what they held before it: a wait, a load, a draw, an event, a marker.
-const fn keeps(opcode: u32) -> bool {
+pub const fn keeps(opcode: u32) -> bool {
     matches!(
         opcode,
         a6xx::CP_NOP
@@ -125,18 +152,44 @@ impl Held {
         self.program_words = 0;
     }
 
-    /// Whether `reg` held `value`; it holds it from now on. A register there is no page for is held by nobody.
+    /// How many pages there are.
+    pub const fn pages(&self) -> usize {
+        self.pages as usize
+    }
+
+    /// The place of a register's page, which is there from now on if there is room for it.
     #[inline]
-    fn hold(&mut self, reg: u32, value: u32) -> bool {
-        let (page, at) = (reg as usize / PAGE, reg as usize % PAGE);
-        let Some(place) = self.page.get_mut(page) else { return false };
+    pub fn place(&mut self, reg: u32) -> Option<usize> {
+        let place = self.page.get_mut(reg as usize / PAGE)?;
         if *place == 0 {
-            let Some(written) = self.written.get_mut(self.pages as usize) else { return false };
-            *written = 0;
+            *self.written.get_mut(self.pages as usize)? = 0;
             self.pages += 1;
             *place = self.pages as u8;
         }
-        let place = usize::from(*place) - 1;
+        Some(usize::from(*place) - 1)
+    }
+
+    /// `value` into `reg`, whose page is at `place`; whether it is the first.
+    #[inline]
+    pub fn put(&mut self, place: usize, reg: u32, value: u32) -> bool {
+        let at = reg as usize % PAGE;
+        let first = self.written[place] >> at & 1 == 0;
+        self.written[place] |= 1 << at;
+        self.value[place][at] = value;
+        first
+    }
+
+    /// A page by its number: its place, a bit for each register that is held, and the values.
+    pub fn page(&self, page: u32) -> Option<(usize, u64, &[u32; PAGE])> {
+        let place = usize::from(*self.page.get(page as usize)?).checked_sub(1)?;
+        Some((place, *self.written.get(place)?, self.value.get(place)?))
+    }
+
+    /// Whether `reg` held `value`; it holds it from now on. A register there is no page for is held by nobody.
+    #[inline]
+    fn hold(&mut self, reg: u32, value: u32) -> bool {
+        let at = reg as usize % PAGE;
+        let Some(place) = self.place(reg) else { return false };
         let (Some(written), Some(values)) = (self.written.get_mut(place), self.value.get_mut(place)) else { return false };
         if *written >> at & 1 != 0 && values[at] == value {
             return true; // (nothing stored: most registers come here, and each would wait for the store before it)
@@ -146,16 +199,29 @@ impl Held {
         false
     }
 
-    /// Whether the registers from `reg` on hold `values` already. No for a packet across two pages, which is rare: that is
-    /// for [`Held::hold`] to say.
+    /// Whether the registers from `reg` on hold `values` already.
     #[inline]
-    fn holds(&self, reg: u32, values: &[u32]) -> bool {
+    pub fn holds(&self, reg: u32, values: &[u32]) -> bool {
         let (page, at) = (reg as usize / PAGE, reg as usize % PAGE);
         let place = usize::from(self.page.get(page).copied().unwrap_or(0)).wrapping_sub(1);
         let (Some(written), Some(value)) = (self.written.get(place), self.value.get(place)) else { return false };
-        let Some(value) = value.get(at..at + values.len()) else { return false };
+        let Some(value) = value.get(at..at + values.len()) else { return self.pages_hold(reg, values) };
         let all = value.iter().zip(values).all(|(held, new)| held == new);
         all && (!written >> at).trailing_zeros() as usize >= values.len()
+    }
+
+    /// [`Held::holds`] of what lies across pages.
+    #[cold]
+    fn pages_hold(&self, mut reg: u32, mut values: &[u32]) -> bool {
+        while !values.is_empty() {
+            let (here, rest) = values.split_at(values.len().min(PAGE - reg as usize % PAGE));
+            if !self.holds(reg, here) {
+                return false;
+            }
+            reg += here.len() as u32;
+            values = rest;
+        }
+        true
     }
 
     /// Whether the program part of `from` is the last one's, which is not nothing. If not, it is from now on.

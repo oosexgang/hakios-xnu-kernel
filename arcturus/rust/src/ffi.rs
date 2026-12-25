@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, spirv, tile_packets, tiles, to_spirv};
+use crate::{draw_groups, draw_packets, gpu_lists, layout, link, metallib, pass_packets, pm4, program, pvrtc, registers, rows, spirv, tile_packets, tiles, to_spirv};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::slice;
@@ -465,6 +465,34 @@ pub unsafe extern "C" fn arcturus_rs_tiles(to: *mut u32, room: usize, tiles: *co
 pub unsafe extern "C" fn arcturus_rs_changed(to: *mut u32, room: usize, from: *const u32, count: usize, held: *mut registers::Held, forgot: *mut bool) -> usize {
     // SAFETY: the caller's word.
     unsafe { packets(to, room, |w| forgot.write(registers::changed(w, given(from, count), &mut *held))) }
+}
+
+/// [`draw_groups::append`]: the words written to `to`. `slots` are the groups' places, `slot` words each.
+///
+/// # Safety
+/// As [`packets`]; `from` has `count` words, `slots` 21 times `slot`, `place` its `place_room` words, and nobody else has any
+/// of them or `groups` meanwhile; `how` and `done` are there.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_draw_groups(
+    to: *mut u32,
+    room: usize,
+    from: *const u32,
+    count: usize,
+    groups: *mut draw_groups::Groups,
+    slots: *mut u32,
+    slot: usize,
+    place: *mut u32,
+    place_room: usize,
+    gpu: u64,
+    how: *const draw_groups::How,
+    done: *mut draw_groups::Done,
+) -> usize {
+    // SAFETY: the caller's word.
+    unsafe {
+        let place = draw_groups::Place { words: given_mut(place, place_room), gpu };
+        let slots = given_mut(slots, 3 * draw_groups::GROUPS * slot);
+        packets(to, room, |w| done.write(draw_groups::append(w, given(from, count), &mut *groups, slots, place, &*how)))
+    }
 }
 
 /// [`pass_packets::rows`]: the words written; `more` false where these are the last.

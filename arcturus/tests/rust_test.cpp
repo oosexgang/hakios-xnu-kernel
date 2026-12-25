@@ -652,6 +652,71 @@ TEST(rust_leaves_out_the_registers_cpp_does) {
     if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %zu words of %zu written, %u times forgotten\n", out, in, forgotten);
 }
 
+TEST(rust_puts_a_draws_state_into_the_groups_cpp_does) {
+    using namespace draw_groups;
+    std::mt19937_64 random(31);
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    const uint32_t bases[] = {0x0e00, 0x8000, 0x80f0, 0x8800, 0x8fff, 0x9100, 0x9b00, 0xa010, 0xa7fe, 0xa81b, 0xa980, 0xa996, 0xab04, 0xb800, 0xbb08, 0xbb10};
+    const uint32_t loads[] = {a6xx::CP_LOAD_STATE6, a6xx::CP_LOAD_STATE6_GEOM, a6xx::CP_LOAD_STATE6_FRAG};
+    uint32_t wrong = 0, forgotten = 0, full = 0, same = 0, statics = 0, built[kGroups] = {};
+    for (int pass = 0; pass < 400; pass++) {
+        Groups a, b;
+        How how;
+        how.is = one(3) ? uint32_t(random() % 16) : 0;
+        size_t slot = 1024;
+        std::vector<uint32_t> slotsA(kGroups * kSlotsOfGroup * slot), slotsB = slotsA, placeA(1 << 18), placeB(1 << 18);
+        size_t used = 0;
+        const bool strange = one(20);   // (registers all over: more pages than there is room for)
+        for (int round = 0; round < 60; round++) {
+            pm4::Stream draw;
+            const uint64_t program = random() % 3;
+            for (uint32_t n = uint32_t(random() % 30); n != 0; n--) {
+                uint32_t words[130];
+                if (one(5)) {
+                    words[0] = uint32_t(program) << 7 | (one(2) ? 8u : 12u) << 18 | uint32_t(random() % 3) << 14, words[1] = uint32_t(random() % 2), words[2] = 0;
+                    draw.packet(loads[random() % 3], words, 3);
+                } else if (one(300)) {
+                    draw.packet(a6xx::CP_SET_DRAW_STATE, words, 0);
+                } else if (one(20)) {
+                    draw.waitForIdle();
+                } else {
+                    const uint32_t count = one(30) ? 126 : 1 + uint32_t(random() % 6);
+                    const uint32_t reg = strange || one(200) ? uint32_t(random() % 0x3ffff) : bases[random() % std::size(bases)] + uint32_t(random() % 3);
+                    for (uint32_t k = 0; k < count; k++) words[k] = one(8) ? uint32_t(random() % 4) : uint32_t(program);
+                    draw.registers(reg, words, count);
+                }
+                if (one(40)) draw.packet(a6xx::CP_DRAW_INDX_OFFSET, words, 3);
+            }
+            const uint32_t indices[3] = {1, 2, 3};
+            if (!one(10)) draw.packet(a6xx::CP_DRAW_INDX_OFFSET, indices, 3);
+            how.staticGpu = one(3) ? 0 : 0x100000 * (1 + random() % 3), how.staticWords = 7;
+            if (mostOfGroup(a.registers, draw.size()) > slot || used + 8 * mostOfDraw(a.registers, draw.size()) > placeA.size()) break;
+            const size_t room = one(500) ? random() % 200 : placeA.size() - used;
+            pm4::Stream x, y;
+            x.nop(2), y.nop(2);
+            const Done f = appendCpp(x, draw, a, slotsA.data(), slot, Place{&placeA[used], room, 0x7f00000000 + 4 * used}, how);
+            const Done g = appendRust(y, draw, b, slotsB.data(), slot, Place{&placeB[used], room, 0x7f00000000 + 4 * used}, how);
+            wrong += std::memcmp(&f, &g, sizeof f) != 0;
+            if (f.is & Done::kFull) {   // (the command buffer has failed)
+                full++;
+                break;
+            }
+            wrong += x.words() != y.words();
+            wrong += a.set != b.set || a.staticSet != b.staticSet || a.registers != b.registers || a.held.pages != b.held.pages;
+            wrong += std::memcmp(a.order, b.order, 2 * a.held.pages) != 0;
+            wrong += std::memcmp(&placeA[used], &placeB[used], 4 * f.used) != 0;
+            used += f.used;
+            if (one(10)) std::swap(a, b), std::swap(slotsA, slotsB);
+            forgotten += f.is & Done::kForgot, same += f.same, statics += (f.is & Done::kStaticSet) != 0;
+            for (uint32_t k = 0; k < kGroups; k++) built[k] += f.built[k];
+        }
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(forgotten > 100 && full > 3 && same > 5 && statics > 1000);
+    for (uint32_t k = 0; k < kGroups; k++) CHECK(built[k] > 100);
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) printf("  %u forgotten, %u full, %u the same, %u statics, built %u %u %u\n", forgotten, full, same, statics, built[0], built[1], built[6]);
+}
+
 TEST(rust_names_a_submissions_buffers_as_cpp_does) {
     std::mt19937 random(5);
     for (size_t count : {0, 1, 2, 7, 8, 9, 60, 127, 128, 129, 500, 2000}) {

@@ -18,6 +18,7 @@
 #include "compiler/link.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
+#include "adreno/draw_groups.hpp"
 #include "adreno/registers.hpp"
 #include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
@@ -275,6 +276,24 @@ bool appendChangedRust(pm4::Stream& to, const pm4::Stream& from, Held& h) {
 }
 
 }  // namespace registers
+
+namespace draw_groups {
+
+static_assert(sizeof(Groups) == 27640 && offsetof(Groups, staticSet) == 27400 && offsetof(Groups, words) == 27420 && offsetof(Groups, order) == 27448 &&
+                  sizeof(How) == 16 && sizeof(Done) == 104 && offsetof(Done, built) == 20 && kGroups == 7 && kAlignWords == 64 && kSlotsOfGroup == 3,
+              "rust/src/draw_groups.rs");
+
+Done appendRust(pm4::Stream& to, const pm4::Stream& from, Groups& groups, uint32_t* slots, size_t slot, const Place& place, const How& how) {
+    static thread_local std::vector<uint32_t> kept(4096);
+    std::vector<uint32_t>& words = kept;
+    if (words.size() < mostOfStream(from.size())) words.resize(mostOfStream(from.size()));
+    Done done;
+    to.appendWords(words.data(), arcturus_rs_draw_groups(words.data(), words.size(), from.words().data(), from.size(), &groups, slots, slot, place.words, place.room,
+                                                         place.gpu, &how, &done));
+    return done;
+}
+
+}  // namespace draw_groups
 
 namespace tile_packets {
 
