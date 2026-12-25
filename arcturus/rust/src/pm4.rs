@@ -146,6 +146,18 @@ impl<'a> Words<'a> {
         }
         self.len += zeros;
     }
+    /// `opcode` with `words`, the last of which is how many words `body` writes after it; nothing where it writes none.
+    pub fn command_around<const N: usize>(&mut self, opcode: u32, words: [u32; N], body: impl FnOnce(&mut Self)) {
+        let start = self.len;
+        self.command(opcode, words);
+        let first = self.len;
+        body(self);
+        if self.len == first {
+            self.len = start;
+        } else if let Some(count) = self.to.get_mut(first - 1) {
+            *count = (self.len - first) as u32;
+        }
+    }
     fn append(&mut self, words: &[u32]) {
         if let Some(to) = self.to.get_mut(self.len..self.len + words.len()) {
             to.copy_from_slice(words);

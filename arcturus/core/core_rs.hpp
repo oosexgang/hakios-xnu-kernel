@@ -30,6 +30,9 @@ struct Copy;
 namespace draw_packets {
 struct Draw;          // (draw_packets.hpp)
 }
+namespace tile_packets {
+struct Tiles;         // (tile_packets.hpp)
+}
 namespace vulkan {
 struct ShaderOptions;   // (vulkan/shader.hpp)
 struct ShaderUses;
@@ -129,6 +132,8 @@ bool arcturus_rs_rows_next(arcturus::engine::rows::Cut* cut, arcturus::engine::r
 // draw_packets.hpp's write: the draw's own words into the ROOM at TO and those apart into the APART_ROOM at APART, how many
 // of each -- more than there is room for: asked again with more
 size_t arcturus_rs_draw(uint32_t* to, size_t room, uint32_t* apart, size_t apart_room, size_t* apart_size, const arcturus::engine::draw_packets::Draw* draw);
+// tile_packets.hpp's write: how many words it is, whole where that is within ROOM
+size_t arcturus_rs_tiles(uint32_t* to, size_t room, const arcturus::engine::tile_packets::Tiles* tiles);
 // pass_packets.hpp's, one for one: the packets into the ROOM words at TO, and how many words they are -- more than ROOM
 // where they did not fit
 size_t arcturus_rs_pass_start(uint32_t* to, size_t room, uint32_t width, uint32_t height, uint64_t border, uint32_t what);

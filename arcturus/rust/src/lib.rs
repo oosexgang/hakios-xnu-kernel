@@ -23,6 +23,7 @@ pub mod program;
 pub mod pvrtc;
 pub mod rows;
 pub mod spirv;
+pub mod tile_packets;
 pub mod tiles;
 pub mod to_spirv;
 

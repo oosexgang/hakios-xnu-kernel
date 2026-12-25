@@ -43,6 +43,15 @@ impl Words<'_> {
     pub(crate) fn wait_equal(&mut self, at: u64, value: u32) {
         self.command(a6xx::CP_WAIT_REG_MEM, [a6xx::WAIT_MEMORY_EQUAL, lo(at), hi(at), value, !0, a6xx::DELAY_CYCLES]);
     }
+    /// What `body` writes; where `conditional`, run only if the last `CP_REG_TEST` found its bit.
+    pub(crate) fn behind(&mut self, conditional: bool, body: impl FnOnce(&mut Self)) {
+        const PRED_TEST: u32 = 1 << 28;
+        if conditional {
+            self.command_around(a6xx::CP_COND_REG_EXEC, [PRED_TEST, 0], body);
+        } else {
+            body(self);
+        }
+    }
     pub(crate) fn wait_not_equal(&mut self, at: u64, value: u32) {
         self.command(a6xx::CP_WAIT_REG_MEM, [a6xx::WAIT_MEMORY_NOT_EQUAL, lo(at), hi(at), value, !0, a6xx::DELAY_CYCLES]);
     }

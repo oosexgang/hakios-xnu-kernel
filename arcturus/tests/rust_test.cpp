@@ -19,6 +19,7 @@
 #include "core/layout.hpp"
 #include "compiler/link.hpp"
 #include "adreno/pass_packets.hpp"
+#include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
 #include "adreno/a6xx.hpp"
@@ -551,6 +552,58 @@ TEST(rust_writes_a_draws_packets_as_cpp_does) {
         };
         time("a draw with all its state", 0xfffff);
         time("...with its program's and pass's in groups", dp::kVsConstants | dp::kFsConstants | dp::kBuffers | dp::kFsTextures | dp::kVsTextures | dp::kFetch | dp::kRaster | dp::kViewport | dp::kBlending);
+    }
+}
+
+TEST(rust_writes_a_tiled_passs_packets_as_cpp_does) {
+    namespace tp = tile_packets;
+    std::mt19937_64 random(23);
+    auto word = [&] { return uint32_t(random() >> (32 + random() % 32)); };
+    auto one = [&](uint32_t in) { return random() % in == 0; };
+    uint32_t wrong = 0, binned = 0;
+    size_t most = 0;
+    for (int round = 0; round < 20000; round++) {
+        tp::Blit loads[8], stores[16];
+        tp::Clear clears[10];
+        tp::Body bodies[3];
+        for (tp::Blit* b : {loads, stores}) {
+            for (int i = 0; i < 8; i++) b[i] = {word(), word(), word(), word(), word(), word(), word(), word(), one(3)};
+        }
+        for (tp::Clear& c : clears) c = {word(), word(), {word(), word(), word(), word()}};
+        for (tp::Body& b : bodies) b = {random() >> 16, word(), 0};
+        tp::Tiles t;
+        t.loads = {loads, size_t(random() % 5)}, t.stores = {stores, size_t(random() % 5)}, t.clears = {clears, size_t(random() % 4)};
+        t.bodies = {bodies, 1 + size_t(random() % 3)};
+        t.table = random() >> 20, t.vsc = one(3) ? 0 : random() >> 20, t.is = uint32_t(random() % 1024), t.stage = one(2) ? 0 : uint32_t(random() % 10);
+        t.samples = 1u << random() % 3, t.fromX = word(), t.fromY = word(), t.toX = word(), t.toY = word();
+        t.binW = 32 * (1 + uint32_t(random() % 40)), t.binH = 16 * (1 + uint32_t(random() % 100)), t.x0 = 32 * uint32_t(random() % 20), t.y0 = 16 * uint32_t(random() % 20);
+        const bool big = one(40);
+        t.cols = 1 + uint32_t(random() % (big ? 16 : 5)), t.rows = 1 + uint32_t(random() % (big ? 60 : 9));
+        pm4::Stream a, b;
+        tp::writeCpp(a, t), tp::writeRust(b, t);
+        if (a.words() != b.words() && wrong++ == 0) {
+            size_t i = 0;
+            while (i < a.size() && i < b.size() && a.words()[i] == b.words()[i]) i++;
+            printf("  round %d, stage %u, is %x: %zu words and %zu, first apart at %zu: %08x %08x\n", round, t.stage, t.is, a.size(), b.size(), i,
+                   i < a.size() ? a.words()[i] : 0, i < b.size() ? b.words()[i] : 0);
+        }
+        binned += t.vsc != 0, most = std::max(most, a.size());
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(binned > 10000 && most > 20000);
+    if (getenv("ARCTURUS_ENGINE_BENCH") != nullptr) {
+        const tp::Blit blit;
+        const tp::Body body{64, 9, 0};
+        tp::Tiles t;
+        t.loads = t.stores = {&blit, 1}, t.bodies = {&body, 1}, t.binW = 544, t.binH = 128, t.cols = 2, t.rows = 19, t.vsc = 1 << 20;
+        t.is = tp::Tiles::kGrouped | tp::Tiles::kResetControl | tp::Tiles::kConditional | tp::Tiles::kConditionalDraws | tp::Tiles::kTileWaits;
+        for (int which = 0; which < 2; which++) {
+            pm4::Stream s;
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < 20000; i++) s.clear(), which == 0 ? tp::writeCpp(s, t) : tp::writeRust(s, t);
+            printf("  a screen in 38 tiles by %s: %.2f us\n", which == 0 ? "C++" : "Rust",
+                   std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 20000);
+        }
     }
 }
 

@@ -18,6 +18,7 @@
 #include "compiler/link.hpp"
 #include "adreno/draw_packets.hpp"
 #include "adreno/pass_packets.hpp"
+#include "adreno/tile_packets.hpp"
 #include "core/pvrtc.hpp"
 #include "core/rows.hpp"
 
@@ -257,6 +258,27 @@ void writeRust(pm4::Stream& stream, pm4::Stream* apart, const Draw& d) {
 }
 
 }  // namespace draw_packets
+
+namespace tile_packets {
+
+static_assert(sizeof(Blit) == 36 && sizeof(Clear) == 24 && sizeof(Body) == 16 && sizeof(Tiles) == 136 && offsetof(Tiles, table) == 64 && offsetof(Tiles, is) == 80,
+              "rust/src/tile_packets.rs");
+static_assert(render::kVscDrawPitch == 0x4000 && render::kVscPrimPitch == 0x20000 && render::kVscSizesBytes == 0x1000 && render::kVscOverflowAt == 0x7f0 &&
+                  render::kVscTraceAt == 0x800 && render::kTableBinFlushAt == 76 && render::kBinFlushValue == 12 && render::kTableBlitFlushAt == 72 &&
+                  render::kBlitFlushValue == 11 && a6xx::kNumVscPipes == 32 && a6xx::rbCcuCntlGmem() == 0x3c400000,
+              "rust/src/tile_packets.rs");
+
+void writeRust(pm4::Stream& stream, const Tiles& t) {
+    static thread_local std::vector<uint32_t> words(4096);   // (some 100 a tile)
+    size_t count = arcturus_rs_tiles(words.data(), words.size(), &t);
+    if (count > words.size()) {
+        words.resize(count);
+        count = arcturus_rs_tiles(words.data(), words.size(), &t);
+    }
+    stream.appendWords(words.data(), count);
+}
+
+}  // namespace tile_packets
 
 void pvrtc::decodeRust(const uint8_t* data, uint32_t w, uint32_t h, uint32_t bpp, uint8_t* rgba) {
     (void)arcturus_rs_pvrtc_decode(data, arcturus_rs_pvrtc_blocks_reached(w, h, bpp), w, h, bpp, rgba, size_t(w) * h);

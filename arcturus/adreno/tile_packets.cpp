@@ -40,7 +40,7 @@ void blit(pm4::Stream& stream, const Blit& b, a6xx_blit_event_type type) {
 
 }  // namespace
 
-void write(pm4::Stream& stream, const Tiles& t) {
+void writeCpp(pm4::Stream& stream, const Tiles& t) {
     auto is = [&](uint32_t bit) { return (t.is & bit) != 0; };
     // the colour cache out of the tiles' way (it is not pipelined: after a WFI, as the sysmem value is written)
     stream.waitForIdle();

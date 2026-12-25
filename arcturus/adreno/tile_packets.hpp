@@ -57,6 +57,12 @@ struct Tiles {
 };
 
 // T's packets at STREAM's end, after a pass's start and before its tail
-void write(pm4::Stream& stream, const Tiles& t);
+void writeCpp(pm4::Stream& stream, const Tiles& t);
+#ifdef ARCTURUS_ENGINE_RUST
+void writeRust(pm4::Stream& stream, const Tiles& t);   // (rust/src/tile_packets.rs)
+inline void write(pm4::Stream& stream, const Tiles& t) { writeRust(stream, t); }
+#else
+inline void write(pm4::Stream& stream, const Tiles& t) { writeCpp(stream, t); }
+#endif
 
 }  // namespace arcturus::engine::tile_packets

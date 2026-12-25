@@ -144,6 +144,25 @@ pub const HLSQ_GS_CNTL: u32 = 0xb803;
 pub const HLSQ_FS_CNTL_0: u32 = 0xb980;
 pub const HLSQ_CONTROL_1_REG: u32 = 0xb982;
 pub const HLSQ_FS_CNTL: u32 = 0xbb10;
+// (a tiled pass's)
+/// `VSC_STATE[pipe]`: a bit for each of its tiles that a primitive reaches
+pub const VSC_STATE: u32 = 0xc38;
+pub const VSC_BIN_SIZE: u32 = 0xc02;
+pub const VSC_DRAW_STRM_SIZE_ADDRESS: u32 = 0xc03;
+pub const VSC_BIN_COUNT: u32 = 0xc06;
+pub const VSC_PIPE_CONFIG_REG: u32 = 0xc10;
+pub const VSC_PRIM_STRM_ADDRESS: u32 = 0xc30;
+pub const VSC_DRAW_STRM_ADDRESS: u32 = 0xc34;
+pub const RB_UNKNOWN_88D0: u32 = 0x88d0;
+pub const RB_BLIT_SCISSOR_TL: u32 = 0x88d1;
+pub const RB_BLIT_BASE_GMEM: u32 = 0x88d6;
+pub const RB_BLIT_DST_INFO: u32 = 0x88d7;
+pub const RB_BLIT_FLAG_DST: u32 = 0x88dc;
+pub const RB_BLIT_CLEAR_COLOR_DW0: u32 = 0x88df;
+pub const RB_BLIT_INFO: u32 = 0x88e3;
+pub const PC_POWER_CNTL: u32 = 0x9805;
+pub const VFD_MODE_CNTL: u32 = 0xa007;
+pub const VFD_POWER_CNTL: u32 = 0xa0f8;
 /// `VFD_FETCH[i].SIZE`, `i` below [`VFD_FETCHES`]
 pub const VFD_FETCH_SIZE: u32 = 0xa012;
 pub const VFD_FETCH_STRIDE: u32 = 4;
@@ -164,6 +183,13 @@ pub const CP_DRAW_INDX_OFFSET: u32 = 0x38;
 pub const CP_MEM_WRITE: u32 = 0x3d;
 pub const CP_MEM_TO_MEM: u32 = 0x73;
 pub const CP_MEMCPY: u32 = 0x75;
+pub const CP_SET_BIN_DATA5_OFFSET: u32 = 0x2e;
+pub const CP_SET_BIN_DATA5: u32 = 0x2f;
+pub const CP_REG_TEST: u32 = 0x39;
+pub const CP_REG_TO_MEM: u32 = 0x3e;
+pub const CP_INDIRECT_BUFFER: u32 = 0x3f;
+pub const CP_COND_WRITE5: u32 = 0x45;
+pub const CP_COND_REG_EXEC: u32 = 0x47;
 pub const CP_SET_DRAW_STATE: u32 = 0x43;
 pub const CP_EVENT_WRITE: u32 = 0x46;
 pub const CP_SET_MODE: u32 = 0x63;
@@ -179,9 +205,14 @@ pub enum Event {
     RbDoneTs = 0x16,
     InvalidateDepth = 0x18,
     InvalidateColour = 0x19,
+    ResolveTs = 0x1a,
     FlushDepthTs = 0x1c,
     FlushColourTs = 0x1d,
+    Blit = 0x1e,
     LrzFlush = 0x26,
+    /// (nameless in Mesa: around the binning pass's draws)
+    BinningStarts = 0x2c,
+    BinningEnds = 0x2d,
     CacheInvalidate = 0x31,
 }
 
@@ -189,6 +220,8 @@ pub enum Event {
 pub const INVALIDATE_ALL: u32 = 0xf_ffff;
 /// `RB_CCU_CNTL` for drawing to memory, and its `CONCURRENT_RESOLVE`
 pub const CCU_SYSMEM: u32 = 0x1000_0000;
+/// ...for drawing in tiles: the colour cache in the last quarter of what it has there
+pub const CCU_TILES: u32 = 0x3c40_0000;
 pub const CCU_CONCURRENT_RESOLVE: u32 = 4;
 /// `CP_SET_DRAW_STATE`: no group of state left on
 pub const DISABLE_ALL_GROUPS: u32 = 0x4_0000;
