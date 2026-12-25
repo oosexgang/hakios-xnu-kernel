@@ -479,8 +479,7 @@ void run(const Pass& at) {
         }
         if (c < kind.resolves.size() && kind.resolves[c].attachment != VK_ATTACHMENT_UNUSED) {
             const VkImageView into = use(kind.resolves[c], false, false);
-            if (used.back().slice != 0) complain("this driver resolves into an image's first layer alone");
-            to.resolve = into->texture.get(), to.resolveLevel = used.back().level;
+            to.resolve = into->texture.get(), to.resolveLevel = used.back().level, to.resolveSlice = used.back().slice;
         }
         if (c > 0) {
             pass.more[c - 1] = to;
@@ -488,7 +487,7 @@ void run(const Pass& at) {
         }
         pass.color0 = to.texture, pass.level = to.level, pass.slice = to.slice, pass.load = to.load, pass.store = to.store;
         memcpy(pass.clearColor, to.clearColor, sizeof pass.clearColor);
-        pass.resolve = to.resolve, pass.resolveLevel = to.resolveLevel;
+        pass.resolve = to.resolve, pass.resolveLevel = to.resolveLevel, pass.resolveSlice = to.resolveSlice;
     }
     if (kind.depth.attachment != VK_ATTACHMENT_UNUSED) {
         const VkImageView v = use(kind.depth, true, true);
@@ -503,6 +502,7 @@ void run(const Pass& at) {
         }
     }
     const uint32_t w = at.area.extent.width, h = at.area.extent.height;
+    pass.width = w, pass.height = h;
     auto forget = [&](bool atEnd) {
         for (const Used& u : used) {
             const bool stencil = u.aspects & VK_IMAGE_ASPECT_STENCIL_BIT;

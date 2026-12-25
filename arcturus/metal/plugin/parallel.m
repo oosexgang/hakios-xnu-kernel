@@ -108,21 +108,17 @@ HM_REFUSES_OUT_LOUD
 	for (NSUInteger i = 0; i < 8; i++) {
 		MTLRenderPassColorAttachmentDescriptor *c = [[_descriptor colorAttachments] objectAtIndexedSubscript:i];
 		const MTLStoreAction a = [c storeAction];
-		ArcturusTexture *from = (ArcturusTexture *)[c texture], *to = (ArcturusTexture *)[c resolveTexture];
+		struct hm_color_resolve colour = { 0 };
 
-		if (from == nil || to == nil || arcturus_engine_cb_error(cb)[0] != '\0' ||
-		    !(a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
-			continue;
-		}
-		if (arcturus_engine_cb_blit(cb, [from darwinTexture], 0, 0, 0, (unsigned)[from width], (unsigned)[from height], [to darwinTexture],
-					 (unsigned)[c resolveLevel], 0, 0, (unsigned)[from width], (unsigned)[from height], 0) != 0) {
-			hm_print("refused: the resolve of colour attachment %lu: %s\n", (unsigned long)i, arcturus_engine_error());
-			arcturus_engine_cb_refuse(cb, arcturus_engine_error());
+		if ((a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown) &&
+		    hm_color_resolve_take(&colour, c)) {
+			hm_color_resolve_do(&colour, i, &_pass, none && hm_owes_clear(&_pass), cb);
+			hm_color_resolve_drop(&colour);
 		}
 	}
 	struct hm_depth_resolve depth = { 0 };
 	hm_depth_resolve_take(&depth, _descriptor);
-	hm_depth_resolve_do(&depth, cb);
+	hm_depth_resolve_do(&depth, &_pass, none && hm_owes_clear(&_pass), cb);
 	hm_depth_resolve_drop(&depth);
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */
 }

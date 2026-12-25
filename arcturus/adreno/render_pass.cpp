@@ -28,7 +28,7 @@ using refusal::refuse;
 
 // (pass_state.hpp says what it is, and why)
 std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass) {
-    uint32_t w = ~0u, h = ~0u;
+    uint32_t w = pass.width != 0 ? pass.width : ~0u, h = pass.height != 0 ? pass.height : ~0u;
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         const Attachment a = attachmentOf(pass, i);
         if (a.texture == nullptr || a.level >= a.texture->levels()) continue;
@@ -153,41 +153,47 @@ pass_packets::Surface surfaceOf(const Texture& t, uint32_t level, uint32_t slice
     return s;
 }
 
-// The fill between the pass begin and the draw state: the render area is the whole target, as a Metal Clear covers the
-// attachment whatever the scissor.
-pass_packets::Fill fillOf(const Texture& target, const ClearWords& c, a6xx_tile_mode tile, uint32_t level, uint32_t slice) {
+// what a Clear fills of a target
+struct Area {
+    uint32_t w = ~0u, h = ~0u;
+};
+Area areaOf(const RenderPass& pass) { return {pass.width != 0 ? pass.width : ~0u, pass.height != 0 ? pass.height : ~0u}; }
+
+// The fill between the pass begin and the draw state: the render area is the whole target, or what the pass says it is, as a
+// Metal Clear covers the attachment whatever the scissor.
+pass_packets::Fill fillOf(const Texture& target, const ClearWords& c, a6xx_tile_mode tile, uint32_t level, uint32_t slice, Area area) {
     const FormatInfo& f = target.info();
     const TextureLevel L = target.level(level);
     pass_packets::Fill p;
     p.to = surfaceOf(target, level, slice, colorFmt(f), f.swap, kindOf(f, f.srgb), tile);
     // (a multisample target is filled as the wider texture its memory is: every sample of every pixel the colour. A tiled
     // one -- a multisample depth -- whole rows of its pitch and its rows to 16: the fill is one value, so covering every
-    // byte of the layout is right however its tiles order the samples)
+    // byte of the layout is right however its tiles order the samples; and one cleared past a smaller render target of the pass's own)
     const bool wholeLayout = tile != TILE6_LINEAR && target.samples() > 1;
-    p.w = wholeLayout ? uint32_t(L.pitch / f.bytesPerPixel) : L.width * target.samples();
-    p.h = wholeLayout ? (L.height + 15) / 16 * 16 : L.height;
+    p.w = wholeLayout ? uint32_t(L.pitch / f.bytesPerPixel) : std::min(L.width, area.w) * target.samples();
+    p.h = wholeLayout ? (L.height + 15) / 16 * 16 : std::min(L.height, area.h);
     p.between = c.ifmt;
     std::copy(c.value, c.value + 4, p.value);
     return p;
 }
 
-void clearStream(pm4::Stream& stream, const Texture& target, const ClearWords& c, uint64_t ts, uint32_t level = 0, uint32_t slice = 0) {
-    pass_packets::fill(stream, fillOf(target, c, TILE6_LINEAR, level, slice), {ts, 0, kClearFlushValue, 0});
+void clearStream(pm4::Stream& stream, const Texture& target, const ClearWords& c, uint64_t ts, uint32_t level, uint32_t slice, Area area) {
+    pass_packets::fill(stream, fillOf(target, c, TILE6_LINEAR, level, slice, area), {ts, 0, kClearFlushValue, 0});
 }
 
 // A depth Clear: the same fill into the depth texture as Z32_FLOAT is cleared (r2d_clear_value's R2D_FLOAT32 branch:
 // the depth's float bits in SOLID_C0; the 2D engine sees FMT6_32_FLOAT, TILE6_3 as the image is laid out)
-void depthClearStream(pm4::Stream& stream, const Texture& depth, double clearDepth, uint64_t table, uint32_t level = 0, uint32_t slice = 0) {
+void depthClearStream(pm4::Stream& stream, const Texture& depth, double clearDepth, uint64_t table, uint32_t level, uint32_t slice, Area area) {
     ClearWords c{};
     c.ifmt = R2D_FLOAT32;
     c.value[0] = fui(clears::depth(clearDepth));
-    pass_packets::fill(stream, fillOf(depth, c, TILE6_3, level, slice),
+    pass_packets::fill(stream, fillOf(depth, c, TILE6_3, level, slice, area),
                        {table + kTableDepthClearFlushAt, table + kTableDepthClearDepthFlushAt, kDepthClearFlushValue, kDepthClearDepthFlushValue});
 }
 
 // A stencil Clear: the S8 plane filled as an 8-bit integer image (r2d_clear_value's S8_UINT branch: the value in
 // SOLID_C0, FMT6_8_UINT through R2D_INT8, TILE6_3 as the plane is laid out)
-void stencilClearStream(pm4::Stream& stream, const Texture& t, uint32_t value, uint64_t table) {
+void stencilClearStream(pm4::Stream& stream, const Texture& t, uint32_t value, uint64_t table, Area area) {
     // (a multisample plane is filled whole, as fillOf fills a multisample depth: every byte of its pitch, its rows to 16
     // -- one value, so however its tiles order the samples)
     const bool whole = t.samples() > 1;
@@ -195,7 +201,7 @@ void stencilClearStream(pm4::Stream& stream, const Texture& t, uint32_t value, u
     p.to.at = t.gpuAddress() + t.stencilOffset();
     p.to.format = FMT6_8_UINT, p.to.swap = WZYX, p.to.tile = TILE6_3, p.to.kind = pass_packets::kUint;
     p.to.pitch = uint32_t(t.stencilPitch());
-    p.w = whole ? uint32_t(t.stencilPitch()) : t.width(), p.h = whole ? (t.height() + 15) / 16 * 16 : t.height();
+    p.w = whole ? uint32_t(t.stencilPitch()) : std::min(t.width(), area.w), p.h = whole ? (t.height() + 15) / 16 * 16 : std::min(t.height(), area.h);
     p.between = R2D_INT8;
     p.value[0] = value & 0xffu;
     pass_packets::fill(stream, p, {table + kTableStencilClearFlushAt, table + kTableStencilClearDepthFlushAt, kStencilClearFlushValue, kStencilClearDepthFlushValue});
@@ -218,10 +224,10 @@ bool anyColorClear(const RenderPass& pass) {
 // (SKIP's bits kGmemClearDepthBit and kGmemClearStencilBit: cleared in the tiles instead, encodeGmem)
 void zsClears(pm4::Stream& stream, const RenderPass& pass, uint64_t table, uint32_t skip) {
     if (pass.depth != nullptr && pass.depthLoad == LoadAction::kClear && !((skip >> kGmemClearDepthBit) & 1)) {
-        depthClearStream(stream, *pass.depth, pass.clearDepth, table, pass.depthLevel, pass.depthSlice);
+        depthClearStream(stream, *pass.depth, pass.clearDepth, table, pass.depthLevel, pass.depthSlice, areaOf(pass));
     }
     if (pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear && !((skip >> kGmemClearStencilBit) & 1)) {
-        stencilClearStream(stream, *pass.stencil, pass.clearStencil, table);
+        stencilClearStream(stream, *pass.stencil, pass.clearStencil, table, areaOf(pass));
     }
 }
 
@@ -242,7 +248,7 @@ bool clearsOf(const RenderPass& pass, ClearWords out[kMaxColorOutputs], std::str
 void clearAll(pm4::Stream& stream, const RenderPass& pass, const ClearWords c[kMaxColorOutputs], uint64_t table, uint32_t skip) {
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         const Attachment a = attachmentOf(pass, i);
-        if (a.texture != nullptr && a.load == LoadAction::kClear && !((skip >> i) & 1)) clearStream(stream, *a.texture, c[i], clearFlushAt(table, i), a.level, a.slice);
+        if (a.texture != nullptr && a.load == LoadAction::kClear && !((skip >> i) & 1)) clearStream(stream, *a.texture, c[i], clearFlushAt(table, i), a.level, a.slice, areaOf(pass));
     }
 }
 

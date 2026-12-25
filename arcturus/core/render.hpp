@@ -299,6 +299,7 @@ struct ColorAttachment {
     // (Store: StoreAndMultisampleResolve) or not (DontCare: MultisampleResolve, which in a tile never writes them).
     const Texture* resolve = nullptr;
     uint32_t resolveLevel = 0;
+    uint32_t resolveSlice = 0;
 };
 
 struct RenderPass {
@@ -310,6 +311,10 @@ struct RenderPass {
     double clearColor[4] = {0, 0, 0, 0};         // MTLClearColor, RGBA whatever the format's memory order; whole numbers for an integer target
     const Texture* resolve = nullptr;            // attachment 0's resolveTexture and its level (ColorAttachment::resolve)
     uint32_t resolveLevel = 0;
+    uint32_t resolveSlice = 0;
+    // MTLRenderPassDescriptor's renderTargetWidth and -Height, 0: as far as the attachments go. Past them nothing is drawn, cleared
+    // with a draw to follow, or resolved: an M1 keeps what is there (to a tile's edge), and draws one corner of an atlas so
+    uint32_t width = 0, height = 0;
     // Colour attachments 1 to 7, each the size of attachment 0. One the FS writes ([[color(n)]]) is RB_MRT[n]; one it
     // does not write is only cleared when it asks for a Clear, and otherwise left as it is -- what Metal leaves for an
     // output the function does not write.

@@ -131,6 +131,7 @@ public:
     // the compressed textures among B's sampled ones made current (Texture::staging); a draw and a dispatch do it first
     bool freshen(const Bindings& b, const render::Options& options = {});
 private:
+    bool resolve(const RenderPass& pass, uint32_t i);
     bool blitInto(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
                   const render::Options& options);
     bool rows(const std::vector<render::Rows>& copies, uint32_t width, uint32_t height);   // a pass of the 2D engine's

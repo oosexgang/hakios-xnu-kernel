@@ -516,6 +516,10 @@ struct arcturus_engine_render_pass {
 	float depth_bias, depth_bias_slope, depth_bias_clamp, depth_bias_step;
 	int depth_clamp;                          /* -setDepthClipMode:, each draw reads it: MTLDepthClipModeClip 0, Clamp 1 */
 	int outlined;                             /* -setTriangleFillMode:, each draw reads it: MTLTriangleFillModeFill 0, Lines 1 */
+	unsigned resolve_slice[8];                /* the layer, face or plane of RESOLVE[i] it is resolved into */
+	/* MTLRenderPassDescriptor's renderTargetWidth and -Height, 0: as far as the attachments go. A pass that draws leaves
+	 * what lies past them alone; one that only clears clears it all, as on a Mac */
+	unsigned target_width, target_height;
 };
 
 /* One draw: PROGRAM over VERTEX_COUNT vertices from VERTEX_START, PRIMITIVE an MTLPrimitiveType (Point 0, Line 1,
@@ -599,10 +603,10 @@ int arcturus_engine_cb_blit(arcturus_engine_cb *cb, arcturus_engine_texture *fro
     unsigned dh, int linear);
 /* A depth attachment's resolve (MTLStoreActionMultisampleResolve): one depth out of each pixel's samples in FROM, a
  * multisample depth texture whose pass stored them, into slice TO_SLICE of level TO_LEVEL of TO, a depth texture of one
- * sample and that size. FILTER is an MTLMultisampleDepthResolveFilter: Sample0 0, Min 1, Max 2. It is a draw over the
- * window, a pass of its own. The stencil of either is left alone. -1 with the reason. */
+ * sample and that size: WIDTH x HEIGHT of it from the top left corner, 0 the whole of a side. FILTER is an
+ * MTLMultisampleDepthResolveFilter: Sample0 0, Min 1, Max 2. It is a draw over the window, a pass of its own. The stencil of either is left alone. -1 with the reason. */
 int arcturus_engine_cb_resolve_depth(arcturus_engine_cb *cb, arcturus_engine_texture *from, arcturus_engine_texture *to, unsigned to_level,
-    unsigned to_slice, unsigned filter);
+    unsigned to_slice, unsigned width, unsigned height, unsigned filter);
 /* arcturus_engine_cb_blit, texel for texel, out of FROM's slice FROM_SLICE into TO's slice TO_SLICE: an array's layer, a cube's face or a
  * 3D texture's plane, 0 of anything else. A depth texture's (one sample) is drawn into the other, and its stencil too. */
 int arcturus_engine_cb_copy_slice(arcturus_engine_cb *cb, arcturus_engine_texture *from, unsigned from_slice, unsigned from_level, unsigned sx,

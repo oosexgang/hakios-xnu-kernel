@@ -22,12 +22,12 @@ struct Attachment {
     const double* clearColor;
     uint32_t slice = 0;   // the layer, face or depth plane: its memory is that many slices on (Texture::sliceBytes)
     const Texture* resolve = nullptr;   // its resolveTexture and level (ColorAttachment::resolve)
-    uint32_t resolveLevel = 0;
+    uint32_t resolveLevel = 0, resolveSlice = 0;
 };
 inline Attachment attachmentOf(const RenderPass& p, uint32_t i) {
-    if (i == 0) return Attachment{p.color0, p.level, p.load, p.store, p.clearColor, p.slice, p.resolve, p.resolveLevel};
+    if (i == 0) return Attachment{p.color0, p.level, p.load, p.store, p.clearColor, p.slice, p.resolve, p.resolveLevel, p.resolveSlice};
     const ColorAttachment& c = p.more[i - 1];
-    return Attachment{c.texture, c.level, c.load, c.store, c.clearColor, c.slice, c.resolve, c.resolveLevel};
+    return Attachment{c.texture, c.level, c.load, c.store, c.clearColor, c.slice, c.resolve, c.resolveLevel, c.resolveSlice};
 }
 // the pass's window: the smallest of its attachments at their levels
 std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass);

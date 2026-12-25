@@ -44,6 +44,11 @@ tags yet, so the current work is one section.
   has it. A pass's attachments, and whether a stage gives the floats or the whole numbers its targets hold, are checked by one
   set of rules on Adreno, the processor and Vulkan. **Not seen on a phone yet.**
 
+- **A pass may draw into a corner of its textures.** `renderTargetWidth` and `renderTargetHeight` were read by nobody, and a pass that
+  draws one picture of an atlas cleared and drew over the others. What lies past them is left alone, as on a Mac. Samples are
+  resolved into any level, layer, face or plane, where only the first was served, and also in a pass that loads them and draws
+  nothing, which resolved nothing. **Not seen on a phone yet.**
+
 - **A shader reads its target from any layer, face or plane on Adreno.** A draw that did was refused unless it drew into the first; the
   processor and Vulkan had it. A target the pass does not have reads as zeros, where the draw was refused. **Not seen on a phone yet.**
 

@@ -66,12 +66,12 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
             // (or UBWC, as a store into one is), rows with room for the granules as below
             const Texture& r = *a.resolve;
             const FormatInfo& rf = r.info();
-            if (S == 1 || r.samples() != 1 || rf.fmt6 != f.fmt6 || rf.swap != f.swap || a.resolveLevel >= r.levels() ||
+            if (S == 1 || r.samples() != 1 || rf.fmt6 != f.fmt6 || rf.swap != f.swap || a.resolveLevel >= r.levels() || a.resolveSlice >= r.slices() ||
                 r.level(a.resolveLevel).width != W || r.level(a.resolveLevel).height != H) {
                 return refuse(why, which + ": its resolve is into a single-sample texture of its format and the window's size");
             }
             const TextureLevel RL = r.level(a.resolveLevel);
-            const uint64_t rstart = r.levelAddress(a.resolveLevel) - r.buffer()->gpuAddress();
+            const uint64_t rstart = r.levelAddress(a.resolveLevel) + a.resolveSlice * r.sliceBytes() - r.buffer()->gpuAddress();
             if (RL.pitch < uint64_t(alignUp(W, kGmemAlignW)) * rf.bytesPerPixel || RL.pitch % 64 != 0 ||
                 rstart + uint64_t(alignUp(H, kGmemAlignH)) * RL.pitch > r.buffer()->length()) {
                 return refuse(why, which + ": its resolve texture's rows have no room for the event blit's granules past the edge");

@@ -589,7 +589,7 @@ Refusal checkRust(const State& s) { return {arcturus_rs_copy_check(&s)}; }
 
 namespace pass_state {
 
-static_assert(sizeof(Attachment) == 52 && offsetof(Attachment, is) == 48 && sizeof(State) == 32 && offsetof(State, is) == 16 && sizeof(Window) == 12 && sizeof(Refusal) == 8 &&
+static_assert(sizeof(Attachment) == 52 && offsetof(Attachment, is) == 48 && sizeof(State) == 40 && offsetof(State, is) == 16 && sizeof(Window) == 12 && sizeof(Refusal) == 8 &&
                   Refusal::kStencilStore == 14 && kDepthAt == 8 && kTextureUsageRenderTarget == 4 && uint32_t(LoadAction::kClear) == 2 && uint32_t(StoreAction::kStore) == 1,
               "rust/src/pass_state.rs");
 

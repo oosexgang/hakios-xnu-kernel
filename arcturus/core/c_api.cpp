@@ -1995,10 +1995,11 @@ static RenderPass passOf(const struct arcturus_engine_render_pass* pass) {
     rp.stencilStore = StoreAction(pass->stencil_store_action);
     rp.clearStencil = pass->clear_stencil;
     rp.resolve = pass->resolve[0] != nullptr ? pass->resolve[0]->texture.get() : nullptr;
-    rp.resolveLevel = pass->resolve_level[0];
+    rp.resolveLevel = pass->resolve_level[0], rp.resolveSlice = pass->resolve_slice[0];
+    rp.width = pass->target_width, rp.height = pass->target_height;
     for (unsigned i = 0; i < kMaxColorOutputs - 1; i++) {
         rp.more[i].resolve = pass->resolve[i + 1] != nullptr ? pass->resolve[i + 1]->texture.get() : nullptr;
-        rp.more[i].resolveLevel = pass->resolve_level[i + 1];
+        rp.more[i].resolveLevel = pass->resolve_level[i + 1], rp.more[i].resolveSlice = pass->resolve_slice[i + 1];
     }
     return rp;
 }
@@ -2253,7 +2254,7 @@ int arcturus_engine_cb_draw2(arcturus_engine_cb* cb, arcturus_engine_program* p,
 }
 
 int arcturus_engine_cb_resolve_depth(arcturus_engine_cb* cb, arcturus_engine_texture* from, arcturus_engine_texture* to, unsigned toLevel, unsigned toSlice,
-                                  unsigned filter) {
+                                  unsigned width, unsigned height, unsigned filter) {
     const Texture &f = *from->texture, &t = *to->texture;
     if (!f.info().depth || !t.info().depth || f.samples() == 1 || t.samples() != 1) return failed("a depth resolve is from a multisample depth texture into one of one sample"), -1;
     if (filter > 2) return failed("depth resolve filter " + std::to_string(filter) + ": Sample0, Min and Max are the ones there are"), -1;
@@ -2265,6 +2266,7 @@ int arcturus_engine_cb_resolve_depth(arcturus_engine_cb* cb, arcturus_engine_tex
     if (p == nullptr) return -1;
     arcturus_engine_render_pass pass{};
     pass.depth = to, pass.depth_level = toLevel, pass.depth_slice = toSlice, pass.depth_store_action = 1;
+    pass.target_width = width, pass.target_height = height;
     pass.depth_state_set = 1, pass.depth_compare = 7, pass.depth_write = 1;
     const arcturus_engine_viewport whole{0, 0, double(f.width()), double(f.height()), 0, 1};
     return arcturus_engine_cb_draw2(cb, p, &pass, &whole, nullptr, 3, 0, 3, 1, nullptr, nullptr, 0, nullptr, nullptr, 0, &from, 1, nullptr, 0);

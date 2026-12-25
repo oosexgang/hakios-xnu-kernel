@@ -19,6 +19,12 @@
  * store averages the bin's samples into the resolveTexture and keeps the samples only for 3 -- Maps' 4x pass never
  * writes its 23 MB of samples -- and in sysmem the 2D engine resolves after the pass. Unknown (4) with a resolveTexture
  * is a Store, and the resolve the plug-in's copy at -endEncoding, until -setColorStoreAction: decides. */
+static unsigned
+hm_resolve_slice(MTLRenderPassColorAttachmentDescriptor *c)
+{
+	return (unsigned)([[c resolveTexture] textureType] == MTLTextureType3D ? [c resolveDepthPlane] : [c resolveSlice]);
+}
+
 static BOOL
 hm_store_of(MTLRenderPassColorAttachmentDescriptor *c, NSUInteger i, unsigned *store, char *why, size_t size, struct arcturus_engine_render_pass *pass)
 {
@@ -28,9 +34,9 @@ hm_store_of(MTLRenderPassColorAttachmentDescriptor *c, NSUInteger i, unsigned *s
 
 	if (r != nil || resolves) {
 		if (r == nil || ![r isKindOfClass:[ArcturusTexture class]] || [r sampleCount] != 1 || [t sampleCount] < 2 ||
-		    [c resolveSlice] != 0 || [c resolveDepthPlane] != 0 || [r width] != [t width] || [r height] != [t height]) {
+		    MAX(1u, [r width] >> MIN([c resolveLevel], 31u)) != [t width] || MAX(1u, [r height] >> MIN([c resolveLevel], 31u)) != [t height]) {
 			snprintf(why, size, "colour attachment %lu asks for a resolve (store action %lu) %s; a multisample attachment resolved into a "
-				 "texture of this device of one sample, its size, one slice, is what is served", (unsigned long)i, (unsigned long)a,
+				 "texture of this device of one sample, a level of its size, is what is served", (unsigned long)i, (unsigned long)a,
 				 r == nil ? "with no resolveTexture" : "of an attachment or into a texture that does not fit");
 			return NO;
 		}
@@ -40,6 +46,7 @@ hm_store_of(MTLRenderPassColorAttachmentDescriptor *c, NSUInteger i, unsigned *s
 	if (resolves && (hm_gmem_off() & 0x20000) == 0) {   /* (metal_gmem_off's 0x20000: resolved by the plug-in's copy, as before) */
 		pass->resolve[i] = [(ArcturusTexture *)r darwinTexture];
 		pass->resolve_level[i] = (unsigned)[c resolveLevel];
+		pass->resolve_slice[i] = hm_resolve_slice(c);
 	} else if (resolves) {
 		*store = (unsigned)MTLStoreActionStore;
 	}
@@ -91,13 +98,23 @@ hm_depth_resolve_take(struct hm_depth_resolve *r, MTLRenderPassDescriptor *d)
 	r->on = hm_depth_resolves([a storeAction], [a resolveTexture]);
 }
 
+/* how much of a pass's attachments is resolved after it: its render target, or the WHOLE of them where nothing was drawn and
+ * they were cleared, as an M1 has it; 0 is all of a side */
+static unsigned
+hm_resolved(unsigned target, unsigned side, BOOL whole)
+{
+	return whole || target == 0 ? side : MIN(target, side);
+}
+
 void
-hm_depth_resolve_do(const struct hm_depth_resolve *r, arcturus_engine_cb *cb)
+hm_depth_resolve_do(const struct hm_depth_resolve *r, const struct arcturus_engine_render_pass *pass, BOOL whole, arcturus_engine_cb *cb)
 {
 	if (!r->on || arcturus_engine_cb_error(cb)[0] != '\0') {
 		return;
 	}
-	if (arcturus_engine_cb_resolve_depth(cb, [r->from darwinTexture], [r->to darwinTexture], r->level, r->slice, r->filter) != 0) {
+	if (arcturus_engine_cb_resolve_depth(cb, [r->from darwinTexture], [r->to darwinTexture], r->level, r->slice,
+					  hm_resolved(pass->target_width, (unsigned)[r->from width], whole),
+					  hm_resolved(pass->target_height, (unsigned)[r->from height], whole), r->filter) != 0) {
 		hm_print("refused: the resolve of a depth attachment: %s\n", arcturus_engine_error());
 		arcturus_engine_cb_refuse(cb, arcturus_engine_error());
 	}
@@ -105,6 +122,42 @@ hm_depth_resolve_do(const struct hm_depth_resolve *r, arcturus_engine_cb *cb)
 
 void
 hm_depth_resolve_drop(struct hm_depth_resolve *r)
+{
+	[r->from release];
+	[r->to release];
+	memset(r, 0, sizeof(*r));
+}
+
+/* NO: C has nothing to resolve into */
+BOOL
+hm_color_resolve_take(struct hm_color_resolve *r, MTLRenderPassColorAttachmentDescriptor *c)
+{
+	if ([c texture] == nil || [c resolveTexture] == nil) {
+		return NO;
+	}
+	r->from = [(ArcturusTexture *)[c texture] retain];
+	r->to = [(ArcturusTexture *)[c resolveTexture] retain];
+	r->level = (unsigned)[c resolveLevel];
+	r->slice = hm_resolve_slice(c);
+	return YES;
+}
+
+/* (the copy closes the pass first, so it reads what the draws wrote) */
+void
+hm_color_resolve_do(const struct hm_color_resolve *r, NSUInteger i, const struct arcturus_engine_render_pass *pass, BOOL whole, arcturus_engine_cb *cb)
+{
+	if (arcturus_engine_cb_error(cb)[0] != '\0') {
+		return;
+	}
+	if (arcturus_engine_cb_copy_slice(cb, [r->from darwinTexture], 0, 0, 0, 0, hm_resolved(pass->target_width, (unsigned)[r->from width], whole),
+				       hm_resolved(pass->target_height, (unsigned)[r->from height], whole), [r->to darwinTexture], r->slice, r->level, 0, 0) != 0) {
+		hm_print("refused: the resolve of colour attachment %lu: %s\n", (unsigned long)i, arcturus_engine_error());
+		arcturus_engine_cb_refuse(cb, arcturus_engine_error());
+	}
+}
+
+void
+hm_color_resolve_drop(struct hm_color_resolve *r)
 {
 	[r->from release];
 	[r->to release];
@@ -213,10 +266,9 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pa
 		snprintf(why, size, "renderTargetArrayLength %lu (layered rendering); one layer is served", (unsigned long)[d renderTargetArrayLength]);
 		return NO;
 	}
-	if ([d defaultRasterSampleCount] > 1) {
-		snprintf(why, size, "defaultRasterSampleCount %lu; one sample is served", (unsigned long)[d defaultRasterSampleCount]);
-		return NO;
-	}
+	/* (defaultRasterSampleCount is of a pass with no attachment, which is refused below: with one, the texture's count is the pass's) */
+	pass->target_width = (unsigned)[d renderTargetWidth];
+	pass->target_height = (unsigned)[d renderTargetHeight];
 	if ([d rasterizationRateMap] != nil) {
 		snprintf(why, size, "a rasterization rate map is set (variable rate shading); not served");
 		return NO;

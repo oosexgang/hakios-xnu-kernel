@@ -31,10 +31,11 @@ struct State {
     };
     const Attachment* attachments;
     size_t count;
-    uint32_t is, stencilLoad, stencilStore, pad = 0;
+    uint32_t is, stencilLoad, stencilStore;
+    uint32_t width, height, pad = 0;   // of the pass's own render target, 0: as the attachments are
 };
 
-// What is drawn into: the smallest of the attachments, as Metal's render target is where they differ -- QuartzCore's variable blur draws
+// What is drawn into: the smallest of the attachments and of what the pass says itself, as Metal's render target is where they differ -- QuartzCore's variable blur draws
 // into a 576 x 80 target beside a 1152 x 160 one it does not write, and an M1 draws a 32 x 32 corner of a colour with a depth of 32 x 32
 struct Window {
     uint32_t width = 0, height = 0, samples = 0;

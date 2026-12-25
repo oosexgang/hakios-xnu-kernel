@@ -86,7 +86,9 @@ hm_mask_begin(const struct arcturus_engine_render_pass *pass, struct ca_paths_ma
 	if (!hm_paths_on() || (hm_gmem_off() & 256) != 0 || a->texture == NULL) {   /* (metal_gmem_off's 256: as metal_paths=0, to cycle) */
 		return;
 	}
-	const unsigned w = MAX(1u, arcturus_engine_texture_width(a->texture) >> a->level), h = MAX(1u, arcturus_engine_texture_height(a->texture) >> a->level);
+	unsigned w = MAX(1u, arcturus_engine_texture_width(a->texture) >> a->level), h = MAX(1u, arcturus_engine_texture_height(a->texture) >> a->level);
+	if (pass->target_width != 0) w = MIN(w, pass->target_width);
+	if (pass->target_height != 0) h = MIN(h, pass->target_height);
 	const BOOL cleared = a->load_action == 2 && a->clear_color[0] == 0;
 
 	ca_paths_begin(map, w, h, cleared);

@@ -262,13 +262,14 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
                  open_->pass.stencil == pass.stencil && !(pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear) &&
                  pass.load != LoadAction::kClear &&
                  !(pass.depth != nullptr && pass.depthLoad == LoadAction::kClear) && pass.store == open_->pass.store &&
-                 pass.depthStore == open_->pass.depthStore && pass.resolve == open_->pass.resolve && pass.resolveLevel == open_->pass.resolveLevel &&
+                 pass.depthStore == open_->pass.depthStore && pass.resolve == open_->pass.resolve && pass.resolveLevel == open_->pass.resolveLevel && pass.resolveSlice == open_->pass.resolveSlice &&
+                 pass.width == open_->pass.width && pass.height == open_->pass.height &&
                  std::memcmp(&open_->options, &options, sizeof options) == 0;
     for (uint32_t i = 0; joins && i < kMaxColorOutputs - 1; i++) {
         // (the attachments past 0 the same textures and stores, none asking for a Clear: the same pass)
         const ColorAttachment &a = pass.more[i], &b = open_->pass.more[i];
         joins = a.texture == b.texture && a.level == b.level && a.slice == b.slice && a.store == b.store && a.resolve == b.resolve &&
-                a.resolveLevel == b.resolveLevel && (a.texture == nullptr || a.load != LoadAction::kClear);
+                a.resolveLevel == b.resolveLevel && a.resolveSlice == b.resolveSlice && (a.texture == nullptr || a.load != LoadAction::kClear);
     }
     // GMEM is decided as a pass opens, before its first draw is encoded (a draw in a tile is encoded for the tile:
     // encodeInPass). A draw a tile cannot replay ends a GMEM pass and opens a sysmem one of its own.
@@ -1118,11 +1119,17 @@ void CommandBuffer::closePass(bool flushCache) {
         ccuSysmem_ = false;
     }
     for (uint32_t i = 0; !tiled && i < kMaxColorOutputs; i++) {
-        const render::Attachment a = render::attachmentOf(done, i);
-        if (a.texture == nullptr || a.resolve == nullptr) continue;
-        const uint32_t w = a.texture->level(a.level).width, h = a.texture->level(a.level).height;
-        if (!blit(*a.texture, a.level, render::BlitRect{0, 0, w, h}, *a.resolve, a.resolveLevel, render::BlitRect{0, 0, w, h}, false)) return;
+        if (!resolve(done, i)) return;
     }
+}
+
+// colour attachment I of a pass drawn or cleared in memory, into its resolveTexture where it has one
+bool CommandBuffer::resolve(const RenderPass& pass, uint32_t i) {
+    const render::Attachment a = render::attachmentOf(pass, i);
+    if (a.texture == nullptr || a.resolve == nullptr) return true;
+    const TextureLevel l = a.texture->level(a.level);
+    const uint32_t w = pass.width != 0 ? std::min(l.width, pass.width) : l.width, h = pass.height != 0 ? std::min(l.height, pass.height) : l.height;
+    return blit(*a.texture, a.level, render::BlitRect{0, 0, w, h}, *a.resolve, a.resolveLevel, render::BlitRect{0, 0, w, h, a.resolveSlice}, false);
 }
 
 /*
@@ -1202,7 +1209,10 @@ void CommandBuffer::retirePass() {
     sparePass_ = std::move(open_);
 }
 
-bool CommandBuffer::clear(const RenderPass& pass, const render::Options& options) {
+bool CommandBuffer::clear(const RenderPass& given, const render::Options& options) {
+    // (the whole of each attachment, whatever the pass says its render target is: so an M1 has it with nothing drawn)
+    RenderPass pass = given;
+    pass.width = pass.height = 0;
     if (status_ > kEnqueued) {
         return fail("clear after commit");
     }
@@ -1238,10 +1248,7 @@ bool CommandBuffer::clear(const RenderPass& pass, const render::Options& options
     useAttachments(pass);
     // (a pass that only clears resolves as one that draws: its samples, the clear colour, into the resolveTexture)
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-        const render::Attachment a = render::attachmentOf(pass, i);
-        if (a.texture == nullptr || a.resolve == nullptr) continue;
-        const uint32_t w = a.texture->level(a.level).width, h = a.texture->level(a.level).height;
-        if (!blit(*a.texture, a.level, render::BlitRect{0, 0, w, h}, *a.resolve, a.resolveLevel, render::BlitRect{0, 0, w, h}, false)) return false;
+        if (!resolve(pass, i)) return false;
     }
     return true;
 }

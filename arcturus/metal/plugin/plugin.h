@@ -754,6 +754,9 @@ hm_taken(struct hm_not_taken *n, enum hm_place place, NSUInteger index)
  * the store action asks for it */
 struct hm_depth_resolve { ArcturusTexture *from, *to; unsigned level, slice, filter; BOOL on; };
 
+/* a colour attachment's, copied after its pass where the pass does not resolve it itself */
+struct hm_color_resolve { ArcturusTexture *from, *to; unsigned level, slice; };
+
 /*
  * The render encoder: one colour attachment read off the pass descriptor at creation (Metal reads nothing of it
  * afterwards), the pipeline, viewport, scissor and per-stage buffer tables stored as the compute encoder stores its
@@ -765,8 +768,7 @@ struct hm_depth_resolve { ArcturusTexture *from, *to; unsigned level, slice, fil
 	arcturus_engine_cb *_sub;                      /* a parallel encoder's sub-encoder: its own core command buffer, which
 	                                             * the parallel encoder appends in creation order; NULL otherwise */
 	ArcturusTexture *_colorTexture;          /* colour attachment 0, retained until the encoder goes */
-	ArcturusTexture *_resolveFrom[8], *_resolveTo[8];   /* each colour attachment's samples and its resolveTexture, retained */
-	unsigned _resolveLevel[8];
+	struct hm_color_resolve _resolve[8];        /* each colour attachment's samples and its resolveTexture, retained */
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
 	struct hm_depth_resolve _depthResolve;
 	struct arcturus_engine_render_pass _pass;      /* its darwin texture, load and store actions, clear colour */
@@ -797,6 +799,7 @@ struct hm_depth_resolve { ArcturusTexture *from, *to; unsigned level, slice, fil
 	struct hm_not_taken _notTaken;              /* what it could not take: its draws are failed by it */
 	NSMutableIndexSet *_visibilityCounted;      /* the result words (offset / 8) a draw of this encoder has counted into */
 	struct ca_paths_map _mask;                  /* CoreAnimation's path mask: each band's columns where it may not be 0 */
+	BOOL _drew;                                 /* a draw of it was recorded: the pass resolves what it resolves itself */
 	BOOL _inPathDraw;                           /* -darwinPathDraw: is drawing (its draw is not judged again) */
 	BOOL _vsTexDirty;                           /* vertex textures/samplers need syncing to core before draw */
 }
@@ -1024,7 +1027,10 @@ extern unsigned hm_reuse_checked, hm_reuse_racing;
 /* render_pass.m */
 BOOL hm_read_render_pass(MTLRenderPassDescriptor *d, struct arcturus_engine_render_pass *pass, ArcturusTexture **texture, char *why, size_t size);
 void hm_depth_resolve_take(struct hm_depth_resolve *r, MTLRenderPassDescriptor *d);
-void hm_depth_resolve_do(const struct hm_depth_resolve *r, arcturus_engine_cb *cb);
+void hm_depth_resolve_do(const struct hm_depth_resolve *r, const struct arcturus_engine_render_pass *pass, BOOL whole, arcturus_engine_cb *cb);
+BOOL hm_color_resolve_take(struct hm_color_resolve *r, MTLRenderPassColorAttachmentDescriptor *c);
+void hm_color_resolve_do(const struct hm_color_resolve *r, NSUInteger i, const struct arcturus_engine_render_pass *pass, BOOL whole, arcturus_engine_cb *cb);
+void hm_color_resolve_drop(struct hm_color_resolve *r);
 void hm_depth_resolve_drop(struct hm_depth_resolve *r);
 BOOL hm_depth_resolves(MTLStoreAction action, id<MTLTexture> into);
 unsigned hm_depth_store(MTLStoreAction action, BOOL resolved);

@@ -149,6 +149,7 @@ bool Recorder::placeOf(const Buffer& b, uint64_t offset, Place* p, std::string* 
 
 Recorder::PassKey Recorder::keyOf(const RenderPass& pass) {
     PassKey k;
+    k.width = pass.width, k.height = pass.height;
     uint32_t at = 0;
     auto add = [&](const Texture* t, uint32_t level, uint32_t slice) {
         if (t != nullptr) k.texture[at] = t->resourceId(), k.level[at] = level, k.slice[at] = slice;
@@ -157,7 +158,7 @@ Recorder::PassKey Recorder::keyOf(const RenderPass& pass) {
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         const render::Attachment a = render::attachmentOf(pass, i);
         add(a.texture, a.level, a.slice);
-        add(a.resolve, a.resolveLevel, 0);
+        add(a.resolve, a.resolveLevel, a.resolveSlice);
     }
     add(pass.depth, pass.depthLevel, pass.depthSlice);
     add(pass.stencil, 0, 0);
@@ -207,7 +208,7 @@ bool Recorder::begin(const RenderPass& pass, uint32_t inputs, std::string* why) 
         p.samples = a.texture->samples();
         r.load = Load(uint32_t(a.load)), r.store = a.store == StoreAction::kStore;
         if (a.load == LoadAction::kClear) clears::colour(clears::channelsOf(a.texture->format()), a.clearColor, r.clear);
-        if (a.resolve != nullptr && !attach(*a.resolve, a.resolveLevel, 0, true, 0, &r.resolve)) return false;
+        if (a.resolve != nullptr && !attach(*a.resolve, a.resolveLevel, a.resolveSlice, true, 0, &r.resolve)) return false;
     }
     if (pass.depth != nullptr) {
         const Texture& t = *pass.depth;

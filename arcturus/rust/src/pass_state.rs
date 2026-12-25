@@ -44,6 +44,8 @@ pub struct State<'a> {
     pub is: u32,
     pub stencil_load: u32,
     pub stencil_store: u32,
+    pub width: u32,
+    pub height: u32,
     pub pad: u32,
 }
 const STENCIL: u32 = 1;
@@ -121,13 +123,14 @@ fn fault(a: &Attachment, samples: u32) -> Option<What> {
     }
 }
 
-/// The window of the pass, the smallest of its attachments, or why it may not be.
+/// The window of the pass, the smallest of its attachments and of what it says itself, or why it may not be.
 pub fn check(s: &State) -> Result<Window, Refusal> {
     let attachments = s.attachments.get();
     let (Some(first), Some(last)) = (attachments.first(), attachments.last()) else {
         return Err(Refusal { what: What::Nothing, at: 0 });
     };
-    let mut window = Window { width: u32::MAX, height: u32::MAX, samples: first.samples };
+    let given = |size: u32| if size == 0 { u32::MAX } else { size };
+    let mut window = Window { width: given(s.width), height: given(s.height), samples: first.samples };
     for a in attachments {
         if let Some(what) = fault(a, first.samples) {
             return Err(Refusal { what, at: a.at });

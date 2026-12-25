@@ -459,6 +459,7 @@ struct PassJob : tile::Pass {
     double clearColors[kMaxColorOutputs][4] = {};
     float clearDepth = 1;
     uint8_t clearStencil = 0;
+    uint32_t areaWidth = ~0u, areaHeight = ~0u;   // of what is cleared and resolved, where the pass says how much
     std::vector<std::unique_ptr<DrawJob>> draws;
     std::vector<Blit> resolves;
     bool stores = false;            // a stage of one of its draws writes memory other than its outputs
@@ -501,13 +502,18 @@ tile::Draw lookOf(const PassJob& p, const DrawJob& j) {
 }
 
 void PassJob::run() {
+    const auto within = [&](Target t) { return t.width = std::min(t.width, areaWidth), t.height = std::min(t.height, areaHeight), t; };
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-        if ((clears >> i & 1) && color[i].data != nullptr) clearColor(color[i], samples, clearColors[i]);
+        if ((clears >> i & 1) && color[i].data != nullptr) clearColor(within(color[i]), samples, clearColors[i]);
     }
     if ((clears >> 8 & 1) && depth.data != nullptr) {
-        fillRect(depth.data, depth.pitch, depth.width * samples, depth.height, reinterpret_cast<const uint8_t*>(&clearDepth), 4);
+        const Target t = within(depth);
+        fillRect(t.data, t.pitch, t.width * samples, t.height, reinterpret_cast<const uint8_t*>(&clearDepth), 4);
     }
-    if ((clears >> 9 & 1) && stencil.data != nullptr) fillRect(stencil.data, stencil.pitch, stencil.width * samples, stencil.height, &clearStencil, 1);
+    if ((clears >> 9 & 1) && stencil.data != nullptr) {
+        const Target t = within(stencil);
+        fillRect(t.data, t.pitch, t.width * samples, t.height, &clearStencil, 1);
+    }
 
     const uint32_t across = (width + kTile - 1) / kTile, down = (height + kTile - 1) / kTile;
     std::vector<std::vector<tile::Item>> bins(size_t(across) * down);
@@ -595,13 +601,13 @@ struct Recorder::State {
         uint32_t format, width, height;
         uint64_t pitch;
         const Texture* resolve;
-        uint32_t resolveLevel;
+        uint32_t resolveLevel, resolveSlice;
         bool operator==(const Place& o) const {
             return data == o.data && format == o.format && width == o.width && height == o.height && pitch == o.pitch && resolve == o.resolve &&
-                   resolveLevel == o.resolveLevel;
+                   resolveLevel == o.resolveLevel && resolveSlice == o.resolveSlice;
         }
-        static Place of(const Target& t, uint32_t format, const Texture* resolve = nullptr, uint32_t resolveLevel = 0) {
-            return Place{t.data, format, t.width, t.height, t.pitch, resolve, resolveLevel};
+        static Place of(const Target& t, uint32_t format, const Texture* resolve = nullptr, uint32_t resolveLevel = 0, uint32_t resolveSlice = 0) {
+            return Place{t.data, format, t.width, t.height, t.pitch, resolve, resolveLevel, resolveSlice};
         }
     } places[kMaxColorOutputs + 2] = {};
     std::unordered_multimap<const uint32_t*, std::shared_ptr<const Code>> codes;   // by where a program's words were: compared before one is believed
@@ -668,6 +674,8 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
     if (!pass_state::check(pass, false, &window, why)) return false;
     auto p = std::make_shared<PassJob>();
     p->width = window.width, p->height = window.height, p->samples = window.samples;
+    if (pass.width != 0) p->areaWidth = pass.width;
+    if (pass.height != 0) p->areaHeight = pass.height;
     auto served = [&](const Texture& t) {
         if (t.contents() == nullptr) return refuse(why, "an attachment whose memory is mapped nowhere in this process");
         return formatServed(t.format()) || refuse(why, std::string("a ") + t.info().name + " attachment: the processor has no code to write it");
@@ -678,14 +686,14 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
         if (a.texture == nullptr) continue;
         if (!served(*a.texture)) return false;
         p->color[i] = targetOf(*a.texture, a.level, a.slice);
-        at[i] = Place::of(p->color[i], uint32_t(a.texture->format()), a.resolve, a.resolveLevel);
+        at[i] = Place::of(p->color[i], uint32_t(a.texture->format()), a.resolve, a.resolveLevel, a.resolveSlice);
         if (a.load == LoadAction::kClear) {
             p->clears |= 1u << i;
             clears::colour(clears::channelsOf(a.texture->format()), a.clearColor, p->clearColors[i]);
         }
         if (a.resolve != nullptr) {
             Blit b;
-            const render::BlitRect from{0, 0, p->color[i].width, p->color[i].height, a.slice}, to{0, 0, from.w, from.h};
+            const render::BlitRect from{0, 0, std::min(p->color[i].width, p->areaWidth), std::min(p->color[i].height, p->areaHeight), a.slice}, to{0, 0, from.w, from.h, a.resolveSlice};
             if (!blitOf(*a.texture, a.level, from, *a.resolve, a.resolveLevel, to, false, 0, &b, why)) return false;
             p->resolves.push_back(b);
         }
@@ -800,7 +808,7 @@ bool Recorder::draw(const Program& program, const RenderPass& pass, const Draw& 
     std::shared_ptr<PassJob> p;
     State::Place at[kMaxColorOutputs + 2];
     if (!s_->begin(pass, &p, at, why)) return false;
-    const bool joins = s_->open != nullptr && p->clears == 0 && std::equal(at, at + kMaxColorOutputs + 2, s_->places);
+    const bool joins = s_->open != nullptr && p->clears == 0 && p->width == s_->open->width && p->height == s_->open->height && std::equal(at, at + kMaxColorOutputs + 2, s_->places);
     j->sx0 = window.drawn.x, j->sy0 = window.drawn.y, j->sx1 = window.drawn.x + window.drawn.width, j->sy1 = window.drawn.y + window.drawn.height;
     // --- what the stages read ---
     for (uint32_t i = 0; i < vs.numInputs; i++) {

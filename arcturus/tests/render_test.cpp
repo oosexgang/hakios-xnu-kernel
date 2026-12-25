@@ -7758,6 +7758,78 @@ TEST(a_multisample_pass_in_sysmem_is_resolved_after_it) {
     CHECK_EQ(pixelsNot(*out, 0xffbf8040u), 0u);
 }
 
+// A pass whose render target is smaller than its attachments (MTLRenderPassDescriptor's renderTargetWidth): its Clear, its draws and
+// its resolve go as far as it does and the rest stays -- and all of it is cleared where nothing is drawn, as on a Mac. What is
+// resolved lands in the slice asked for, by the 2D engine and out of the tiles alike
+TEST(a_pass_smaller_than_its_attachments_leaves_the_rest_of_them) {
+    Rig r;
+    TextureDesc desc;
+    desc.type = TextureType::k2DArray, desc.format = PixelFormat::kRGBA8Unorm, desc.width = desc.height = 64, desc.depth = 3;
+    desc.usage = kTextureUsageRead | kTextureUsageRenderTarget;
+    std::string why;
+    auto t = target(r);
+    auto ms = msTarget(r);
+    auto layers = Texture::make(*r.gpu, desc, &why);
+    CHECK(t != nullptr && ms != nullptr && layers != nullptr);
+    if (t == nullptr || ms == nullptr || layers == nullptr) return;
+    const uint32_t colour = 0xffbf8040u;
+    // the pixels of a slice that are not what is wanted: the colour in W x H of the corner, the canary past it
+    auto wrong = [&](const Texture& of, uint32_t slice, uint32_t W, uint32_t H) {
+        uint32_t off = 0;
+        for (uint32_t y = 0; y < 64; y++) {
+            for (uint32_t x = 0; x < 64; x++) {
+                const uint32_t want = x < W && y < H ? colour : 0xa5a5a5a5u;
+                off += memcmp(static_cast<const uint8_t*>(of.contents()) + slice * of.sliceBytes() + y * of.bytesPerRow() + x * 4ull, &want, 4) != 0;
+            }
+        }
+        return off;
+    };
+    auto ran = [&](CommandBuffer& cb) {
+        cb.commit();
+        cb.waitUntilCompleted();
+        if (cb.status() != CommandBuffer::kCompleted) std::printf("       %s | %s\n", cb.error().c_str(), r.fake->stats().lastFault.c_str());
+        return cb.status() == CommandBuffer::kCompleted && r.fake->stats().faults == 0;
+    };
+    RenderPass pass = clearPass(t.get(), 0.25, 0.5, 0.75, 1.0);
+    pass.width = 20, pass.height = 12;
+    std::memset(t->contents(), 0xa5, t->bytesPerRow() * 64);
+    auto drawn = r.queue->commandBuffer();
+    CHECK(drawn->draw(flatProgram(), pass, wholeDraw(), Bindings{}, Bindings{}));
+    CHECK(ran(*drawn));
+    CHECK_EQ(drawn->counts().gmemPasses, 0u);
+    CHECK_EQ(wrong(*t, 0, 20, 12), 0u);
+    auto cleared = r.queue->commandBuffer();
+    CHECK(cleared->clear(pass));
+    CHECK(ran(*cleared));
+    CHECK_EQ(wrong(*t, 0, 64, 64), 0u);
+    Program p = flatProgram();
+    p.samples = 4;
+    for (const uint32_t width : {0u, 24u}) {
+        RenderPass many = clearPass(ms.get(), 0.25, 0.5, 0.75, 1.0);
+        many.store = StoreAction::kDontCare, many.resolve = layers.get(), many.resolveSlice = 2, many.width = width;
+        std::memset(layers->contents(), 0xa5, 3 * layers->sliceBytes());
+        auto cb = r.queue->commandBuffer();
+        CHECK(cb->draw(p, many, wholeDraw(3), Bindings{}, Bindings{}));
+        CHECK(ran(*cb));
+        CHECK_EQ(cb->counts().gmemPasses, width == 0 ? 1u : 0u);
+        CHECK_EQ(wrong(*layers, 2, width == 0 ? 64 : width, 64), 0u);
+        CHECK_EQ(wrong(*layers, 0, 0, 0) + wrong(*layers, 1, 0, 0), 0u);
+    }
+    // a draw into the whole after one into a corner is another pass, and into another slice's resolve too
+    RenderPass load;
+    load.color0 = t.get(), load.width = 20;
+    auto cb = r.queue->commandBuffer();
+    render::Options sysmem;
+    sysmem.gmem = false;
+    CHECK(cb->draw(flatProgram(), load, wholeDraw(), Bindings{}, Bindings{}, sysmem));
+    CHECK(cb->draw(flatProgram(), load, wholeDraw(), Bindings{}, Bindings{}, sysmem));
+    CHECK_EQ(cb->counts().passes, 1u);
+    load.width = 0;
+    CHECK(cb->draw(flatProgram(), load, wholeDraw(), Bindings{}, Bindings{}, sysmem));
+    CHECK_EQ(cb->counts().passes, 2u);
+    CHECK(ran(*cb));
+}
+
 // A draw that reads the multisample target in a tile reads its bin: GMEM's layout, the bin's rows of all four samples
 // (16 bytes a pixel), the samples' count kept so that its sample is fetched as in memory; the depth's and the stencil's
 // bins in RB_DEPTH_BUFFER_BASE_GMEM and RB_STENCIL_BUFFER_BASE_GMEM

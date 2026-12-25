@@ -38,6 +38,7 @@ private:
     struct PassKey {
         uint64_t texture[2 * kMaxColorOutputs + 2] = {};
         uint32_t level[2 * kMaxColorOutputs + 2] = {}, slice[2 * kMaxColorOutputs + 2] = {};
+        uint32_t width = 0, height = 0;
         bool operator==(const PassKey& o) const { return memcmp(this, &o, sizeof o) == 0; }
     };
     static PassKey keyOf(const RenderPass& pass);

@@ -675,7 +675,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
     auto blitOf = [&](uint32_t i, bool resolving) {
         const Attachment a = attachmentOf(pass, i);
         const Texture& t = resolving ? *a.resolve : *a.texture;
-        const uint32_t level = resolving ? a.resolveLevel : a.level, slice = resolving ? 0 : a.slice;
+        const uint32_t level = resolving ? a.resolveLevel : a.level, slice = resolving ? a.resolveSlice : a.slice;
         const uint64_t base = t.levelAddress(level) + (slice != 0 ? uint64_t(slice) * t.sliceBytes() : 0);
         Blit b;
         b.info = t.samples() == 4 ? A6XX_RB_BLIT_DST_INFO_SAMPLES(MSAA_FOUR) : t.samples() == 2 ? A6XX_RB_BLIT_DST_INFO_SAMPLES(MSAA_TWO) : 0u;

@@ -41,7 +41,7 @@ State stateOf(const RenderPass& pass, bool adreno, Attachment room[kDepthAt + 1]
     }
     if (pass.depth != nullptr) room[count++] = describe(*pass.depth, kDepthAt, pass.depthLevel, pass.depthSlice, pass.depthLoad, pass.depthStore, adreno);
     const uint32_t is = pass.stencil == nullptr ? 0u : State::kStencil | (pass.stencil != pass.depth ? State::kApart : 0u);
-    return {room, count, is, uint32_t(pass.stencilLoad), uint32_t(pass.stencilStore)};
+    return {room, count, is, uint32_t(pass.stencilLoad), uint32_t(pass.stencilStore), pass.width, pass.height};
 }
 
 Refusal checkCpp(const State& s, Window* window) {
@@ -50,7 +50,7 @@ Refusal checkCpp(const State& s, Window* window) {
     constexpr uint32_t kColours = 1u << uint32_t(TextureType::k2D) | 1u << uint32_t(TextureType::k2DArray) | 1u << uint32_t(TextureType::k2DMultisample) |
                                   1u << uint32_t(TextureType::kCube) | 1u << uint32_t(TextureType::kCubeArray) | 1u << uint32_t(TextureType::k3D);
     if (s.count == 0) return {R::kNothing};
-    Window w{~0u, ~0u, s.attachments[0].samples};
+    Window w{s.width != 0 ? s.width : ~0u, s.height != 0 ? s.height : ~0u, s.attachments[0].samples};
     for (const A* a = s.attachments; a != s.attachments + s.count; a++) {
         const bool depth = a->at == kDepthAt;
         const auto no = [&](R::What what) { return R{what, a->at}; };

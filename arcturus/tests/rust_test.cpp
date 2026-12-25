@@ -769,7 +769,7 @@ TEST(rust_checks_a_pass_as_cpp_does) {
             a.load = one(60) ? upTo(5) : upTo(3), a.store = one(60) ? upTo(4) : upTo(2);
             a.is = (depth ? Attachment::kDepth : 0u) | (depth && !one(5) ? Attachment::kStencil : 0u) | (one(100) ? Attachment::kPastRegisters : 0u);
         }
-        const State s{room, count, (one(2) ? State::kStencil : 0u) | (one(10) ? State::kApart : 0u), one(20) ? upTo(5) : upTo(3), one(20) ? upTo(4) : upTo(2)};
+        const State s{room, count, (one(2) ? State::kStencil : 0u) | (one(10) ? State::kApart : 0u), one(20) ? upTo(5) : upTo(3), one(20) ? upTo(4) : upTo(2), one(2) ? 0 : upTo(300), one(2) ? 0 : upTo(300)};
         if (count == 0 && (s.is & State::kStencil) != 0) continue;
         Window a{}, b{};
         const Refusal x = checkCpp(s, &a), y = checkRust(s, &b);

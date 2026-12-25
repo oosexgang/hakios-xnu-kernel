@@ -2692,7 +2692,7 @@ mod tests {
         assert_eq!(size_of::<crate::dispatch_packets::Dispatch>(), 192);
         assert_eq!((size_of::<crate::stage_state::State>(), size_of::<crate::stage_state::Private>(), size_of::<crate::stage_state::Refusal>()), (116, 24, 56));
         assert_eq!(crate::stage_state::What::Prefetch as u32, 21);
-        assert_eq!((size_of::<crate::pass_state::Attachment>(), size_of::<crate::pass_state::State>(), size_of::<crate::pass_state::Window>()), (52, 32, 12));
+        assert_eq!((size_of::<crate::pass_state::Attachment>(), size_of::<crate::pass_state::State>(), size_of::<crate::pass_state::Window>()), (52, 40, 12));
         assert_eq!((size_of::<crate::pass_state::Refusal>(), crate::pass_state::What::StencilStore as u32), (8, 14));
         assert_eq!((size_of::<crate::copy_state::Side>(), size_of::<crate::copy_state::State>(), crate::copy_state::Refusal::Unmapped as u32), (60, 128, 15));
         assert_eq!((size_of::<crate::texture_state::Asked>(), size_of::<crate::texture_state::Bound>(), size_of::<crate::texture_state::Refusal>()), (11, 16, 56));

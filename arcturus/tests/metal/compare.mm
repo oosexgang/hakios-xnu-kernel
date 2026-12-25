@@ -494,6 +494,7 @@ struct Scene {
     uint32_t madeFor = 0;                        // not 0: the samples the pipeline says, other than the pass's
     uint32_t deep = 0;                           // not 0: the depth texture's own size, less than the colour's: what is drawn is that corner, and it alone compared
     MTLTextureType kind = MTLTextureType2D;      // another: it has six slices, and the fifth of them is drawn into
+    uint32_t area[2] = {0, 0};                   // the render target the pass says it has, past which the pictures stay; whole tiles of an M1, which clears those
     bool copyDepth = false;                      // the depth drawn copied: a part of it into another texture, and that into a buffer
 };
 
@@ -580,18 +581,20 @@ void draws(const Scene& x) {
         a.texture = into.metal, a.loadAction = MTLLoadActionClear, a.clearColor = MTLClearColorMake(0.1, 0.2, 0.3, 0.4), a.storeAction = MTLStoreActionStore;
         if (x.samples > 1) a.resolveTexture = out.back().metal, a.storeAction = MTLStoreActionMultisampleResolve, pass.resolve[k] = out.back().ours;
         const double clear[4] = {0.1, 0.2, 0.3, 0.4};
-        if (x.kind == MTLTextureType3D) a.depthPlane = slice;
-        else a.slice = slice;
+        const uint32_t drawn = x.samples > 1 ? 0 : slice;   // (what is resolved lands in the slice)
+        if (x.samples > 1) x.kind == MTLTextureType3D ? a.resolveDepthPlane = slice : a.resolveSlice = slice, pass.resolve_slice[k] = slice;
+        else x.kind == MTLTextureType3D ? a.depthPlane = slice : a.slice = slice;
         if (k == 0) {
-            pass.color0_slice = slice;
+            pass.color0_slice = drawn;
             pass.color0 = into.ours, pass.load_action = 2, pass.store_action = x.samples > 1 ? 0 : 1;
             memcpy(pass.clear_color, clear, sizeof clear);
         } else {
-            pass.more[k - 1].slice = slice;
+            pass.more[k - 1].slice = drawn;
             pass.more[k - 1].texture = into.ours, pass.more[k - 1].load_action = 2, pass.more[k - 1].store_action = x.samples > 1 ? 0 : 1;
             memcpy(pass.more[k - 1].clear_color, clear, sizeof clear);
         }
     }
+    rd.renderTargetWidth = pass.target_width = x.area[0], rd.renderTargetHeight = pass.target_height = x.area[1];
     id<MTLDepthStencilState> ds = nil;
     Image deep;                                  // the resolved depth, and the kernel that puts it into DEPTHS
     Kernel taken;
@@ -649,7 +652,7 @@ void draws(const Scene& x) {
     pass.winding = x.turned, pass.depth_clamp = x.clampDepth, pass.outlined = x.outlined;
     pass.depth_bias = x.bias[0], pass.depth_bias_slope = x.bias[1], pass.depth_bias_clamp = x.bias[2];
     const bool all = x.window[2] == 0;
-    const arcturus_engine_viewport vp{x.window[0], x.window[1], all ? x.size : x.window[2], all ? x.size : x.window[3], x.window[4], x.window[5]};
+    const arcturus_engine_viewport vp{x.window[0], x.window[1], all ? (x.area[0] != 0 ? x.area[0] : x.size) : x.window[2], all ? (x.area[1] != 0 ? x.area[1] : x.size) : x.window[3], x.window[4], x.window[5]};
     const arcturus_engine_scissor sc{x.scissor[0], x.scissor[1], x.scissor[2], x.scissor[3]};
     const uint32_t count = uint32_t(c.size()) - x.from;
     Both counted(nullptr, 16);
@@ -736,7 +739,7 @@ void draws(const Scene& x) {
             arcturus_engine_cb_copy_rows_in(mine, between.ours, 12, 4 * 53, 4 * 53 * 40, deep.ours, 0, 5, n - 45, 0, 50, 40, 1) != 0 ||
             arcturus_engine_cb_copy_rows_out(mine, depths.ours, 0, row, row * n, deep.ours, 0, 0, 0, 0, n, n, 1) != 0 ||
             arcturus_engine_cb_copy_rows_out(mine, depths.ours, rowsAt, row, row * 11, pass.depth, 0, n / 3, n / 3, 0, 21, 11, 1) != 0) return refused(x.name, "copy");
-    } else if (deep.metal != nil && (arcturus_engine_cb_resolve_depth(mine, pass.depth, deep.ours, 0, 0, unsigned(x.resolveDepth)) != 0 ||
+    } else if (deep.metal != nil && (arcturus_engine_cb_resolve_depth(mine, pass.depth, deep.ours, 0, 0, x.area[0], x.area[1], unsigned(x.resolveDepth)) != 0 ||
                               arcturus_engine_cb_dispatch_threads(mine, taken.ours, grid, group, &depths.ours, zero, 1, &deep.ours, 1, nullptr, 0) != 0)) return refused(x.name, "resolve");
     arcturus_engine_cb_commit(mine, nullptr, nullptr);
     arcturus_engine_cb_wait(mine);
@@ -753,6 +756,8 @@ void draws(const Scene& x) {
         std::string first;
         for (size_t i = 0; i < all; i++) {
             const float a = depths.a<float>()[i], b = depths.b<float>()[i];
+            // (past the pass's own target nothing is resolved, and what a new texture holds there is anybody's)
+            if ((x.area[0] != 0 && i % x.size >= x.area[0]) || (x.area[1] != 0 && i / x.size >= x.area[1])) continue;
             if (std::fabs(a - b) <= x.depthTolerance) continue;
             if (wrong++ < 3) first += " (" + std::to_string(i % x.size) + ", " + std::to_string(i / x.size) + ") Metal " + std::to_string(a) + ", here " + std::to_string(b);
         }
@@ -912,7 +917,16 @@ void pictures() {
         const std::string into = std::string("into-") + name, reads = std::string("reads-target-") + name;
         s = Scene{into.c_str(), "return in.color;"}; s.kind = kind, draws(s);
         s = Scene{reads.c_str(), "return float4(mix(there.rgb, in.color.bgr, 0.5f), 1);"}; s.kind = kind, s.tolerance = 6, draws(s);
+        const std::string resolves = std::string("resolves-into-") + name;
+        s = Scene{resolves.c_str(), "return in.color;"}; s.kind = kind, s.samples = 4, draws(s);
     }
+    s = Scene{"area", "return in.color;"}; s.area[0] = 128, s.area[1] = 64, draws(s);
+    s = Scene{"area-width", "return in.color;"}; s.area[0] = 64, draws(s);
+    s = Scene{"area-samples", "return in.color;"}; s.area[0] = 192, s.area[1] = 128, s.samples = 4, draws(s);
+    s = Scene{"area-window", "return in.color;"}; s.area[0] = 128, s.area[1] = 128, s.window[2] = s.window[3] = 240, draws(s);
+    s = Scene{"area-depth", "return in.color;"}; s.area[0] = 192, s.area[1] = 64, s.depth = MTLPixelFormatDepth32Float, draws(s);
+    s = Scene{"area-depth-resolved", "return in.color;"}; s.area[0] = s.area[1] = 128, s.samples = 4, s.depth = MTLPixelFormatDepth32Float, s.share = 0.02, s.tolerance = 3, s.resolveDepth = 1, draws(s);
+    s = Scene{"area-reads-target", "return float4(mix(there.rgb, in.color.bgr, 0.5f), 1);"}; s.area[0] = s.area[1] = 128, s.tolerance = 6, draws(s);
     s = Scene{"reads-target-samples", "return float4(mix(there.rgb, in.color.bgr, 0.5f), 1);"}; s.samples = 4, s.tolerance = 6, draws(s);
     s = Scene{"reads-targets", "Out o; o.a = float4(mix(beside.rgb, in.color.rgb, 0.5f), 1); o.b = float4(mix(there.bgr, in.color.gbr, 0.5f), 1); return o;", "struct Out { float4 a [[color(0)]]; float4 b [[color(1)]]; };", "Out"}; s.color = {"BGRA8Unorm", "RGBA16Float"}, s.tolerance = 6, draws(s);
     s = Scene{"samples-2", "return in.color;"}; s.samples = 2, s.share = 0.02, s.tolerance = 3, draws(s);

@@ -86,12 +86,9 @@
 		MTLRenderPassColorAttachmentDescriptor *c = [[descriptor colorAttachments] objectAtIndexedSubscript:i];
 		MTLStoreAction a = [c storeAction];
 
-		if (c == nil || [c texture] == nil || [c resolveTexture] == nil) {
+		if (c == nil || !hm_color_resolve_take(&_resolve[i], c)) {
 			continue;
 		}
-		_resolveFrom[i] = [(ArcturusTexture *)[c texture] retain];
-		_resolveTo[i] = [(ArcturusTexture *)[c resolveTexture] retain];
-		_resolveLevel[i] = (unsigned)[c resolveLevel];
 		/* (the pass resolves into it itself when the descriptor said so: hm_store_of gave the core its RESOLVE) */
 		_resolving[i] = _pass.resolve[i] == NULL &&
 				(a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown);
@@ -101,8 +98,7 @@
 - (void)dealloc
 {
 	for (unsigned i = 0; i < 8; i++) {
-		[_resolveFrom[i] release];
-		[_resolveTo[i] release];
+		hm_color_resolve_drop(&_resolve[i]);
 	}
 	hm_depth_resolve_drop(&_depthResolve);
 	[_colorTexture release];
@@ -563,7 +559,7 @@
 		return;
 	}
 	if ((action != MTLStoreActionStore && action != MTLStoreActionDontCare && action != MTLStoreActionUnknown && !resolves) ||
-	    (resolves && _resolveTo[index] == nil)) {
+	    (resolves && _resolve[index].to == nil)) {
 		hm_print("refused: colour store action %lu at %lu%s; Store, DontCare and a resolve into the pass's resolveTexture are served; the next "
 			 "draw is failed\n", (unsigned long)action, (unsigned long)index, resolves ? " with no resolveTexture" : "");
 		hm_not_taken(&_notTaken, HM_FOR_GOOD, 0, "colour store action %lu at %lu is not served", (unsigned long)action, (unsigned long)index);
@@ -891,6 +887,7 @@
 		return;
 	}
 	hm_spend_clears(&_pass);   /* the fills are recorded: the pass's later draws load what they left */
+	_drew = YES;
 }
 
 - (void)drawPrimitives:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count
@@ -1109,26 +1106,21 @@
 {
 	/* a Clear no draw spent: the pass still owes it (a pass that only clears is how many clients wipe a drawable) */
 	/* (not on a command buffer a refused draw already failed -- it holds an error before commit: its first sentence is the one that matters) */
-	if (hm_owes_clear(&_pass) && arcturus_engine_cb_error([self darwinCb])[0] == '\0' &&
-	    arcturus_engine_cb_clear([self darwinCb], &_pass) != 0) {
+	const BOOL owed = hm_owes_clear(&_pass);
+
+	if (owed && arcturus_engine_cb_error([self darwinCb])[0] == '\0' && arcturus_engine_cb_clear([self darwinCb], &_pass) != 0) {
 		hm_print("refused: a pass that only clears: %s\n", arcturus_engine_error());
 		arcturus_engine_cb_refuse([self darwinCb], arcturus_engine_error());
 	}
 	hm_spend_clears(&_pass);
-	/* the resolves, after the pass: each multisample attachment's samples into its resolveTexture, pixel for pixel (the
-	 * blit closes the pass first, so it reads what the draws wrote) */
+	/* the resolves, after the pass: each multisample attachment's samples into its resolveTexture, pixel for pixel. The core's own
+	 * are part of a pass, and one that loads and draws nothing never came to be: an M1 resolves what was loaded */
 	for (unsigned i = 0; i < 8; i++) {
-		if (!_resolving[i] || arcturus_engine_cb_error([self darwinCb])[0] != '\0') {
-			continue;
-		}
-		if (arcturus_engine_cb_blit([self darwinCb], [_resolveFrom[i] darwinTexture], 0, 0, 0, (unsigned)[_resolveFrom[i] width],
-					 (unsigned)[_resolveFrom[i] height], [_resolveTo[i] darwinTexture], _resolveLevel[i], 0, 0,
-					 (unsigned)[_resolveFrom[i] width], (unsigned)[_resolveFrom[i] height], 0) != 0) {
-			hm_print("refused: the resolve of colour attachment %u: %s\n", i, arcturus_engine_error());
-			arcturus_engine_cb_refuse([self darwinCb], arcturus_engine_error());
+		if (_resolving[i] || (_pass.resolve[i] != NULL && !_drew && !owed)) {
+			hm_color_resolve_do(&_resolve[i], i, &_pass, owed, [self darwinCb]);
 		}
 	}
-	hm_depth_resolve_do(&_depthResolve, [self darwinCb]);
+	hm_depth_resolve_do(&_depthResolve, &_pass, owed, [self darwinCb]);
 	/* the bindings were handed to arcturus-engine at each draw, which holds them until the GPU is done */
 	[_scratch release];
 	_scratch = nil;

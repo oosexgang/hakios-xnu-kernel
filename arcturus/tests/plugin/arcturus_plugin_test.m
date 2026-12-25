@@ -341,6 +341,94 @@ resolves(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	[flatDepth release];
 }
 
+/* the texel at X, Y of a level and a layer or plane of T */
+static uint32_t
+texel(id<MTLTexture> t, NSUInteger level, NSUInteger slice, NSUInteger x, NSUInteger y)
+{
+	const BOOL deep = [t textureType] == MTLTextureType3D;
+	uint32_t seen = 0;
+
+	[t getBytes:&seen bytesPerRow:256 bytesPerImage:256 fromRegion:MTLRegionMake3D(x, y, deep ? slice : 0, 1, 1, 1) mipmapLevel:level slice:deep ? 0 : slice];
+	return seen;
+}
+
+/* a pass into a corner of its samples, resolved into a level and a slice: loaded with nothing drawn, and cleared */
+static void
+resolves_into_parts(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:16 height:16 mipmapped:NO];
+	id<MTLTexture> samples, into[3];
+	static const char *const names[3] = {"layer", "plane", "mip level"};
+
+	d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+	d.textureType = MTLTextureType2DArray;
+	d.arrayLength = 3;
+	into[0] = [device newTextureWithDescriptor:d];
+	d.textureType = MTLTextureType3D;
+	d.arrayLength = 1;
+	d.depth = 3;
+	into[1] = [device newTextureWithDescriptor:d];
+	d.textureType = MTLTextureType2D;
+	d.depth = 1;
+	d.width = d.height = 32;
+	d.mipmapLevelCount = 2;
+	into[2] = [device newTextureWithDescriptor:d];
+	d.width = d.height = 16;
+	d.mipmapLevelCount = 1;
+	d.usage = MTLTextureUsageRenderTarget;
+	d.storageMode = MTLStorageModePrivate;
+	d.textureType = MTLTextureType2DMultisample;
+	d.sampleCount = 4;
+	samples = [device newTextureWithDescriptor:d];
+	for (int way = 0; way < 6; way++) {
+		const int k = way % 3, parallel = way / 3;
+		const NSUInteger level = k == 2, slice = k == 2 ? 0 : 2;
+		id<MTLTexture> to = into[k];
+		__block int step;
+		uint32_t zero[1024] = { 0 };
+		char what[128];
+		MTLCommandBufferStatus (^pass)(void) = ^{
+			return run(queue, ^(id<MTLCommandBuffer> cb) {
+				MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
+				MTLRenderPassColorAttachmentDescriptor *c = p.colorAttachments[0];
+
+				c.texture = samples;
+				c.loadAction = step == 1 ? MTLLoadActionLoad : MTLLoadActionClear;
+				c.clearColor = step == 0 ? MTLClearColorMake(1, 0, 0, 1) : MTLClearColorMake(0, 1, 0, 1);
+				c.storeAction = MTLStoreActionStore;
+				if (step > 0) {
+					c.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+					c.resolveTexture = to;
+					c.resolveLevel = level;
+					if (k == 1) c.resolveDepthPlane = slice;
+					else c.resolveSlice = slice;
+					p.renderTargetWidth = 8;
+					p.renderTargetHeight = 4;
+					p.defaultRasterSampleCount = 4;
+				}
+				id<MTLCommandEncoder> e = parallel ? (id)[cb parallelRenderCommandEncoderWithDescriptor:p] : (id)[cb renderCommandEncoderWithDescriptor:p];
+				[e endEncoding];
+			});
+		};
+
+		[to replaceRegion:MTLRegionMake3D(0, 0, k == 1 ? slice : 0, 16, 16, 1) mipmapLevel:level slice:k == 0 ? slice : 0 withBytes:zero bytesPerRow:64 bytesPerImage:1024];
+		[to replaceRegion:MTLRegionMake3D(0, 0, 0, 16, 16, 1) mipmapLevel:0 slice:0 withBytes:zero bytesPerRow:64 bytesPerImage:1024];
+		step = 0;
+		BOOL ended = pass() == MTLCommandBufferStatusCompleted;
+		step = 1;
+		ended = pass() == MTLCommandBufferStatusCompleted && ended;
+		snprintf(what, sizeof(what), "a corner of loaded samples is resolved into a %s%s", names[k], parallel ? ", by a parallel pass" : "");
+		check(what, ended && texel(to, level, slice, 0, 0) == 0xff0000ffu && texel(to, level, slice, 7, 3) == 0xff0000ffu &&
+		    texel(to, level, slice, 8, 0) == 0 && texel(to, level, slice, 0, 4) == 0 && texel(to, 0, 0, 0, 0) == 0);
+		step = 2;
+		ended = pass() == MTLCommandBufferStatusCompleted;
+		check("... and the whole of them, where it only clears", ended && texel(to, level, slice, 0, 0) == 0xff00ff00u &&
+		    texel(to, level, slice, 15, 15) == 0xff00ff00u && texel(to, 0, 0, 0, 0) == 0);
+	}
+	for (int i = 0; i < 3; i++) [into[i] release];
+	[samples release];
+}
+
 /* views, and textures over a surface */
 static void
 views(id<MTLDevice> device, id<MTLCommandQueue> queue)
@@ -1003,6 +1091,7 @@ main(void)
 		pictures(device, queue);
 		slices(device, queue);
 		resolves(device, queue);
+		resolves_into_parts(device, queue);
 		views(device, queue);
 		samplers(device);
 		argument_buffers(device);
