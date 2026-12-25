@@ -7986,3 +7986,87 @@ TEST(a_load_of_what_a_pass_in_tiles_left_undefined_loads_nothing) {
         CHECK_EQ(r.fake->stats().faults, 0u);
     }
 }
+
+// A draw said to cover the window (CommandBuffer::setCovers) leaves out the draws of its pass before it, and only where it
+// replaces what they did: not when it blends, not when its viewport is smaller, not in the next pass, and once for each saying.
+TEST(draws_hidden_by_a_covering_one_are_left_out) {
+    enum Kind { kPlain, kNotSaid, kBlends, kSmaller, kNextPass, kSaidBefore, kKinds };
+    for (const bool tiles : {false, true}) {
+        for (int kind = 0; kind < kKinds; kind++) {
+            Rig r;
+            auto t = target(r, 256, 256, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+            auto other = target(r, 256, 256, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+            RenderPass a, b;
+            a.color0 = t.get();
+            b.color0 = other.get();
+            const Program plain = flatProgram();
+            Program last = flatProgram();
+            last.blend.enabled = kind == kBlends;
+            Draw whole = wholeDraw(6, 256, 256), d = whole;
+            if (kind == kSmaller) d.viewport = Viewport{0, 0, 255, 256, 0, 1};
+            auto cb = r.queue->commandBuffer();
+            cb->setGmem(tiles);
+            for (int i = 0; i < 3; i++) {
+                if (kind == kSaidBefore && i == 0) cb->setCovers();   // (nothing before it: and the saying is spent)
+                CHECK(cb->draw(plain, a, whole, Bindings{}, Bindings{}, {}));
+            }
+            if (kind != kNotSaid && kind != kSaidBefore) cb->setCovers();
+            CHECK(cb->draw(last, kind == kNextPass ? b : a, d, Bindings{}, Bindings{}, {}));
+            CHECK(cb->draw(plain, kind == kNextPass ? b : a, whole, Bindings{}, Bindings{}, {}));
+            CHECK_EQ(cb->hiddenDraws(), kind == kPlain ? 3u : 0u);
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            CHECK_EQ(r.fake->stats().faults, 0u);
+            if (!tiles) CHECK_EQ(r.fake->stats().draws, kind == kPlain ? 2u : 5u);
+        }
+    }
+}
+
+// A render target out of the pool holds what the memory's last owner left until something may see it: a pass that begins with
+// a clear or with DontCare spares it the zeros, and a pass that loads it, a copy, a draw that samples it and the processor all
+// find zeros, as in memory new from the driver.
+TEST(a_target_from_the_pool_is_zeroed_where_it_is_seen) {
+    enum Use { kClear, kDontCare, kLoad, kSampled, kCopied, kLooked, kUses };
+    for (int how = 0; how < kUses; how++) {
+        Rig r;
+        r.gpu->setPoolEnabled(true);
+        auto make = [&] { return target(r, 256, 256, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm); };
+        uint32_t handle = 0;
+        {
+            auto old = make();
+            handle = old->buffer()->bo().handle();
+            CHECK(!old->buffer()->unzeroed());   // (the driver's own)
+            std::memset(old->contents(), 0xab, 256 * 256 * 4);
+        }
+        auto other = target(r, 64, 64, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+        auto t = make();
+        CHECK_EQ(t->buffer()->bo().handle(), handle);
+        CHECK(t->buffer()->unzeroed());
+        const auto* p = static_cast<const uint8_t*>(t->buffer()->bo().cpu());
+        CHECK_EQ(p[0], 0xabu);
+        auto cb = r.queue->commandBuffer();
+        RenderPass a;
+        Bindings fsb;
+        Sampler smp = nearestClamp();
+        a.color0 = how == kSampled ? other.get() : t.get();
+        a.load = how == kClear ? LoadAction::kClear : how == kDontCare ? LoadAction::kDontCare : LoadAction::kLoad;
+        if (how == kSampled) {
+            fsb.textures = {t.get()};
+            fsb.samplers = {&smp};
+            CHECK(cb->draw(texProgram(), a, wholeDraw(6, 64, 64), Bindings{}, fsb, {}));
+        } else if (how == kCopied) {
+            CHECK(cb->copy(*t->buffer(), 0, *other->buffer(), 0, 4096));
+        } else if (how == kLooked) {
+            CHECK(t->contents() != nullptr);
+        } else {
+            CHECK(cb->draw(flatProgram(), a, wholeDraw(6, 256, 256), Bindings{}, Bindings{}, {}));
+        }
+        CHECK(!t->buffer()->unzeroed());
+        CHECK_EQ(p[0], how == kClear || how == kDontCare ? 0xabu : 0u);
+        CHECK_EQ(p[256 * 256 * 4 - 1], how == kClear || how == kDontCare ? 0xabu : 0u);
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+    }
+}

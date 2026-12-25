@@ -797,6 +797,49 @@
 	return YES;
 }
 
+/* YES when a draw of six vertices is a rectangle of CoreAnimation's that covers the target (ca_quads.h), its pipeline one that
+ * does not blend. Boot-arg metal_hidden=0: never, and every layer is drawn whatever lies on it */
+- (BOOL)darwinCovers:(id)indexBuffer type:(MTLIndexType)type offset:(NSUInteger)offset start:(NSUInteger)start base:(NSInteger)base
+{
+	static int on = -1;
+	unsigned index[6], most = 0;
+
+	if (on < 0) {
+		on = hm_boot_arg_int("metal_hidden=", 1) != 0;
+	}
+	if (!on || [_pipeline darwinBlends] || _vsHighest < 3 || _pass.color0 == NULL || !ca_quads_reads(arcturus_engine_program_name([_pipeline darwinProgram]))) {
+		return NO;
+	}
+	if (indexBuffer != nil) {
+		arcturus_engine_buffer *from = [(ArcturusBuffer *)indexBuffer darwinBuffer];
+		const NSUInteger bytes = type == MTLIndexTypeUInt16 ? 2 : 4;
+		const uint8_t *at = (const uint8_t *)arcturus_engine_buffer_contents(from);
+
+		if (at == NULL || offset % bytes != 0 || offset > arcturus_engine_buffer_length(from) || arcturus_engine_buffer_length(from) - offset < 6 * bytes) {
+			return NO;
+		}
+		for (unsigned i = 0; i < 6; i++) {
+			const NSInteger v = base + (NSInteger)(bytes == 2 ? ((const uint16_t *)(at + offset))[i] : ((const uint32_t *)(at + offset))[i]);
+
+			if (v < 0 || v > 0xffff) {
+				return NO;
+			}
+			index[i] = (unsigned)v;
+		}
+	} else {
+		for (unsigned i = 0; i < 6; i++) index[i] = (unsigned)(start + i);
+	}
+	for (unsigned i = 0; i < 6; i++) most = MAX(most, index[i]);
+	arcturus_engine_buffer *vs[HM_MAX_BUFFERS];
+	for (unsigned i = 0; i < _vsHighest; i++) vs[i] = _vsBuffers[i] != nil ? [_vsBuffers[i] darwinBuffer] : NULL;
+	const float *m = hm_vs_bytes(vs, _vsOffsets, _vsHighest, 2, 64);
+	const uint8_t *vertices = hm_vs_bytes(vs, _vsOffsets, _vsHighest, 1, ((uint64_t)most + 1) * CA_QUADS_STRIDE);
+	const double w = arcturus_engine_texture_width(_pass.color0) >> _pass.color0_level, h = arcturus_engine_texture_height(_pass.color0) >> _pass.color0_level;
+	const struct ca_paths_viewport port = _hasViewport ? (struct ca_paths_viewport){_viewport.x, _viewport.y, _viewport.width, _viewport.height}
+							     : (struct ca_paths_viewport){0, 0, w, h};
+	return m != NULL && vertices != NULL && ca_quads_covers(vertices, index, m, &port, w, h) != 0;
+}
+
 - (void)darwinDrawOnce:(MTLPrimitiveType)primitive vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
 	   indexBuffer:(id)indexBuffer indexType:(MTLIndexType)indexType indexOffset:(NSUInteger)indexOffset baseVertex:(NSInteger)baseVertex
 	  baseInstance:(NSUInteger)baseInstance
@@ -865,7 +908,7 @@
 	if (hm_trace_draw([_pipeline darwinProgram], arcturus_engine_program_name([_pipeline darwinProgram]), &_pass, _fsTexPtr, _fsHighestTexture, (unsigned)primitive, 0)) {
 		return;
 	}
-	if (hm_luma_boost_left_out(arcturus_engine_program_name([_pipeline darwinProgram]))) {
+	if (hm_luma_boost_left_out(arcturus_engine_program_name([_pipeline darwinProgram])) || hm_skip_draw(++_drawNumber, &_pass)) {
 		return;
 	}
 	if (indexBuffer != nil && ![indexBuffer isKindOfClass:[ArcturusBuffer class]]) {
@@ -886,6 +929,10 @@
 			return;
 		}
 		arcturus_engine_cb_set_indirect(cb, [(ArcturusBuffer *)indirectArgs darwinBuffer], (uint64_t)indirectOffset);
+	}
+	if (count == 6 && _drawNumber > 1 && instances == 1 && indirectArgs == nil && primitive == MTLPrimitiveTypeTriangle &&
+	    [self darwinCovers:indexBuffer type:indexType offset:indexOffset start:start base:baseVertex]) {
+		arcturus_engine_cb_set_covers(cb);
 	}
 	const double coreBegan = hm_fps_on() ? hm_now() : 0;
 	if (indexBuffer != nil) {

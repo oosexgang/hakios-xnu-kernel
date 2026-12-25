@@ -437,7 +437,9 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
             refuse(why, "no UBWC layout for a " + n(desc.width) + " x " + n(desc.height) + " texture on this chip");
             return nullptr;
         }
-        std::shared_ptr<Buffer> buffer = newBuffer(gpu, l.size, why);
+        // (a render target's data is zeroed only if it is seen before it is drawn; its flags always, below)
+        const bool target = (desc.usage & kTextureUsageRenderTarget) != 0;
+        std::shared_ptr<Buffer> buffer = target ? newTarget(gpu, l.size, why) : newBuffer(gpu, l.size, why);
         if (buffer == nullptr) return nullptr;
         // The flag buffer zeroed before the GPU first reads or writes the texture. Gallium's freedreno clears the flags
         // of every UBWC resource it allocates before the first write (freedreno_resource.c:213-222, needs_ubwc_clear;
@@ -446,11 +448,11 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
         // was recycled". A Load of a target nothing has drawn yet reads these flags too. The processor writes the zeros
         // through the mapping, as nothing of the GPU's has touched the buffer
         const uint64_t data = fdl_surface_offset(&l, 0, 0);
-        if (buffer->contents() == nullptr || data > buffer->length()) {
+        if (buffer->bo().cpu() == nullptr || data > buffer->length()) {
             refuse(why, "a compressed texture's buffer is not mapped: its flag buffer cannot be cleared");
             return nullptr;
         }
-        memset(buffer->contents(), 0, data);
+        memset(buffer->bo().cpu(), 0, data);
         uint32_t bw = 0, bh = 0;
         fdl6_get_ubwc_blockwidth(&l, &bw, &bh);
         auto log2ceil = [](uint32_t v) { uint32_t r = 0; while ((1u << r) < v) r++; return r; };
@@ -469,7 +471,9 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
         return nullptr;
 #endif
     }
-    std::shared_ptr<Buffer> buffer = newBuffer(gpu, bytes, why);
+    // (a render target of one image, which a pass clears or draws whole: Buffer::settle)
+    const bool target = (desc.usage & kTextureUsageRenderTarget) != 0 && desc.type == TextureType::k2D && desc.mipLevels == 1 && !info->depth;
+    std::shared_ptr<Buffer> buffer = target ? newTarget(gpu, bytes, why) : newBuffer(gpu, bytes, why);
     if (buffer == nullptr) {
         return nullptr;
     }

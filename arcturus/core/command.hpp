@@ -22,6 +22,7 @@
 #include <string>
 #include <thread>
 #include <algorithm>
+#include <cstring>
 #include <unordered_map>
 #include <vector>
 
@@ -43,7 +44,10 @@ class Buffer {
 public:
     Buffer(std::unique_ptr<Bo> bo, uint64_t length) : bo_(std::move(bo)), length_(length) {}
     uint64_t length() const { return length_; }
-    void* contents() const { return bo_->cpu(); }
+    void* contents() const {
+        if (unzeroed()) settle();
+        return bo_->cpu();
+    }
     uint64_t gpuAddress() const { return bo_->gpuAddress(); }
     const Bo& bo() const { return *bo_; }
     Bo& bo() { return *bo_; }
@@ -56,15 +60,28 @@ public:
     bool gpuOnly() const { return gpuOnly_.load(std::memory_order_relaxed); }
     void setDiscarded(bool on) const { discarded_.store(on && gpuOnly(), std::memory_order_relaxed); }
     bool discarded() const { return discarded_.load(std::memory_order_relaxed); }
+    // Memory from the pool holds what its last owner left, where the driver's own is zeros. A render target's is zeroed only
+    // if something may see it before a pass has written it (settle: whatever reads or copies into it, the processor's look at
+    // it, a pass that loads it); a pass that begins with a clear or with DontCare spares it that (defined). The window
+    // server's intermediate surfaces are new every frame of an animation, up to 12 MB each: a sixth of its processor time
+    // was these zeros.
+    void setUnzeroed(bool on) const { unzeroed_.store(on, std::memory_order_relaxed); }
+    bool unzeroed() const { return unzeroed_.load(std::memory_order_relaxed); }
+    void settle() const {
+        if (unzeroed_.exchange(false, std::memory_order_acq_rel) && bo_->cpu() != nullptr) std::memset(bo_->cpu(), 0, size_t(bo_->size()));
+    }
+    void defined() const { setUnzeroed(false); }
 
 private:
     std::unique_ptr<Bo> bo_;
     uint64_t length_;
     std::atomic<bool> gpuOnly_{false};
-    mutable std::atomic<bool> discarded_{false};
+    mutable std::atomic<bool> discarded_{false}, unzeroed_{false};
 };
 
 std::shared_ptr<Buffer> newBuffer(Gpu& gpu, uint64_t length, std::string* why, bool zero = true);
+// ...for a render target of one level and one slice: zeroed when it has to be (Buffer::settle)
+std::shared_ptr<Buffer> newTarget(Gpu& gpu, uint64_t length, std::string* why);
 // the live Buffer whose memory holds GPU address ADDRESS, and *OFFSET its offset in it; nullptr when none does. An
 // argument buffer names a buffer member by the address it was encoded with (setBuffer:offset:atIndex:, or the
 // gpuAddress an application writes itself), and this is how the draw finds the Buffer to bind and keep.
@@ -252,6 +269,10 @@ public:
     // 22 ms in GMEM against 17 to 31 in sysmem, its passes of 45 to 49 draws 8 to 10 against 6 to 8, its light ones 5
     // against 0.13.
     void setGmemMinDraws(uint32_t draws) { gmemMinDraws_ = draws; }
+    // The next draw's triangles cover every pixel of its pass's window: who drew it knows its vertices, this engine does
+    // not. If the draw also replaces what it covers, the pass's draws before it are not made (command_render.cpp: hides).
+    void setCovers() { covers_ = true; }
+    uint32_t hiddenDraws() const { return hiddenDraws_; }
     void setGmemMaxTiles(uint32_t tiles) { gmemMaxTiles_ = tiles; }
     // what a pass weighs against that bar (tile_choice::weight)
     uint32_t gmemWeight(uint32_t draws, uint32_t fetches) const {
@@ -292,6 +313,8 @@ private:
     uint32_t gmemOff_ = 0;
     uint32_t staticsExclude_ = 0;
     uint32_t gmemMinDraws_ = 0;
+    bool covers_ = false;           // (setCovers: for the next draw alone)
+    uint32_t hiddenDraws_ = 0;      // how many draws were dropped as covered by a later one of their pass
     uint32_t gmemMaxTiles_ = 0;
     bool gmemBinning_ = false;
     bool nullFsTextures_ = false;
@@ -333,6 +356,7 @@ private:
                 dst.idx = idx;
             }
         }
+        if (b.unzeroed()) b.settle();
         if (write && b.discarded()) b.setDiscarded(false);   // (written: its contents defined again)
     }
     void clearCaches() {
@@ -404,6 +428,9 @@ private:
         bool nonStatic = false;     // a draw of the pass went into the groups by register: no static group after it (command_render.cpp)
         bool lastFetched = false;   // the last draw read its attachments (render::encodeInPass's AFTER_FETCH for the next)
         bool stores = false;        // a draw's stage writes device buffers or textures: a barrier ends the pass (barrier)
+        size_t from = 0;            // where the pass begins in STREAM_ (a pass in neither tiles nor both ways)
+        uint32_t drawn = 0;         // the attachments its draws so far may have written, as a mask, tiles or not
+        bool counted = false;       // a draw of it was counted (Draw::visibilityMode)
         bool wroteSsbo = false;     // a shader wrote via UCHE/stib (needs CACHE_FLUSH_TS on close even before commit)
     };
     void closePass(bool flushCache = false);

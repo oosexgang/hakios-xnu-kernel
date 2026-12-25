@@ -59,7 +59,7 @@ compile() {	# SOURCE: into its object, by its language; what does not compile fa
 }
 objects=()
 pids=()
-for source in $(make -s --no-print-directory sources) metal/plugin/*.m metal/ca_paths.c tests/plugin/arcturus_plugin_test.m; do
+for source in $(make -s --no-print-directory sources) metal/plugin/*.m metal/ca_paths.c metal/ca_quads.c tests/plugin/arcturus_plugin_test.m; do
 	compile "$source" &
 	pids+=($!)
 	objects+=("$(object "$source")")

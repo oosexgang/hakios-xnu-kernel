@@ -19,6 +19,16 @@ hm_timeline_on(void)
 	return on != 0;
 }
 
+/* whether a texture made is still said: the first 200 are. CoreAnimation makes a hundred a second for its passes, and in the
+ * megabyte that is kept of a run's log they left no room for the buffers. */
+BOOL
+hm_timeline_texture(void)
+{
+	static unsigned said;
+
+	return hm_timeline_on() && __atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 200;
+}
+
 void
 hm_timeline(double created, double committed, double completed, double gpu)
 {

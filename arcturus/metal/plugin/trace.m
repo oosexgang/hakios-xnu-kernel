@@ -117,6 +117,51 @@ hm_luma_boost_left_out(const char *program)
 	return !keep;
 }
 
+/*
+ * YES when draw NUMBER, from 1 on, of a pass of a megapixel or more is to be left out: boot-arg
+ * metal_skip_draws=A-B,A-B,...@SECONDS, each of up to 8 ranges in turn, SECONDS (12 when not given) each -- wrong pictures, and
+ * what the draws of a range cost a pass drawn in tiles, where no draw can be timed by itself. 0-0 leaves none out.
+ */
+BOOL
+hm_skip_draw(unsigned number, const struct arcturus_engine_render_pass *pass)
+{
+	static int count = -1;
+	static unsigned range[8][2], shown = ~0u;
+	static double seconds = 12, start;
+
+	if (count < 0) {
+		char val[128] = "";
+		int n = 0;
+
+		if (hm_boot_arg_value("metal_skip_draws=", val, sizeof(val))) {
+			const char *at = val;
+
+			while (n < 8 && sscanf(at, "%u-%u", &range[n][0], &range[n][1]) == 2) {
+				n++;
+				at += strcspn(at, ",@");
+				if (*at != ',') {
+					break;
+				}
+				at++;
+			}
+			at = strchr(val, '@');
+			seconds = at != NULL && atoi(at + 1) > 0 ? atoi(at + 1) : 12;
+			start = hm_now();
+		}
+		count = n;
+	}
+	if (count == 0 || pass->color0 == NULL ||
+	    (uint64_t)arcturus_engine_texture_width(pass->color0) * arcturus_engine_texture_height(pass->color0) < 1000000) {
+		return NO;
+	}
+	const unsigned turn = (unsigned)((hm_now() - start) / seconds), at = turn % (unsigned)count;
+	if (turn != shown) {
+		shown = turn;
+		hm_print("metal_skip_draws: turn %u: draws %u to %u left out from now on\n", turn + 1, range[at][0], range[at][1]);
+	}
+	return number >= range[at][0] && number <= range[at][1];
+}
+
 /* what BUFFER holds from OFFSET on: nothing when the offset is past its end */
 static uint64_t
 hm_room(arcturus_engine_buffer *buffer, uint64_t offset)
@@ -195,7 +240,17 @@ hm_geom(const char *program, arcturus_engine_buffer *const *vs, const uint64_t *
 	if (known) {
 		hm_print("geom: %s %u vertices x %u instances: %.0f pixels (%.2f screens)\n", program, vertices, instances, pixels, pixels / (W * H));
 	} else {
-		hm_print("geom: %s %u vertices x %u instances\n", program, vertices, instances);
+		hm_print("geom: %s %u vertices x %u instances, into %.0fx%.0f\n", program, vertices, instances, W, H);
+		/* (CoreAnimation's rectangles: what the buffers its vertex stage reads begin with) */
+		for (unsigned i = 0; i < count && vertices <= 6 && W * H >= 1000000; i++) {
+			if (vs[i] == NULL) continue;
+			const float *f = (const float *)((const uint8_t *)arcturus_engine_buffer_contents(vs[i]) + offsets[i]);
+			const unsigned n = (unsigned)MIN(hm_room(vs[i], offsets[i]) / 4, 48);
+			char line[600] = "";
+			size_t used = 0;
+			for (unsigned k = 0; k < n && used + 14 < sizeof(line); k++) used += (size_t)snprintf(line + used, sizeof(line) - used, " %.4g", (double)f[k]);
+			hm_print("geom:   buffer %u:%s\n", i, line);
+		}
 	}
 }
 

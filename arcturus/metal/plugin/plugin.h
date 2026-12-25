@@ -113,6 +113,7 @@
 
 #include "arcturus-engine/arcturus_engine.h"
 #include "../ca_paths.h"
+#include "../ca_quads.h"
 
 #pragma GCC visibility push(hidden)
 
@@ -598,6 +599,7 @@ hm_clamped(id sampler, float from, float to)
 	unsigned _pathRole, _pathShift;
 	BOOL _pathKeepsOnZero;   /* path_blit: its colour times a coverage of 0 leaves the attachments as they were */
 	BOOL _pathZeroes;        /* path_blit, path_clear: it writes the mask, unblended: 0 wherever it draws */
+	BOOL _blends;            /* into colour attachment 0 */
 	unsigned _colorWrites;   /* the colour attachments it writes (arcturus_engine_program_color_writes) */
 }
 - (instancetype)initWithDarwinDevice:(ArcturusDevice *)device program:(arcturus_engine_program *)program
@@ -608,6 +610,7 @@ hm_clamped(id sampler, float from, float to)
 - (BOOL)darwinPathKeepsOnZero;
 - (BOOL)darwinPathZeroes;
 - (unsigned)darwinColorWrites;
+- (BOOL)darwinBlends;       /* into colour attachment 0 */
 - (void)darwinKeepFragment:(NSData *)air constants:(const arcturus_engine_constant *)constants count:(unsigned)count;
 - (arcturus_engine_program *)darwinProgramFor:(arcturus_engine_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count;
 - (void)darwinSpecSaid:(unsigned)why;
@@ -774,6 +777,7 @@ struct hm_color_resolve { ArcturusTexture *from, *to; unsigned level, slice; };
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
 	struct hm_depth_resolve _depthResolve, _stencilResolve;
 	struct arcturus_engine_render_pass _pass;      /* its darwin texture, load and store actions, clear colour */
+	unsigned _drawNumber;                          /* (metal_skip_draws) of its draws so far */
 	ArcturusRenderPipelineState *_pipeline;
 	struct arcturus_engine_viewport _viewport;
 	struct arcturus_engine_scissor _scissor;
@@ -1073,6 +1077,7 @@ void hm_sample_report(void);
 
 /* timeline.m */
 BOOL hm_timeline_on(void); /* metal_fps=timeline */
+BOOL hm_timeline_texture(void);
 void hm_timeline(double created, double committed, double completed, double gpu);
 
 /* path_mask.m */
@@ -1098,6 +1103,7 @@ void hm_note_constants(const void *program, NSString *constants);
 BOOL hm_tracing(void);
 void hm_dump_config(const char *program, arcturus_engine_buffer *const *buffers, const uint64_t *offsets, unsigned count);
 BOOL hm_luma_boost_left_out(const char *program);
+BOOL hm_skip_draw(unsigned number, const struct arcturus_engine_render_pass *pass);
 void hm_geom(const char *program, arcturus_engine_buffer *const *vs, const uint64_t *offsets, unsigned count, unsigned vertices, unsigned instances,
 	unsigned baseInstance, const struct arcturus_engine_render_pass *pass);
 BOOL hm_trace_draw(const void *which, const char *program, const struct arcturus_engine_render_pass *pass, arcturus_engine_texture *const *textures, unsigned count,

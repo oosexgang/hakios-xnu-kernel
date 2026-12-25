@@ -672,6 +672,10 @@ void arcturus_engine_cb_set_gmem_off(arcturus_engine_cb *cb, unsigned bits);
 void arcturus_engine_cb_set_gmem_tuned(arcturus_engine_cb *cb, int on);
 /* GMEM only for a pass whose like had at least DRAWS draws the last time (CommandBuffer::setGmemMinDraws); 0: off */
 void arcturus_engine_cb_set_gmem_min_draws(arcturus_engine_cb *cb, unsigned draws);
+/* the next draw's triangles cover every pixel of its pass (CommandBuffer::setCovers): if it replaces what it covers, the
+ * pass's draws before it are left out; and how many were, in CB so far */
+void arcturus_engine_cb_set_covers(arcturus_engine_cb *cb);
+unsigned arcturus_engine_cb_hidden_draws(arcturus_engine_cb *cb);
 /* GMEM only when a single-sample pass spans at most TILES tiles (CommandBuffer::setGmemMaxTiles); 0: no limit */
 void arcturus_engine_cb_set_gmem_max_tiles(arcturus_engine_cb *cb, unsigned tiles);
 /* CB's GMEM passes binned by the hardware first, each tile drawing only the draws that reach it (CommandBuffer::setGmemBinning) */

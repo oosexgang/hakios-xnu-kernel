@@ -55,7 +55,13 @@ std::shared_ptr<Buffer> bufferAt(uint64_t address, uint64_t* offset) {
 std::atomic<uint32_t> gBuffersMade{0}, gBuffersReused{0};
 std::atomic<uint64_t> gBytesMade{0};
 
-std::shared_ptr<Buffer> newBuffer(Gpu& gpu, uint64_t length, std::string* why, bool zero) {
+static std::shared_ptr<Buffer> bufferOf(Gpu& gpu, uint64_t length, std::string* why, bool zero, bool later);
+
+std::shared_ptr<Buffer> newBuffer(Gpu& gpu, uint64_t length, std::string* why, bool zero) { return bufferOf(gpu, length, why, zero, false); }
+std::shared_ptr<Buffer> newTarget(Gpu& gpu, uint64_t length, std::string* why) { return bufferOf(gpu, length, why, false, true); }
+
+// (LATER: not zeroed now, but before it is seen)
+static std::shared_ptr<Buffer> bufferOf(Gpu& gpu, uint64_t length, std::string* why, bool zero, bool later) {
     int error = 0;
     bool reused = false;
     std::unique_ptr<Bo> bo = gpu.newBo(length, kBoWriteCombined, &error, zero, &reused);
@@ -74,7 +80,9 @@ std::shared_ptr<Buffer> newBuffer(Gpu& gpu, uint64_t length, std::string* why, b
         gBuffersMade++;
         gBytesMade += length;
     }
-    return addressed(new Buffer(std::move(bo), length));
+    Buffer* b = new Buffer(std::move(bo), length);
+    b->setUnzeroed(later && reused);
+    return addressed(b);
 }
 
 namespace {

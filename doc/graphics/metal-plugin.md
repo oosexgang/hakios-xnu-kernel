@@ -147,6 +147,13 @@ What made the frames faster, in the order it was found (each commit has its meas
    the plug-in opened the surface's buffer in the kernel and closed it after the frame, and the close waited for
    the GPU's lock with the next frame's wrap waiting behind it. The last four surface buffers are kept now
    (found with `waitstack=1`: the render thread's waits, sampled in backboardd).
+7. **Nothing drawn that is covered whole.** An Apple GPU shades only the nearest opaque layer of a pixel; an Adreno
+   shades every one. When one of CoreAnimation's rectangles covers the target and is opaque (`ca_quads.c` reads its
+   vertices), the pass's draws before it are left out. With 8 the median submission of the Control Center's
+   opening went from 8.1 to 7.2 ms on an Adreno 642L.
+8. **Zeros only where they are seen.** An intermediate surface comes out of the pool with its last owner's pixels; the
+   processor zeroed it whole, 12 MB and more a frame of an animation, a sixth of the window server's time. A pass
+   that clears it or does not load it now spares it that.
 
 To measure: `metal_fps=1` (every two seconds), `metal_fps=timeline` (a heavy frame's passes), `metal_fps=draws`
 (each draw of a sysmem pass timed), `gpu_log=1 touch_lat=1` with `frames.py`. To reproduce a specialisation on

@@ -165,7 +165,7 @@ hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
 		}
 		return made;
 	}
-	if (hm_timeline_on() && descriptor != nil && [descriptor width] * [descriptor height] >= 500000) {
+	if (hm_timeline_texture() && descriptor != nil && [descriptor width] * [descriptor height] >= 500000) {
 		hm_print("timeline: a texture of %lux%lu, format %lu, storage %lu, usage %#lx (not a surface)\n", (unsigned long)[descriptor width],
 			 (unsigned long)[descriptor height], (unsigned long)[descriptor pixelFormat], (unsigned long)[descriptor storageMode],
 			 (unsigned long)[descriptor usage]);
@@ -309,7 +309,7 @@ hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
 	} else if (hm_compress(descriptor, usage)) {
 		texture = arcturus_engine_texture_new_compressed(_gpu, (unsigned)[descriptor pixelFormat], (unsigned)[descriptor width],
 							      (unsigned)[descriptor height], (unsigned)usage);
-		if (hm_timeline_on()) {
+		if (hm_timeline_texture()) {
 			hm_print("timeline: a compressed texture of %lux%lu, format %lu, usage %#lx: %s\n", (unsigned long)[descriptor width],
 				 (unsigned long)[descriptor height], (unsigned long)[descriptor pixelFormat], (unsigned long)usage,
 				 texture != NULL ? "made" : arcturus_engine_error());
@@ -375,7 +375,7 @@ hm_surface_holds(IOSurfaceRef surface, MTLTextureDescriptor *descriptor)
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane
 {
 	HM_MAIN_TIMED("newTextureWithDescriptor:iosurface:");
-	if (hm_timeline_on() && descriptor != nil && [descriptor width] * [descriptor height] >= 500000) {
+	if (hm_timeline_texture() && descriptor != nil && [descriptor width] * [descriptor height] >= 500000) {
 		hm_print("timeline: a texture of %lux%lu, format %lu, usage %#lx, over surface %u\n", (unsigned long)[descriptor width],
 			 (unsigned long)[descriptor height], (unsigned long)[descriptor pixelFormat], (unsigned long)[descriptor usage],
 			 surface != NULL ? IOSurfaceGetID(surface) : 0);

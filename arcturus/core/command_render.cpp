@@ -193,8 +193,28 @@ bool CommandBuffer::appendGrouped(pm4::Stream& to, const draw_packets::Draw& d, 
     return (done.is & Done::kForgot) != 0;
 }
 
+// Whether a draw whose triangles cover the window leaves nothing of what the pass's draws before it did to the attachments
+// in DRAWN: every pixel is written, whole, and nothing of what was there is read. An Apple GPU finds this out for each pixel
+// before it shades any; an Adreno shades every layer. iOS 27's default wallpaper begins with four such fills of the screen.
+static bool hides(const Program& program, const RenderPass& pass, const Draw& d, uint32_t drawn) {
+    if (!program.rasterizes || program.fs.fbRead != 0 || program.fs.hasKill != 0 || program.fs.writesSmask != 0 || program.fs.dualSrcBlend != 0 ||
+        program.alphaToCoverage || pass.depth != nullptr || pass.stencil != nullptr || d.visibilityMode != 0) {
+        return false;
+    }
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        if (((drawn >> i) & 1) == 0) continue;
+        const ColorBlend& b = i == 0 ? program.blend : program.moreBlend[i - 1];
+        if (((render::drawnAttachments(program, pass) >> i) & 1) == 0 || b.enabled || (b.writeMask & 0xf) != 0xf) return false;
+    }
+    const auto [w, h] = render::windowOf(pass);
+    uint32_t a[4];
+    return render::drawArea(pass, d, a) && a[0] == 0 && a[1] == 0 && a[2] + 1 >= w && a[3] + 1 >= h;
+}
+
 bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vsBindings, const Bindings& fsBindings,
                          const render::Options& options) {
+    const bool covers = covers_;
+    covers_ = false;
     if (status_ > kEnqueued) {
         return fail("draw after commit");
     }
@@ -645,6 +665,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
             }
         }
         open_ = takePass();
+        open_->from = stream_.size();
         open_->pass = pass;
         open_->options = options;
         open_->table = passTable.gpuAddress();
@@ -686,6 +707,15 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& pass, const D
         useAttachments(pass);
         counts_.passes++;
     }
+    // (not where a draw did more than colour the attachments: wrote a buffer or a texture, or was counted. And not with every
+    // draw timed, whose stamps lie between them)
+    if (covers && open_->draws != 0 && !open_->stores && !open_->wroteSsbo && !open_->counted && !profileDraws_ && hides(program, pass, d, open_->drawn)) {
+        hiddenDraws_ += open_->gmem ? open_->bodies.dropDraws(0) : stream_.dropDraws(open_->from);
+        if (open_->dual) open_->sysStream.dropDraws(0);
+        open_->drawn = 0;
+    }
+    open_->drawn |= render::drawnAttachments(program, pass);
+    open_->counted = open_->counted || d.visibilityMode != 0;
     if (open_->gmem) {
         uint32_t a[4];
         if (render::drawArea(pass, d, a)) {
@@ -827,11 +857,13 @@ bool CommandBuffer::freshen(const Bindings& b, const render::Options& options) {
 void CommandBuffer::useAttachments(const RenderPass& pass) {
     for (const Texture* t : {pass.color0, pass.depth}) {
         if (t == nullptr) continue;
+        if (t == pass.color0 && pass.load != LoadAction::kLoad) t->buffer()->defined();
         use(*t->buffer(), true);
         keep(t->buffer());
     }
     for (const ColorAttachment& a : pass.more) {
         if (a.texture == nullptr) continue;
+        if (a.load != LoadAction::kLoad) a.texture->buffer()->defined();
         use(*a.texture->buffer(), true);
         keep(a.texture->buffer());
     }

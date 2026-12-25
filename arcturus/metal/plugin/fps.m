@@ -231,7 +231,7 @@ hm_fps_note(BOOL present, double gpu, double latency, arcturus_engine_cb *cb)
 			}
 			/* metal_fps=timeline: a heavy buffer's every pass, the first 80 such buffers (metal_timeline_from=SECONDS: from
 			 * so long after the first buffer timed, past the lock screen's say; metal_timeline_from=file: while a file says so) */
-			static unsigned heavyListed, listMost = 80;
+			static unsigned heavyListed, heavySeen, listMost = 80, listEvery = 1;
 			static double listFrom = -1, listOver = 0.015, lastLook = -1;
 			static BOOL byFile, fileThere;
 			if (listFrom < 0) {
@@ -245,15 +245,17 @@ hm_fps_note(BOOL present, double gpu, double latency, arcturus_engine_cb *cb)
 					listFrom += byFile ? 0 : atoi(val);
 				}
 				/* (metal_timeline_ms=N: a buffer is heavy from N ms of commit to completion, not 15; metal_timeline_n=N: N
-				 * buffers listed, not 80) */
+				 * buffers listed, not 80; metal_timeline_every=N: one of N such, for a longer stretch in the same log) */
 				if (hm_boot_arg_value("metal_timeline_ms=", val, sizeof(val))) listOver = atoi(val) / 1e3;
 				if (hm_boot_arg_value("metal_timeline_n=", val, sizeof(val))) listMost = (unsigned)atoi(val);
+				if (hm_boot_arg_value("metal_timeline_every=", val, sizeof(val))) listEvery = (unsigned)MAX(atoi(val), 1);
 			}
 			if (byFile && hm_now() - lastLook >= 0.25) {
 				lastLook = hm_now();
 				fileThere = access("/private/var/tmp/darwin-timeline", F_OK) == 0;
 			}
-			const BOOL listAll = gpu > listOver && heavyListed < listMost && hm_timeline_on() && (byFile ? fileThere : hm_now() >= listFrom);
+			const BOOL listAll = gpu > listOver && heavyListed < listMost && hm_timeline_on() && (byFile ? fileThere : hm_now() >= listFrom) &&
+					     heavySeen++ % listEvery == 0;
 			NSMutableString *all = listAll ? [NSMutableString string] : nil;
 
 			heavyListed += listAll ? 1 : 0;

@@ -78,6 +78,7 @@ HM_REFUSES_OUT_LOUD
 	_program = program;
 	_darwinUniqueIdentifier = hm_next_resource_id();
 	_colorWrites = arcturus_engine_program_color_writes(program);
+	_blends = [[[descriptor colorAttachments] objectAtIndexedSubscript:0] isBlendingEnabled];
 	pthread_mutex_init(&_specLock, NULL);
 	hm_path_judge(descriptor, _colorWrites, &_pathRole, &_pathShift, &_pathKeepsOnZero, &_pathZeroes);
 	return self;
@@ -88,6 +89,7 @@ HM_REFUSES_OUT_LOUD
 - (BOOL)darwinPathKeepsOnZero { return _pathKeepsOnZero; }
 - (BOOL)darwinPathZeroes { return _pathZeroes; }
 - (unsigned)darwinColorWrites { return _colorWrites; }
+- (BOOL)darwinBlends { return _blends; }
 
 - (void)dealloc
 {

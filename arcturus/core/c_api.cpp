@@ -1446,6 +1446,13 @@ void arcturus_engine_cb_set_gmem_tuned(arcturus_engine_cb* cb, int on) {
     cb->cb->setGmemTuned(on != 0);
 }
 
+void arcturus_engine_cb_set_covers(arcturus_engine_cb* cb) {
+    if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb] { cb->cb->setCovers(); });
+    cb->cb->setCovers();
+}
+
+unsigned arcturus_engine_cb_hidden_draws(arcturus_engine_cb* cb) { return cb->cb->hiddenDraws(); }
+
 void arcturus_engine_cb_set_gmem_min_draws(arcturus_engine_cb* cb, unsigned draws) {
     if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, draws] { cb->cb->setGmemMinDraws(draws); });
     cb->cb->setGmemMinDraws(draws);

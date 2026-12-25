@@ -45,8 +45,8 @@ hm_completed(arcturus_engine_cb *cb, void *context)
 		hm_timeline([self darwinCreatedAt], [self GPUStartTime], now, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e9);
 	}
 	if (hm_touch_lat_on()) {
-		fprintf(stderr, "tl: M made %.0f committed %.0f done %.0f gpu %.0f\n", [self darwinCreatedAt] * 1e6,
-			[self GPUStartTime] * 1e6, now * 1e6, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e3);
+		fprintf(stderr, "tl: M made %.0f committed %.0f done %.0f gpu %.0f by %s\n", [self darwinCreatedAt] * 1e6,
+			[self GPUStartTime] * 1e6, now * 1e6, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e3, getprogname());
 	}
 	if (hm_fps_on()) {
 		hm_fps_note(NO, (double)arcturus_engine_cb_gpu_nanoseconds(cb) / 1e9, now - [self GPUStartTime], cb);

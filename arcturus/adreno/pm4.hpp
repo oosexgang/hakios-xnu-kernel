@@ -22,6 +22,8 @@ enum Opcode : uint8_t {
     kNop = 0x10,              // CP_NOP: the words that follow are skipped (markers, padding)
     kWaitMemWrites = 0x12,    // CP_WAIT_MEM_WRITES: the memory writes before it have landed
     kWaitForMe = 0x13,        // CP_WAIT_FOR_ME: the micro engine has caught up with the prefetch parser
+    kDrawIndirectMulti = 0x2a, // CP_DRAW_INDIRECT_MULTI: a draw whose words are read from memory
+    kDrawIndxOffset = 0x38,   // CP_DRAW_INDX_OFFSET: a draw
     kWaitForIdle = 0x26,      // CP_WAIT_FOR_IDLE: everything before it is done
     kMemWrite = 0x3d,         // CP_MEM_WRITE: address (2 words), then the words to write there
     kIndirectBuffer = 0x3f,   // CP_INDIRECT_BUFFER: address (2 words), size in words
@@ -95,6 +97,8 @@ public:
     const std::vector<uint32_t>& words() const { return words_; }
     size_t size() const { return words_.size(); }
     size_t capacity() const { return words_.capacity(); }
+    // every draw from word FROM on made a NOP as long as it: its state stays set for what follows. How many there were
+    uint32_t dropDraws(size_t from);
     void clear() { words_.clear(); }   // (the memory stays: a stream used again grows no more)
     void reserve(size_t words) { words_.reserve(words); }
     void appendWords(const std::vector<uint32_t>& src) { appendWords(src.data(), src.size()); }
