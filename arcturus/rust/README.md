@@ -46,7 +46,7 @@ hang and nothing refused; nobody has compared its picture with the C++ engine's.
 | `src/descriptors.rs` | `adreno/descriptors.cpp` | What a texture and a sampler are to the GPU: the words its tables hold |
 | `src/packets.rs` | `adreno/packets.hpp` | A register, an event, a wait: what every encoder writes the same way |
 | `src/a6xx.rs` | part of `arcturus/adreno/a6xx.hpp` | The registers and packets those write, by Mesa's names |
-| `src/tiles.rs` | part of `adreno/render_gmem.cpp` | How a pass's bins lie in the memory inside the GPU, and that memory given again among what was drawn into |
+| `src/tiles.rs` | part of `adreno/render_gmem.cpp` | How a pass's bins lie in the memory inside the GPU, who has how much of it, first and once it is known what was drawn into; the pixels a draw can touch |
 | `src/program.rs` | `verify` in `cpu/exec.cpp`, for a second reader | The processor's program: its instructions, and what a program has to be before anybody reads it |
 | `src/spirv.rs` | | A SPIR-V module written section by section, its types and constants each once |
 | `src/to_spirv.rs`, `src/to_spirv/` | | That program written down as SPIR-V, for a Vulkan driver to compile. New here: there is no C++ of it |

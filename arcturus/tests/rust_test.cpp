@@ -253,30 +253,22 @@ TEST(rust_lays_out_a_pass_as_cpp_does) {
     std::mt19937 random(7);
     int none = 0, laid = 0;
     for (int round = 0; round < 300000; round++) {
-        // the attachments' shares as gmemPlan makes them: by bytes a pixel, in order, 16 KiB aligned
-        GmemPlan p;
-        p.samples = 1u << random() % 3;
-        p.square = random() % 2;
-        uint32_t sizes[10] = {}, bytes = 0, before = 0;
+        // the attachments' first shares, some left out
+        GmemPlan a;
+        a.samples = 1u << random() % 3;
+        a.square = random() % 2;
         for (uint32_t i = 0; i < 8; i++) {
             if (i != 0 && random() % 3 != 0) continue;
-            sizes[i] = (random() % 2 ? 4 : 8) * p.samples;
-            if (i != 0 && random() % 4 == 0) p.unplanned |= 1u << i;
-            else bytes += sizes[i];
+            a.bpp[i] = (random() % 2 ? 4 : 8) * a.samples;
+            if (i != 0 && random() % 4 == 0) a.unplanned |= 1u << i;
         }
-        if (random() % 2) bytes += sizes[8] = 4 * p.samples;
-        if (random() % 2) bytes += sizes[9] = p.samples;
-        for (uint32_t i = 0; i < 10; i++) {
-            const bool planned = sizes[i] != 0 && (i >= 8 || ((p.unplanned >> i) & 1) == 0);
-            const uint32_t base = uint32_t(uint64_t(a6xx::kGmemCcuColorOffset) * before / bytes) & ~0x3fffu;
-            before += planned ? sizes[i] : 0;
-            const uint32_t room = (uint32_t(uint64_t(a6xx::kGmemCcuColorOffset) * before / bytes) & ~0x3fffu) - base;
-            if (i < 8) p.bpp[i] = sizes[i], p.base[i] = planned ? base : 0, p.room[i] = planned ? room : 0;
-            else if (i == 8 && planned) p.depthBpp = sizes[i], p.depthBase = base, p.depthRoom = room;
-            else if (planned) p.stencilBpp = sizes[i], p.stencilBase = base, p.stencilRoom = room;
-        }
+        if (random() % 2) a.depthBpp = 4 * a.samples;
+        if (random() % 2) a.stencilBpp = a.samples;
+        GmemPlan b = a;
+        render::gmemFirstSharesCpp(&a);
+        render::gmemFirstSharesRust(&b);
+        CHECK(same(a, b));
         const uint32_t W = 1 + random() % (round % 5 == 0 ? 0x3fff : 1300), H = 1 + random() % (round % 5 == 0 ? 0x3fff : 2600);
-        GmemPlan a = p, b = p;
         // the whole window, then a pass's end: the room of what it did not touch, and the bins over what it did
         for (int step = 0; step < 3; step++) {
             uint32_t area[4] = {0, 0, W - 1, H - 1};
@@ -291,6 +283,30 @@ TEST(rust_lays_out_a_pass_as_cpp_does) {
         }
     }
     CHECK(laid > 100000 && none > 100);   // (both answers were seen)
+}
+
+TEST(rust_finds_the_pixels_a_draw_can_touch_as_cpp_does) {
+    std::mt19937_64 random(41);
+    uint32_t wrong = 0, seen = 0, none = 0;
+    const double odd[] = {0.0, -0.0, 0.5, -0.5, 1e-300, 1e300, -1e300, 1e308, INFINITY, -INFINITY, NAN, 4294967295.0, 4294967296.5};
+    for (int round = 0; round < 2000000; round++) {
+        const uint32_t W = random() % 60 == 0 ? 0 : 1 + uint32_t(random() % (random() % 2 ? 40 : 4096)), H = 1 + uint32_t(random() % (random() % 2 ? 40 : 4096));
+        const auto number = [&](uint32_t size) {
+            if (random() % 40 == 0) return odd[random() % std::size(odd)];
+            const double v = double(int64_t(random() % (2 * size + 2)) - int64_t(size / 2));
+            return random() % 2 ? v : v + double(random() % 1000) / 1000;
+        };
+        render::Seen s = {{number(W), number(H), number(W), number(H)}, {}, {W, H}};
+        if (random() % 2) {
+            for (uint32_t i = 0; i < 4; i++) s.scissor[i] = random() % 60 == 0 ? uint32_t(random()) : uint32_t(random() % ((i % 2 ? H : W) + 1));
+        }
+        uint32_t a[4] = {7, 7, 7, 7}, b[4] = {7, 7, 7, 7};
+        const bool any = render::drawAreaCpp(s, a);
+        wrong += render::drawAreaRust(s, b) != any || memcmp(a, b, sizeof a) != 0;
+        any ? seen++ : none++;
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(seen > 100000 && none > 100000);
 }
 
 TEST(rust_lays_out_a_texture_as_cpp_does) {

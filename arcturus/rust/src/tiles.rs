@@ -1,6 +1,6 @@
 //! How a pass's bins lie in GMEM, the memory inside the GPU: the bins' size and the grid over the part of the window the
-//! draws reach, and GMEM given again among the attachments that were drawn into. Which passes can be drawn so, and each
-//! attachment's first share, stay in `adreno/render_gmem.cpp` (`gmemPlan`), as do the packets.
+//! draws reach, each attachment's first share of GMEM, and GMEM given again among those that were drawn into. Which passes
+//! can be drawn so stays in `adreno/render_gmem.cpp` (`gmemPlan`).
 
 /// The colour attachments a pass can have.
 pub const COLOURS: usize = 8;
@@ -9,6 +9,8 @@ const ALIGN_W: u32 = 32;
 const ALIGN_H: u32 = 16;
 const MAX_W: u32 = 1024;
 const MAX_H: u32 = 1008;
+/// Bins of whole granules fit a share that begins on this, whatever their shape.
+const SHARE: u32 = 0x4000;
 
 /// Where an attachment's bin lies and how much room it has; `bpp` 0 where there is none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -91,6 +93,21 @@ impl Plan {
         best.map_or(strip, |(bw, _)| across(w.div_ceil(bw)))
     }
 
+    /// GMEM, `top` bytes of it, shared by bytes a pixel among all there are but the unplanned: the colours in order, then the
+    /// depth, then the stencil. Each begins on [`SHARE`]; an unplanned one keeps what base and room it had.
+    pub fn first_shares(&mut self, top: u32) {
+        let bytes = self.bins().map(|b| b.bpp).sum::<u32>().max(1);
+        let start = |before: u32| (u64::from(top) * u64::from(before) / u64::from(bytes)) as u32 / SHARE * SHARE;
+        let unplanned = self.unplanned;
+        let colours = self.colour.iter_mut().enumerate().filter(|(i, _)| unplanned >> i & 1 == 0).map(|(_, b)| b);
+        let mut before = 0;
+        for b in colours.chain([&mut self.depth, &mut self.stencil]).filter(|b| b.bpp != 0) {
+            b.base = start(before);
+            before += b.bpp;
+            b.room = start(before) - b.base;
+        }
+    }
+
     /// The bins over `area`, its first and last pixels (x, y, x, y), inside the window. False, and the plan as it was, where
     /// no bin fits.
     pub fn tile(&mut self, area: [u32; 4]) -> bool {
@@ -128,6 +145,47 @@ impl Plan {
             }
         }
         before != self.colour
+    }
+}
+
+/// Where a draw can be seen: its viewport and its scissor (x, y, width, height; a scissor of width 0 is none) in a window.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct Seen {
+    pub viewport: [f64; 4],
+    pub scissor: [u32; 4],
+    pub window: [u32; 2],
+}
+
+impl Seen {
+    /// The pixels it can touch, the first and the last (x, y, x, y); none for a draw that is refused for them.
+    #[must_use]
+    pub fn area(&self) -> Option<[u32; 4]> {
+        let ([x0, x1], [y0, y1]) = (self.along(0)?, self.along(1)?);
+        Some([x0, y0, x1, y1])
+    }
+
+    /// The first and the last pixel in one direction.
+    fn along(&self, i: usize) -> Option<[u32; 2]> {
+        let (from, size, window) = (self.viewport[i], self.viewport[i + 2], self.window[i]);
+        let to = from + size;
+        if window == 0 || !from.is_finite() || !size.is_finite() || size <= 0.0 || from >= f64::from(window) || to <= 0.0 {
+            return None;
+        }
+        // (a cast cuts off what is past the point, and is 0 below 0; the last pixel is the one `to` lies in or ends)
+        let whole = to as u32;
+        let end = whole.saturating_add(u32::from(f64::from(whole) < to)).min(window);
+        let (first, last) = (from as u32, end - 1);
+        let (at, count) = (self.scissor[i], self.scissor[i + 2]);
+        let [first, last] = if self.scissor[2] == 0 {
+            [first, last]
+        } else if count == 0 || u64::from(at) + u64::from(count) > u64::from(window) {
+            return None;
+        } else {
+            [first.max(at), last.min(at + count - 1)]
+        };
+        (first <= last).then_some([first, last])
     }
 }
 
@@ -184,6 +242,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_draw_is_seen_in_its_viewport_and_scissor() {
+        let seen = |viewport, scissor| Seen { viewport, scissor, window: [100, 50] }.area();
+        assert_eq!(seen([0.0, 0.0, 100.0, 50.0], [0; 4]), Some([0, 0, 99, 49]));
+        assert_eq!(seen([-3.5, 1.5, 10.0, 1.0], [0; 4]), Some([0, 1, 6, 2]));
+        assert_eq!(seen([-1e300, 0.0, 1.5e300, 1e308], [90, 3, 10, 4]), Some([90, 3, 99, 6]));
+        assert_eq!(seen([0.0, 0.0, 10.0, 10.0], [10, 0, 5, 5]), None); // (beside each other)
+        assert_eq!(seen([0.0, 0.0, 10.0, 10.0], [96, 0, 5, 5]), None); // (a scissor out of the window)
+        assert_eq!(Seen { viewport: [-1.0, 0.0, 5.0, 5.0], scissor: [0; 4], window: [0, 5] }.area(), None);
+        assert_eq!((seen([0.0, 0.0, f64::NAN, 1.0], [0; 4]), seen([100.0, 0.0, 1.0, 1.0], [0; 4]), seen([-1.0, 0.0, 1.0, 1.0], [0; 4])), (None, None, None));
+    }
+
+    #[test]
+    fn the_first_shares_are_by_bytes() {
+        let mut p = one(0, 0);
+        p.colour[1].bpp = 8; // (unplanned)
+        p.colour[2].bpp = 8;
+        p.depth.bpp = 4;
+        p.unplanned = 2;
+        p.first_shares(1 << 20);
+        assert_eq!((p.colour[0].base, p.colour[0].room, p.colour[2].base, p.colour[2].room), (0, 1 << 18, 1 << 18, 1 << 19));
+        assert_eq!((p.depth.base, p.depth.room, p.colour[1].room, p.stencil), (3 << 18, 1 << 18, 0, Bin::default()));
     }
 
     #[test]

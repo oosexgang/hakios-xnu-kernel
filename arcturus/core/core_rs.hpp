@@ -93,6 +93,9 @@ struct Done;
 namespace registers {
 struct Held;          // (registers.hpp)
 }
+namespace render {
+struct Seen;          // (gmem_tiles.hpp)
+}
 namespace tile_packets {
 struct Tiles;         // (tile_packets.hpp)
 }
@@ -223,6 +226,8 @@ bool arcturus_rs_pvrtc_decode(const uint8_t* blocks, size_t count, uint32_t w, u
 
 // a pass's bins over AREA (x, y, x, y, the last ones inside), and GMEM below TOP given to the attachments in TOUCHED
 bool arcturus_rs_gmem_tile(arcturus_rs_plan* plan, const uint32_t area[4]);
+void arcturus_rs_gmem_first_shares(arcturus_rs_plan* plan, uint32_t top);
+bool arcturus_rs_draw_area(const arcturus::engine::render::Seen* seen, uint32_t area[4]);
 bool arcturus_rs_gmem_share(arcturus_rs_plan* plan, uint32_t touched, uint32_t top);
 
 // layout.hpp's, one for one

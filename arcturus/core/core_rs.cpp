@@ -157,6 +157,17 @@ LinkRefusal linkRust(const Stage& vs, const Stage& fs, Linkage* out) {
     return {LinkRefusal::Why(refused[0]), refused[1], refused[2]};
 }
 
+void gmemFirstSharesRust(GmemPlan* plan) {
+    arcturus_rs_plan r = planOf(*plan);
+    arcturus_rs_gmem_first_shares(&r, a6xx::kGmemCcuColorOffset);
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) plan->base[i] = r.colour[i].base, plan->room[i] = r.colour[i].room;
+    plan->depthBase = r.depth.base, plan->depthRoom = r.depth.room;
+    plan->stencilBase = r.stencil.base, plan->stencilRoom = r.stencil.room;
+}
+
+static_assert(sizeof(Seen) == 56 && offsetof(Seen, scissor) == 32 && offsetof(Seen, window) == 48, "rust/src/tiles.rs");
+bool drawAreaRust(const Seen& seen, uint32_t area[4]) { return arcturus_rs_draw_area(&seen, area); }
+
 bool gmemTilesRust(GmemPlan* plan, const uint32_t area[4]) {
     arcturus_rs_plan r = planOf(*plan);
     if (!arcturus_rs_gmem_tile(&r, area)) return false;

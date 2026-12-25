@@ -596,6 +596,31 @@ pub unsafe extern "C" fn arcturus_rs_gmem_tile(plan: *mut tiles::Plan, area: *co
     unsafe { (*plan).tile(*area) }
 }
 
+/// [`tiles::Plan::first_shares`].
+///
+/// # Safety
+/// `plan` is one, and nobody else's meanwhile.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_gmem_first_shares(plan: *mut tiles::Plan, top: u32) {
+    // SAFETY: the caller's word.
+    unsafe { (*plan).first_shares(top) }
+}
+
+/// [`tiles::Seen::area`]: whether there is any, and then in `area`.
+///
+/// # Safety
+/// `seen` is one; `area` has room for four numbers.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_draw_area(seen: *const tiles::Seen, area: *mut [u32; 4]) -> bool {
+    // SAFETY: the caller's word.
+    match unsafe { (*seen).area() } {
+        // SAFETY: the same.
+        Some(found) => unsafe { area.write(found) },
+        None => return false,
+    }
+    true
+}
+
 /// [`tiles::Plan::share`].
 ///
 /// # Safety

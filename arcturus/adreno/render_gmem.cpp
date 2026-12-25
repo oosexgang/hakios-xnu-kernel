@@ -24,6 +24,14 @@ using namespace colour;
 using refusal::n;
 using refusal::refuse;
 
+static void gmemFirstShares(GmemPlan* plan) {
+#ifdef ARCTURUS_ENGINE_RUST
+    gmemFirstSharesRust(plan);
+#else
+    gmemFirstSharesCpp(plan);
+#endif
+}
+
 bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t likely, bool square) {
     likely |= 1u;   // (attachment 0: every pass draws into it)
     if (pass.color0 == nullptr) {
@@ -49,7 +57,6 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
     if (pass.stencil != nullptr && (pass.stencil != pass.depth || pass.stencilLoad == LoadAction::kLoad || pass.stencilStore != StoreAction::kDontCare)) {
         return refuse(why, "the stencil attachment loaded or stored, or not the depth texture's S8 plane: GMEM keeps a stencil in the bins alone");
     }
-    uint32_t bytes = 0;   // a pixel's, every attachment's together
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         const Attachment a = attachmentOf(pass, i);
         if (a.texture == nullptr) continue;
@@ -96,41 +103,19 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
             start + uint64_t(alignUp(H, kGmemAlignH)) * L.pitch > t.buffer()->length()) {
             return refuse(why, which + ": rows without room for the event blit's granules past the edge");
         }
-        if ((likely >> i) & 1) bytes += f.bytesPerPixel * S;
     }
-    // (the depth's 4 bytes a sample and the stencil's 1, after the colours, shared out by bytes as they are)
-    const uint32_t depthBpp = pass.depth != nullptr ? 4 * S : 0, stencilBpp = pass.stencil != nullptr ? S : 0;
-    bytes += depthBpp + stencilBpp;
-    // GMEM below the colour cache in shares by bytes a pixel, each 16 KiB aligned (bins of whole 32 x 16 granules fit
-    // their share whatever the bins' shape), among the likely attachments; an unlikely one has none (its base 0, inside
-    // the bins: a stray write there would show, not hang the colour cache above them)
     GmemPlan p;
     p.samples = S;
-    uint32_t before = 0;
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         const Attachment a = attachmentOf(pass, i);
         if (a.texture == nullptr) continue;
         p.bpp[i] = a.texture->info().bytesPerPixel * S;
-        if (((likely >> i) & 1) == 0) {
-            p.unplanned |= 1u << i;
-            continue;
-        }
-        p.base[i] = uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu;
-        before += p.bpp[i];
-        p.room[i] = (uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu) - p.base[i];
+        if (((likely >> i) & 1) == 0) p.unplanned |= 1u << i;
     }
-    if (depthBpp != 0) {
-        p.depthBpp = depthBpp;
-        p.depthBase = uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu;
-        before += depthBpp;
-        p.depthRoom = (uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu) - p.depthBase;
-    }
-    if (stencilBpp != 0) {
-        p.stencilBpp = stencilBpp;
-        p.stencilBase = uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu;
-        before += stencilBpp;
-        p.stencilRoom = (uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu) - p.stencilBase;
-    }
+    // (the depth's 4 bytes a sample and the stencil's 1)
+    if (pass.depth != nullptr) p.depthBpp = 4 * S;
+    if (pass.stencil != nullptr) p.stencilBpp = S;
+    gmemFirstShares(&p);
     const uint32_t whole[4] = {0, 0, W - 1, H - 1};
     p.square = square;
     if (!gmemTiles(&p, whole)) return refuse(why, "a bin too wide for GMEM");
@@ -163,6 +148,23 @@ bool gmemShare(GmemPlan* plan, uint32_t touched) {
 #else
     return gmemShareCpp(plan, touched);
 #endif
+}
+
+void gmemFirstSharesCpp(GmemPlan* plan) {
+    GmemPlan& p = *plan;
+    uint32_t bytes = p.depthBpp + p.stencilBpp, before = 0;   // a pixel's, everybody's together
+    const auto planned = [&](uint32_t i) { return p.bpp[i] != 0 && ((p.unplanned >> i) & 1) == 0; };
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) bytes += planned(i) ? p.bpp[i] : 0;
+    const auto place = [&](uint32_t bpp, uint32_t* base, uint32_t* room) {
+        *base = uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu;
+        before += bpp;
+        *room = (uint32_t(uint64_t(kGmemCcuColorOffset) * before / bytes) & ~0x3fffu) - *base;
+    };
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        if (planned(i)) place(p.bpp[i], &p.base[i], &p.room[i]);
+    }
+    if (p.depthBpp != 0) place(p.depthBpp, &p.depthBase, &p.depthRoom);
+    if (p.stencilBpp != 0) place(p.stencilBpp, &p.stencilBase, &p.stencilRoom);
 }
 
 bool gmemTilesCpp(GmemPlan* plan, const uint32_t area[4]) {
@@ -292,26 +294,39 @@ bool gmemClearWords(const FormatInfo& f, const double given[4], uint32_t out[4])
     }
 }
 
-bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]) {
-    const auto [W, H] = windowOf(pass);
-    const Viewport& vp = draw.viewport;
-    if (!std::isfinite(vp.x) || !std::isfinite(vp.y) || !std::isfinite(vp.width) || !std::isfinite(vp.height) || !(vp.width > 0.0) || !(vp.height > 0.0) || vp.x >= double(W) ||
-        vp.y >= double(H) || vp.x + vp.width <= 0.0 || vp.y + vp.height <= 0.0) {
+bool drawAreaCpp(const Seen& seen, uint32_t area[4]) {
+    const auto [x, y, width, height] = seen.viewport;
+    const auto [W, H] = seen.window;
+    if (W == 0 || H == 0) return false;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) || !std::isfinite(height) || !(width > 0.0) || !(height > 0.0) || x >= double(W) || y >= double(H) ||
+        x + width <= 0.0 || y + height <= 0.0) {
         return false;
     }
-    uint32_t x0 = uint32_t(std::max(0.0, std::floor(vp.x))), y0 = uint32_t(std::max(0.0, std::floor(vp.y)));
-    uint32_t x1 = uint32_t(std::min(double(W), std::ceil(vp.x + vp.width))) - 1, y1 = uint32_t(std::min(double(H), std::ceil(vp.y + vp.height))) - 1;
-    const Scissor& sc = draw.scissor;
-    if (sc.width != 0) {
-        if (sc.height == 0 || uint64_t(sc.x) + sc.width > W || uint64_t(sc.y) + sc.height > H) return false;
-        x0 = std::max(x0, sc.x);
-        y0 = std::max(y0, sc.y);
-        x1 = std::min(x1, sc.x + sc.width - 1);
-        y1 = std::min(y1, sc.y + sc.height - 1);
+    uint32_t x0 = uint32_t(std::max(0.0, std::floor(x))), y0 = uint32_t(std::max(0.0, std::floor(y)));
+    uint32_t x1 = uint32_t(std::min(double(W), std::ceil(x + width))) - 1, y1 = uint32_t(std::min(double(H), std::ceil(y + height))) - 1;
+    const auto [sx, sy, across, down] = seen.scissor;
+    if (across != 0) {
+        if (down == 0 || uint64_t(sx) + across > W || uint64_t(sy) + down > H) return false;
+        x0 = std::max(x0, sx);
+        y0 = std::max(y0, sy);
+        x1 = std::min(x1, sx + across - 1);
+        y1 = std::min(y1, sy + down - 1);
     }
     if (x0 > x1 || y0 > y1) return false;
     area[0] = x0, area[1] = y0, area[2] = x1, area[3] = y1;
     return true;
+}
+
+bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]) {
+    const auto [W, H] = windowOf(pass);
+    const Viewport& v = draw.viewport;
+    const Scissor& s = draw.scissor;
+    const Seen seen = {{v.x, v.y, v.width, v.height}, {s.x, s.y, s.width, s.height}, {W, H}};
+#ifdef ARCTURUS_ENGINE_RUST
+    return drawAreaRust(seen, area);
+#else
+    return drawAreaCpp(seen, area);
+#endif
 }
 
 bool storesBuffers(const Program& program) {
