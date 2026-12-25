@@ -61,7 +61,7 @@ global surfaces.
 | `bsd/dev/board/video/display_scan.c` | Where the panel's refresh is, from the display controller's counters, for the display driver's timing; and a look at all of that controller for a person. | `display-scan`, `display { }`, `clocks { }` / `fb_scan=`, `display_probe=1` | data; the pipes `display_probe=1` reads are one SoC's |
 | `bsd/dev/board/core/bus_watch.c` | Names in the log the register access that never came back, for the drivers of blocks whose clocks come and go. | any | none |
 | `bsd/dev/board/gpu/adreno.c`, `bsd/dev/board/gpu/adreno_queue.c`, `bsd/dev/board/gpu/adreno_address.c`, `bsd/dev/board/gpu/adreno_core.c`, `bsd/dev/board/gpu/adreno_gmu.c`, `bsd/dev/board/gpu/adreno_firmware.c`, `bsd/dev/board/gpu/adreno_clock.c`, `bsd/dev/board/gpu/adreno_memory.c` | Adreno 642/642L bring-up, step by step: clocks, GMU, zap shader, first frame (the steps, the way back and how warm it is; its SMMU and memory). | `gpu-a660`, `gpu { }` / `gpu=1`, `adreno=` | data for a 642 or 642L (`gpu { }`, and `adreno { }` of the SoC file for where its blocks are); another Adreno generation: the driver |
-| `bsd/dev/board/input/input.c` | `/dev/darwin-touch`: the queue of touches and button presses every source feeds. | — | any |
+| `bsd/dev/board/input/input.c` | `/dev/darwin-touch`: the queue of touches and button presses every source feeds. | - | any |
 | `bsd/dev/board/input/goodix.c` | Goodix GT9916 or FocalTech FT3680 touch controller on an SPI serial engine. | `touch-goodix` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supply are data (`touch { }`) |
 | `bsd/dev/board/input/synaptics.c` | Synaptics TCM touch controller on SPI (GPIO bitbang, GENI opt-in). | `touch-synaptics` / `touchscreen=1`; `touchscreen=-1` logs reports, posts nothing | part; engine, pins and supplies are data (`touch { }`); chenfeng clock numbers unverified |
 | `bsd/dev/board/input/fts.c` | FocalTech FT3658U touch controller on an SPI serial engine. | `touch-ft3658u` / `touchscreen=1`; `touchscreen=-1` only looks | part; which engine, its clocks, the pins and the supplies are data (`touch { }`) |
@@ -80,10 +80,10 @@ global surfaces.
 | `bsd/dev/board/cpufreq/cpufreq.c` | CPU frequency through EPSS (SM8350 and later) or the OSM's firmware before it (SDM845 to SM8250). | `cpufreq-epss` / `cpufreq=1` | data (`cpufreq { }`) |
 | `bsd/dev/board/cpufreq/scmi_perf.c` | CPU performance levels and limits through SCMI. | `cpufreq-scmi` / `scmi-perf=1` | data (`scmi-perf { }`) |
 | `bsd/dev/board/cpufreq/ddr.c` | Memory bandwidth votes through RPMh. | `ddr-rpmh` / `ddr=` | data (`rpmh { }`), with the slot layout and BCM names of the 7-series |
-| `bsd/dev/board/core/bench.c` | Measurements: how fast the cores get at memory, how busy each core is. | — / `membench=`, `cpuload=` | any |
+| `bsd/dev/board/core/bench.c` | Measurements: how fast the cores get at memory, how busy each core is. | - / `membench=`, `cpuload=` | any |
 | `bsd/dev/board/power/thermal.c` | Reads TSENS; holds CPU groups and the panel back when hot. | `thermal { }` / `thermal=` | data |
 | `bsd/dev/board/power/battery.c` | The battery as the UEFI's charger drivers report it to the loader. | `battery-uefi` / `battery=1` | any phone whose loader provides it |
-| `bsd/dev/board/core/cputop.c` | Which processes use the CPU (`cputop=S`). | — | any |
+| `bsd/dev/board/core/cputop.c` | Which processes use the CPU (`cputop=S`). | - | any |
 
 The frequency table of a group is read as Linux's `qcom-cpufreq-hw.c` reads it for the source and the multiplier, up
 to the row it repeats, in either of its layouts (`bsd/dev/board/cpufreq/cpufreq_hw.h`: EPSS's, and the OSM's with its rows 32
@@ -123,7 +123,7 @@ side to see it by.
 | --- | --- | --- | --- |
 | `bsd/dev/board/soc/adsp.c` | The audio DSP: started, and spoken to. Also carries the battery manager. | `adsp`, `adsp { }` / `adsp=1` | phone: the firmware directory, memory size and the gauge's units are data (`adsp { }`); the DSP's own addresses are the 7-series' |
 | `bsd/dev/board/sensors/ssc.c`, `bsd/dev/board/soc/fastrpc.c`, `bsd/dev/board/soc/fastrpc_local.c` | Qualcomm's sensor hub (SSC) on the audio DSP, its registry served over FastRPC: the accelerometer, gyroscope, magnetometer, light and proximity sensor, steps and the pick-up gesture, for backboardd (`sys/board/motion.h`). | `adsp=1 sensors=1` | phone |
-| `bsd/dev/board/sound/audio.c` | `/dev/darwin-audio`: what Darwin plays, to whichever sink is there. | — | any |
+| `bsd/dev/board/sound/audio.c` | `/dev/darwin-audio`: what Darwin plays, to whichever sink is there. | - | any |
 | `bsd/dev/board/sound/sound.c`, `bsd/dev/board/sound/guard.c` | What the DSP is told so the AW88261 speakers play; speaker protection. | `speaker-aw88261` / `sound=N` with `adsp=1` | part; the sound's pins, its TDM interface and the DSP's stream are data (`speaker { }`, `smmu { }`) |
 | `bsd/dev/board/sound/mic.c` | The microphones on a WCD938x codec, through the DSP. | `mic-wcd938x` / `mic=N` with `adsp=1` | part; the codec's reset pin is data (`mic { }`), and so are the LPASS blocks and the SoundWire pins (`lpass { }`) |
 | `bsd/dev/board/sound/speaker.c` | Two Awinic AW88261 amplifiers on I2C. | `speaker-aw88261` / `speaker_probe=` | part; the bus's pins, each amplifier's address and interrupt and the sound's four pins are data (`speaker { }`) |
@@ -182,11 +182,11 @@ driver's work (`cancel_work_sync`) as before.
 | `bsd/dev/board/bluetooth/bt_uart.c` | Qualcomm Bluetooth power, H4 identification, and the controller's packets through the UART. | `bluetooth-wcn-uart` / `bt=-1`, `bt=1`, `bt=2` | data (`bluetooth { }`, `pins { }`, `clocks { }`, `rpmh { }`, `spmi { }`); shared SPMI v5/v6 |
 | `bsd/dev/board/bluetooth/bt_host.c`, `bt_hci.h`, `iokit/Kernel/BoardBluetooth.cpp` | Darwin's side of Bluetooth: bluetoothd's service, nodes, Skywalk channel and kernel control; what is answered or changed between it and the controller. | `bt=2`, `bt_quirks=` | any controller a driver hands over (`bsd/sys/board/bt.h`) |
 | `bsd/dev/board/bluetooth/bt_wcn6750.c`, `bsd/dev/board/bluetooth/bt_wcn6750_qca.h` | A WCN6750's Bluetooth wired as redwood has it (serial engine 7 of the first QUP, BT_EN on pin 85): power through RPMh, the UART at 3.2 Mbit/s, the phone's patch and NVM, Qualcomm's in-band sleep answered; the controller handed to Darwin. What ran on the phone; `bt_uart.c` takes the wiring from the board instead. | `bluetooth-wcn6750` / `bt=2` | parts |
-| `bsd/dev/board/input/hid.c`, `iokit/Kernel/MiniIOHIDResource.cpp` | The HID devices programs make through IOHIDUserDevice (bluetoothd's, for a keyboard or a game controller), to `/dev/darwin-hid` for backboardd. | — | any |
+| `bsd/dev/board/input/hid.c`, `iokit/Kernel/MiniIOHIDResource.cpp` | The HID devices programs make through IOHIDUserDevice (bluetoothd's, for a keyboard or a game controller), to `/dev/darwin-hid` for backboardd. | - | any |
 | `bsd/dev/board/net/wifi.c`, `bsd/dev/board/net/wifi_files.c`, `bsd/dev/board/net/wifi_memory.c`, `bsd/dev/board/net/wifi_log.c`, `bsd/dev/board/net/wlfw.c` | A WCN6750 on the SoC's Wi-Fi DSP: firmware load, bring-up. | `wifi-wcn6750` / `wifi=1` | part; the DSP's memory, the radio's pins and its supplies' names are data (`wifi { }`) |
-| `bsd/dev/board/net/lx.c`, `bsd/dev/board/soc/qmi.c`, `bsd/dev/board/net/sta.c` | The kernel's side of the Linux Wi-Fi driver's object; QMI; the station boundary. | — | any |
-| `bsd/dev/board/net/apple80211.c` | Apple80211 requests of Darwin's Wi-Fi daemon, answered in the kernel; the link's quality (event 39, the 592-byte LQM of IO80211 27.2) every 2 s, from which wifid draws the status bar's bars. | — | any |
-| `bsd/dev/board/net/net.c` | `en0`, an Ethernet interface as far as Darwin can tell. | — | any |
+| `bsd/dev/board/net/lx.c`, `bsd/dev/board/soc/qmi.c`, `bsd/dev/board/net/sta.c` | The kernel's side of the Linux Wi-Fi driver's object; QMI; the station boundary. | - | any |
+| `bsd/dev/board/net/apple80211.c` | Apple80211 requests of Darwin's Wi-Fi daemon, answered in the kernel; the link's quality (event 39, the 592-byte LQM of IO80211 27.2) every 2 s, from which wifid draws the status bar's bars. | - | any |
+| `bsd/dev/board/net/net.c` | `en0`, an Ethernet interface as far as Darwin can tell. | - | any |
 | `bsd/dev/board/modem/mpss.c`, `bsd/dev/board/modem/rmtfs.c`, `bsd/dev/board/modem/tqftp.c`, `bsd/dev/board/soc/servreg.c`, `bsd/dev/board/modem/ipa.c`, `bsd/dev/board/modem/ipa_qmi.c`, `bsd/dev/board/modem/ipa_firmware.c`, `bsd/dev/board/modem/cellular.c`, `bsd/dev/board/modem/dms.c`, `bsd/dev/board/modem/uim.c`, `bsd/dev/board/modem/wds.c`, `bsd/dev/board/modem/nas.c`, `bsd/dev/board/modem/cell.c` | The modem: started through TrustZone, its file systems served from the flash, the SIM and the network's registration, the IPA's data path. | `modem-sm7325` / `modem=1` | part |
 | `bsd/dev/board/modem/gnss.c`, `bsd/dev/board/modem/loc.c` | The modem's GNSS receiver (QMI LOC): sessions, fixes, the position and time hints a first fix needs, XTRA (the predicted orbits `xtra_fetch` downloads), for gpsd's device (`userland/components/location/gnss_device.cpp`). | `modem=1` | phone |
 | `bsd/dev/board/net/virtio_net.c` | QEMU's network device behind `en0`. | `virtio` / `virtio_net=1` | any (QEMU) |

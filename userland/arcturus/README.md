@@ -1,17 +1,37 @@
 <p align="center">
-  <img src="assets/banner.jpg" alt="Arcturus Engine Banner" width="100%">
+  <img src="assets/banner.jpg" alt="Arcturus Engine" width="100%">
 </p>
 
 # Arcturus Engine
 
-Userspace graphics engine for **darwin**: Metal's command model, Apple's shaders and the textures on one side, and on the other an executor that does the work. There are two:
+Metal for Darwin on a phone. It takes Metal's commands, Apple's compiled shaders and the textures, and hands them to an executor that does the work:
 
 | Executor | What it needs | State |
 |---|---|---|
-| Adreno | a GPU with the registers of `a6xx.hpp`, today the Adreno 642L | draws the home screen on the POCO X5 Pro |
+| Adreno | a GPU with the registers of `a6xx.hpp`, today the Adreno 642L | draws iOS 27 on the POCO X5 Pro |
 | The processor | nothing but the phone's cores | agrees with an Apple GPU on a Mac (`make compare`); draws iOS on the POCO X5 Pro with its GPU off, **slowly: 10 to 20 frames a second** |
 
 On the Adreno the engine writes PM4 command streams itself and submits them through the kernel (`iokit_transport.cpp`, `gpu.cpp`), with no Vulkan or OpenGL driver in between.
+
+```
+CoreAnimation, UIKit, an application
+  metal/plugin/    the MTLDevice Metal loads and its objects
+  core/            command buffers, passes, textures; the C interface between the two
+  compiler/        Apple's AIR to Mesa's NIR, and the shader cache
+  adreno/          NIR to ir3, a pass as PM4 packets, the kernel's GPU driver
+  cpu/             NIR to programs for the phone's cores
+```
+
+## How it draws
+
+- **In tiles or straight into memory.** Each pass is timed by the GPU, and the next one like it goes whichever way took less
+  (`core/tile_choice.cpp`). Passes with many draws or a lot of blending mostly go to tiles.
+- **A draw's state is written once.** Registers that already hold a value are not written again (`adreno/registers.cpp`), and
+  in tiles a draw's state is in groups that a tile the draw misses does not read (`adreno/draw_groups.cpp`).
+- **Shaders are kept.** What was compiled goes into a cache on the disk, by the shader and the compiler's version. A shader
+  that branches on constants is compiled again for the values it gets, on a thread of its own; the general one draws until then.
+- **Recording has its own thread.** The caller's thread only takes the draw's arguments down.
+- **Memory is used again.** Freed buffers are kept, 128 MB at most, and colour targets are compressed (UBWC) where the GPU can.
 
 ## A phone without a supported Adreno
 
@@ -41,7 +61,6 @@ What keeps it from harming the phone:
 
 - **Heat.** Once a second while it draws, the engine reads `hw.thermal` (it never writes it). Where the kernel slows the cores itself (`thermal=2`) that is left to it, until it can go no slower. Otherwise at `trip` the engine gives up one thread a look, and at `clear` it takes them back one at a time. At `critical` one thread is left. A phone with no thermometer the kernel can read gets half of its cores.
 - **A server that keeps dying.** When `backboardd` or `SpringBoard` has started on the processor four times within three minutes, the next start gets no device, and CoreAnimation's own software drawing is used until the next boot.
-
 - **The battery.** On a phone half of the cores draw, unless the boot argument `metal_threads=N` (1 to 16) says otherwise. With all seven the POCO X5 Pro stopped charging on its cable and restarted by itself after three minutes; why is not known. With three it drew about as fast and reached the end of its five minutes.
 - **A queue that grows.** A program may commit a frame before the last is drawn, and Metal lets 64 wait. Here a commit waits until two at most are ahead (`Transport::catchUp()`): on the first run on a phone, without that, a touch was seen 18 seconds later.
 
@@ -49,60 +68,7 @@ What keeps it from harming the phone:
 
 A Mali, a PowerVR or a newer Adreno gets its speed from an executor of its own: a compiler behind `compiler/compile.hpp` (`Backend`), what its work is made into beside `Recorder` in `cpu.hpp`, and a kernel driver for the chip. None of those exists yet. `target.hpp` says which executor a process uses, and the shader cache keeps the executors' files apart.
 
----
-
-## Architecture Overview
-
-```
-  Application / CoreAnimation / UIKit Frame
-                    │
-        ┌───────────▼───────────┐
-        │  metal/plugin/*.m   │  Platform plugin, surface & cache coordinator,
-        │                       │  shader specialization & stage/fold persistence
-        └───────────┬───────────┘
-                    │ C ABI (arcturus_engine.h)
-        ┌───────────▼───────────┐
-        │   Command & Render    │  Adaptive GMEM vs sysmem planner, draw-state
-        │ core/ adreno/render   │  groups, static state deduplication, UBWC 2D ops
-        └───────────┬───────────┘
-                    │ AIR → NIR → ir3
-        ┌───────────▼───────────┐
-        │  Compiler & Linker    │  In-process AIR/NIR frontend + Mesa ir3 backend
-        │ compiler/             │  & persistent .stage / .kernel / -fold-.stage cache
-        └───────────┬───────────┘
-                    │ PM4 Type 4 / Type 7 streams
-        ┌───────────▼───────────┐
-        │   GPU / DRM Transport │  BO pooling (128 MB / 192 MB kernel kept), fence
-        │ core/gpu adreno/pm4   │  waiter, GPU recovery & zero-trap telemetry
-        └───────────────────────┘
-```
-
----
-
-## Key Capabilities
-
-### 1. Adaptive GMEM Tile & Sysmem Scheduler (`render_gmem.cpp`, `render.cpp`, `render_pass.cpp`, `command_render.cpp`)
-- **Dual-Mode Pass Recording**: Records light/unknown passes efficiently without CPU overhead (`peakDraws` hysteresis + draw-tier classification `tier 0..3`) and automatically promotes bandwidth-heavy sysmem passes (`>= 2000 us`) via `CommandQueue::likeVerdict` once hardware completion telemetry confirms tile wins (`13–56` GMEM tiles vs DRAM blending).
-- **Zero-Redundancy Draw-State Grouping (`appendGrouped`)**: Extracts static pipeline/pass register groups once per draw signature (`STATICS`), deduplicates unchanged per-draw register packets via a thread-local `Mirror` cache (`value + gen`), and emits compact `CP_SET_DRAW_STATE` packets across binned tiles.
-- **Zeroed-Free Hot Table Slabs (`piece(..., zero=false)`)**: Allocates 256-byte aligned descriptor/timestamp slices inside 256 KB write-combined slabs and skips redundant whole-table `memset` over uncached WC memory on hot draw paths and `passStart`.
-
-### 2. In-Process Shader Compiler & Persistent Stage Cache (`compiler.cpp`, `link.cpp`, `metal/plugin/`)
-- Compiles Apple IR (`.metallib` / bitcode) through darwin's AIR-to-NIR frontend and Mesa's `ir3` backend (`compiler/mesa/`), linking VS/FS varyings and register allocations natively (`render::link`).
-- **Control-Byte Folding & Async Specialization**: Analyses constant-buffer control flow (`arcturus_engine_function_control_bytes`) to fold large uber-shaders (57k+ instruction words) down to compact specialized variants (~64–128 words) on dedicated `QOS_CLASS_USER_INITIATED` specialization queues with lock-free/mutex `_specFast[32]` lookup and `QOS_CLASS_USER_INTERACTIVE` window-server promotion.
-- **Persistent `.stage`, `.kernel` & `-fold-.stage` Seed Cache**: Caches both graphics stages and compute kernels (`compileAir`) in memory and on disk by compiler generation and AIR/constant hash, paired with a native iOS 27 `Arcturus Shader Cache` dialog (`Start`/`Hide`) so UI transitions (Lock Screen, Home paging, Control Center glass blur, folders, app launches) start warm without metal compilation hitches.
-
-### 3. Memory, Surface & UBWC Management (`texture.cpp`, `gpu.cpp`, `metal/plugin/`)
-- **UBWC Compression (`fdl6_layout`)**: Compresses 2D render targets and sampled `RGBA8`/`BGRA8`/`RGBA16Float` textures via flag buffers and hardware 2D engine blits (`compress` / `freshen`).
-- **BO & Surface Pooling**: Reuses freed write-combined GPU buffers (`kMaxPoolBytes = 128 MiB`, `kMaxPoolCount = 256`), caches recently bound `IOSurface` mappings (`kRecentSurfaces = 16`), and deduplicates submission BO lists in `Gpu::submit`.
-- **Memoryless Target Recycling**: Keeps transient GMEM depth/stencil/color attachments pooled across frames without backing DRAM allocation unless spilled.
-
-### 4. Hardware Validation & Fake GPU Harness (`fake_gpu.hpp`, `tools/`)
-- Includes a strict cycle-independent PM4 packet/state interpreter (`fake_gpu.cpp`) verifying every register write, `LOAD_STATE6` preload, texture/sampler descriptor, `RB_MRT`/`SP_FS` linkage, and GPU hang/reset fence semantics on host builds (`x86_64` / `arm64` macOS & Linux).
-- `tools/check-a6xx.py` cross-checks 1,652 Adreno A6xx register/field constants directly against Mesa's XML register definitions.
-
----
-
-## Repository Layout
+## Layout
 
 | Path | What |
 |---|---|
@@ -113,12 +79,10 @@ A Mali, a PowerVR or a newer Adreno gets its speed from an executor of its own: 
 | `cpu/` | The other: NIR to programs of its own (`compile.cpp`), run on the phone's cores (`exec.cpp`); a pass (`render.cpp`): vertices (`attributes.cpp`, `assemble.cpp`, `vertices.cpp`), triangles (`setup.cpp`), then its tiles (`tile.cpp`: `cover.cpp`, `pixels.cpp`, `depth.cpp`, `blend.cpp`, `target.cpp`); dispatches (`groups.cpp`); copies (`blit.cpp`), textures (`texture.cpp`, `sample.cpp`) |
 | `vulkan/` | A third: the processor's programs as SPIR-V (`shader.cpp`) and Metal's commands as a stream of records (`recorder.cpp`, `stream.hpp`), which `driver/` carries out with the phone's own Vulkan driver, in this process or in another. Only a driver written for the tests has run it: no real one yet, and no phone |
 | `metal/` | The plug-in Metal loads: `plugin/`, a file a part, `plugin.h` first |
-| `rust/` | The parts that have moved to Rust, used with `RUST=1` ([its README](rust/README.md)); no phone has run them |
+| `rust/` | The parts that have moved to Rust, used with `RUST=1` ([its README](rust/README.md)). The POCO X5 Pro runs with them |
 | `helper/` | `arcturus-helper`, a program that looks into the shader caches and the logs |
 | `tests/` | The engine's tests (`make test`); `plugin/`, the plug-in's on a Mac; `metal/`, comparisons with a Mac's own GPU; `shaders/` and `fixtures/`, our own shaders and what they compile to |
 | `tools/` | Mesa's builds (`mk-mesa.sh` for the phone, `mk-mesa-host.sh` for this machine), `probe.cpp` for a phone's GPU, `sweep.cpp`, `check-a6xx.py` |
-
----
 
 ## Through Vulkan
 
@@ -133,46 +97,34 @@ For a GPU the engine has no packets for (Mali, PowerVR, Xclipse) it can use the 
 - `ARCTURUS_ENGINE_CAPTURE=FILE` has `compare` write down what it gave the driver and what came of it, for the least of phones. `vulkan/driver/replay.cpp` does it again on a real one and compares: `gsi/try-gpu.sh`.
 - `tests/vulkan/` is a Vulkan driver for the tests: it holds every call to the specification (layouts, waits, lifetimes, limits), reads the SPIR-V back with Mesa and draws on the processor. `ARCTURUS_ENGINE_THROUGH_VULKAN=1` sends the engine's tests and the comparison with a Mac's GPU through it. `ARCTURUS_ENGINE_ROUNDS=N` sets how many damaged streams `vulkan_believes_no_stream` plays.
 
----
+## Building and testing
 
-## Building & Testing
-
-### Host Unit Tests (macOS / Linux, C++17)
 ```sh
-make test -j4        # Build and execute unit suite against FakeGpu
-make check -j4       # Run unit tests + plugin integration tests (macOS); with MESA=1 the plug-in has its compiler too
-make test RUST=1     # The same with the core's parts that are in Rust, each compared with its C++
-make rust-test       # Those parts' own tests, and clippy
-make compare MESA=1 RUST=1   # The same scenes drawn here and by a Mac's own GPU: directly, through SPIR-V, and through Vulkan
-make helper-test     # Run Rust helper unit tests (cargo test)
-make helper          # Build release binary of arcturus-helper
-make tsan            # Run suite under ThreadSanitizer
-make asan            # Run suite under AddressSanitizer
+make test -j4        # the engine's tests, against a GPU played by the test (adreno/fake_gpu.cpp)
+make check -j4       # those and the plug-in's, on a Mac
+make test RUST=1     # with the parts in Rust, each held to its C++
+make rust-test       # those parts' own tests, and clippy
+make helper          # arcturus-helper; make helper-test for its tests
 ```
 
-`make compare-pvrtc` holds the PVRTC decoder to the GPU of a Mac with Apple silicon, which reads the format itself;
-`make compare-texels` holds every format the processor's executor reads, writes and draws into to the same GPU.
+`MESA=1` adds the compiler, once `tools/mk-mesa-host.sh` has built Mesa for this machine. Then, on a Mac:
 
-On a Mac with a Mesa built for it, `make compare MESA=1` runs the same Metal source on the processor's device and on the Mac's own GPU, and compares expressions, kernels, textures and pictures.
-
-With a host Mesa build (`tools/mk-mesa-host.sh`):
 ```sh
-make test MESA=1 -j4
+make compare MESA=1 RUST=1   # the same scenes drawn here and by the Mac's GPU: directly, through SPIR-V, through Vulkan
+make compare-pvrtc           # the PVRTC decoder against that GPU
+make compare-texels          # every format the processor's executor reads, writes and draws into
 ```
 
-### Target Device Build (iOS / arm64e for darwin)
-From the parent kernel workspace (`hakios-gpu`):
+`tools/check-a6xx.py` holds the numbers of `a6xx.hpp` to Mesa's register files.
+
+For the phone, from the repository's top:
+
 ```sh
-bash ./userland/darwin/userland/arcturus.sh
-```
-Or standalone with an iOS SDK:
-```sh
-make ios SDK=/path/to/iPhoneOS16.5.sdk IOS_ARCH=arm64e
+userland/darwin/userland/arcturus.sh
 ```
 
----
+or the library alone: `make ios SDK=/path/to/iPhoneOS16.5.sdk IOS_ARCH=arm64e`.
 
-## License & Attribution
+## License
 
-Licensed under the **MIT License** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).  
-Hardware register definitions and PM4 encoding conventions are cross-referenced against [Mesa Freedreno](https://gitlab.freedesktop.org/mesa/mesa) (MIT).
+MIT ([LICENSE](LICENSE)). The registers and packets are Mesa's, MIT too: [NOTICE](NOTICE).

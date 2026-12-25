@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="doc/assets/logo.png" alt="HackiOS" width="160">
+</p>
+
 # What is this kernel?
 
 HackiOS XNU is Apple's XNU, the kernel of Darwin, made to boot on Qualcomm phones and in QEMU. XNU joins the Mach kernel
@@ -9,8 +13,6 @@ It is made from `xnu-12377.121.6` and runs Darwin 26 and 27.
 
 There are no Apple files here: no firmware, no IPSW, no system image, no screenshot. You make them on your own machine
 from files you have.
-
-"Seen on a phone", "runs in QEMU" and "passes the host tests" are three different things here.
 
 Documentation: [doc/README.md](doc/README.md), in Simplified Chinese: [中文](doc/README.md#中文).
 
@@ -38,7 +40,7 @@ What Apple's tree has no place for:
 
   * `boot` - The loader that starts the kernel from UEFI (`loader`) and the OpenCore kit (`opencore`)
   * `userland` - Darwin's user space: the image builders, the libraries put into its programs, its first programs
-  * `arcturus` - Arcturus Engine: Metal on the phone's GPU, or on its processor
+  * `userland/arcturus` - [Arcturus Engine](userland/arcturus/README.md): Metal on the phone's GPU, or on its processor
   * `gsi` - iOS as an Android GSI: the kernel as a Linux program, Android's side of it, the image's build
   * `firmware` - Where your phone's own files go. None are in the repository
 

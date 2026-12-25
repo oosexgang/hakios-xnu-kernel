@@ -21,11 +21,11 @@ our files. There are none now: keep it so.
 | --- | --- | --- |
 | A new phone, or a value of an existing one | Its device package on the `devices` branch: `NAME/board.dts`, with its README and notes. Not `pexpert/boards/NAME` on the main branch, which git ignores there. | `tools/boards.py check`, with the package in `pexpert/boards/` of a checkout of the main branch (`tools/device.py add NAME --from DIR` copies it there from a directory and checks it) |
 | A new SoC, or a value of an existing one | `NAME/soc.dtsi` of each package with that chip | `tools/boards.py check` |
-| A driver, or anything else Darwin adds to the kernel | Its path in Apple's tree: `bsd/`, `osfmk/`, `iokit/` ... (a driver: its kind's directory of `bsd/dev/board/`) | — |
+| A driver, or anything else Darwin adds to the kernel | Its path in Apple's tree: `bsd/`, `osfmk/`, `iokit/` ... (a driver: its kind's directory of `bsd/dev/board/`) | - |
 | A change to one of Apple's files | An assembled tree, then `makedefs/export.sh` | Never edit `makedefs/patches/*.patch` by hand: `makedefs/verify.sh` rejects it. |
 | A boot argument | A comment naming it as `name=…` beside its read | `make docs` |
 | The loader | `boot/loader/loader.c`, `boot/loader/src/` | `boot/loader/build.sh`; boards come from the board files, not from code. |
-| A library inserted into a Darwin process | `userland/darwin/userland/` | — |
+| A library inserted into a Darwin process | `userland/darwin/userland/` | - |
 
 [doc/architecture.md](../doc/architecture.md) explains the split; [makedefs/README.md](../makedefs/README.md)
 has the two ways of working on the kernel. If you have a branch or a patch from before the
