@@ -193,3 +193,34 @@ hm_ivar(const char *className, const char *ivarName)
 
 	return cls != Nil ? class_getInstanceVariable(cls, ivarName) : NULL;
 }
+
+void
+hm_forget_not_taken(struct hm_not_taken *n, enum hm_place place, NSUInteger index)
+{
+	for (unsigned i = 0; i < n->count; i++) {
+		if (n->of[i].place == place && n->of[i].index == index) {
+			memmove(&n->of[i], &n->of[i + 1], sizeof(n->of[0]) * (n->count - i - 1));
+			n->count--;
+			return;
+		}
+	}
+}
+
+void
+hm_not_taken(struct hm_not_taken *n, enum hm_place place, NSUInteger index, const char *why, ...)
+{
+	const unsigned most = sizeof(n->of) / sizeof(n->of[0]);
+	va_list args;
+
+	hm_forget_not_taken(n, place, index);
+	if (n->count == most) {
+		n->of[most - 1].place = HM_FOR_GOOD;
+		return;
+	}
+	n->of[n->count].place = place;
+	n->of[n->count].index = index;
+	va_start(args, why);
+	vsnprintf(n->of[n->count].why, sizeof(n->of[0].why), why, args);
+	va_end(args);
+	n->count++;
+}

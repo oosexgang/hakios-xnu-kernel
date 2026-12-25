@@ -35,9 +35,7 @@
 - (void)forwardInvocation:(NSInvocation *)invocation
 {
 	hm_forward(self, invocation);
-	if (_refused[0] == '\0') {
-		snprintf(_refused, sizeof(_refused), "-%s was refused on this encoder", sel_getName([invocation selector]));
-	}
+	hm_not_taken(&_notTaken, HM_FOR_GOOD, 0, "-%s was refused on this encoder", sel_getName([invocation selector]));
 }
 
 /* Reached for the 34 methods _MTLCommandEncoder declares ABSTRACT (their bodies are doesNotRecognizeSelector:): the
@@ -140,9 +138,10 @@
 			 class_getName(object_getClass(state)));
 		if (told++ < 4) hm_print_callers(what);
 		else hm_print("%s\n", what);
-		snprintf(_refused, sizeof(_refused), "the render pipeline state is not this device's");
+		hm_not_taken(&_notTaken, HM_PIPELINE, 0, "the render pipeline state is not this device's");
 		return;
 	}
+	hm_taken(&_notTaken, HM_PIPELINE, 0);
 	[state retain];
 	[_pipeline release];
 	_pipeline = state;
@@ -152,6 +151,7 @@
 
 - (void)setViewport:(MTLViewport)viewport
 {
+	hm_taken(&_notTaken, HM_VIEWPORT, 0);
 	_viewport.x = viewport.originX;
 	_viewport.y = viewport.originY;
 	_viewport.width = viewport.width;
@@ -163,17 +163,17 @@
 
 - (void)setViewports:(const MTLViewport *)viewports count:(NSUInteger)count
 {
-	if (count != 1 || viewports == NULL) {
-		hm_print("refused: %lu viewports; one viewport is served (no viewport arrays, no layer/viewport index output); the next draw is failed\n",
-			 (unsigned long)count);
-		snprintf(_refused, sizeof(_refused), "%lu viewports were set; one is served", (unsigned long)count);
+	if (count == 0 || viewports == NULL) {
+		hm_not_taken(&_notTaken, HM_VIEWPORT, 0, "%lu viewports were set", (unsigned long)count);
 		return;
 	}
+	/* a primitive goes to the first unless its vertex stage names another, and one that does is refused at its draw */
 	[self setViewport:viewports[0]];
 }
 
 - (void)setScissorRect:(MTLScissorRect)rect
 {
+	hm_taken(&_notTaken, HM_SCISSOR, 0);
 	_scissor.x = (unsigned)rect.x;
 	_scissor.y = (unsigned)rect.y;
 	_scissor.width = (unsigned)rect.width;
@@ -183,9 +183,8 @@
 
 - (void)setScissorRects:(const MTLScissorRect *)rects count:(NSUInteger)count
 {
-	if (count != 1 || rects == NULL) {
-		hm_print("refused: %lu scissor rectangles; one is served; the next draw is failed\n", (unsigned long)count);
-		snprintf(_refused, sizeof(_refused), "%lu scissor rectangles were set; one is served", (unsigned long)count);
+	if (count == 0 || rects == NULL) {
+		hm_not_taken(&_notTaken, HM_SCISSOR, 0, "%lu scissor rectangles were set", (unsigned long)count);
 		return;
 	}
 	[self setScissorRect:rects[0]];
@@ -197,17 +196,20 @@
 - (void)darwinBind:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index stage:(const char *)stage
 	     table:(ArcturusBuffer **)table ptrs:(arcturus_engine_buffer **)ptrs offsets:(uint64_t *)offsets highest:(unsigned *)highest
 {
+	const enum hm_place place = table == _vsBuffers ? HM_VERTEX_BUFFER : HM_FRAGMENT_BUFFER;
+
 	if (index >= HM_MAX_BUFFERS) {
 		hm_print("refused: %s buffer index %lu is past ArcturusEngine's table of %d\n", stage, (unsigned long)index, HM_MAX_BUFFERS);
-		snprintf(_refused, sizeof(_refused), "a %s buffer index past %d", stage, HM_MAX_BUFFERS);
+		hm_not_taken(&_notTaken, place, index, "a %s buffer index past %d", stage, HM_MAX_BUFFERS);
 		return;
 	}
 	if (buffer != nil && ![buffer isKindOfClass:[ArcturusBuffer class]]) {
 		hm_print("refused: the %s buffer at index %lu is a %s, not a buffer of this device\n", stage, (unsigned long)index,
 			 class_getName(object_getClass(buffer)));
-		snprintf(_refused, sizeof(_refused), "the %s buffer at index %lu is not this device's", stage, (unsigned long)index);
+		hm_not_taken(&_notTaken, place, index, "the %s buffer at index %lu is not this device's", stage, (unsigned long)index);
 		return;
 	}
+	hm_taken(&_notTaken, place, index);
 	if (table[index] != buffer) {
 		[buffer retain];
 		[table[index] release];
@@ -274,7 +276,7 @@
 	ArcturusBuffer *buffer = [[self device] newBufferWithBytes:bytes length:length options:0];
 
 	if (buffer == nil) {
-		snprintf(_refused, sizeof(_refused), "no scratch buffer for %lu %s bytes at index %lu", (unsigned long)length, stage, (unsigned long)index);
+		hm_not_taken(&_notTaken, stage[0] == 'v' ? HM_VERTEX_BUFFER : HM_FRAGMENT_BUFFER, index, "no scratch buffer for %lu %s bytes at index %lu", (unsigned long)length, stage, (unsigned long)index);
 		return nil;
 	}
 	if (_scratch == nil) {
@@ -310,20 +312,22 @@
 - (void)darwinSetTexture:(id)texture atIndex:(NSUInteger)index vertex:(BOOL)vertex
 {
 	const char *stage = vertex ? "vertex" : "fragment";
+	const enum hm_place place = vertex ? HM_VERTEX_TEXTURE : HM_FRAGMENT_TEXTURE;
 	if (index >= HM_MAX_TEXTURES) {
 		hm_print("refused: %s texture index %lu is past ArcturusEngine's table of %d\n", stage, (unsigned long)index, HM_MAX_TEXTURES);
-		snprintf(_refused, sizeof(_refused), "a %s texture index past %d", stage, HM_MAX_TEXTURES);
+		hm_not_taken(&_notTaken, place, index, "a %s texture index past %d", stage, HM_MAX_TEXTURES);
 		return;
 	}
 	if (texture != nil && ![texture isKindOfClass:[ArcturusTexture class]]) {
 		hm_print("refused: the %s texture at index %lu is a %s, not a texture of this device\n", stage, (unsigned long)index,
 			 class_getName(object_getClass(texture)));
-		snprintf(_refused, sizeof(_refused), "the %s texture at index %lu is not this device's", stage, (unsigned long)index);
+		hm_not_taken(&_notTaken, place, index, "the %s texture at index %lu is not this device's", stage, (unsigned long)index);
 		return;
 	}
 	ArcturusTexture **table = vertex ? _vsTextures : _fsTextures;
 	arcturus_engine_texture **ptrs = vertex ? _vsTexPtr : _fsTexPtr;
 	unsigned *highest = vertex ? &_vsHighestTexture : &_fsHighestTexture;
+	hm_taken(&_notTaken, place, index);
 	if (table[index] != texture) {
 		[texture retain];
 		[table[index] release];
@@ -341,20 +345,22 @@
 - (void)darwinSetSampler:(id)sampler atIndex:(NSUInteger)index vertex:(BOOL)vertex
 {
 	const char *stage = vertex ? "vertex" : "fragment";
+	const enum hm_place place = vertex ? HM_VERTEX_SAMPLER : HM_FRAGMENT_SAMPLER;
 	if (index >= HM_MAX_SAMPLERS) {
 		hm_print("refused: %s sampler index %lu is past ArcturusEngine's table of %d\n", stage, (unsigned long)index, HM_MAX_SAMPLERS);
-		snprintf(_refused, sizeof(_refused), "a %s sampler index past %d", stage, HM_MAX_SAMPLERS);
+		hm_not_taken(&_notTaken, place, index, "a %s sampler index past %d", stage, HM_MAX_SAMPLERS);
 		return;
 	}
 	if (sampler != nil && ![sampler isKindOfClass:[ArcturusSamplerState class]]) {
 		hm_print("refused: the %s sampler at index %lu is a %s, not a sampler state of this device\n", stage, (unsigned long)index,
 			 class_getName(object_getClass(sampler)));
-		snprintf(_refused, sizeof(_refused), "the %s sampler at index %lu is not this device's", stage, (unsigned long)index);
+		hm_not_taken(&_notTaken, place, index, "the %s sampler at index %lu is not this device's", stage, (unsigned long)index);
 		return;
 	}
 	ArcturusSamplerState **table = vertex ? _vsSamplers : _fsSamplers;
 	arcturus_engine_sampler **ptrs = vertex ? _vsSampPtr : _fsSampPtr;
 	unsigned *highest = vertex ? &_vsHighestSampler : &_fsHighestSampler;
+	hm_taken(&_notTaken, place, index);
 	if (table[index] != sampler) {
 		[sampler retain];
 		[table[index] release];
@@ -471,15 +477,17 @@
 - (void)setDepthStencilState:(id)state
 {
 	if (state == nil) {
+		hm_taken(&_notTaken, HM_DEPTH_STATE, 0);
 		_pass.depth_state_set = 0;
 		_pass.stencil_state_set = 0;
 		return;
 	}
 	if (![state isKindOfClass:[ArcturusDepthStencilState class]]) {
 		hm_print("refused: a depth/stencil state that is a %s, not one of this device's; the next draw is failed\n", class_getName(object_getClass(state)));
-		snprintf(_refused, sizeof(_refused), "a depth/stencil state that is not this device's was bound");
+		hm_not_taken(&_notTaken, HM_DEPTH_STATE, 0, "a depth/stencil state that is not this device's was bound");
 		return;
 	}
+	hm_taken(&_notTaken, HM_DEPTH_STATE, 0);
 	_pass.depth_state_set = 1;
 	_pass.depth_compare = [(ArcturusDepthStencilState *)state darwinDepthCompare];
 	_pass.depth_write = [(ArcturusDepthStencilState *)state darwinDepthWrite] ? 1 : 0;
@@ -532,7 +540,9 @@
 	(void)mappings;
 	if (count > 1) {
 		hm_print("refused: vertex amplification count %lu; profile 0 amplifies nothing; the next draw is failed\n", (unsigned long)count);
-		snprintf(_refused, sizeof(_refused), "vertex amplification count %lu is not served", (unsigned long)count);
+		hm_not_taken(&_notTaken, HM_AMPLIFICATION, 0, "vertex amplification count %lu is not served", (unsigned long)count);
+	} else {
+		hm_taken(&_notTaken, HM_AMPLIFICATION, 0);
 	}
 }
 
@@ -549,14 +559,14 @@
 
 	if (index >= 8 || (index == 0 ? _pass.color0 == NULL : _pass.more[index - 1].texture == NULL)) {
 		hm_print("refused: a store action for colour attachment %lu, which this pass does not have; the next draw is failed\n", (unsigned long)index);
-		snprintf(_refused, sizeof(_refused), "a store action for colour attachment %lu, which the pass does not have", (unsigned long)index);
+		hm_not_taken(&_notTaken, HM_FOR_GOOD, 0, "a store action for colour attachment %lu, which the pass does not have", (unsigned long)index);
 		return;
 	}
 	if ((action != MTLStoreActionStore && action != MTLStoreActionDontCare && action != MTLStoreActionUnknown && !resolves) ||
 	    (resolves && _resolveTo[index] == nil)) {
 		hm_print("refused: colour store action %lu at %lu%s; Store, DontCare and a resolve into the pass's resolveTexture are served; the next "
 			 "draw is failed\n", (unsigned long)action, (unsigned long)index, resolves ? " with no resolveTexture" : "");
-		snprintf(_refused, sizeof(_refused), "colour store action %lu at %lu is not served", (unsigned long)action, (unsigned long)index);
+		hm_not_taken(&_notTaken, HM_FOR_GOOD, 0, "colour store action %lu at %lu is not served", (unsigned long)action, (unsigned long)index);
 		return;
 	}
 	if (_pass.resolve[index] != NULL) {
@@ -587,7 +597,7 @@
 		HM_ONCE("a depth store action (%lu) was set on a pass with no depth attachment; nothing to store\n", (unsigned long)action);
 		return;
 	}
-	_depthResolve.on = hm_depth_resolves(action, _depthResolve.to);
+	_depthResolve.on = hm_depth_resolves(action, (id<MTLTexture>)_depthResolve.to);
 	_pass.depth_store_action = hm_depth_store(action, _depthResolve.on);
 }
 
@@ -772,7 +782,7 @@
 	   indexBuffer:(id)indexBuffer indexType:(MTLIndexType)indexType indexOffset:(NSUInteger)indexOffset baseVertex:(NSInteger)baseVertex
 	  baseInstance:(NSUInteger)baseInstance
 {
-	if (_mask.bands != 0 && !_inPathDraw && _pipeline != nil && indexBuffer == nil && _indirectArgs == nil && _refused[0] == '\0' &&
+	if (_mask.bands != 0 && !_inPathDraw && _pipeline != nil && indexBuffer == nil && _indirectArgs == nil && _notTaken.count == 0 &&
 	    [self darwinPathDraw:primitive vertexStart:start vertexCount:count instanceCount:instances baseInstance:baseInstance]) {
 		return;
 	}
@@ -788,9 +798,9 @@
 		arcturus_engine_cb_refuse(cb, "a draw with no render pipeline state");
 		return;
 	}
-	if (_refused[0] != '\0') {
-		hm_print("refused: this draw, because %s; the command buffer is failed\n", _refused);
-		arcturus_engine_cb_refuse(cb, _refused);
+	if (_notTaken.count != 0) {
+		hm_print("refused: this draw, because %s; the command buffer is failed\n", _notTaken.of[0].why);
+		arcturus_engine_cb_refuse(cb, _notTaken.of[0].why);
 		return;
 	}
 	if (hm_canary_on()) {

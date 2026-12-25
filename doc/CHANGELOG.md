@@ -49,6 +49,10 @@ tags yet, so the current work is one section.
   at the speed they had. Colours are packed into bytes and comparisons into bits sixteen lanes at a time: a gradient with a
   stencil test 2.4 ms, not 2.7. No phone has run it.
 
+- **A binding that cannot be taken fails the work done with it, not the rest of its encoder.** What an encoder was given and
+  could not take is kept by its place, and goes when that place is set again. Several viewports and scissors may be set, the
+  first of each being used; a vertex stage that names another is refused as before.
+
 - **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
   compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it
   away. A draw like the one before it: 1.4 µs became 0.32 on an M1, one of another program 2.5 became 1.0; in tiles the gain

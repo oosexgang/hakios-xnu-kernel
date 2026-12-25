@@ -25,9 +25,7 @@
 - (void)forwardInvocation:(NSInvocation *)invocation
 {
 	hm_forward(self, invocation);
-	if (_refused[0] == '\0') {
-		snprintf(_refused, sizeof(_refused), "-%s was refused on this encoder", sel_getName([invocation selector]));
-	}
+	hm_not_taken(&_notTaken, HM_FOR_GOOD, 0, "-%s was refused on this encoder", sel_getName([invocation selector]));
 }
 
 - (void)doesNotRecognizeSelector:(SEL)sel
@@ -69,9 +67,10 @@
 {
 	if (state != nil && ![state isKindOfClass:[ArcturusComputePipelineState class]]) {
 		hm_print("refused: a pipeline state of class %s is not this device's\n", class_getName(object_getClass(state)));
-		snprintf(_refused, sizeof(_refused), "the pipeline state is not this device's");
+		hm_not_taken(&_notTaken, HM_PIPELINE, 0, "the pipeline state is not this device's");
 		return;
 	}
+	hm_taken(&_notTaken, HM_PIPELINE, 0);
 	[state retain];
 	[_pipeline release];
 	_pipeline = state;
@@ -81,15 +80,16 @@
 {
 	if (index >= HM_MAX_BUFFERS) {
 		hm_print("refused: buffer index %lu is past ArcturusEngine's table of %d\n", (unsigned long)index, HM_MAX_BUFFERS);
-		snprintf(_refused, sizeof(_refused), "a buffer index past %d", HM_MAX_BUFFERS);
+		hm_not_taken(&_notTaken, HM_BUFFER, index, "a buffer index past %d", HM_MAX_BUFFERS);
 		return;
 	}
 	if (buffer != nil && ![buffer isKindOfClass:[ArcturusBuffer class]]) {
 		hm_print("refused: the buffer at index %lu is a %s, not a buffer of this device\n", (unsigned long)index,
 			 class_getName(object_getClass(buffer)));
-		snprintf(_refused, sizeof(_refused), "the buffer at index %lu is not this device's", (unsigned long)index);
+		hm_not_taken(&_notTaken, HM_BUFFER, index, "the buffer at index %lu is not this device's", (unsigned long)index);
 		return;
 	}
+	hm_taken(&_notTaken, HM_BUFFER, index);
 	[buffer retain];
 	[_buffers[index] release];
 	_buffers[index] = buffer;
@@ -129,7 +129,7 @@
 	ArcturusBuffer *buffer = [[self device] newBufferWithBytes:bytes length:length options:0];
 
 	if (buffer == nil) {
-		snprintf(_refused, sizeof(_refused), "no scratch buffer for %lu bytes at index %lu", (unsigned long)length, (unsigned long)index);
+		hm_not_taken(&_notTaken, HM_BUFFER, index, "no scratch buffer for %lu bytes at index %lu", (unsigned long)length, (unsigned long)index);
 		return;
 	}
 	if (_scratch == nil) {
@@ -152,15 +152,16 @@
 {
 	if (index >= HM_MAX_TEXTURES) {
 		hm_print("refused: texture index %lu is past ArcturusEngine's table of %d\n", (unsigned long)index, HM_MAX_TEXTURES);
-		snprintf(_refused, sizeof(_refused), "a texture index past %d", HM_MAX_TEXTURES);
+		hm_not_taken(&_notTaken, HM_TEXTURE, index, "a texture index past %d", HM_MAX_TEXTURES);
 		return;
 	}
 	if (texture != nil && ![texture isKindOfClass:[ArcturusTexture class]]) {
 		hm_print("refused: the texture at index %lu is a %s, not a texture of this device\n", (unsigned long)index,
 			 class_getName(object_getClass(texture)));
-		snprintf(_refused, sizeof(_refused), "the texture at index %lu is not this device's", (unsigned long)index);
+		hm_not_taken(&_notTaken, HM_TEXTURE, index, "the texture at index %lu is not this device's", (unsigned long)index);
 		return;
 	}
+	hm_taken(&_notTaken, HM_TEXTURE, index);
 	[texture retain];
 	[_textures[index] release];
 	_textures[index] = texture;
@@ -183,15 +184,16 @@
 {
 	if (index >= HM_MAX_SAMPLERS) {
 		hm_print("refused: sampler index %lu is past ArcturusEngine's table of %d\n", (unsigned long)index, HM_MAX_SAMPLERS);
-		snprintf(_refused, sizeof(_refused), "a sampler index past %d", HM_MAX_SAMPLERS);
+		hm_not_taken(&_notTaken, HM_SAMPLER, index, "a sampler index past %d", HM_MAX_SAMPLERS);
 		return;
 	}
 	if (sampler != nil && ![sampler isKindOfClass:[ArcturusSamplerState class]]) {
 		hm_print("refused: the sampler at index %lu is a %s, not a sampler state of this device\n", (unsigned long)index,
 			 class_getName(object_getClass(sampler)));
-		snprintf(_refused, sizeof(_refused), "the sampler at index %lu is not this device's", (unsigned long)index);
+		hm_not_taken(&_notTaken, HM_SAMPLER, index, "the sampler at index %lu is not this device's", (unsigned long)index);
 		return;
 	}
+	hm_taken(&_notTaken, HM_SAMPLER, index);
 	[sampler retain];
 	[_samplers[index] release];
 	_samplers[index] = sampler;
@@ -241,8 +243,10 @@
 	if (length != 0) {
 		hm_print("refused: %lu bytes of threadgroup memory at index %lu: indices 0 to 7 are served; "
 			 "this encoder's dispatches are failed\n", (unsigned long)length, (unsigned long)index);
-		snprintf(_refused, sizeof(_refused), "%lu bytes of dynamic threadgroup memory at index %lu cannot be given",
+		hm_not_taken(&_notTaken, HM_THREADGROUP_MEMORY, index, "%lu bytes of dynamic threadgroup memory at index %lu cannot be given",
 			 (unsigned long)length, (unsigned long)index);
+	} else {
+		hm_taken(&_notTaken, HM_THREADGROUP_MEMORY, index);
 	}
 }
 
@@ -272,9 +276,9 @@ enum hm_counted { HM_IN_GROUPS, HM_IN_THREADS };
 		arcturus_engine_cb_refuse(cb, "a dispatch with no pipeline state");
 		return;
 	}
-	if (_refused[0] != '\0') {
-		hm_print("refused: this dispatch, because %s; the command buffer is failed\n", _refused);
-		arcturus_engine_cb_refuse(cb, _refused);
+	if (_notTaken.count != 0) {
+		hm_print("refused: this dispatch, because %s; the command buffer is failed\n", _notTaken.of[0].why);
+		arcturus_engine_cb_refuse(cb, _notTaken.of[0].why);
 		return;
 	}
 	for (unsigned i = 0; i < _highest; i++) {

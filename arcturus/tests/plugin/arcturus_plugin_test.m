@@ -836,6 +836,102 @@ order(id<MTLDevice> device, id<MTLCommandQueue> queue)
 	[b release];
 }
 
+/* how many places of ENCODER hold what it could not take: its draws and dispatches are failed while there is one */
+static unsigned
+not_taken(id encoder)
+{
+	Ivar of = class_getInstanceVariable(object_getClass(encoder), "_notTaken");
+	unsigned count = ~0u;
+
+	if (of != NULL) {
+		memcpy(&count, (const char *)(void *)encoder + ivar_getOffset(of), sizeof(count));
+	}
+	return count;
+}
+
+/* what an encoder cannot take fails its work for as long as it is bound, and not after */
+static void
+bindings(id<MTLDevice> device, id<MTLCommandQueue> queue)
+{
+	id<MTLTexture> t = texture(device, MTLTextureType2D, MTLPixelFormatRGBA8Unorm, 16, 1, 1, 1, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+	id<MTLBuffer> b = [device newBufferWithLength:64 options:0];
+	id<MTLSamplerState> sampler = [device newSamplerStateWithDescriptor:[[MTLSamplerDescriptor new] autorelease]];
+	id foreign = [[NSObject new] autorelease], none = nil;
+	id<MTLCommandBuffer> cb = [queue commandBuffer];
+	MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+
+	pass.colorAttachments[0].texture = t;
+	pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+	pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+	id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
+	const MTLViewport viewports[2] = {{0, 0, 8, 8, 0, 1}, {8, 8, 8, 8, 0, 1}};
+	const MTLScissorRect scissors[2] = {{0, 0, 8, 8}, {8, 8, 8, 8}};
+
+	[e setViewports:viewports count:2];
+	[e setScissorRects:scissors count:2];
+	check("two viewports and two scissors: taken, the first of each being where a primitive goes that names none", not_taken(e) == 0);
+	[e setViewports:viewports count:0];
+	[e setScissorRects:scissors count:0];
+	check("... and none is not", not_taken(e) == 2);
+	[e setViewport:viewports[0]];
+	[e setScissorRect:scissors[0]];
+	check("... until one is set", not_taken(e) == 0);
+	[e setVertexBuffer:foreign offset:0 atIndex:3];
+	[e setFragmentBuffer:foreign offset:0 atIndex:3];
+	[e setFragmentTexture:foreign atIndex:3];
+	[e setVertexTexture:foreign atIndex:3];
+	[e setFragmentSamplerState:foreign atIndex:3];
+	check("what is not the device's is remembered, each by its place", not_taken(e) == 5);
+	[e setFragmentTexture:foreign atIndex:3];
+	check("... once", not_taken(e) == 5);
+	[e setVertexBuffer:b offset:0 atIndex:2];
+	[e setFragmentTexture:t atIndex:4];
+	check("... whatever is set beside it", not_taken(e) == 5);
+	[e setVertexBuffer:b offset:0 atIndex:3];
+	[e setFragmentBytes:viewports length:16 atIndex:3];
+	[e setFragmentTexture:t atIndex:3];
+	[e setVertexTexture:nil atIndex:3];
+	[e setFragmentSamplerState:sampler atIndex:3];
+	check("... until something of the device's, or nothing, is set there", not_taken(e) == 0);
+	[e setRenderPipelineState:foreign];
+	[e setDepthStencilState:foreign];
+	[e setVertexAmplificationCount:2 viewMappings:NULL];
+	check("a state that is not the device's, and an amplification", not_taken(e) == 3);
+	[e setRenderPipelineState:(id _Nonnull)none];
+	[e setDepthStencilState:nil];
+	[e setVertexAmplificationCount:1 viewMappings:NULL];
+	check("... the same", not_taken(e) == 0);
+	for (NSUInteger i = 0; i < 9; i++) {
+		[e setFragmentTexture:foreign atIndex:i];
+	}
+	for (NSUInteger i = 0; i < 9; i++) {
+		[e setFragmentTexture:nil atIndex:i];
+	}
+	check("more of them than are kept apart: the rest is not forgotten", not_taken(e) == 1);
+	[e endEncoding];
+
+	id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
+	[c setComputePipelineState:foreign];
+	[c setBuffer:foreign offset:0 atIndex:1];
+	[c setTexture:foreign atIndex:1];
+	[c setSamplerState:foreign atIndex:1];
+	[c setThreadgroupMemoryLength:16 atIndex:9];
+	check("a compute encoder's, the same way", not_taken(c) == 5);
+	[c setComputePipelineState:(id _Nonnull)none];
+	[c setBytes:viewports length:16 atIndex:1];
+	[c setTexture:t atIndex:1];
+	[c setSamplerState:sampler atIndex:1];
+	[c setThreadgroupMemoryLength:0 atIndex:9];
+	check("... and gone the same way", not_taken(c) == 0);
+	[c endEncoding];
+	[cb commit];
+	[cb waitUntilCompleted];
+	check("a pass and an encoder of bindings alone: done", [cb status] == MTLCommandBufferStatusCompleted);
+	[sampler release];
+	[b release];
+	[t release];
+}
+
 int
 main(void)
 {
@@ -866,6 +962,7 @@ main(void)
 		folds();
 		layouts(device);
 		refusals();
+		bindings(device, queue);
 		drawables();
 		heaps(device);
 		order(device, queue);

@@ -701,6 +701,31 @@ struct hm_cb_part {
 			       colorTexture:(ArcturusTexture *)texture descriptor:(MTLRenderPassDescriptor *)descriptor;
 @end
 
+/* (refuse.m) What an encoder was given and could not take. Its work is failed for as long as one stays: a draw without one of its
+ * inputs draws something, and that would look like a result. One goes when the same place is set again with what can be
+ * taken, as a binding of Metal's own does; what has no place to be set again (HM_FOR_GOOD) stays until the encoder ends. */
+enum hm_place {
+	HM_FOR_GOOD, HM_PIPELINE, HM_DEPTH_STATE, HM_VIEWPORT, HM_SCISSOR, HM_AMPLIFICATION, HM_VERTEX_BUFFER, HM_FRAGMENT_BUFFER,
+	HM_VERTEX_TEXTURE, HM_FRAGMENT_TEXTURE, HM_VERTEX_SAMPLER, HM_FRAGMENT_SAMPLER, HM_THREADGROUP_MEMORY,
+	/* (a kernel has one table of each) */
+	HM_BUFFER = HM_VERTEX_BUFFER, HM_TEXTURE = HM_VERTEX_TEXTURE, HM_SAMPLER = HM_VERTEX_SAMPLER,
+};
+struct hm_not_taken {
+	unsigned count;
+	struct {
+		enum hm_place place;
+		NSUInteger index;
+		char why[120];
+	} of[6];                /* (past these, the last stays for good) */
+};
+void hm_not_taken(struct hm_not_taken *n, enum hm_place place, NSUInteger index, const char *why, ...) __attribute__((format(printf, 4, 5)));
+void hm_forget_not_taken(struct hm_not_taken *n, enum hm_place place, NSUInteger index);
+static inline void
+hm_taken(struct hm_not_taken *n, enum hm_place place, NSUInteger index)
+{
+	if (n->count != 0) hm_forget_not_taken(n, place, index);
+}
+
 @interface ArcturusBlitCommandEncoder : _MTLCommandEncoder {
 	ArcturusCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
 }
@@ -720,7 +745,7 @@ struct hm_cb_part {
 	NSMutableArray *_scratch;                   /* the buffers -setBytes: made, alive until -endEncoding */
 	NSUInteger _threadgroupLength;              /* setThreadgroupMemoryLength: at index 0, given to each dispatch */
 	NSUInteger _threadgroupLengths[8];          /* ... and at every index (0 the same as above) */
-	char _refused[160];                         /* a binding this encoder could not take: the dispatch is failed by it */
+	struct hm_not_taken _notTaken;              /* what it could not take: its dispatches are failed by it */
 }
 - (instancetype)initWithDarwinCommandBuffer:(ArcturusCommandBuffer *)commandBuffer;
 @end
@@ -769,7 +794,7 @@ struct hm_depth_resolve { ArcturusTexture *from, *to; unsigned level, slice, fil
 	unsigned _vsHighestTexture, _vsHighestSampler;
 	NSMutableArray *_scratch;                   /* the buffers -setVertexBytes:/-setFragmentBytes: made */
 	MTLWinding _frontFacingWinding;             /* -setFrontFacingWinding:'s, also in _pass.winding for the draws */
-	char _refused[160];                         /* a binding or state this encoder could not take: the next draw is failed by it */
+	struct hm_not_taken _notTaken;              /* what it could not take: its draws are failed by it */
 	NSMutableIndexSet *_visibilityCounted;      /* the result words (offset / 8) a draw of this encoder has counted into */
 	struct ca_paths_map _mask;                  /* CoreAnimation's path mask: each band's columns where it may not be 0 */
 	BOOL _inPathDraw;                           /* -darwinPathDraw: is drawing (its draw is not judged again) */
