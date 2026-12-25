@@ -1461,6 +1461,46 @@ TEST(specialisations_of_one_module_at_once_each_fold_their_own_buffer) {
     }
 }
 
+// Many at once from a translation that is kept already: each thread copies it while the others do, and none may write
+// it. tri_cloop_fs goes round its loop as many times as the buffer says, so its folding takes branches away; what the
+// threads make is, word for word, what one thread makes.
+TEST(specialisations_made_at_once_are_those_made_one_after_another) {
+    if (!hasCompiler()) {
+        std::printf("       (no compiler in this build: no specialisation ran)\n");
+        return;
+    }
+    const std::vector<uint8_t> bc = bitcodeOf("tri_cloop_fs");
+    CHECK(!bc.empty());
+    if (bc.empty()) return;
+    constexpr uint32_t kCount = 24;
+    const auto make = [&](uint32_t n) {
+        const float a[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+        KnownBuffer known;
+        known.binding = 0;
+        known.bytes.assign(32, 0);
+        memcpy(known.bytes.data(), &n, 4);
+        memcpy(known.bytes.data() + 16, a, 16);
+        std::string why;
+        auto st = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);
+        return st != nullptr ? st->words : std::vector<uint32_t>{};
+    };
+    std::vector<uint32_t> alone[kCount], together[kCount];
+    for (uint32_t n = 0; n < kCount; n++) alone[n] = make(n);
+    std::atomic<uint32_t> next{0};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 6; i++) {
+        threads.emplace_back([&] {
+            for (uint32_t n; (n = next++) < kCount;) together[n] = make(n);
+        });
+    }
+    for (std::thread& t : threads) t.join();
+    for (uint32_t n = 0; n < kCount; n++) {
+        CHECK(!alone[n].empty());
+        CHECK(together[n] == alone[n]);
+    }
+    CHECK(alone[1] != alone[2]);
+}
+
 TEST(a_stage_compiled_without_the_preamble_is_taken_only_when_it_spills_less) {
     Kernel with{}, without{};
     with.pvtmemSize = 512, with.maxReg = 47;

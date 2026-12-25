@@ -18,7 +18,7 @@
 //     buffer known at compile time, as the plug-in specialises an uber shader for what its buffer holds (with -f:
 //     the compile timed, and the words it came to)
 //   sweep -a MODULE.air [-c ...] [-k ...] [-l NAME=FILE]: one fragment function's module as it is (LLVM's 0x0B17C0DE wrapper),
-//     compiled once and timed -- a module no metallib holds, as tools/airdump.py takes it out of a run's log
+//     compiled once and timed, and with -j its other -k buffers from so many threads at once -- a module no metallib holds, as tools/airdump.py takes it out of a run's log
 //
 // SPDX-License-Identifier: MIT
 
@@ -267,6 +267,23 @@ int main(int argc, char** argv) {
         if (st->stage.kind == kStageVertex) {
             std::printf("sweep: %s: a vertex stage, position regid %#x, %u outputs\n", air.c_str(), unsigned(st->stage.positionRegid),
                         unsigned(st->stage.numOutputs));
+        }
+        // (-j THREADS: the others from so many threads at once, as the plug-in's queues specialise; the time of all)
+        if (threads > 1 && !gMoreKnown.empty()) {
+            std::atomic<size_t> next{0}, made{0};
+            std::vector<std::thread> several;
+            const auto a = std::chrono::steady_clock::now();
+            for (unsigned i = 0; i < threads; i++) {
+                several.emplace_back([&] {
+                    std::string mine;
+                    for (size_t n; (n = next++) < gMoreKnown.size();) made += compileStage(bc.data(), bc.size(), &mine, gConstants, 0, &gMoreKnown[n]) != nullptr;
+                });
+            }
+            for (std::thread& one : several) one.join();
+            const auto b = std::chrono::steady_clock::now();
+            std::printf("sweep: %s: %zu of %zu more, from %u threads, in %.0f ms\n", air.c_str(), made.load(), gMoreKnown.size(), unsigned(threads),
+                        std::chrono::duration<double, std::milli>(b - a).count());
+            return made == gMoreKnown.size() ? 0 : 1;
         }
         for (const KnownBuffer& kb : gMoreKnown) {
             const auto a = std::chrono::steady_clock::now();

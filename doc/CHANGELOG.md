@@ -22,6 +22,12 @@ tags yet, so the current work is one section.
   `reverse_bits` and the bit-field functions of anything but a 32-bit integer. A phone compiles its shaders again once.
   **Not seen on a phone yet.** What went where: [migrating.md](building/migrating.md).
 
+- **CoreAnimation's large shader is made ready sooner.** The window server draws with one shader for everything, and the engine compiles a
+  short one for each thing it is used for; until that is ready the large one draws, at 17 to 20 ms a pass on the POCO X5 Pro. A run there
+  compiled 157 of them, about half a second each. The copy each one starts from is smaller now, is made by several threads at once instead
+  of one after another, and loses the branches it does not take before anything else is done to it. On a Mac, with a shader like it, one
+  takes 17 ms instead of 32, and the code that comes out is the same. **Not seen on a phone yet.**
+
 - **Packed vertex formats.** A vertex descriptor may name `Int1010102Normalized`, `UInt1010102Normalized` and `FloatRG11B10`:
   a draw with one was refused before. Every vertex format Metal has but `FloatRGB9E5`, which Adreno's vertex fetch cannot
   read, is now compared with a Mac's GPU to the last bit but one. **Not seen on a phone yet.**

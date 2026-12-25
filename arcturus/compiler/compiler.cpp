@@ -374,11 +374,13 @@ constexpr size_t kKeptTranslations = 6;
 bool translatedAgain(uint64_t key, Translation& t, const nir_shader_compiler_options* options) {
     std::unique_lock<std::mutex> g(gKeptLock);
     for (;;) {
-        for (const KeptTranslation& k : gKept) {
-            if (k.key != key) continue;
-            t.nir = nir_shader_clone(t.mem, k.nir);
+        const auto kept = std::find_if(gKept.begin(), gKept.end(), [&](const KeptTranslation& k) { return k.key == key; });
+        if (kept != gKept.end()) {
+            const nir_shader* nir = kept->nir;
+            t.info = kept->info;
+            g.unlock();   // (nothing writes a kept NIR: the copies of several threads are made at once)
+            t.nir = nir_shader_clone(t.mem, nir);
             t.nir->options = options;   // (this thread's compiler's: the kept one's may be gone)
-            t.info = k.info;
             return true;
         }
         if (std::find(gTranslating.begin(), gTranslating.end(), key) == gTranslating.end()) break;
@@ -388,15 +390,28 @@ bool translatedAgain(uint64_t key, Translation& t, const nir_shader_compiler_opt
     return false;
 }
 
+// What does not depend on the known buffer, done to a translation once, before it is kept: every specialisation would
+// copy the values nothing reads and walk them again
+void tidy(nir_shader* nir) {
+    for (bool progress = true; progress;) {
+        nir_copy_prop(nir);   // (its answer does not count: see translate)
+        progress = nir_opt_constant_folding(nir);
+        progress = nir_opt_dead_cf(nir) || progress;
+        progress = nir_opt_dce(nir) || progress;
+    }
+}
+
 // KEY's translation by this thread over: T's NIR (made under its own context, with its info) kept, and T given a
 // clone, when there is room (false otherwise: the context is then T's to free); the threads waiting for it woken
 bool doneTranslating(uint64_t key, Translation* t) {
-    std::lock_guard<std::mutex> g(gKeptLock);
-    gTranslating.erase(std::remove(gTranslating.begin(), gTranslating.end(), key), gTranslating.end());
-    gKeptChanged.notify_all();
-    if (t == nullptr || gKept.size() >= kKeptTranslations) return false;
-    gKept.push_back(KeptTranslation{key, t->nir, t->info});
-    t->nir = nir_shader_clone(t->mem, gKept.back().nir);
+    {
+        std::lock_guard<std::mutex> g(gKeptLock);
+        gTranslating.erase(std::remove(gTranslating.begin(), gTranslating.end(), key), gTranslating.end());
+        gKeptChanged.notify_all();
+        if (t == nullptr || gKept.size() >= kKeptTranslations) return false;
+        gKept.push_back(KeptTranslation{key, t->nir, t->info});
+    }
+    t->nir = nir_shader_clone(t->mem, t->nir);
     return true;
 }
 
@@ -528,6 +543,10 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
             return refuse(why, std::string("the front end refused it: ") + (error ? error : "no reason given"));
         }
         phase("air_to_nir");
+        if (mem != t.mem) {
+            tidy(t.nir);
+            phase("the translation tidied");
+        }
         if (mem != t.mem && !doneTranslating(key, &t)) {
             // (not kept: T takes the context over, freed with it)
             ralloc_steal(t.mem, mem);
@@ -538,15 +557,17 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
     // (called directly, not under NIR_PASS: a debug build validates the whole shader after each, and an uber shader
     // takes rounds of this. nir_copy_prop's own answer does not count: on CoreAnimation's uber shader it says it made
     // progress every time, 21 000 rounds and on)
+    // The branches the folded values decide go in the same round, with what only they used: the rounds after the first
+    // walk what is left of an uber shader, not all of it, and so do ir3's own passes (ir3_finalize_nir over the whole
+    // of one was 494 of a specialisation's 700 ms on this machine)
+    static const bool early = getenv("ARCTURUS_ENGINE_NO_EARLY_DCE") == nullptr;
     for (bool progress = known != nullptr; progress;) {
+        progress = nir_shader_intrinsics_pass(t.nir, foldKnownLoad, nir_metadata_control_flow, const_cast<KnownBuffer*>(known));
         nir_copy_prop(t.nir);
-        progress = nir_opt_constant_folding(t.nir);
-        progress = nir_shader_intrinsics_pass(t.nir, foldKnownLoad, nir_metadata_control_flow, const_cast<KnownBuffer*>(known)) || progress;
+        progress = nir_opt_constant_folding(t.nir) || progress;
+        if (early) progress = nir_opt_dead_cf(t.nir) || progress;
     }
-    // ...and the branches the folded values decide taken away at once, with what only they used: ir3's own passes
-    // would do the same, but only after running over the whole uber shader first (ir3_finalize_nir, 494 of a
-    // specialisation's 700 ms on this machine)
-    if (known != nullptr && getenv("ARCTURUS_ENGINE_NO_EARLY_DCE") == nullptr) {
+    if (known != nullptr && early) {
         for (bool progress = true; progress;) {
             progress = nir_opt_dead_cf(t.nir);
             progress = nir_opt_dce(t.nir) || progress;
