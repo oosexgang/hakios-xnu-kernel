@@ -14,6 +14,7 @@ pub mod assemble;
 pub mod attributes;
 pub mod blend;
 pub mod blit;
+pub mod clears;
 pub mod cover;
 pub mod depth;
 pub mod descriptors;

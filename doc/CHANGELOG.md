@@ -35,6 +35,11 @@ tags yet, so the current work is one section.
   is run, with one that takes the nearest texel and repeats, as a draw always was: on Adreno the dispatch was dropped.
   **Not seen on a phone yet.**
 
+- **A pass is cleared to whatever colour it is given.** A clear colour with a channel that is no number, or with a fraction or a value past
+  the range for a target of whole numbers, had the whole pass refused, and so did a clear depth outside 0 to 1. Metal takes them all, and what comes out
+  is now what a Mac's GPU leaves, to the bit, for 30 formats: whole numbers are cut off and held to the format's range, and a half float is the nearest
+  one, where the processor used to cut it off. **Not seen on a phone yet.**
+
 - **A dispatch too.** Its grid and threadgroup are held against one set of rules by Adreno, the processor and Vulkan. A grid of
   more threads along an axis than 32 bits count is refused by all three, where only Adreno did.
 

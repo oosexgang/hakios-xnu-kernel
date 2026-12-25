@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "adreno/a6xx.hpp"
+#include "core/clears.hpp"
 #include "core/texture.hpp"
 #include "core/colour.hpp"
 #include "core/texel.hpp"
@@ -252,11 +253,10 @@ uint64_t tuneKeyOf(const RenderPass& pass) {
 
 // (as util_pack_color_union packs the format in its first order, WZYX, whatever the texture's: fd6_gmem.cc's
 // emit_clears. The store into memory puts the others' back)
-bool gmemClearWords(const FormatInfo& f, const double rgba[4], uint32_t out[4]) {
+bool gmemClearWords(const FormatInfo& f, const double given[4], uint32_t out[4]) {
     out[0] = out[1] = out[2] = out[3] = 0;
-    for (int c = 0; c < 4; c++) {
-        if (!std::isfinite(rgba[c])) return false;
-    }
+    double rgba[4];
+    clears::colour(clears::channelsOf(f.format), given, rgba);
     const auto channel = [&](int c) { return float(rgba[c]); };
     // V, LEAST to 1, as so many of MOST, in the low BITS
     const auto norm = [&](int c, uint32_t bits, double least) {

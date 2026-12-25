@@ -22,6 +22,7 @@
 #include "adreno/draw_buffers.hpp"
 #include "adreno/stage_state.hpp"
 #include "core/dispatch_state.hpp"
+#include "core/clears.hpp"
 #include "core/draw_state.hpp"
 #include "core/texture_state.hpp"
 #include "adreno/draw_packets.hpp"
@@ -565,6 +566,14 @@ Refusal checkPrivateRust(const Private& p) {
 }
 
 }  // namespace stage_state
+
+namespace clears {
+
+static_assert(sizeof(Channels) == 8 && Channels::kSmallFloat == 2 && Channels::kSint == 4, "rust/src/clears.rs");
+
+void colourRust(const Channels& of, const double from[4], double to[4]) { arcturus_rs_clear_colour(of, from, to); }
+
+}  // namespace clears
 
 namespace texture_state {
 

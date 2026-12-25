@@ -13,6 +13,7 @@
 #include "adreno/a6xx.hpp"
 #include "adreno/draw_buffers.hpp"
 #include "adreno/draw_packets.hpp"
+#include "core/clears.hpp"
 #include "core/draw_state.hpp"
 #include "core/texture.hpp"
 #include "core/texture_state.hpp"
@@ -773,7 +774,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
     }
     // ...and the depth's and the stencil's in their bins (tu_emit_clear_gmem_attachment's D32_SFLOAT_S8_UINT: the depth as
     // Z32_FLOAT, its float's bits; the stencil plane as S8_UINT, its value; every sample of the bin)
-    if ((clear >> kGmemClearDepthBit) & 1) clears[cleared++] = {rbBlitDstInfo(FMT6_32_FLOAT, TILE6_LINEAR, WZYX), plan.depthBase, {fui(float(pass.clearDepth))}};
+    if ((clear >> kGmemClearDepthBit) & 1) clears[cleared++] = {rbBlitDstInfo(FMT6_32_FLOAT, TILE6_LINEAR, WZYX), plan.depthBase, {fui(clears::depth(pass.clearDepth))}};
     if ((clear >> kGmemClearStencilBit) & 1) clears[cleared++] = {rbBlitDstInfo(FMT6_8_UINT, TILE6_LINEAR, WZYX), plan.stencilBase, {pass.clearStencil & 0xff}};
     std::vector<Body> draws;
     for (const auto& [at, words] : bodies) draws.push_back({at, words});

@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "core/command.hpp"
+#include "core/clears.hpp"
 #include "core/colour.hpp"
 #include "core/command_render.hpp"
 #include "adreno/pass_packets.hpp"
@@ -152,9 +153,6 @@ bool checkTarget(const RenderPass& pass, std::string* why) {
         if (pass.depthStore != StoreAction::kStore && pass.depthStore != StoreAction::kDontCare) {
             return refuse(why, "depth store action " + n(uint32_t(pass.depthStore)) + ": DontCare (0) and Store (1) are served");
         }
-        if (pass.depthLoad == LoadAction::kClear && !(pass.clearDepth >= 0.0 && pass.clearDepth <= 1.0)) {
-            return refuse(why, "a clear depth of " + std::to_string(pass.clearDepth) + ": Metal's clearDepth is 0 to 1");
-        }
     }
     if (pass.stencil != nullptr) {
         if (pass.stencil != pass.depth || !pass.stencil->info().stencil) {
@@ -233,12 +231,9 @@ bool movesBitsAsThemselves(const FormatInfo& f) {
     }
 }
 
-bool clearWords(const FormatInfo& f, const double colour[4], ClearWords* out, std::string* why) {
-    for (int i = 0; i < 4; i++) {
-        if (!std::isfinite(colour[i])) {
-            return refuse(why, std::string("a clear colour with a non-finite channel (") + "channel " + n(uint32_t(i)) + ") into " + f.name);
-        }
-    }
+bool clearWords(const FormatInfo& f, const double given[4], ClearWords* out, std::string* why) {
+    double colour[4];
+    clears::colour(clears::channelsOf(f.format), given, colour);
     *out = ClearWords{};
     Between b;
     if (!betweenOf(f, &b)) return refuse(why, std::string("a Clear of ") + f.name + ": the 2D engine's intermediate format for it is not worked out here");
@@ -250,16 +245,7 @@ bool clearWords(const FormatInfo& f, const double colour[4], ClearWords* out, st
         case Between::kUnorm: out->value[i] = unorm8Of(f.srgb && i < 3 ? linearToSrgb(v) : v); break;
         case Between::kSnorm: out->value[i] = snorm8Of(v); break;
         case Between::kFloat: out->value[i] = b.ifmt == R2D_FLOAT16 ? halfOf(v) : fui(v); break;
-        case Between::kUint: case Between::kSint: {
-            const bool sign = b.holds == Between::kSint;
-            const double c = colour[i], least = sign ? -std::ldexp(1.0, b.bits - 1) : 0.0, most = std::ldexp(1.0, b.bits - (sign ? 1 : 0)) - 1.0;
-            if (c < least || c > most || c != std::floor(c)) {
-                return refuse(why, "a clear colour of " + std::to_string(c) + " in channel " + n(i) + " of " + f.name + ": an integer target takes whole numbers " +
-                                       std::to_string(int64_t(least)) + " to " + std::to_string(int64_t(most)));
-            }
-            out->value[i] = uint32_t(int64_t(c));
-            break;
-        }
+        case Between::kUint: case Between::kSint: out->value[i] = uint32_t(int64_t(colour[i])); break;
         }
     }
     return true;
@@ -311,7 +297,7 @@ void clearStream(pm4::Stream& stream, const Texture& target, const ClearWords& c
 void depthClearStream(pm4::Stream& stream, const Texture& depth, double clearDepth, uint64_t table, uint32_t level = 0, uint32_t slice = 0) {
     ClearWords c{};
     c.ifmt = R2D_FLOAT32;
-    c.value[0] = fui(float(clearDepth));
+    c.value[0] = fui(clears::depth(clearDepth));
     pass_packets::fill(stream, fillOf(depth, c, TILE6_3, level, slice),
                        {table + kTableDepthClearFlushAt, table + kTableDepthClearDepthFlushAt, kDepthClearFlushValue, kDepthClearDepthFlushValue});
 }

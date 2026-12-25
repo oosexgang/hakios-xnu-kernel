@@ -977,6 +977,63 @@ void pictures() {
     s = Scene{"half", "half4 h = half4(in.color); return float4(h * h.wzyx + half4(0.1h));"}, draws(s);
 }
 
+// a pass that clears and draws nothing, to colours no format holds as they are: to the bit, but for a last one of sRGB's curve
+void clears() {
+    std::mt19937 rng(7);
+    const double odd[][4] = {{NAN, INFINITY, -INFINITY, 1e300}, {-1e300, NAN, 1e12, -1e12},  {300, -300, 70000, -70000},   {2.5, 2.999, 3.5, -0.5},
+                             {-1.5, -2.5, 0.9999, 1.0001},      {0.1, 0.2, 0.3, 0.4},        {127.5, 128, -128.5, -129},   {65504, 65519, 65520, 64000},
+                             {4294967295.0, 4294967296.0, 2147483647.0, 2147483648.0},       {-2147483648.0, -2147483649.0, 16777217, 0.5}, {-0.1, -0.9, -1, -0.0}};
+    for (const Format& f : kFormats) {
+        const std::string name = std::string("clear-") + f.name;
+        if (!wanted(name.c_str()) || strcmp(f.name, "RGB9E5Float") == 0 || strstr(f.name, "XR") != nullptr) continue;   // (one is no target here, the others are kept as something else)
+        size_t wrong = 0;
+        std::string first;
+        for (const auto& c : odd) {
+            const Image t = image(f, MTLTextureType2D, 16, 16, 1, 1, rng, false, 1, true);
+            if (t.ours == nullptr) { refused(name.c_str(), "texture"); break; }
+            MTLRenderPassDescriptor* rd = [MTLRenderPassDescriptor renderPassDescriptor];
+            rd.colorAttachments[0].texture = t.metal, rd.colorAttachments[0].loadAction = MTLLoadActionClear, rd.colorAttachments[0].storeAction = MTLStoreActionStore;
+            rd.colorAttachments[0].clearColor = MTLClearColorMake(c[0], c[1], c[2], c[3]);
+            id<MTLCommandBuffer> cb = [gMetalQueue commandBuffer];
+            [[cb renderCommandEncoderWithDescriptor:rd] endEncoding], [cb commit], [cb waitUntilCompleted];
+            arcturus_engine_render_pass pass{};
+            pass.color0 = t.ours, pass.load_action = 2, pass.store_action = 1;
+            memcpy(pass.clear_color, c, sizeof c);
+            arcturus_engine_cb* mine = arcturus_engine_cb_new(gQueue);
+            if (arcturus_engine_cb_clear(mine, &pass) != 0) { refused(name.c_str(), "clear"); break; }
+            arcturus_engine_cb_commit(mine, nullptr, nullptr), arcturus_engine_cb_wait(mine);
+            uint8_t a[16 * 16 * 16] = {}, b[16 * 16 * 16] = {};
+            [t.metal getBytes:a bytesPerRow:16 * f.bytes fromRegion:MTLRegionMake2D(0, 0, 16, 16) mipmapLevel:0];
+            arcturus_engine_texture_read(t.ours, 0, 0, 16, 16, b, 16 * f.bytes);
+            if (f.format == MTLPixelFormatRG11B10Float) {   // (what is no number may be any such)
+                for (uint32_t i = 0; i < 1024; i += 4) {
+                    for (uint8_t* p : {a + i, b + i}) {
+                        uint32_t v;
+                        memcpy(&v, p, 4);
+                        for (uint32_t field : {0x7ffu, 0x7ffu << 11, 0x3ffu << 22}) {
+                            const uint32_t least = field & (0u - field), all = field / least, exponent = all == 0x3ff ? 0x3e0u : 0x7c0u, is = (v & field) / least;
+                            if (is > exponent) v |= field;
+                        }
+                        memcpy(p, &v, 4);
+                    }
+                }
+            }
+            const bool curve = strstr(f.name, "sRGB") != nullptr;
+            bool same = true;
+            for (uint32_t i = 0; i < 256 * f.bytes; i++) same = same && std::abs(a[i] - b[i]) <= curve;
+            if (same) continue;
+            if (wrong++ < 3) {
+                char text[200];
+                uint32_t x[4], y[4];
+                memcpy(x, a, 16), memcpy(y, b, 16);
+                snprintf(text, sizeof text, " (%g %g %g %g) Metal %08x %08x %08x %08x, here %08x %08x %08x %08x", c[0], c[1], c[2], c[3], x[0], x[1], x[2], x[3], y[0], y[1], y[2], y[3]);
+                first += text;
+            }
+        }
+        result(name.c_str(), wrong, std::size(odd), first);
+    }
+}
+
 // --- how fast it is: full-screen layers of a phone's screen, as a home screen is made of them ----------------------------------
 
 void speed() {
@@ -1079,6 +1136,7 @@ int main(int argc, char** argv) {
         textures();
         vertices();
         pictures();
+        clears();
         std::printf("%d compared, %d differ\n", gRan, gFailed);
 #ifdef ARCTURUS_ENGINE_RUST
         const auto spirv = arcturus::engine::vulkan::readSoFar();

@@ -7,7 +7,7 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{assemble, attributes, blend, blit, cover, depth, descriptors, dispatch_packets, dispatch_state, draw_buffers, draw_groups, draw_packets, draw_state, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, stage_state, texture_state, tile_packets, tiles, to_spirv, target, tile, vertices};
+use crate::{assemble, attributes, blend, blit, clears, cover, depth, descriptors, dispatch_packets, dispatch_state, draw_buffers, draw_groups, draw_packets, draw_state, exec, gpu_lists, groups, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, stage_state, texture_state, tile_packets, tiles, to_spirv, target, tile, vertices};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -861,6 +861,16 @@ pub unsafe extern "C" fn arcturus_rs_stage_check(s: *const stage_state::State, r
 pub unsafe extern "C" fn arcturus_rs_private_check(p: *const stage_state::Private, refused: *mut stage_state::Refusal) {
     // SAFETY: the caller's word.
     unsafe { refused.write(stage_state::check_private(&*p).err().unwrap_or(stage_state::Refusal::NONE)) }
+}
+
+/// [`clears::colour`].
+///
+/// # Safety
+/// `from` is four doubles, and `to` four that are its alone.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_clear_colour(of: clears::Channels, from: *const [f64; 4], to: *mut [f64; 4]) {
+    // SAFETY: the caller's word.
+    unsafe { to.write(clears::colour(of, from.read())) }
 }
 
 /// [`texture_state::check`]: what refused it, [`texture_state::Refusal::NONE`] where nothing did.

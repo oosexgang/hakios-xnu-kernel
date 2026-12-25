@@ -612,8 +612,7 @@ bool Driver::playPass(Reader* r) {
         const bool uints = f == 13 || f == 23 || f == 33 || f == 53 || f == 63 || f == 73 || f == 103 || f == 113 || f == 123;
         const bool ints = f == 14 || f == 24 || f == 34 || f == 54 || f == 64 || f == 74 || f == 104 || f == 114 || f == 124;
         for (uint32_t k = 0; k < 4; k++) {
-            if (a.load == Load::kClear && !std::isfinite(a.clear[k])) return failed("a clear colour that is no number");
-            const double to = v.format.alpha ? a.clear[3] : a.clear[k];
+            const double given = v.format.alpha ? a.clear[3] : a.clear[k], to = (uints || ints) && std::isnan(given) ? 0 : given;   // (a float target takes any)
             if (uints) clear.uint32[k] = uint32_t(std::min(std::max(to, 0.0), 4294967295.0));
             else if (ints) clear.int32[k] = int32_t(std::min(std::max(to, -2147483648.0), 2147483647.0));
             else clear.float32[k] = float(to);
@@ -630,7 +629,7 @@ bool Driver::playPass(Reader* r) {
         kind.targets.depth = viewOf_[p->depth.view].format.vk;
         kind.load[8] = uint8_t(p->depth.load), kind.store[8] = p->depth.store != 0;
         if (p->hasStencil) kind.load[9] = uint8_t(p->stencilLoad), kind.store[9] = p->stencilStore != 0;
-        clears[count - 1].depthStencil = {float(std::min(std::max(p->depth.clear[0], 0.0), 1.0)), uint32_t(p->depth.clear[1]) & 0xff};
+        clears[count - 1].depthStencil = {p->depth.clear[0] > 0 ? float(std::min(p->depth.clear[0], 1.0)) : 0.0f, uint32_t(p->depth.clear[1]) & 0xff};
     }
 
     // --- the waits before it: what is read, then what is written ---

@@ -24,6 +24,7 @@
 #include "adreno/gmem_tiles.hpp"
 #include "adreno/stage_state.hpp"
 #include "core/dispatch_state.hpp"
+#include "core/clears.hpp"
 #include "core/draw_state.hpp"
 #include "core/texture_state.hpp"
 #include "core/gpu_lists.hpp"
@@ -706,6 +707,35 @@ TEST(rust_checks_a_stage_as_cpp_does) {
         CHECK(refused[what] >= 100);
     }
     CHECK(refused[Refusal::kNone] > 200000);
+}
+
+// every kind of channel and any doubles: halves, ends of ranges and what is past them, what is no number
+TEST(rust_clears_to_the_colours_cpp_does) {
+    using namespace clears;
+    std::mt19937_64 random(3453);
+    uint32_t wrong = 0;
+    for (uint32_t i = 0; i < 400000; i++) {
+        const uint32_t holds = uint32_t(random() % 5);
+        const Channels of{holds, holds == Channels::kPart ? uint32_t(random() % 2) : 8u << random() % 3};
+        double from[4], x[4], y[4];
+        for (double& d : from) {
+            const uint64_t bits = random();
+            switch (random() % 6) {
+            case 0: memcpy(&d, &bits, 8); break;
+            case 5: d = std::ldexp(double(int64_t(bits % 8193) - 4096), int(random() % 40) - 34); break;   // (halfway from one half to the next)
+            case 1: d = (random() & 1 ? 1 : -1) * std::ldexp(1.0, int(random() % 34)) + double(int(random() % 5) - 2) * 0.5; break;
+            case 2: d = random() & 1 ? std::nan("") : random() & 1 ? INFINITY : -INFINITY; break;
+            case 3: d = double(int64_t(bits % 2001) - 1000) / 500; break;
+            default: d = double(int64_t(bits % 200001) - 100000) / 2; break;
+            }
+        }
+        colourCpp(of, from, x), colourRust(of, from, y);
+        for (int c = 0; c < 4; c++) {
+            if (x[c] == y[c] || (std::isnan(x[c]) && std::isnan(y[c]))) continue;
+            if (wrong++ == 0) printf("  %u of %u bits, %g: %g, %g\n", of.holds, of.bits, from[c], x[c], y[c]);
+        }
+    }
+    CHECK_EQ(wrong, 0u);
 }
 
 // every shape a stage can ask for against every type of texture, stored into and read, of each usage and element

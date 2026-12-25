@@ -20,7 +20,7 @@ inline a6xx::a6xx_format colorFmt(const FormatInfo& f) { return f.rbFmt != a6xx:
 // What a Clear writes: the 2D engine's intermediate format and RB_2D_SRC_SOLID_C0..3, the clear colour packed per
 // channel as r2d_clear_value packs it (tu_clear_blit.cc:166-231). The channels a format does not have stay 0 (the
 // swizzle > W skip), RGBA order whatever the memory order: RB_2D_DST_INFO's swap places them. Metal hands the colour
-// as doubles; an integer target takes it as integers, which must be whole and in range to mean anything.
+// as doubles, which clears.hpp makes the format's own.
 struct ClearWords {
     uint32_t ifmt;
     uint32_t value[4];

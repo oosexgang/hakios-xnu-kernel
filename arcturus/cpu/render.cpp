@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "core/clears.hpp"
 #include "core/compute.hpp"
 #include "cpu/assemble.hpp"
 #include "cpu/attributes.hpp"
@@ -205,7 +206,7 @@ void clearColor(const Target& t, uint32_t samples, const double c[4]) {
     uint32_t in[4][kLanes] = {};
     for (uint32_t k = 0; k < 4; k++) {
         if (t.range != ColorRange::kInteger) in[k][0] = bitsOf(float(c[k]));
-        else in[k][0] = c[k] < 0 ? uint32_t(int32_t(std::max(c[k], -2147483648.0))) : uint32_t(std::min(c[k], 4294967295.0));
+        else in[k][0] = uint32_t(int64_t(c[k]));
     }
     uint8_t value[16] = {};
     const uint64_t at[kLanes] = {};
@@ -678,11 +679,8 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
         p->color[i] = targetOf(*a.texture, a.level, a.slice);
         at[i] = Place::of(p->color[i], uint32_t(a.texture->format()), a.resolve, a.resolveLevel);
         if (a.load == LoadAction::kClear) {
-            for (uint32_t c = 0; c < 4; c++) {
-                if (!std::isfinite(a.clearColor[c])) return refuse(why, "a clear colour with a non-finite channel");
-            }
             p->clears |= 1u << i;
-            memcpy(p->clearColors[i], a.clearColor, sizeof p->clearColors[i]);
+            clears::colour(clears::channelsOf(a.texture->format()), a.clearColor, p->clearColors[i]);
         }
         if (a.resolve != nullptr) {
             Blit b;
@@ -698,7 +696,7 @@ bool Recorder::State::begin(const RenderPass& pass, std::shared_ptr<PassJob>* ou
         p->depth = targetOf(*pass.depth, pass.depthLevel, pass.depthSlice);
         at[8] = Place::of(p->depth, uint32_t(pass.depth->format()));
         if (pass.depthLoad == LoadAction::kClear) p->clears |= 1u << 8;
-        p->clearDepth = float(pass.clearDepth);
+        p->clearDepth = clears::depth(pass.clearDepth);
     }
     if (pass.stencil != nullptr) {
         const Texture& t = *pass.stencil;

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 
+#include "core/clears.hpp"
 #include "core/job_checks.hpp"
 #include "core/refusal.hpp"
 #include "core/render_shared.hpp"
@@ -203,10 +204,7 @@ bool Recorder::begin(const RenderPass& pass, uint32_t inputs, std::string* why) 
         targets_[i] = r.view;
         p.samples = a.texture->samples();
         r.load = Load(uint32_t(a.load)), r.store = a.store == StoreAction::kStore;
-        for (uint32_t c = 0; c < 4; c++) {
-            if (a.load == LoadAction::kClear && !std::isfinite(a.clearColor[c])) return refuse(why, "a clear colour with a non-finite channel");
-            r.clear[c] = a.clearColor[c];
-        }
+        if (a.load == LoadAction::kClear) clears::colour(clears::channelsOf(a.texture->format()), a.clearColor, r.clear);
         if (a.resolve != nullptr && !attach(*a.resolve, a.resolveLevel, 0, true, 0, &r.resolve)) return false;
     }
     if (pass.depth != nullptr) {
@@ -217,7 +215,7 @@ bool Recorder::begin(const RenderPass& pass, uint32_t inputs, std::string* why) 
         if (!attach(t, pass.depthLevel, pass.depthSlice, unread, 0, &p.depth.view)) return false;
         p.samples = t.samples();
         p.depth.load = Load(uint32_t(pass.depthLoad)), p.depth.store = pass.depthStore == StoreAction::kStore;
-        p.depth.clear[0] = pass.clearDepth, p.depth.clear[1] = pass.clearStencil;
+        p.depth.clear[0] = double(clears::depth(pass.clearDepth)), p.depth.clear[1] = pass.clearStencil;
         p.hasStencil = t.info().stencil;
         p.stencilLoad = aside ? Load::kLoad : Load(uint32_t(pass.stencilLoad));
         p.stencilStore = aside || pass.stencilStore == StoreAction::kStore;

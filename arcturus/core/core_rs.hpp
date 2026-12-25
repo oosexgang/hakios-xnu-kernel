@@ -45,6 +45,9 @@ struct State;         // (stage_state.hpp)
 struct Private;
 struct Refusal;
 }
+namespace clears {
+struct Channels;      // (clears.hpp)
+}
 namespace texture_state {
 struct Bound;         // (texture_state.hpp)
 struct Refusal;
@@ -275,6 +278,8 @@ size_t arcturus_rs_draw(uint32_t* to, size_t room, uint32_t* apart, size_t apart
 // stage_state.hpp's, one for one, the answer in REFUSED
 void arcturus_rs_stage_check(const arcturus::engine::stage_state::State* s, arcturus::engine::stage_state::Refusal* refused);
 void arcturus_rs_private_check(const arcturus::engine::stage_state::Private* p, arcturus::engine::stage_state::Refusal* refused);
+// clears.hpp's
+void arcturus_rs_clear_colour(arcturus::engine::clears::Channels of, const double* from, double* to);
 // texture_state.hpp's, the answer in REFUSED
 void arcturus_rs_texture_check(const arcturus::engine::KernelTexture* asked, uint32_t at, const arcturus::engine::texture_state::Bound* bound,
                                arcturus::engine::texture_state::Refusal* refused);

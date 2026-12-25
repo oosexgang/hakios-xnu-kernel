@@ -22,6 +22,7 @@
 #include "adreno/tile_packets.hpp"
 #include "adreno/fake_gpu.hpp"
 #include "core/render.hpp"
+#include "adreno/render_pass.hpp"
 #include "core/texture.hpp"
 #include "fixtures/end_only.hpp"
 #include "fixtures/tri_attr_vs_air.hpp"
@@ -598,10 +599,6 @@ TEST(render_refuses_what_the_first_draw_does_not_serve_by_name) {
         Program ip = handProgram();
         ip.fs.outputs[0].element = kElemUint;
         refused(r, ip, pass, d, "hand_fs returns integers into RGBA8Unorm, which holds floats");
-        RenderPass nan = pass;
-        nan.load = LoadAction::kClear;
-        nan.clearColor[1] = std::nan("");
-        refused(r, p, nan, d, "a clear colour with a non-finite channel (channel 1) into RGBA8Unorm");
         RenderPass odd = pass;
         odd.load = LoadAction(7);
         refused(r, p, odd, d, "load action 7: MTLLoadAction is DontCare (0), Load (1) or Clear (2)");
@@ -2735,29 +2732,33 @@ TEST(a_clear_without_a_draw_is_a_pass_of_its_own) {
     CHECK_EQ(r.fake->stats().submits, 1u);
 }
 
-TEST(a_clear_refuses_a_colour_it_cannot_pack) {
+// any four doubles are a clear colour to Metal: what is packed is what an M1 left of the same ones (compare.mm's clears)
+TEST(a_clear_packs_any_colour_as_an_apple_gpu_does) {
     Rig r;
-    auto t = target(r);
-    auto u = target(r, 64, 64, kTextureUsageRenderTarget, PixelFormat::kR32Uint);
-    auto i8 = target(r, 64, 64, kTextureUsageRenderTarget, PixelFormat::kRGBA8Sint);
     struct Case {
-        const Texture* t;
+        PixelFormat f;
         double c[4];
-        const char* want;
+        uint32_t want[4];
     };
+    const double nan = std::nan("");
     const Case cases[] = {
-        {t.get(), {0, 0, 0, INFINITY}, "a clear colour with a non-finite channel (channel 3) into RGBA8Unorm"},
-        {u.get(), {2.5, 0, 0, 0}, "a clear colour of 2.500000 in channel 0 of R32Uint: an integer target takes whole numbers 0 to 4294967295"},
-        {i8.get(), {0, 128, 0, 0}, "a clear colour of 128.000000 in channel 1 of RGBA8Sint: an integer target takes whole numbers -128 to 127"},
-        {u.get(), {-1, 0, 0, 0}, "a clear colour of -1.000000 in channel 0 of R32Uint: an integer target takes whole numbers 0 to 4294967295"},
-        {u.get(), {4294967296.0, 0, 0, 0}, "a clear colour of 4294967296.000000 in channel 0 of R32Uint: an integer target takes whole numbers 0 to 4294967295"},
+        {PixelFormat::kRGBA8Unorm, {nan, INFINITY, -INFINITY, 1e300}, {0, 255, 0, 255}},
+        {PixelFormat::kRGBA8Snorm, {nan, INFINITY, -INFINITY, -2}, {0, 127, uint32_t(-127), uint32_t(-127)}},
+        {PixelFormat::kR32Uint, {2.5, 0, 0, 0}, {2, 0, 0, 0}},
+        {PixelFormat::kR32Uint, {4294967296.0, 0, 0, 0}, {~0u, 0, 0, 0}},
+        {PixelFormat::kR32Uint, {nan, 0, 0, 0}, {0, 0, 0, 0}},
+        {PixelFormat::kRGBA8Uint, {300, -1, 2.999, 255}, {255, 0, 2, 255}},
+        {PixelFormat::kRGBA8Sint, {-0.5, 128, -1.5, -300}, {0, 127, ~0u, uint32_t(-128)}},
+        {PixelFormat::kRGBA16Float, {70000, -INFINITY, 0.5, nan}, {0x7c00, 0xfc00, 0x3800, 0x7e00}},
     };
     for (const Case& c : cases) {
-        auto cb = r.queue->commandBuffer();
-        CHECK(!cb->clear(clearPass(c.t, c.c[0], c.c[1], c.c[2], c.c[3])));
-        expectRefusal(cb->error(), c.want);
+        auto t = target(r, 64, 64, kTextureUsageRenderTarget, c.f);
+        const RenderPass pass = clearPass(t.get(), c.c[0], c.c[1], c.c[2], c.c[3]);
+        render::ClearWords words[kMaxColorOutputs];
+        std::string why;
+        CHECK(render::clearsOf(pass, words, &why));
+        for (int i = 0; i < 4; i++) CHECK_EQ(words[0].value[i], c.want[i]);
     }
-    CHECK_EQ(r.fake->stats().submits, 0u);
 }
 
 namespace {
@@ -4045,7 +4046,7 @@ TEST(a_draw_refuses_a_depth_setup_it_cannot_serve) {
     RenderPass far = pass;
     far.depthLoad = LoadAction::kClear;
     far.clearDepth = 2.0;
-    refused(r, flatProgram(), far, dr, "a clear depth of 2.000000: Metal's clearDepth is 0 to 1");
+    CHECK(Encoded(r, flatProgram(), far, dr).ok);   // (cleared to 1)
     RenderPass swapped;
     swapped.color0 = d.get();
     refused(r, flatProgram(), swapped, wholeDraw(), "a Depth32Float texture as colour attachment 0: a depth format is the depth attachment's");

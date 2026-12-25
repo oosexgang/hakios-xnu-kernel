@@ -844,11 +844,6 @@ TEST(c_api_program_and_draw) {
     CHECK(strcmp(arcturus_engine_error(), "the 64 x 64 RGBA8Unorm texture was made without render-target usage (MTLTextureUsageRenderTarget, 4); a draw needs it") == 0);
     arcturus_engine_cb_free(cb);
     arcturus_engine_texture_free(plain);
-    struct arcturus_engine_render_pass nanClear = passInto(rt, 2, 1, {0, 0, NAN, 1}, {0, 0, 0, 0});
-    cb = arcturus_engine_cb_new(q);
-    CHECK_EQ(arcturus_engine_cb_draw(cb, p, &nanClear, nullptr, nullptr, 3, 0, 3, 1, nullptr, nullptr, 0, nullptr, nullptr, 0), -1);
-    CHECK(strcmp(arcturus_engine_error(), "a clear colour with a non-finite channel (channel 2) into RGBA8Unorm") == 0);
-    arcturus_engine_cb_free(cb);
     struct arcturus_engine_render_pass none = passInto(nullptr, 1, 1, {0, 0, 0, 0}, {0, 0, 0, 0});
     cb = arcturus_engine_cb_new(q);
     CHECK_EQ(arcturus_engine_cb_draw(cb, p, &none, nullptr, nullptr, 3, 0, 3, 1, nullptr, nullptr, 0, nullptr, nullptr, 0), -1);
