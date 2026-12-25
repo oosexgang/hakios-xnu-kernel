@@ -827,16 +827,17 @@ struct hm_color_resolve { ArcturusTexture *from, *to; unsigned level, slice; };
  * and nothing else -- Astronomy ended at launch without it, iOS 27 stayed black but for the clock -- and PosterBoard
  * itself makes the home screen's preview with a CARenderer on the system device: with none it put a nil command
  * queue into the renderer's options and ended ("attempt to insert nil object", -[PBFHomeScreenPreviewImageBuilder
- * _imageForView:]), the gallery closing under the finger and Settings' current wallpapers grey.
+ * _imageForView:]), the gallery closing under the finger and Settings' current wallpapers grey. So every program with
+ * "Poster" in its name is shown the device (hm_shown), and none has to be listed: KaleidoscopePoster was not, ended by
+ * signal 11 as soon as it drew, and was started again at once -- 235 times in one run, the phone hot and its cores held back.
  *
  * And WidgetRenderer (WidgetRenderer_Default), which draws the home screen's widgets: while an application is open its
  * widgets' pictures are let go of, and as the application closes they are drawn again -- on the processor that took
  * the whole of the close animation, the widgets' text missing until the home screen stood still (30.11, every close).
  * With the device the text is there from the first frames (with the static groups off: -[ArcturusCommandBuffer initWithDarwinQueue:]).
  */
-#define HM_POSTERS      "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,PhotosPosterProvider,ClockPosterExtension"
 #ifndef HM_SHOWN     /* (a test of this plug-in on a Mac names itself, and a cache of its own above) */
-#define HM_SHOWN        "iconservicesagent,Weather,Maps," HM_POSTERS ",WidgetRenderer_Default,SpringBoard,Spotlight,Preferences,faceunlockd,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
+#define HM_SHOWN        "iconservicesagent,Weather,Maps,WidgetRenderer_Default,SpringBoard,Spotlight,Preferences,faceunlockd,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
 #endif
 struct hm_memoryless_stat {
 	unsigned made, again;           /* for metal_fps: memoryless textures given new memory, and given kept memory */

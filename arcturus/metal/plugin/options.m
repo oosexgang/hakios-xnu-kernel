@@ -74,7 +74,8 @@ hm_owner_app(void)
 }
 
 /* whether the process NAME is shown the device: window server, HM_SHOWN, boot-arg metal_procs=/arcturus_procs=,
- * installed app bundles (metal_apps=0 to disable), or every process with metal_all=1. metal_not= overrides (except backboardd). */
+ * the wallpapers' programs (*Poster*), installed app bundles (metal_apps=0 to disable), or every process with
+ * metal_all=1. metal_not= overrides (except backboardd). */
 bool
 hm_shown(const char *name)
 {
@@ -89,7 +90,7 @@ hm_shown(const char *name)
 	if ((at = hm_boot_arg("metal_not=")) != NULL && hm_listed(at, name)) {
 		return false;
 	}
-	if (hm_boot_arg_set("metal_all=1") || hm_listed(HM_SHOWN, name)) {
+	if (hm_boot_arg_set("metal_all=1") || hm_listed(HM_SHOWN, name) || strstr(name, "Poster") != NULL) {
 		return true;
 	}
 	if ((at = hm_boot_arg("metal_procs=")) != NULL && hm_listed(at, name)) {
