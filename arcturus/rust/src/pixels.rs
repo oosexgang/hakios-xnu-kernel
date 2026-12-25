@@ -21,14 +21,36 @@ const PLACES: ([f32; LANES], [f32; LANES]) = {
 /// Quads of two by two pixels, four lanes each.
 #[derive(Clone, Copy, Debug)]
 pub struct Quads<'a> {
-    /// whose they are, as many as there are
+    /// whose they are, as many as there are; the first alone where they are `whole`
     pub tri: [Option<&'a Tri>; 8],
     /// the first pixel of each
-    pub x: &'a [i32; 8],
+    pub x: [i32; 8],
     /// and its row
-    pub y: &'a [i32; 8],
+    pub y: [i32; 8],
+    /// how many there are
+    pub count: usize,
     /// they are one block of one triangle, its eight in their order
     pub whole: bool,
+}
+impl<'a> Quads<'a> {
+    /// None yet.
+    pub const NONE: Quads<'static> = Quads { tri: [None; 8], x: [0; 8], y: [0; 8], count: 0, whole: false };
+    /// The block at `x`, `y`, all of it in `t`.
+    pub fn block(t: &'a Tri, x: i32, y: i32) -> Quads<'a> {
+        let column = |k: i32| x + (k & 3) * 2;
+        let row = |k: i32| y + (k >> 2) * 2;
+        let all = [0, 1, 2, 3, 4, 5, 6, 7];
+        Quads { tri: [Some(t), None, None, None, None, None, None, None], x: all.map(column), y: all.map(row), count: 8, whole: true }
+    }
+    /// The one quad `k` is of.
+    #[inline(always)]
+    pub(crate) fn of(&self, k: usize) -> Option<&'a Tri> {
+        self.tri[if self.whole { 0 } else { k }]
+    }
+    /// Sample `sample` of `samples` of their pixels.
+    pub(crate) fn spots(&self, samples: u32, sample: u32) -> crate::target::Spots<'_> {
+        crate::target::Spots { x: &self.x, y: &self.y, whole: self.whole, samples, sample }
+    }
 }
 
 /// What is made for them (pixels.hpp: `Values`).

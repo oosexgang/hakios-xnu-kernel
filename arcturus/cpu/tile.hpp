@@ -2,6 +2,8 @@
 // what is left in the attachments. A tile is one worker's alone, and no two of a pass share a pixel.
 //
 // SPDX-License-Identifier: MIT
+//
+// There is one of it here in C++ (tile.cpp) and one in Rust (rust/src/tile.rs), which are to leave the same bytes.
 #pragma once
 
 #include "cpu/blend.hpp"
@@ -60,6 +62,9 @@ struct Room {
 
 // The tile TX, TY of P, by what LIST has for it, in order.
 void paintCpp(const Pass& p, uint32_t tx, uint32_t ty, const Item* list, size_t count, const Room& room);
+#ifdef ARCTURUS_ENGINE_RUST
+void paintRust(const Pass& p, uint32_t tx, uint32_t ty, const Item* list, size_t count, const Room& room);
+#endif
 void paint(const Pass& p, uint32_t tx, uint32_t ty, const Item* list, size_t count, const Room& room);
 
 // this thread's time since it was last asked, and pixels shaded, put down to the program NAME; nullptr: to nobody

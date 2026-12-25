@@ -35,6 +35,7 @@
 #include "cpu/blit.hpp"
 #include "cpu/pixels.hpp"
 #include "cpu/target.hpp"
+#include "cpu/tile.hpp"
 #include "cpu/setup.hpp"
 
 namespace arcturus::engine {
@@ -372,6 +373,7 @@ bool run(Batch& b) { return runRust(b); }
 extern "C" {
 void arcturus_cpp_decode(const cpu::TextureView* t, const uint64_t* at, uint32_t mask, uint32_t (*out)[cpu::kLanes]) { cpu::decodeTexels(t->format, t->data, at, mask, out); }
 void arcturus_cpp_encode(const cpu::TextureView* t, const uint64_t* at, uint32_t mask, const uint32_t (*texels)[cpu::kLanes]) { cpu::encodeTexels(t->format, t->data, at, mask, texels); }
+void arcturus_cpp_spent(const char* name, uint64_t shaded) { cpu::tile::spent(name, shaded); }
 void arcturus_cpp_texels(uint32_t format, const uint8_t* base, const uint64_t* at, uint32_t mask, uint32_t (*out)[cpu::kLanes]) { cpu::decodeTexels(PixelFormat(format), base, at, mask, out); }
 void arcturus_cpp_put_texels(uint32_t format, uint8_t* base, const uint64_t* at, uint32_t mask, uint32_t channels, const uint32_t (*texels)[cpu::kLanes]) {
     cpu::encodeTexels(PixelFormat(format), base, at, mask, texels, channels);
@@ -406,6 +408,17 @@ void colours(const How& h, const uint32_t color[4][32], const uint32_t (*second)
 void words(const How& h, bool bgra, const uint32_t color[4][32], const uint32_t (*second)[32], uint32_t raw[32]) { wordsRust(h, bgra, color, second, raw); }
 
 }  // namespace cpu::blend
+
+namespace cpu::tile {
+
+static_assert(sizeof(Pass) == 416 && offsetof(Pass, watched) == 413 && sizeof(Item) == 16, "rust/src/ffi.rs: Pass, Item");
+static_assert(sizeof(Draw) == 560 && offsetof(Draw, blend) == 56 && offsetof(Draw, hides) == 556, "rust/src/ffi.rs: Draw");
+static_assert(kSysFragX == 6 && kSysBaryZ == 19 && kSysLane == 35 && kSysLanes == 37 && kOutDualSource == 32 && kOutDepth == 36, "rust/src/tile.rs: system; rust/src/ffi.rs: Outputs, Stage");
+
+void paintRust(const Pass& p, uint32_t tx, uint32_t ty, const Item* list, size_t count, const Room& room) { arcturus_rs_tile(&p, tx, ty, list, count, room.slots, room.scratch); }
+void paint(const Pass& p, uint32_t tx, uint32_t ty, const Item* list, size_t count, const Room& room) { paintRust(p, tx, ty, list, count, room); }
+
+}  // namespace cpu::tile
 
 namespace cpu::assemble {
 

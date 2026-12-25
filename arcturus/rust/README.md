@@ -15,6 +15,7 @@ Arcturus Engine moves from C++ to Rust a part at a time, behind the interfaces i
 | `src/blend.rs`, `src/float.rs` | `cpu/blend.cpp`, `core/texel.hpp` in part | 32 colours laid on what a target holds, as an attachment's blend has it |
 | `src/cover.rs` | `cpu/cover.cpp` | The pixels of a tile that a triangle covers, eight by four at a time or as runs of a row |
 | `src/pixels.rs` | `cpu/pixels.cpp` | What a pixel is given by its triangle: its vertices' shares, their change, the depth |
+| `src/tile.rs` | `cpu/tile.cpp` | A tile of a pass painted: one call for all its triangles, stages, tests and blends |
 | `src/assemble.rs` | `cpu/assemble.cpp` | A draw's indices, its vertices each once, the primitives they make, and the vertices' outputs in rows |
 | `src/target.rs` | `cpu/target.cpp` | What a pass draws into: colours laid there by a blend, tested by depth and stencil, washed over whole rows |
 | `src/blit.rs` | `cpu/blit.cpp` | A rectangle of pixels written from another: turned, scaled, or each from its samples |
@@ -80,7 +81,7 @@ It says that a module means what the shader meant. It does not say that some pho
 ## What is next
 
 What decides whether a draw may be, and makes it into numbers (the rest of `render.cpp`), and a dispatch (`compute.cpp`).
-Of the processor executor, the walk over a pass (`cpu/render.cpp`) and the compiler of its programs (`cpu/compile.cpp`); the
+Of the processor executor, a draw's vertex stage and a dispatch (`cpu/render.cpp`) and the compiler of its programs (`cpu/compile.cpp`); the
 formats of textures (`cpu/texture.cpp`) stay.
 `gpu.cpp` stays: its calculations have moved, and what is left of it is calls of the driver. The compiled stages'
 files (`shader_cache.cpp`) wait for a change of the compiler: the cache's key is made of that source and of the headers it

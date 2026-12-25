@@ -40,6 +40,7 @@ pub mod target;
 pub mod setup;
 pub mod shader_packets;
 pub mod spirv;
+mod tile;
 pub mod tile_packets;
 pub mod tiles;
 pub mod to_spirv;

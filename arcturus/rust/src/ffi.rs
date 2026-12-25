@@ -7,12 +7,13 @@
 //! `no_function_pointer_crosses` holds this file to it.
 #![allow(unsafe_code)]
 
-use crate::{assemble, attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target};
+use crate::{assemble, attributes, blend, blit, cover, depth, descriptors, dispatch_packets, draw_groups, draw_packets, exec, gpu_lists, layout, link, metallib, pass_packets, pixels, pm4, program, pvrtc, registers, rows, setup, spirv, tile_packets, tiles, to_spirv, target, tile};
 use core::ffi::c_char;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use core::ptr;
 use core::slice;
-use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU8};
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8};
 
 /// The process ended, through C's `abort`.
 #[cfg(not(test))]
@@ -881,7 +882,7 @@ impl RsQuads {
             // SAFETY: the caller's word; the pointers past them may be to what is gone, and are not looked at.
             *to = unsafe { tri.as_ref() };
         }
-        pixels::Quads { tri, x: &self.x, y: &self.y, whole: self.whole != 0 }
+        pixels::Quads { tri, x: self.x, y: self.y, count: self.count as usize, whole: self.whole != 0 }
     }
 }
 
@@ -1058,6 +1059,10 @@ pub struct Surface<'a> {
     of: PhantomData<&'a mut [u8]>,
 }
 impl Surface<'_> {
+    /// There is one.
+    pub(crate) fn there(&self) -> bool {
+        !self.data.is_null()
+    }
     /// How far sample `s` of pixel `x`, `y` is, if it and the `n` - 1 samples after it are there.
     #[inline(always)]
     fn place(&self, [x, y]: [i32; 2], samples: u32, s: u32, n: u32) -> Option<u64> {
@@ -1491,14 +1496,12 @@ pub struct Frame {
     /// not 0: it is a loop
     pub turns: u32,
 }
-/// One array of a triangle's varyings.
-type Varyings = [f32; 4 * program::VARYINGS as usize];
-/// (cpu.hpp: `VaryingSource`)
+/// A triangle's varyings: as many of each as the draw's stage reads (cpu.hpp: `VaryingSource`).
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct Corners {
-    at: [*const Varyings; 3],
-    flat: *const Varyings,
+    at: [*const f32; 3],
+    flat: *const f32,
 }
 type Row = [u32; exec::LANES];
 type Shares = [f32; exec::LANES];
@@ -1582,14 +1585,19 @@ impl<'a> Batch<'a> {
     pub(crate) fn sampler(&self, n: u32) -> &'a Sampler {
         unsafe { &(&*self.env).samplers[n as usize] }
     }
+    /// The quad that speaks for `q`: the first, where all are of one triangle.
+    #[inline(always)]
+    fn quad(&self, q: usize) -> usize {
+        if self.one { 0 } else { q }
+    }
     /// Varying `which` at the three corners of the triangle quad `q` is of.
     #[inline(always)]
     pub(crate) fn corners(&self, q: usize, which: u32) -> [f32; 3] {
-        self.quads[q].at.map(|v| unsafe { (&*v)[which as usize] })
+        self.quads[self.quad(q)].at.map(|v| unsafe { *v.add(which as usize) })
     }
     /// And at the one that speaks for all of it.
     pub(crate) fn flat(&self, q: usize, which: u32) -> f32 {
-        unsafe { (&*self.quads[q].flat)[which as usize] }
+        unsafe { *self.quads[self.quad(q)].flat.add(which as usize) }
     }
     /// The second corner's share at each lane and the third's, with the perspective (0, 1) and linear in the window (2, 3).
     #[inline(always)]
@@ -1614,6 +1622,206 @@ impl<'a> Batch<'a> {
 pub unsafe extern "C" fn arcturus_rs_run(b: *mut Batch) -> u32 {
     // SAFETY: the caller's word.
     unsafe { exec::run(&mut *b) as u32 }
+}
+
+/// A pass, as its tiles see it (tile.hpp: `Pass`).
+#[repr(C)]
+pub struct Pass<'a> {
+    pub(crate) color: [Surface<'a>; 8],
+    pub(crate) depth: Surface<'a>,
+    pub(crate) stencil: Surface<'a>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) samples: u32,
+    pub(crate) short_ways: bool,
+    pub(crate) watched: bool,
+}
+/// A draw, as they do (tile.hpp: `Draw`).
+#[repr(C)]
+pub struct Draw<'a> {
+    words: *const u32,
+    env: *const Environment<'a>,
+    pub(crate) varyings: Span<'a, u32>,
+    pub(crate) systems: u64,
+    pub(crate) counter: Option<&'a AtomicU64>,
+    pub(crate) name: Option<&'a u8>,
+    pub(crate) blend: [blend::How; 8],
+    pub(crate) tests: depth::Tests,
+    pub(crate) low: f32,
+    pub(crate) high: f32,
+    pub(crate) is: u32,
+    pub(crate) lands: u32,
+    pub(crate) to_one: u32,
+    pub(crate) hides: u32,
+}
+/// A triangle of it that reaches the tile (tile.hpp: `Item`).
+#[repr(C)]
+pub struct Item<'a> {
+    pub(crate) draw: &'a Draw<'a>,
+    pub(crate) tri: &'a setup::Tri,
+}
+/// What a fragment stage leaves (cpu.hpp: `kOutColors` and on).
+#[repr(C)]
+pub(crate) struct Outputs {
+    pub(crate) colours: [target::Colour; 8],
+    pub(crate) second: target::Colour,
+    pub(crate) depth: Shares,
+    stencil: Row,
+    pub(crate) mask: Row,
+    spare: Row,
+}
+const _: () = assert!(size_of::<Outputs>() == 40 * size_of::<Row>());
+
+/// A fragment stage and what it works with: a batch that is always of its own rows. Its draws are ones C++ has verified the
+/// programs of, and its slots and scratch as large as any of those asks for.
+#[repr(C)]
+pub(crate) struct Stage<'a> {
+    batch: Batch<'a>,
+    pub(crate) values: pixels::Values,
+    /// the shares are the same with the perspective as without: [`pixels::Values::correct`] is not what is read
+    pub(crate) level: bool,
+    systems: [Row; program::SYSTEMS as usize],
+    pub(crate) targets: [target::Colour; 8],
+    pub(crate) outputs: Outputs,
+}
+impl<'a> Stage<'a> {
+    /// # Safety
+    /// `slots` and `scratch` are as this says, and nobody else's.
+    #[inline(always)]
+    unsafe fn new(slots: *const exec::Lanes, scratch: *mut u8) -> Self {
+        const NONE: Corners = Corners { at: [ptr::null(); 3], flat: ptr::null() };
+        let mut stage = Stage {
+            batch: Batch {
+                words: ptr::null(),
+                slots,
+                env: ptr::null(),
+                shared: ptr::null_mut(),
+                shared_bytes: 0,
+                scratch,
+                active: 0,
+                covered: !0,
+                killed: 0,
+                system: ptr::null(),
+                attributes: ptr::null(),
+                outputs: ptr::null(),
+                quads: [NONE; 8],
+                shares: [ptr::null(); 4],
+                right: [ptr::null(); 4],
+                down: [ptr::null(); 4],
+                targets: ptr::null(),
+                one: false,
+                pc: 0,
+                mask: 0,
+                depth: 0,
+                turns: 0,
+                frames: [Frame { other: 0, joined: 0, turns: 0 }; program::DEPTH],
+            },
+            values: pixels::Values { line: [[0.0; 32]; 2], correct: [[0.0; 32]; 2], w: [0.0; 32], right: [[0.0; 32]; 4], down: [[0.0; 32]; 4] },
+            level: false,
+            systems: [[0; 32]; program::SYSTEMS as usize],
+            targets: [[[0.0; 32]; 4]; 8],
+            outputs: Outputs { colours: [[[0.0; 32]; 4]; 8], second: [[0.0; 32]; 4], depth: [0.0; 32], stencil: [0; 32], mask: [0; 32], spare: [0; 32] },
+        };
+        // (cpu.hpp: `kSysLane`, `kSysLanes`)
+        stage.systems[35].iter_mut().zip(0..).for_each(|(lane, i)| *lane = i);
+        stage.systems[37] = [exec::LANES as u32; exec::LANES];
+        stage
+    }
+    /// The vertices' shares, 1 / w, and the numbers of the pipeline, to be written.
+    pub(crate) fn parts(&mut self) -> (&[Shares; 2], &Shares, &mut [Row; program::SYSTEMS as usize]) {
+        let v = &self.values;
+        (if self.level { &v.line } else { &v.correct }, &v.w, &mut self.systems)
+    }
+    /// From here on it is `d`'s, and what is the same for all of `d` is worked out.
+    pub(crate) fn take(&mut self, d: &Draw<'a>) {
+        (self.batch.words, self.batch.env) = (d.words, d.env);
+        self.go(program::HEADER as u32, !0);
+    }
+    /// The triangles its quads are of; the first alone where `q` is a block of one, which [`Stage::run`] is to be told.
+    #[inline(always)]
+    pub(crate) fn of(&mut self, q: &pixels::Quads) {
+        let n = if q.whole { 1 } else { q.count };
+        for (to, t) in self.batch.quads.iter_mut().zip(q.tri.iter().take(n).flatten()) {
+            *to = Corners { at: t.at, flat: t.flat };
+        }
+    }
+    /// Its program over the lanes of `active`, of which those of `covered` may write memory; `one`: all are of one triangle.
+    /// The lanes it discarded.
+    pub(crate) fn run(&mut self, active: u32, covered: u32, one: bool) -> u32 {
+        (self.batch.covered, self.batch.one, self.batch.killed) = (covered, one, 0);
+        self.go(self.batch.header()[4], active);
+        self.batch.killed
+    }
+    #[inline(always)]
+    fn go(&mut self, pc: u32, active: u32) {
+        let (b, v) = (&mut self.batch, &self.values);
+        (b.pc, b.active, b.mask, b.depth, b.turns) = (pc, active, active, 0, 0);
+        // (where its rows are now: it may have moved since it last ran)
+        let shares = if self.level { &v.line } else { &v.correct };
+        b.shares = [&raw const shares[0], &raw const shares[1], &raw const v.line[0], &raw const v.line[1]];
+        b.right = [&raw const v.right[0], &raw const v.right[1], &raw const v.right[2], &raw const v.right[3]];
+        b.down = [&raw const v.down[0], &raw const v.down[1], &raw const v.down[2], &raw const v.down[3]];
+        b.system = self.systems.as_ptr();
+        b.targets = self.targets.as_ptr().cast();
+        b.outputs = (&raw mut self.outputs).cast_const().cast();
+        while exec::run(b) as u32 != 0 {}
+    }
+}
+/// Whether the words `which` of a vertex are the same at every corner of `t`, and come out of the plane's equation as they went
+/// in: what is no number, an infinity and -0 do not.
+pub(crate) fn one_colour(t: &setup::Tri, which: &[u32]) -> bool {
+    which.iter().all(|which| {
+        // SAFETY: a triangle has as many as the stage it is drawn with reads, and C++ makes the list of those.
+        let [a, b, c, flat] = [t.at[0], t.at[1], t.at[2], t.flat].map(|at| unsafe { at.cast::<u32>().add(*which as usize).read() });
+        a == b && a == c && a == flat && a & 0x7f80_0000 != 0x7f80_0000 && a != 0x8000_0000
+    })
+}
+/// A wash for each colour of a pass, those that were made. (They are large, and most draws have none: nobody clears them)
+pub(crate) struct Washes {
+    made: u32,
+    of: [MaybeUninit<target::Wash>; 8],
+}
+impl Washes {
+    #[inline(always)]
+    pub(crate) fn none() -> Self {
+        Washes { made: 0, of: [const { MaybeUninit::uninit() }; 8] }
+    }
+    pub(crate) fn forget(&mut self) {
+        self.made = 0;
+    }
+    #[inline(always)]
+    pub(crate) fn get(&self, k: usize) -> Option<&target::Wash> {
+        // SAFETY: made means written.
+        (self.made >> k & 1 != 0).then(|| unsafe { self.of[k].assume_init_ref() })
+    }
+    /// One to be made anew.
+    pub(crate) fn fresh(&mut self, k: usize) -> &mut target::Wash {
+        let to = self.of[k].write(target::Wash::NONE);
+        self.made |= 1 << k;
+        to
+    }
+}
+/// This thread's time since it was last asked, and pixels shaded, put down to the program `name` (cpu/tile.cpp: `spent`).
+#[allow(unused_variables)]
+pub(crate) fn spent(name: Option<&u8>, shaded: u64) {
+    #[cfg(not(test))]
+    {
+        unsafe extern "C" {
+            safe fn arcturus_cpp_spent(name: Option<&u8>, shaded: u64);
+        }
+        arcturus_cpp_spent(name, shaded);
+    }
+}
+/// [`tile::paint`].
+///
+/// # Safety
+/// `pass` is there with its attachments, of whose tile `x`, `y` nobody else touches a pixel meanwhile; `list` is `count` long, and
+/// its draws and triangles are there with all they name; `slots` and `scratch` are as large as the most any of their stages asks
+/// for, and nobody else's.
+#[no_mangle]
+pub unsafe extern "C" fn arcturus_rs_tile(pass: *const Pass, x: u32, y: u32, list: *const Item, count: usize, slots: *const exec::Lanes, scratch: *mut u8) {
+    // SAFETY: the caller's word.
+    unsafe { tile::paint(&*pass, x, y, given(list, count), &mut Stage::new(slots, scratch)) }
 }
 
 /// The indices of a draw (assemble.hpp: `Indices`).
@@ -2092,6 +2300,8 @@ mod tests {
         assert_eq!(size_of::<crate::blend::How>(), 52);
         assert_eq!((size_of::<super::Texture>(), core::mem::offset_of!(super::Texture, plain), size_of::<super::Sampler>()), (464, 460, 48));
         assert_eq!((size_of::<super::Batch>(), core::mem::offset_of!(super::Batch, frames)), (1280, 468));
+        assert_eq!((size_of::<super::Pass>(), core::mem::offset_of!(super::Pass, watched), size_of::<super::Item>()), (416, 413, 16));
+        assert_eq!((size_of::<super::Draw>(), core::mem::offset_of!(super::Draw, blend), core::mem::offset_of!(super::Draw, hides)), (560, 56, 556));
         assert_eq!((size_of::<super::Indices>(), core::mem::offset_of!(super::Indices, wide)), (32, 24));
         assert_eq!((size_of::<super::Surface>(), core::mem::offset_of!(super::Surface, bytes), size_of::<crate::target::Wash>()), (40, 32, 1060));
         assert_eq!((size_of::<super::Blit>(), core::mem::offset_of!(super::Blit, from_width), core::mem::offset_of!(super::Blit, way)), (72, 32, 64));

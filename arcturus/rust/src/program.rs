@@ -19,6 +19,8 @@ pub const ATTRIBUTES: u32 = 31;
 pub const VARYINGS: u32 = 32;
 /// The colour attachments.
 pub const COLORS: u32 = 8;
+/// The numbers of the pipeline there are to ask for.
+pub const SYSTEMS: u32 = 38;
 /// A stage's device buffers, and its constant ones.
 pub const BUFFERS: u32 = 32;
 /// Where a vertex stage's outputs are: `kOutput`'s numbers.
@@ -210,7 +212,6 @@ fn placed(flags: u32, xyz: &[u32]) -> bool {
 fn numbers(op: Op, a: &[u32]) -> bool {
     const LAST_ATOMIC: u32 = 12;
     const LAST_REDUCTION: u32 = 12;
-    const SYSTEM: u32 = 38;
     const LAST_SCAN: u32 = 2;
     const FLAT: u32 = 2;
     match op {
@@ -222,7 +223,7 @@ fn numbers(op: Op, a: &[u32]) -> bool {
         Op::SsboSize => a[1] < BUFFERS,
         Op::SsboAtomic => a[1] <= LAST_ATOMIC && a[2] < BUFFERS,
         Op::SharedAtomic => a[1] <= LAST_ATOMIC,
-        Op::System => a[1] < SYSTEM,
+        Op::System => a[1] < SYSTEMS,
         Op::Attribute => a[1] < ATTRIBUTES * 4,
         Op::Varying | Op::VaryingAt => a[1] < VARYINGS * 4 && a[2] <= FLAT,
         Op::Output => a[0] < out::ALL,

@@ -412,6 +412,8 @@ void spent(const char* name, uint64_t shaded) {
 }
 
 void paintCpp(const Pass& p, uint32_t tx, uint32_t ty, const Item* list, size_t count, const Room& room) { Painter(p, room).tile(tx, ty, list, count); }
+#ifndef ARCTURUS_ENGINE_RUST
 void paint(const Pass& p, uint32_t tx, uint32_t ty, const Item* list, size_t count, const Room& room) { paintCpp(p, tx, ty, list, count, room); }
+#endif
 
 }  // namespace arcturus::engine::cpu::tile

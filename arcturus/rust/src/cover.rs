@@ -20,6 +20,18 @@ const ONE: [[i32; 2]; 1] = [[8, 8]];
 const TWO: [[i32; 2]; 2] = [[12, 12], [4, 4]];
 const FOUR: [[i32; 2]; 4] = [[6, 2], [14, 6], [2, 10], [10, 14]];
 
+fn places(samples: u32) -> &'static [[i32; 2]] {
+    match samples {
+        2 => &TWO,
+        4 => &FOUR,
+        _ => &ONE,
+    }
+}
+/// Where in a pixel sample `s` of `samples` lies.
+pub(crate) fn place(samples: u32, s: usize) -> [f32; 2] {
+    places(samples)[s].map(|at| at as f32 / 16.0)
+}
+
 /// Pixels (cover.hpp: `Rect`).
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -174,11 +186,7 @@ fn walk(r: &Rect, samples: usize, out: &mut [Block; MOST_BLOCKS], of: impl Fn(us
 /// The blocks that `t` covers any of within `r`, which is not empty and lies in one tile, for a pass of `samples` (1, 2, 4),
 /// row by row: how many.
 pub fn blocks(t: &Tri, r: &Rect, samples: u32, out: &mut [Block; MOST_BLOCKS]) -> usize {
-    let at: &[[i32; 2]] = match samples {
-        2 => &TWO,
-        4 => &FOUR,
-        _ => &ONE,
-    };
+    let at = places(samples);
     if t.square != 0.0 {
         return walk(r, at.len(), out, |s, x, y| {
             let (sx, sy) = (at[s][0] as f32 / 16.0, at[s][1] as f32 / 16.0);
@@ -208,6 +216,13 @@ pub fn blocks(t: &Tri, r: &Rect, samples: u32, out: &mut [Block; MOST_BLOCKS]) -
     }
     let edges = &edges[..count];
     walk(r, at.len(), out, |s, x, y| edges.iter().fold(!0, |hit, e| if hit == 0 { 0 } else { hit & e.inside(s, x, y) }))
+}
+
+/// The edges of the triangle `t`, a bit each, that do not have the centre of every pixel of `r` on their inner side.
+pub(crate) fn open(t: &Tri, r: &Rect) -> u32 {
+    let centre = |v: i32| i64::from(v) * SUB + SUB / 2;
+    let reach = [centre(r.x0), centre(r.y0), centre(r.x1 - 1), centre(r.y1 - 1)];
+    (0..3).fold(0, |bits, e| bits | u32::from(cuts(t, e, reach)) << e)
 }
 
 /// The pixels of each row of `r` that the triangle `t` covers, for one sample. True: it covers all of `r`, and `out` is as it

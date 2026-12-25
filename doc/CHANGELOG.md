@@ -44,6 +44,8 @@ tags yet, so the current work is one section.
   turned (4 times as fast), scaled and resolved from their samples (twice).
   So are the pixels a pass leaves in what it draws into: a block of half floats blended takes 69 ns, not 91.
   And what gathers a draw's vertices: 98304 indices are read in 10 us, not 111, and a strip cut into triangles in 59, not 216.
+  A whole tile of a pass is now one call to Rust, not six a block: a 1080x2400 layer with round corners takes 4.6 ms on an M1
+  Pro, not 4.8, and a half-float layer 1.55, not 2.0. No phone has run it.
 
 - **A draw takes a quarter as much of the processor.** What writes the GPU's packets for a draw is in Rust now (`RUST=1`) and
   compares each register with what the GPU holds as it writes it, instead of making all the state again to throw most of it

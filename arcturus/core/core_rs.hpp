@@ -65,6 +65,10 @@ struct Run;
 namespace cpu::blend {
 struct How;           // (cpu/blend.hpp)
 }
+namespace cpu::tile {
+struct Pass;          // (cpu/tile.hpp)
+struct Item;
+}  // namespace cpu::tile
 namespace cpu::assemble {
 struct Indices;       // (cpu/assemble.hpp)
 }  // namespace cpu::assemble
@@ -197,6 +201,9 @@ uint32_t arcturus_rs_test(const arcturus::engine::cpu::target::Target* depth, co
                           const arcturus::engine::cpu::pixels::Quads* q, uint32_t samples, uint32_t s, uint32_t mask, const float* z);
 void arcturus_rs_mix(const arcturus::engine::cpu::target::Target* t, const arcturus::engine::cpu::blend::How* h, const uint32_t (*color)[32], arcturus::engine::cpu::target::Wash* w);
 void arcturus_rs_wash(const arcturus::engine::cpu::target::Target* t, const arcturus::engine::cpu::target::Wash* w, const arcturus::engine::cpu::cover::Rect* r);
+// tile.hpp's, and what it calls
+void arcturus_rs_tile(const arcturus::engine::cpu::tile::Pass* pass, uint32_t tx, uint32_t ty, const arcturus::engine::cpu::tile::Item* list, size_t count, uint32_t* slots, uint8_t* scratch);
+void arcturus_cpp_spent(const char* name, uint64_t shaded);
 // assemble.hpp's, one for one
 bool arcturus_rs_read_indices(const arcturus::engine::cpu::assemble::Indices* in, uint32_t* out, uint32_t* range);
 uint32_t arcturus_rs_once(uint32_t* index, uint32_t count, uint32_t restart, const uint32_t* range, uint32_t* places, size_t room, uint32_t* vertices);

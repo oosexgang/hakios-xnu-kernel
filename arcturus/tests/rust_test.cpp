@@ -37,6 +37,7 @@
 #include "cpu/pixels.hpp"
 #include "cpu/setup.hpp"
 #include "cpu/target.hpp"
+#include "cpu/tile.hpp"
 #include "adreno/a6xx.hpp"
 #include "core/metallib.hpp"
 #include "adreno/pm4.hpp"
@@ -1753,6 +1754,171 @@ struct Writer {
         memcpy(w.data(), &h, sizeof h);
     }
 };
+
+TEST(rust_paints_a_tile_as_cpp_does) {
+    using namespace cpu;
+    using tile::Draw;
+    std::mt19937 random(31);
+    auto real = [&](float low, float high) { return low + (high - low) * float(random() % 65536) / 65536.0f; };
+    static const struct { PixelFormat format; uint32_t bpp; } kinds[] = {{PixelFormat::kRGBA8Unorm, 4}, {PixelFormat::kBGRA8Unorm, 4}, {PixelFormat::kRGBA16Float, 8}, {PixelFormat::kBGRA8UnormSrgb, 4}, {PixelFormat::kR8Unorm, 1}};
+    constexpr uint32_t kStride = 8, kSide = 160;
+    struct Shape {
+        std::vector<float> position = std::vector<float>(4 * 6), varyings = std::vector<float>(kStride * 6), sizes = std::vector<float>(6);
+        std::vector<setup::Tri> tris;
+    };
+    const auto env = std::make_unique<Environment>();
+    alignas(64) static uint32_t slots[Lab::kSlots][kLanes];
+    alignas(64) static uint8_t scratch[Lab::kScratch * kLanes];
+    uint32_t wrong = 0, counted = 0, washed = 0, hidden = 0, changed = 0;
+    for (uint32_t round = 0; round < 2000; round++) {
+        tile::Pass pass;
+        pass.width = kSide - random() % 40, pass.height = kSide - random() % 40, pass.samples = 1u << (random() % 3 ? 0 : 1 + random() % 2), pass.shortWays = random() % 4 != 0;
+        std::vector<uint8_t> memory[2][10];
+        tile::Pass passes[2] = {pass, pass};
+        const uint32_t colours = 1 + random() % 3, planes = random() % 4;
+        for (uint32_t k = 0; k < 10; k++) {
+            if (k < 8 ? k >= colours : (planes >> (k - 8) & 1) == 0) continue;
+            const auto kind = k == 8 ? kinds[0] : k == 9 ? kinds[4] : kinds[random() % 5];
+            target::Target t{};
+            t.format = kind.format, t.bpp = kind.bpp, t.width = pass.width, t.height = pass.height, t.bytes = bytesOf(t.format), t.range = rangeOf(t.format);
+            t.pitch = uint64_t(t.width) * pass.samples * t.bpp + random() % 9;
+            std::vector<uint8_t>& bytes = memory[0][k];
+            bytes.resize(t.pitch * t.height);
+            for (size_t i = 0; i < bytes.size(); i++) bytes[i] = uint8_t(random());
+            for (size_t i = 0; k == 8 && i + 4 <= bytes.size(); i += 4) {
+                const float f = float(random() % 5) / 4;
+                memcpy(&bytes[i], &f, 4);
+            }
+            memory[1][k] = bytes;
+            for (uint32_t w = 0; w < 2; w++) t.data = memory[w][k].data(), (k == 8 ? passes[w].depth : k == 9 ? passes[w].stencil : passes[w].color[k]) = t;
+        }
+        // (half of them end in a layer that hides what is under it, or would but for a gap between its two halves)
+        const uint32_t count = 1 + random() % 6;
+        const bool covered = random() % 2, gap = random() % 3 == 0;
+        std::vector<Shape> shapes(count);
+        std::vector<std::vector<uint32_t>> programs(count), reads(count);
+        std::vector<Draw> draws[2] = {std::vector<Draw>(count), std::vector<Draw>(count)};
+        std::vector<uint64_t> counters[2] = {std::vector<uint64_t>(count), std::vector<uint64_t>(count)};
+        std::vector<tile::Item> list[2];
+        for (uint32_t n = 0; n < count; n++) {
+            // a layer over all of it, triangles of any size, or a point; of one colour or not, level or in perspective
+            Shape& shape = shapes[n];
+            const bool last = covered && n + 1 == count;
+            const uint32_t kind = last ? 0 : random() % 4;
+            const bool one = random() % 3 == 0, level = random() % 2;
+            for (uint32_t v = 0; v < 6; v++) {
+                static const float corners[6][2] = {{-1, 1}, {-1, -1}, {1, 1}, {1, -1}, {1, 1}, {-1, -1}};
+                const float w = level ? 1.0f : real(0.4f, 3), far = kind == 1 ? 3.0f : 1.0f;
+                shape.position[4 * v] = (kind == 0 ? corners[v][0] : real(-far, far)) * w, shape.position[4 * v + 1] = (kind == 0 ? corners[v][1] : real(-far, far)) * w;
+                if (gap && last && v >= 3) shape.position[4 * v] += 4.0f / float(pass.width) * w;
+                shape.position[4 * v + 2] = float(random() % 5) / 4 * w, shape.position[4 * v + 3] = w, shape.sizes[v] = real(1, 90);
+                for (uint32_t c = 0; c < kStride; c++) shape.varyings[kStride * v + c] = one && v != 0 ? shape.varyings[c] : real(0, 1.1f);
+            }
+            static const uint32_t order[6] = {0, 1, 2, 3, 4, 5};
+            setup::Draw in{};
+            in.position = shape.position.data(), in.varyings = shape.varyings.data(), in.sizes = shape.sizes.data(), in.vertices = 6, in.primitives = order;
+            in.sides = kind == 3 ? 1 : 3, in.each = 6 / in.sides, in.perInstance = 6, in.stride = kStride;
+            in.centre[0] = in.half[0] = float(pass.width) / 2, in.centre[1] = in.half[1] = float(pass.height) / 2, in.range = 1;
+            in.guard[0] = setup::kGuard / in.half[0], in.guard[1] = setup::kGuard / in.half[1];
+            in.seen[2] = int32_t(pass.width), in.seen[3] = int32_t(pass.height);
+            shape.tris.resize(in.each * setup::kMostTris + setup::kMostTris);
+            std::vector<float> made(256 * kStride);
+            setup::Room room{shape.tris.data(), nullptr, uint32_t(shape.tris.size()), 0, 0, 0};
+            for (uint32_t at = 0; at < in.each;) {
+                const uint32_t next = setup::run(in, at, in.each, &room);
+                at = next == at ? at + 1 : next;   // (nothing here is far enough out to be cut)
+            }
+            shape.tris.resize(room.trisCount);
+            // a stage that passes varyings on, and reads and leaves more of all else there is now and then
+            Writer p(random);
+            const uint32_t mainAt = p.op(kEnd, {}) + 1;
+            Draw d{};
+            const bool plain = last || random() % 2;
+            const uint32_t how = random() % 8 == 0 ? kFlat : random() % 4 == 0 ? kLinear : kPerspective;
+            for (uint32_t c = 0; c < 4; c++) {
+                const uint32_t which = random() % kStride;
+                p.op(kVarying, {c, which, how});
+                reads[n].push_back(which);
+            }
+            if (!plain && random() % 2) {
+                const uint32_t which = kSysFragX + random() % (kSysBaryZ - kSysFragX + 1);
+                d.systems |= uint64_t(1) << which;
+                p.op(kSystem, {random() % 4, which});
+            }
+            if (!plain && random() % 4 == 0) d.is |= Draw::kMoves, p.op(kVaryingAt, {random() % 4, random() % kStride, kPerspective, 0, 1});
+            const bool fetches = !plain && random() % 3 == 0;
+            if (fetches) d.is |= Draw::kFetches, p.op(kTarget, {random() % 4, random() % 8, random() % 4});
+            const bool kills = !plain && random() % (fetches ? 2 : 4) == 0;
+            if (kills) p.op(kConst, {5, 0x3f000000}), p.op(kUge, {6, random() % 4, 5}), p.op(kKillIf, {6});
+            for (uint32_t k = 0; k < colours; k++) for (uint32_t c = 0; c < 4; c++) p.op(kOutput, {kOutColors + 4 * k + c, (c + k) % 4});
+            if (!plain && random() % 4 == 0) {
+                d.is |= Draw::kDual;
+                for (uint32_t c = 0; c < 4; c++) p.op(kOutput, {kOutDualSource + c, 3 - c});
+            }
+            if (!plain && random() % 4 == 0) d.is |= Draw::kWritesDepth, p.op(kOutput, {kOutDepth, random() % 4});
+            if (!plain && random() % 4 == 0) d.is |= Draw::kWritesMask, p.op(kOutput, {kOutSampleMask, random() % 4});
+            p.done(mainAt);
+            programs[n] = p.w;
+            std::string why;
+            CHECK(verify(p.w.data(), p.w.size(), &why));
+            std::sort(reads[n].begin(), reads[n].end()), reads[n].erase(std::unique(reads[n].begin(), reads[n].end()), reads[n].end());
+            d.words = programs[n].data(), d.env = env.get(), d.varyings = reads[n].data(), d.varyingCount = reads[n].size();
+            for (uint32_t k = 0; k < colours; k++) {
+                blend::How& h = d.blend[k];
+                h.is = random() % 2, h.channels = random() % 4 ? 15 : random() % 16, h.range = uint32_t(passes[0].color[k].range);
+                h.rgbOp = random() % 5, h.alphaOp = random() % 5, h.srcRgb = random() % 19, h.dstRgb = random() % 19, h.srcAlpha = random() % 19, h.dstAlpha = random() % 19;
+                if (random() % 2) h.rgbOp = h.alphaOp = 0, h.srcRgb = h.srcAlpha = 1, h.dstRgb = h.dstAlpha = 5;
+                if (last) h.is = 0, h.channels = 15;
+                if ((last || random() % 8) && h.channels != 0) d.lands |= 1u << k;
+            }
+            if (!last && random() % 2) d.tests.is = random() % 4 & planes;
+            d.tests.compare = random() % 8;
+            for (depth::Face& f : d.tests.faces) {
+                f = {uint32_t(random() % 8), {uint32_t(random() % 8), uint32_t(random() % 8), uint32_t(random() % 8)}, uint32_t(random() % 256), uint32_t(random() % 256), uint32_t(random() % 256)};
+            }
+            if (d.tests.is != 0) d.is |= (random() % 2 ? Draw::kKeepsDepth : 0u) | (random() % 2 ? Draw::kEarly : 0u);
+            d.low = 0.1f, d.high = 0.9f;
+            if (!last && random() % 4 == 0 && pass.samples > 1) d.is |= random() % 2 ? Draw::kPerSample : Draw::kToCoverage;
+            if (!last && random() % 8 == 0) d.toOne = random() % 8 & ((1u << colours) - 1);
+            const bool counts = !last && random() % (fetches ? 2 : 4) == 0;
+            // (render.cpp's lookOf)
+            if (d.tests.is == 0 && !counts && (d.is & Draw::kWritesDepth) == 0) d.is |= Draw::kOnlyColours;
+            if ((d.is & Draw::kOnlyColours) && !kills && (d.is & (Draw::kWritesMask | Draw::kToCoverage | Draw::kFetches | Draw::kDual)) == 0) {
+                for (uint32_t k = 0; k < colours; k++) d.hides |= (d.lands >> k & 1) != 0 && !d.blend[k].on() && d.blend[k].channels == 15 ? 1u << k : 0;
+            }
+            bool washes = pass.shortWays && plain && pass.samples == 1 && d.tests.is == 0 && !counts && d.toOne == 0;
+            for (uint32_t k = 0; k < colours && washes; k++) washes = (d.lands >> k & 1) == 0 || target::washes(passes[0].color[k], d.blend[k]);
+            if (washes) d.is |= Draw::kWashes;
+            washed += washes && one, hidden += d.hides != 0 && kind == 0 && n != 0;
+            for (uint32_t w = 0; w < 2; w++) {
+                draws[w][n] = d;
+                if (counts) draws[w][n].counter = &counters[w][n];
+            }
+        }
+        const uint32_t tx = random() % 3, ty = random() % 3;
+        const int32_t x = int32_t(64 * tx), y = int32_t(64 * ty);
+        if (uint32_t(x) >= pass.width || uint32_t(y) >= pass.height) continue;
+        for (uint32_t w = 0; w < 2; w++) {
+            for (uint32_t n = 0; n < count; n++) {
+                for (const setup::Tri& t : shapes[n].tris) {
+                    if (t.x0 < x + 64 && t.x1 > x && t.y0 < y + 64 && t.y1 > y) list[w].push_back({&draws[w][n], &t});
+                }
+            }
+        }
+        const std::vector<uint8_t> before = memory[0][0];
+        const tile::Room room{slots[0], scratch};
+        memset(slots, 0, sizeof slots);
+        tile::paintCpp(passes[0], tx, ty, list[0].data(), list[0].size(), room);
+        memset(slots, 0, sizeof slots);
+        tile::paintRust(passes[1], tx, ty, list[1].data(), list[1].size(), room);
+        bool same = counters[0] == counters[1];
+        for (uint32_t k = 0; k < 10; k++) same = same && memory[0][k] == memory[1][k];
+        wrong += !same, changed += memory[0][0] != before;
+        for (uint64_t c : counters[0]) counted += c != 0;
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(changed > 1000 && counted > 150 && washed > 150 && hidden > 60);
+}
 
 TEST(rust_does_each_instruction_as_cpp_does) {
     using Clock = std::chrono::steady_clock;

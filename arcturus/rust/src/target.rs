@@ -177,6 +177,11 @@ pub struct Wash {
     pub to: [[u8; 256]; 4],
 }
 
+impl Wash {
+    /// None yet.
+    pub const NONE: Wash = Wash { made: false, fills: false, key: [0; 4], value: [0; 16], to: [[0; 256]; 4] };
+}
+
 /// The wash that `color` is, every lane of it the same.
 pub fn mix(t: &Surface, h: &How, color: &Colour, w: &mut Wash) {
     w.key = [0, 1, 2, 3].map(|c| color[c][0].to_bits());
