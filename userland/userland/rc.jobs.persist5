@@ -1,0 +1,27 @@
+# Commands run by the launchd job com.darwin.demo (see launchd/demo.plist).
+# What persistence buys, boot after boot (var_store=1 ufs_write=1 var_store_keychain=1; see rc.jobs.persist0 and
+# rc.jobs.persist1, which are this list with a little before it). var_store_keychain=1 is what keeps the keychain
+# with the rest of /private/var: without it var_store leaves the keychain out, and every boot's "keep" writes a new
+# item. Kept, it is in the flash as good as unencrypted (SECURITY.md). Everything here is a measurement,
+# nothing here saves: the job com.darwin.varstore writes the volume when the kernel says the run is
+# ending. Boot it five times over and compare the boots:
+#   the store at the start, and how much room the volume has;
+#   the line every run before this one left, and the keychain item an earlier boot wrote ("keep"
+#   writes one only if there is none, so every later boot reads the first boot's);
+#   the containers Darwin gives its applications -- the same identifiers boot after boot, or new ones;
+#   the home screen's layout by hash and by the second it was written;
+#   and, after two minutes of Darwin left to itself, the same again, with the process list.
+/darwin/bin/var_store show
+/darwin/bin/vol_ls fs /private/var
+/darwin/bin/vol_ls cat /private/var/darwin-stamp 4096
+/darwin/bin/keychain_test keep
+/darwin/bin/vol_ls ls /private/var/mobile/Library/SpringBoard
+/darwin/bin/vol_ls hash /private/var/mobile/Library/SpringBoard/IconState.plist
+/darwin/bin/vol_ls ls /private/var/mobile/Containers/Data/Application
+/darwin/bin/vol_ls ls /private/var/mobile/Containers/Shared/AppGroup
+/darwin/bin/var_store stamp /private/var/darwin-stamp
+sleep 120
+/bin/ps -A
+/darwin/bin/vol_ls ls /private/var/mobile/Library/SpringBoard
+/darwin/bin/vol_ls hash /private/var/mobile/Library/SpringBoard/IconState.plist
+/darwin/bin/keychain_test read

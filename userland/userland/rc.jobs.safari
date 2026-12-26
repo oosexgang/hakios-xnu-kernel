@@ -1,0 +1,15 @@
+# Commands run by the launchd job com.darwin.demo (see launchd/demo.plist).
+# Safari (RC_JOBS=rc.jobs.safari, with wifi=1): whether Darwin takes the screen for one of extended colour (it must
+# not: WebKit then draws into surfaces of ten bits a colour that come out black), then yandex.ru and example.com
+# opened the way a link opens them (battery_test open URL: SpringBoard is asked to open it), for screenshots of what
+# Safari shows; Safari's layers, application state and web views are said in between (com.darwin.layers, when
+# libdarwin-sb.dylib is in it: INJECT with MobileSafari on its line).
+/darwin/bin/mg_test HasExtendedColorDisplay
+/darwin/bin/sound_test springboard
+/darwin/bin/rwtouch wait 10
+/darwin/bin/battery_test open https://yandex.ru
+/darwin/bin/rwtouch wait 8 notify com.darwin.layers wait 15 notify com.darwin.layers wait 7
+/bin/ps -A
+/darwin/bin/battery_test open https://example.com
+/darwin/bin/rwtouch wait 25
+/bin/ps -A

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	jit_test's: what lets a process map MAP_JIT memory, as WebKit's WebContent holds it, and with it
+	JavaScriptCore its JIT (else the interpreter alone).
+-->
+<plist version="1.0">
+<dict>
+	<key>dynamic-codesigning</key>
+	<true/>
+</dict>
+</plist>

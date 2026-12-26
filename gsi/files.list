@@ -1,0 +1,50 @@
+# What the GSI has beside Google's own files, in the order it goes into the image. mkgsi.sh reads this for a new image and
+# for UPDATE=1, build.sh for what each layer is to make; a file more is a line here and nowhere else.
+#
+# LAYER    the layer whose build makes it (gsi/layers/)
+# FILE     its name in the machine's directory (mkgsi.sh's DIR)
+# PATH     where it is in the image
+# MODE UID GID, and LABEL: system, lib (SELinux's system_file and system_lib_file)
+# NEED     must: no image without it; may: left out if it is not there, and start.sh goes without it; image, phone: must,
+#          in an image with that GSI_IOS (SETUP/build.config.gsi), and not in the other: iOS itself, made here of the IPSW
+#          you have, or what makes it on the phone out of Apple's own (gsi/setup), with nothing of Apple's in the image
+#
+# The disk images first, the big files that seldom change: what is put after them moves nothing of theirs (the small
+# image, which each build of the plug-ins changes, after them).
+#
+# The daemons are in /system/bin/ and not in /system/darwin/: they are linked against the system's libraries (or open
+# them), and the linker gives an executable the namespaces of the APEXes only in a directory /linkerconfig/ld.config.txt
+# names -- /system/bin/ is one, /system/darwin/ none ("library ... not found ... in namespace (default)").
+#
+# LAYER  FILE                    PATH                                       MODE    UID GID  LABEL  NEED
+darwin   flashboot.apfs          /system/darwin/flashboot.apfs              0100644 0   0    system must
+darwin   system.apfs             /system/darwin/system.apfs                 0100644 0   0    system image
+darwin   root26-ios.apfs         /system/darwin/root26-ios.apfs             0100644 0   0    system must
+host     darwin-launcher         /system/darwin/darwin-launcher             0100755 0   2000 system must
+host     darwin-stub             /system/darwin/darwin-stub                 0100755 0   2000 system must
+# the GPU's host, and Turnip, which it loads from ../lib64/ where the phone's Adreno driver is below metal2vulkan's floor
+gpu      darwin-gpud             /system/bin/darwin-gpud                    0100755 0   2000 system may
+gpu      libvulkan_freedreno.so  /system/lib64/libvulkan_freedreno.so       0100644 0   0    lib    may
+# (says that root26-ios.apfs has Arcturus Engine's plug-in: start.sh gives the phone's Adreno to it only then)
+gpu      arcturus                /system/darwin/arcturus                    0100644 0   0    system may
+host     darwin-hapticd          /system/bin/darwin-hapticd                 0100755 0   2000 system must
+host     darwin-wifid            /system/bin/darwin-wifid                   0100755 0   2000 system must
+host     darwin-audiod           /system/bin/darwin-audiod                  0100755 0   2000 system must
+host     darwin-standin          /system/bin/darwin-standin                 0100755 0   2000 system must
+host     darwin-camerad          /system/bin/darwin-camerad                 0100755 0   2000 system must
+host     klog                    /system/bin/darwin-klog                    0100755 0   2000 system must
+host     darwin-sfshow.dex       /system/framework/darwin-sfshow.dex        0100644 0   0    system must
+host     darwin-gnssd.dex        /system/framework/darwin-gnssd.dex         0100644 0   0    system must
+host     darwin-sensord.dex      /system/framework/darwin-sensord.dex       0100644 0   0    system must
+host     darwin-btd.dex          /system/framework/darwin-btd.dex           0100644 0   0    system must
+# (app_process's class loader loads it from where the linker lets it)
+host     libdarwin-sfshow.so     /system/lib64/libdarwin-sfshow.so          0100644 0   0    lib    must
+kernel   kernel.gsi              /system/darwin/kernel.gsi                  0100644 0   0    system must
+darwin   identity.idnt           /system/darwin/identity.idnt               0100644 0   0    system image
+darwin   recipe                  /system/darwin/recipe                      0100644 0   0    system phone
+darwin   sums                    /system/darwin/sums                        0100644 0   0    system phone
+host     darwin-setup            /system/darwin/darwin-setup                0100755 0   2000 system phone
+host     darwin-installer        /system/darwin/darwin-installer            0100755 0   2000 system phone
+host     darwin-fetch.dex        /system/framework/darwin-fetch.dex         0100644 0   0    system phone
+# (the image's own secilc stays beside it as secilc.aosp, which this one runs)
+host     secilc                  /system/bin/secilc                         0100700 0   0    system must

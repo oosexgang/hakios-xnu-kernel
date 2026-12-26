@@ -1,0 +1,36 @@
+--- a/src/vulkan/vulkan-android.sym
++++ b/src/vulkan/vulkan-android.sym
+@@ -4,6 +4,9 @@
+ 		# as HAL_MODULE_INFO_SYM (which is just a #define for HMI) and it's an
+ 		# instance of struct hwvulkan_module_t.
+ 		HMI;
++		vk_icdGetInstanceProcAddr;
++		vk_icdGetPhysicalDeviceProcAddr;
++		vk_icdNegotiateLoaderICDInterfaceVersion;
+ 
+ 	local:
+ 		# When static linking LLVM, all its symbols are public API.
+--- a/src/freedreno/vulkan/meson.build
++++ b/src/freedreno/vulkan/meson.build
+@@ -119,6 +119,10 @@
+   tu_wsi = true
+ endif
+ 
++if with_platform_android
++  tu_wsi = true
++endif
++
+ if tu_wsi
+   libtu_files += 'tu_wsi.cc'
+ endif
+--- a/src/freedreno/vulkan/tu_wsi.h
++++ b/src/freedreno/vulkan/tu_wsi.h
+@@ -15,7 +15,8 @@
+ #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \
+     defined(VK_USE_PLATFORM_XCB_KHR) || \
+     defined(VK_USE_PLATFORM_XLIB_KHR) || \
+-    defined(VK_USE_PLATFORM_DISPLAY_KHR)
++    defined(VK_USE_PLATFORM_DISPLAY_KHR) || \
++    defined(VK_USE_PLATFORM_ANDROID_KHR)
+ #define TU_USE_WSI_PLATFORM
+ #endif

@@ -1,0 +1,279 @@
+PanVK on a Bifrost Mali (Mali-G72, JM), for Darwin only; not for Mesa.
+Copy job in one-thread workgroups, JM timestamps, layer 0 for a VS without gl_Layer,
+shaderOutputLayer and shaderOutputViewportIndex on JM, 65,535 samplers a stage.
+
+Generated-by: LLM
+---
+--- a/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c
++++ b/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c
+@@ -449,19 +449,15 @@
+    if (!job_desc->gpu)
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ 
+-   /* Given the per-stage max descriptors limit, we should never
+-    * reach the workgroup dimension limit. */
+    uint32_t copy_count =
+       copy_info.desc_copy.limits[PANVK_BIFROST_DESC_TABLE_COUNT - 1];
+ 
+-   assert(copy_count - 1 < BITFIELD_MASK(10));
+-
+    pan_pack_work_groups_compute(
+-      pan_section_ptr(job_desc->cpu, COMPUTE_JOB, INVOCATION), 1, 1, 1,
+-      copy_count, 1, 1, false, false);
++      pan_section_ptr(job_desc->cpu, COMPUTE_JOB, INVOCATION), copy_count, 1,
++      1, 1, 1, 1, false, false);
+ 
+    pan_section_pack(job_desc->cpu, COMPUTE_JOB, PARAMETERS, cfg) {
+-      cfg.job_task_split = util_logbase2_ceil(copy_count + 1) +
++      cfg.job_task_split = util_logbase2_ceil(1 + 1) +
+                            util_logbase2_ceil(1 + 1) +
+                            util_logbase2_ceil(1 + 1);
+    }
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -60,6 +60,7 @@
+    struct pan_tls_info tlsinfo;
+    unsigned wls_total_size;
+    bool issued;
++   bool cycle_count;
+ };
+ 
+ enum panvk_cmd_event_op_type {
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -76,6 +76,7 @@
+          .in_sync_count = nr_in_fences,
+          .out_sync = queue->sync,
+          .jc = batch->vtc_jc.first_job,
++         .requirements = batch->cycle_count ? PANFROST_JD_REQ_CYCLE_COUNT : 0,
+       };
+ 
+       ret = pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_PANFROST_SUBMIT, &submit);
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+@@ -118,13 +118,36 @@
+ 
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdWriteTimestamp2)(VkCommandBuffer commandBuffer,
+-                                   VkPipelineStageFlags2 stage,
++                                   UNUSED VkPipelineStageFlags2 stage,
+                                    VkQueryPool queryPool, uint32_t query)
+ {
+-   UNUSED VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
+-   UNUSED VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
++   VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
++   VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
+ 
+-   panvk_stub();
++   bool end_sync = cmd->cur_batch != NULL;
++
++   if (end_sync)
++      panvk_per_arch(cmd_close_batch)(cmd);
++
++   bool had_batch;
++   struct panvk_batch *batch = open_batch(cmd, &had_batch);
++   had_batch |= end_sync;
++
++   uint32_t n_views = MAX2(1, util_bitcount(cmd->state.gfx.render.view_mask));
++
++   for (uint32_t i = 0; i < n_views; i++) {
++      panvk_emit_write_job(cmd, batch, MALI_WRITE_VALUE_TYPE_SYSTEM_TIMESTAMP,
++                           panvk_query_report_dev_addr(pool, query + i), 0);
++   }
++
++   for (uint32_t i = 0; i < n_views; i++) {
++      panvk_emit_write_job(cmd, batch, MALI_WRITE_VALUE_TYPE_IMMEDIATE_32,
++                           panvk_query_available_dev_addr(pool, query + i), 1);
++   }
++
++   batch->cycle_count = true;
++
++   close_batch(cmd, had_batch);
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1447,9 +1447,11 @@
+ 
+    uint32_t view_mask = cmdbuf->state.gfx.render.view_mask;
+    assert(view_mask == 0 || util_bitcount(view_mask) <= batch->fb.layer_count);
+-   uint32_t enabled_layer_count = view_mask
+-                                     ? util_bitcount(view_mask)
+-                                     : cmdbuf->state.gfx.render.layer_count;
++   uint32_t enabled_layer_count =
++      view_mask ? util_bitcount(view_mask)
++      : shader_uses_sysval(vs, graphics, layer_id)
++         ? cmdbuf->state.gfx.render.layer_count
++         : 1;
+ 
+    for (uint32_t i = 0; i < enabled_layer_count; i++) {
+       const uint32_t layer = (view_mask != 0) ? u_bit_scan(&view_mask) : i;
+@@ -1522,9 +1524,11 @@
+ 
+    uint32_t view_mask = cmdbuf->state.gfx.render.view_mask;
+    assert(view_mask == 0 || util_bitcount(view_mask) <= batch->fb.layer_count);
+-   uint32_t enabled_layer_count = view_mask
+-                                     ? util_bitcount(view_mask)
+-                                     : cmdbuf->state.gfx.render.layer_count;
++   uint32_t enabled_layer_count =
++      view_mask ? util_bitcount(view_mask)
++      : shader_uses_sysval(vs, graphics, layer_id)
++         ? cmdbuf->state.gfx.render.layer_count
++         : 1;
+ 
+    struct panvk_precomp_ctx precomp_ctx = panvk_per_arch(precomp_cs)(cmdbuf);
+    uint64_t index_min_max_res_ptr = 0;
+@@ -1919,5 +1923,6 @@
+       panvk_per_arch(cmd_close_batch)(cmdbuf);
+       cmdbuf->cur_batch = NULL;
+       panvk_per_arch(cmd_meta_resolve_attachments)(cmdbuf);
++      cmdbuf->state.gfx.render.view_mask = 0;
+    }
+ }
+--- a/src/panfrost/vulkan/panvk_vX_query_pool.c
++++ b/src/panfrost/vulkan/panvk_vX_query_pool.c
+@@ -60,6 +60,11 @@
+ #endif
+       break;
+    }
++#if PAN_ARCH < 10
++   case VK_QUERY_TYPE_TIMESTAMP:
++      reports_per_query = 1;
++      break;
++#endif
+ #if PAN_ARCH >= 10
+    case VK_QUERY_TYPE_TIMESTAMP: {
+       /* One value per subqueue + 1 value for metadata. */
+@@ -271,6 +276,13 @@
+                                                 pool->reports_per_query);
+             break;
+          }
++#if PAN_ARCH < 10
++         case VK_QUERY_TYPE_TIMESTAMP: {
++            if (write_results)
++               cpu_write_query_result(dst, 0, flags, src[0].value);
++            break;
++         }
++#endif
+ #if PAN_ARCH >= 10
+          case VK_QUERY_TYPE_TIMESTAMP: {
+             if (write_results)
+--- a/src/panfrost/libpan/query_pool.cl
++++ b/src/panfrost/libpan/query_pool.cl
+@@ -130,6 +130,9 @@
+       case VK_QUERY_TYPE_OCCLUSION:
+          write_occlusion_query_result(dst, 0, flags, report_addr, report_count);
+          break;
++      case VK_QUERY_TYPE_TIMESTAMP:
++         vk_write_query(dst, 0, flags, report_addr[0]);
++         break;
+       default:
+          UNREACHABLE("Unsupported query type");
+          break;
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -620,7 +620,7 @@
+             some CTS tests */
+          .queueCount = arch >= 10 ? 2 : 1,
+          .timestampValidBits =
+-            arch >= 10 &&
++            physical_device->kmod.dev->props.timestamp_frequency != 0 &&
+                   physical_device->kmod.dev->props.gpu_can_query_timestamp
+                ? 64
+                : 0,
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -430,8 +430,8 @@
+       .vulkanMemoryModel = true,
+       .vulkanMemoryModelDeviceScope = true,
+       .vulkanMemoryModelAvailabilityVisibilityChains = true,
+-      .shaderOutputViewportIndex = false,
+-      .shaderOutputLayer = PAN_ARCH >= 10,
++      .shaderOutputViewportIndex = PAN_ARCH < 9,
++      .shaderOutputLayer = PAN_ARCH != 9,
+       .subgroupBroadcastDynamicId = true,
+ 
+       /* Vulkan 1.3 */
+@@ -1015,9 +1015,9 @@
+       .storageImageSampleCounts = VK_SAMPLE_COUNT_1_BIT,
+       .maxSampleMaskWords = 1,
+       .timestampComputeAndGraphics =
+-         PAN_ARCH >= 10 && device->kmod.dev->props.gpu_can_query_timestamp,
+-      .timestampPeriod =
+-         PAN_ARCH >= 10 ? panvk_get_gpu_system_timestamp_period(device) : 0,
++         device->kmod.dev->props.gpu_can_query_timestamp &&
++         device->kmod.dev->props.timestamp_frequency != 0,
++      .timestampPeriod = panvk_get_gpu_system_timestamp_period(device),
+       .maxClipDistances = 0,
+       .maxCullDistances = 0,
+       .maxCombinedClipAndCullDistances = 0,
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -240,6 +240,11 @@
+        src_var->data.mode != nir_var_shader_temp)
+       return false;
+ 
++   if (dst_var->data.location == VARYING_SLOT_VIEWPORT) {
++      nir_instr_remove(instr);
++      return true;
++   }
++
+    if (dst_var->data.location == VARYING_SLOT_LAYER) {
+       /* We don't really write the layer, we just make sure primitives are
+        * discarded if gl_Layer doesn't match the layer passed to the draw.
+@@ -248,7 +253,7 @@
+       return true;
+    }
+ 
+-   if (dst_var->data.location == VARYING_SLOT_POS) {
++   if (dst_var->data.location == VARYING_SLOT_POS && data != NULL) {
+       nir_variable *temp_layer_var = data;
+       nir_variable *temp_pos_var = src_var;
+ 
+@@ -275,6 +280,7 @@
+ 
+    nir_variable *temp_layer_var = NULL;
+    bool has_layer_var = false;
++   bool has_viewport_var = false;
+ 
+    nir_foreach_variable_with_modes(var, nir,
+                                    nir_var_shader_out | nir_var_shader_temp) {
+@@ -282,19 +288,23 @@
+           var->data.location == VARYING_SLOT_LAYER)
+          has_layer_var = true;
+ 
++      if (var->data.mode == nir_var_shader_out &&
++          var->data.location == VARYING_SLOT_VIEWPORT)
++         has_viewport_var = true;
++
+       if (var->data.mode == nir_var_shader_temp &&
+           var->data.location == VARYING_SLOT_LAYER)
+          temp_layer_var = var;
+    }
+ 
+-   if (!has_layer_var)
++   if (!has_layer_var && !has_viewport_var)
+       return false;
+ 
+-   assert(temp_layer_var);
++   assert(!has_layer_var || temp_layer_var);
+ 
+    return nir_shader_instructions_pass(nir, lower_gl_pos_layer_writes,
+                                        nir_metadata_control_flow,
+-                                       temp_layer_var);
++                                       has_layer_var ? temp_layer_var : NULL);
+ }
+ #endif
+ 
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -36,7 +36,7 @@
+  * have to copy some tables around, which comes at an extra memory/processing
+  * cost, so let's pick something smaller. */
+ #define MAX_PER_STAGE_SAMPLED_IMAGES 256
+-#define MAX_PER_STAGE_SAMPLERS 128
++#define MAX_PER_STAGE_SAMPLERS MAX_PER_SET_SAMPLERS
+ #define MAX_PER_STAGE_UNIFORM_BUFFERS MAX_PER_SET_UNIFORM_BUFFERS
+ #define MAX_PER_STAGE_STORAGE_BUFFERS 64
+ #define MAX_PER_STAGE_STORAGE_IMAGES 32

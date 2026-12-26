@@ -1,0 +1,50 @@
+; Darwin (gsi/image/darwin.cil): the domain darwin-launcher and the system it runs are in. Not confined by SELinux: XNU
+; is that system's boundary, and darwin-launcher is the machine (its memory, the panel, the input devices, the disks).
+(type darwin)
+(roletype object_r darwin)
+(typeattributeset domain (darwin))
+(typepermissive darwin)
+(allow init darwin (process (transition rlimitinh siginh noatsecure)))
+(allow init shell_exec (file (read getattr map execute open)))
+(allow darwin shell_exec (file (entrypoint read getattr map execute open)))
+(allow darwin system_file (file (entrypoint read getattr map execute execute_no_trans open)))
+; darwin-sfshow (gsi/daemons/sfshow), the layer of SurfaceFlinger's that shows the machine's display on a phone without DRM:
+; what the confined processes it talks to do with one of this domain -- SurfaceFlinger calls it back (the layer's
+; buffers given back, the stand-in services' calls) and uses what it sends, as the composer and the allocator do;
+; servicemanager learns who asks it (its context, through /proc)
+(allow surfaceflinger darwin (binder (call transfer)))
+(allow surfaceflinger darwin (fd (use)))
+(allow hal_graphics_composer_server darwin (fd (use)))
+(allow hal_graphics_allocator_server darwin (fd (use)))
+(allow servicemanager darwin (dir (search)))
+(allow servicemanager darwin (file (read open)))
+(allow servicemanager darwin (process (getattr)))
+; darwin-standin (gsi/daemons/standin): the framework's services that the audio and camera servers ask, answered from this
+; domain, whose callers are confined
+(allow audioserver darwin (binder (call transfer)))
+(allow cameraserver darwin (binder (call transfer)))
+(allow mediaserver darwin (binder (call transfer)))
+; darwin-gnssd (gsi/daemons/gnssd): the GNSS HAL calls its callback back (hwbinder), and hwservicemanager learns who asks it
+; and answers it -- a HIDL service's binder, which this domain's own permissiveness does not let through: the kernel
+; asks whether hwservicemanager, confined, may pass it (without, getService fails, FAILED_TRANSACTION: darwin-sfshow's
+; buffers lose the graphics allocator, and Android's libui aborts the process; the HIDL GNSS and Sensors HALs are not
+; found)
+(allow hal_gnss_server darwin (binder (call transfer)))
+(allow hwservicemanager darwin (binder (call transfer)))
+(allow hwservicemanager darwin (dir (search)))
+(allow hwservicemanager darwin (file (read open)))
+(allow hwservicemanager darwin (process (getattr)))
+; darwin-sensord (gsi/daemons/sensord): the Sensors HAL maps the event and wake-lock queues it makes (their ashmem
+; descriptors, ashmem_libcutils_device's: every domain may use that memory) and may call its callback
+(allow hal_sensors_server darwin (fd (use)))
+(allow hal_sensors_server darwin (binder (call transfer)))
+; and serves Android's sensor manager (ISensorManager@1.0), as system_server does, to the vendor's processes that
+; look for it: which of them may find it (fwk_sensor_hwservice) is the vendor's policy's to say, their domains the
+; vendor's own -- composers, camera providers, location daemons -- and the one found is called and given callbacks
+(allow domain darwin (binder (call transfer)))
+; darwin-btd (gsi/daemons/btd): the Bluetooth HAL calls its callback back (hwbinder, or binder for an AIDL HAL)
+(allow hal_bluetooth_server darwin (binder (call transfer)))
+; adb as root (mkgsi.sh: ro.secure=0): adbd keeps root and moves to its root_seclabel, su, which a user build's policy
+; declares and gives nothing; permissive as this domain is
+(allow adbd su (process (dyntransition)))
+(typepermissive su)

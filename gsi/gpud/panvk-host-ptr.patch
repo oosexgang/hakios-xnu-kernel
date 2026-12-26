@@ -1,0 +1,364 @@
+panvk: VK_EXT_external_memory_host over Darwin's kbase shim
+
+For Darwin only; not for Mesa. The panfrost kmod asks GET_PARAM for
+DRM_PANFROST_PARAM_DARWIN_USERPTR, which only Darwin's kbase shim
+answers (gsi/gpud/kbase/darwin_panfrost.h), and where the GPU is not
+I/O coherent and WB_MMAP objects exist it imports host memory through
+DRM_IOCTL_PANFROST_DARWIN_USERPTR: a buffer object of the process's own
+pages, whole pages, at the GPU address the shim gives. PanVK offers
+VK_EXT_external_memory_host then (minImportedHostPointerAlignment 4096):
+such memory goes only into a host-cached, non-coherent type, is mapped
+at its own pointer, is not unmapped at its free, and is flushed and
+invalidated there; buffers and linear 2D images take it.
+
+Tested on a Mali-G72 MP3 (kbase 11.35, no coherency with the system):
+an 8 MB import of a memfd's shared mapping in 2.8 ms, the GPU's copy of
+its bytes, its fill read back after an invalidate, a linear image
+cleared in it, and the memory the process's after the free, all exact;
+iOS's Metal through reims-vgpu and metal2vulkan with the guest's pages
+imported so, no GPU faults.
+
+Generated-by: LLM
+---
+--- a/src/panfrost/lib/kmod/pan_kmod.h
++++ b/src/panfrost/lib/kmod/pan_kmod.h
+@@ -271,6 +271,8 @@
+     */
+    bool is_io_coherent;
+ 
++   bool host_ptr_import;
++
+    /* Bitmask encoding the available GPU page sizes */
+    uint64_t pgsize_bitmap;
+ };
+@@ -486,6 +488,9 @@
+     */
+    struct pan_kmod_bo *(*bo_import)(struct pan_kmod_dev *dev, int fd);
+ 
++   struct pan_kmod_bo *(*bo_import_host_ptr)(struct pan_kmod_dev *dev,
++                                             void *ptr, uint64_t size);
++
+    /* Export buffer object. */
+    int (*bo_export)(struct pan_kmod_bo *bo);
+ 
+@@ -701,6 +706,9 @@
+ 
+ struct pan_kmod_bo *pan_kmod_bo_import(struct pan_kmod_dev *dev, int fd);
+ 
++struct pan_kmod_bo *pan_kmod_bo_import_host_ptr(struct pan_kmod_dev *dev,
++                                                void *ptr, uint64_t size);
++
+ static inline int
+ pan_kmod_bo_export(struct pan_kmod_bo *bo)
+ {
+--- a/src/panfrost/lib/kmod/pan_kmod.c
++++ b/src/panfrost/lib/kmod/pan_kmod.c
+@@ -127,6 +127,32 @@
+    return bo;
+ }
+ 
++struct pan_kmod_bo *
++pan_kmod_bo_import_host_ptr(struct pan_kmod_dev *dev, void *ptr, uint64_t size)
++{
++   if (!dev->props.host_ptr_import || !dev->ops->bo_import_host_ptr)
++      return NULL;
++
++   struct pan_kmod_bo *bo = dev->ops->bo_import_host_ptr(dev, ptr, size);
++   if (!bo)
++      return NULL;
++
++   simple_mtx_lock(&dev->handle_to_bo.lock);
++   struct pan_kmod_bo **slot =
++      util_sparse_array_get(&dev->handle_to_bo.array, bo->handle);
++   if (!slot) {
++      simple_mtx_unlock(&dev->handle_to_bo.lock);
++      mesa_loge("failed to allocate slot in the handle_to_bo array");
++      bo->dev->ops->bo_free(bo);
++      return NULL;
++   }
++
++   assert(*slot == NULL);
++   *slot = bo;
++   simple_mtx_unlock(&dev->handle_to_bo.lock);
++   return bo;
++}
++
+ void
+ pan_kmod_bo_put(struct pan_kmod_bo *bo)
+ {
+--- a/src/panfrost/lib/kmod/panfrost_kmod.c
++++ b/src/panfrost/lib/kmod/panfrost_kmod.c
+@@ -33,6 +33,21 @@
+ 
+ const struct pan_kmod_ops panfrost_kmod_ops;
+ 
++#define DRM_PANFROST_PARAM_DARWIN_USERPTR 0x48000
++
++struct drm_panfrost_darwin_userptr {
++   __u64 ptr;
++   __u64 size;
++   __u32 flags;
++   __u32 handle;
++   __u64 offset;
++};
++
++#define DRM_PANFROST_DARWIN_USERPTR 0x3f
++#define DRM_IOCTL_PANFROST_DARWIN_USERPTR                                      \
++   DRM_IOWR(DRM_COMMAND_BASE + DRM_PANFROST_DARWIN_USERPTR,                    \
++            struct drm_panfrost_darwin_userptr)
++
+ struct panfrost_kmod_vm {
+    struct pan_kmod_vm base;
+ };
+@@ -333,6 +348,12 @@
+          selected_coherency != DRM_PANFROST_GPU_COHERENCY_NONE;
+    }
+ 
++   props->host_ptr_import =
++      !props->is_io_coherent &&
++      (props->supported_bo_flags & PAN_KMOD_BO_FLAG_WB_MMAP) &&
++      panfrost_query_raw(dev, DRM_PANFROST_PARAM_DARWIN_USERPTR, false, 0) ==
++         1;
++
+    props->pgsize_bitmap = PAN_PGSIZE_4K | PAN_PGSIZE_2M;
+ }
+ 
+@@ -465,6 +486,32 @@
+    return NULL;
+ }
+ 
++static struct pan_kmod_bo *
++panfrost_kmod_bo_import_host_ptr(struct pan_kmod_dev *dev, void *ptr,
++                                 uint64_t size)
++{
++   struct panfrost_kmod_bo *bo = pan_kmod_dev_alloc(dev, sizeof(*bo));
++   if (!bo)
++      return NULL;
++
++   struct drm_panfrost_darwin_userptr req = {
++      .ptr = (uintptr_t)ptr,
++      .size = size,
++   };
++
++   int ret = pan_kmod_ioctl(dev->fd, DRM_IOCTL_PANFROST_DARWIN_USERPTR, &req);
++   if (ret) {
++      mesa_loge("DRM_IOCTL_PANFROST_DARWIN_USERPTR failed (err=%d)", errno);
++      pan_kmod_dev_free(dev, bo);
++      return NULL;
++   }
++
++   pan_kmod_bo_init(&bo->base, dev, NULL, size, PAN_KMOD_BO_FLAG_WB_MMAP,
++                    req.handle);
++   bo->offset = req.offset;
++   return &bo->base;
++}
++
+ static void
+ panfrost_kmod_bo_free(struct pan_kmod_bo *bo)
+ {
+@@ -1109,6 +1156,7 @@
+    .bo_alloc = panfrost_kmod_bo_alloc,
+    .bo_free = panfrost_kmod_bo_free,
+    .bo_import = panfrost_kmod_bo_import,
++   .bo_import_host_ptr = panfrost_kmod_bo_import_host_ptr,
+    .bo_export = panfrost_kmod_bo_export,
+    .bo_mmap = panfrost_kmod_bo_mmap,
+    .bo_wait = panfrost_kmod_bo_wait,
+--- a/src/panfrost/vulkan/panvk_device_memory.h
++++ b/src/panfrost/vulkan/panvk_device_memory.h
+@@ -10,6 +10,8 @@
+ 
+ #include "vk_device_memory.h"
+ 
++#define PANVK_HOST_PTR_ALIGNMENT 4096
++
+ struct panvk_priv_bo;
+ 
+ struct panvk_device_memory {
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -95,7 +95,24 @@
+    if (fd_info && !fd_info->handleType)
+       fd_info = NULL;
+ 
+-   if (fd_info) {
++   if (mem->vk.host_ptr) {
++      if (mem->vk.import_handle_type !=
++             VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT ||
++          !(type->propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) ||
++          (type->propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) ||
++          ((uintptr_t)mem->vk.host_ptr | pAllocateInfo->allocationSize) &
++             (PANVK_HOST_PTR_ALIGNMENT - 1)) {
++         result = panvk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++         goto err_destroy_mem;
++      }
++
++      mem->bo = pan_kmod_bo_import_host_ptr(device->kmod.dev, mem->vk.host_ptr,
++                                            pAllocateInfo->allocationSize);
++      if (!mem->bo) {
++         result = panvk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++         goto err_destroy_mem;
++      }
++   } else if (fd_info) {
+       assert(
+          fd_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
+          fd_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+@@ -261,7 +278,7 @@
+          os_munmap(mem->debug.host_mapping, pan_kmod_bo_size(mem->bo));
+    }
+ 
+-   if (mem->addr.host) {
++   if (mem->addr.host && !mem->vk.host_ptr) {
+       ASSERTED int ret = os_munmap(mem->addr.host, pan_kmod_bo_size(mem->bo));
+       assert(!ret);
+    }
+@@ -332,6 +349,16 @@
+       return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
+                           "Memory object already mapped.");
+ 
++   if (mem->vk.host_ptr) {
++      if (pMemoryMapInfo->flags & VK_MEMORY_MAP_PLACED_BIT_EXT)
++         return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
++                             "Host pointer imports can't be placed.");
++
++      mem->addr.host = mem->vk.host_ptr;
++      *ppData = (char *)mem->addr.host + offset;
++      return VK_SUCCESS;
++   }
++
+    void *host_addr = NULL;
+    int map_flags = MAP_SHARED;
+ 
+@@ -364,6 +391,11 @@
+    VK_FROM_HANDLE(panvk_device, device, _device);
+    VK_FROM_HANDLE(panvk_device_memory, mem, pMemoryUnmapInfo->memory);
+ 
++   if (mem->vk.host_ptr) {
++      mem->addr.host = NULL;
++      return VK_SUCCESS;
++   }
++
+    if (pMemoryUnmapInfo->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT) {
+       void *reserved =
+          os_mmap(mem->addr.host, pan_kmod_bo_size(mem->bo), PROT_NONE,
+@@ -392,9 +424,10 @@
+          continue;
+ 
+       VK_FROM_HANDLE(panvk_device_memory, memory, r->memory);
++      char *host = memory->vk.host_ptr ? memory->vk.host_ptr : memory->addr.host;
+ 
+       pan_kmod_queue_bo_map_sync(
+-         memory->bo, r->offset, (char *)memory->addr.host + r->offset,
++         memory->bo, r->offset, host + r->offset,
+          vk_device_memory_range(&memory->vk, r->offset, r->size), type);
+    }
+ 
+@@ -448,6 +481,34 @@
+    return VK_SUCCESS;
+ }
+ 
++VKAPI_ATTR VkResult VKAPI_CALL
++panvk_GetMemoryHostPointerPropertiesEXT(
++   VkDevice _device, VkExternalMemoryHandleTypeFlagBits handleType,
++   const void *pHostPointer,
++   VkMemoryHostPointerPropertiesEXT *pMemoryHostPointerProperties)
++{
++   VK_FROM_HANDLE(panvk_device, device, _device);
++   const struct panvk_physical_device *phys_dev =
++      to_panvk_physical_device(device->vk.physical);
++
++   if (handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT ||
++       !device->kmod.dev->props.host_ptr_import ||
++       ((uintptr_t)pHostPointer & (PANVK_HOST_PTR_ALIGNMENT - 1)))
++      return panvk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++
++   uint32_t bits = 0;
++   for (uint32_t i = 0; i < phys_dev->memory.type_count; i++) {
++      VkMemoryPropertyFlags flags = phys_dev->memory.types[i].propertyFlags;
++
++      if ((flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) &&
++          !(flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
++         bits |= BITFIELD_BIT(i);
++   }
++
++   pMemoryHostPointerProperties->memoryTypeBits = bits;
++   return VK_SUCCESS;
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ panvk_GetMemoryFdPropertiesKHR(VkDevice _device,
+                                VkExternalMemoryHandleTypeFlagBits handleType,
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -1533,6 +1533,24 @@
+    VkExternalMemoryHandleTypeFlagBits handleType,
+    VkExternalMemoryProperties *external_properties)
+ {
++   if (handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT &&
++       physical_device->kmod.dev->props.host_ptr_import) {
++      if (pImageFormatInfo->tiling != VK_IMAGE_TILING_LINEAR ||
++          pImageFormatInfo->type != VK_IMAGE_TYPE_2D) {
++         return panvk_errorf(
++            physical_device, VK_ERROR_FORMAT_NOT_SUPPORTED,
++            "Host pointer imports are linear 2D images only");
++      }
++
++      *external_properties = (VkExternalMemoryProperties){
++         .externalMemoryFeatures = VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT,
++         .exportFromImportedHandleTypes = 0,
++         .compatibleHandleTypes =
++            VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++      };
++      return VK_SUCCESS;
++   }
++
+    const VkExternalMemoryHandleTypeFlags supported_handle_types =
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT |
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+@@ -1880,6 +1898,20 @@
+       return;
+    }
+ 
++   if (pExternalBufferInfo->handleType ==
++          VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT &&
++       panvk_physical_device_from_handle(physicalDevice)
++          ->kmod.dev->props.host_ptr_import) {
++      pExternalBufferProperties->externalMemoryProperties =
++         (VkExternalMemoryProperties){
++            .externalMemoryFeatures = VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT,
++            .exportFromImportedHandleTypes = 0,
++            .compatibleHandleTypes =
++               VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++         };
++      return;
++   }
++
+    const VkExternalMemoryHandleTypeFlags supported_handle_types =
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT |
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -23,6 +23,7 @@
+ #include "panvk_cmd_draw.h"
+ #include "panvk_descriptor_set_layout.h"
+ #include "panvk_physical_device.h"
++#include "panvk_device_memory.h"
+ #include "panvk_wsi.h"
+ 
+ #include "pan_format.h"
+@@ -168,6 +169,7 @@
+       .EXT_extended_dynamic_state3 = true,
+       .EXT_external_memory_acquire_unmodified = true,
+       .EXT_external_memory_dma_buf = true,
++      .EXT_external_memory_host = device->kmod.dev->props.host_ptr_import,
+       .EXT_global_priority = true,
+       .EXT_global_priority_query = true,
+       .EXT_graphics_pipeline_library = true,
+@@ -1068,6 +1070,7 @@
+       .maxPerSetDescriptors = UINT16_MAX,
+       /* Our buffer size fields allow only this much */
+       .maxMemoryAllocationSize = UINT32_MAX,
++      .minImportedHostPointerAlignment = PANVK_HOST_PTR_ALIGNMENT,
+ 
+       /* Vulkan 1.2 properties */
+       .supportedDepthResolveModes =

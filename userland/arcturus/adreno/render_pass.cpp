@@ -1,0 +1,411 @@
+// What lies around a pass's draws: which attachments it has and whether they can be drawn into, its Clears, its tail; and
+// the 2D engine's own passes, a clear with no draw, a blit, a copy of bytes. The packets themselves are pass_packets.cpp's,
+// a draw's are render.cpp's.
+//
+// SPDX-License-Identifier: MIT
+#include "adreno/render_pass.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "core/command.hpp"
+#include "core/clears.hpp"
+#include "core/colour.hpp"
+#include "core/command_render.hpp"
+#include "adreno/pass_packets.hpp"
+#include "core/copy_state.hpp"
+#include "core/pass_state.hpp"
+#include "core/refusal.hpp"
+#include "core/rows.hpp"
+
+namespace arcturus::engine::render {
+
+using namespace a6xx;
+using namespace colour;
+using refusal::n;
+using refusal::refuse;
+
+// (pass_state.hpp says what it is, and why)
+std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass) {
+    uint32_t w = pass.width != 0 ? pass.width : ~0u, h = pass.height != 0 ? pass.height : ~0u;
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        const Attachment a = attachmentOf(pass, i);
+        if (a.texture == nullptr || a.level >= a.texture->levels()) continue;
+        const TextureLevel L = a.texture->level(a.level);
+        w = std::min(w, L.width);
+        h = std::min(h, L.height);
+    }
+    if (pass.depth != nullptr) {
+        w = std::min(w, pass.depth->level(pass.depthLevel).width);
+        h = std::min(h, pass.depth->level(pass.depthLevel).height);
+    }
+    return {w, h};
+}
+
+// the first attachment the pass has, colour before depth: what a draw's defaults (viewport, the LRZ's format) take
+const Texture* firstAttachment(const RenderPass& pass) {
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        if (attachmentOf(pass, i).texture != nullptr) return attachmentOf(pass, i).texture;
+    }
+    return pass.depth;
+}
+
+namespace {
+
+// What the 2D engine works in between reading a format and writing it (turnip's format_to_ifmt, tu_clear_blit.cc: the size
+// of the red channel, and whether it is an integer), and how a format's channels hold a colour.
+struct Between {
+    uint32_t ifmt;
+    uint32_t channels;
+    enum Holds : uint8_t { kUnorm, kSnorm, kFloat, kUint, kSint } holds;
+    uint8_t bits;   // a channel's; of the red one, where they differ
+};
+bool betweenOf(const FormatInfo& f, Between* out) {
+    using B = Between;
+    switch (f.fmt6) {
+    // (5- and 6-bit channels go through the 8-bit unorm too)
+    case FMT6_A8_UNORM: case FMT6_8_8_8_8_UNORM: case FMT6_5_5_5_1_UNORM: *out = {R2D_UNORM8, 4, B::kUnorm, 8}; return true;
+    case FMT6_8_UNORM: *out = {R2D_UNORM8, 1, B::kUnorm, 8}; return true;
+    case FMT6_8_8_UNORM: *out = {R2D_UNORM8, 2, B::kUnorm, 8}; return true;
+    case FMT6_5_6_5_UNORM: *out = {R2D_UNORM8, 3, B::kUnorm, 8}; return true;
+    case FMT6_8_SNORM: *out = {R2D_UNORM8, 1, B::kSnorm, 8}; return true;
+    case FMT6_8_8_SNORM: *out = {R2D_UNORM8, 2, B::kSnorm, 8}; return true;
+    case FMT6_8_8_8_8_SNORM: *out = {R2D_UNORM8, 4, B::kSnorm, 8}; return true;
+    // (10- and 11-bit ones through the 16-bit float)
+    case FMT6_16_FLOAT: *out = {R2D_FLOAT16, 1, B::kFloat, 16}; return true;
+    case FMT6_16_16_FLOAT: *out = {R2D_FLOAT16, 2, B::kFloat, 16}; return true;
+    case FMT6_16_16_16_16_FLOAT: case FMT6_10_10_10_2_UNORM: *out = {R2D_FLOAT16, 4, B::kFloat, 16}; return true;
+    case FMT6_11_11_10_FLOAT: *out = {R2D_FLOAT16, 3, B::kFloat, 16}; return true;
+    // (16-bit unorm and snorm through the 32-bit float, which holds every value of theirs)
+    case FMT6_32_FLOAT: case FMT6_16_UNORM: case FMT6_16_SNORM: *out = {R2D_FLOAT32, 1, B::kFloat, 32}; return true;
+    case FMT6_32_32_FLOAT: case FMT6_16_16_UNORM: case FMT6_16_16_SNORM: *out = {R2D_FLOAT32, 2, B::kFloat, 32}; return true;
+    case FMT6_32_32_32_32_FLOAT: case FMT6_16_16_16_16_UNORM: case FMT6_16_16_16_16_SNORM: *out = {R2D_FLOAT32, 4, B::kFloat, 32}; return true;
+    case FMT6_8_UINT: *out = {R2D_INT8, 1, B::kUint, 8}; return true;
+    case FMT6_8_8_UINT: *out = {R2D_INT8, 2, B::kUint, 8}; return true;
+    case FMT6_8_8_8_8_UINT: *out = {R2D_INT8, 4, B::kUint, 8}; return true;
+    case FMT6_16_UINT: *out = {R2D_INT16, 1, B::kUint, 16}; return true;
+    case FMT6_16_16_UINT: *out = {R2D_INT16, 2, B::kUint, 16}; return true;
+    case FMT6_16_16_16_16_UINT: *out = {R2D_INT16, 4, B::kUint, 16}; return true;
+    case FMT6_32_UINT: *out = {R2D_INT32, 1, B::kUint, 32}; return true;
+    case FMT6_32_32_UINT: *out = {R2D_INT32, 2, B::kUint, 32}; return true;
+    case FMT6_32_32_32_32_UINT: *out = {R2D_INT32, 4, B::kUint, 32}; return true;
+    case FMT6_8_SINT: *out = {R2D_INT8, 1, B::kSint, 8}; return true;
+    case FMT6_8_8_SINT: *out = {R2D_INT8, 2, B::kSint, 8}; return true;
+    case FMT6_8_8_8_8_SINT: *out = {R2D_INT8, 4, B::kSint, 8}; return true;
+    case FMT6_16_SINT: *out = {R2D_INT16, 1, B::kSint, 16}; return true;
+    case FMT6_16_16_SINT: *out = {R2D_INT16, 2, B::kSint, 16}; return true;
+    case FMT6_16_16_16_16_SINT: *out = {R2D_INT16, 4, B::kSint, 16}; return true;
+    case FMT6_32_SINT: *out = {R2D_INT32, 1, B::kSint, 32}; return true;
+    case FMT6_32_32_SINT: *out = {R2D_INT32, 2, B::kSint, 32}; return true;
+    case FMT6_32_32_32_32_SINT: *out = {R2D_INT32, 4, B::kSint, 32}; return true;
+    default: return false;
+    }
+}
+
+// whether a copy of F, pixel for pixel, was seen to move its bits when the engine is told what it is; the others go as
+// a format of their size
+bool movesBitsAsThemselves(const FormatInfo& f) {
+    switch (f.fmt6) {
+    case FMT6_A8_UNORM: case FMT6_8_UNORM: case FMT6_8_8_UNORM: case FMT6_8_8_8_8_UNORM: case FMT6_5_6_5_UNORM: case FMT6_5_5_5_1_UNORM:
+    case FMT6_16_FLOAT: case FMT6_16_16_FLOAT: case FMT6_16_16_16_16_FLOAT: case FMT6_11_11_10_FLOAT: case FMT6_10_10_10_2_UNORM:
+    case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT: case FMT6_32_UINT: case FMT6_32_32_32_32_UINT: return true;
+    default: return false;
+    }
+}
+
+bool clearWords(const FormatInfo& f, const double given[4], ClearWords* out, std::string* why) {
+    double colour[4];
+    clears::colour(clears::channelsOf(f.format), given, colour);
+    *out = ClearWords{};
+    Between b;
+    if (!betweenOf(f, &b)) return refuse(why, std::string("a Clear of ") + f.name + ": the 2D engine's intermediate format for it is not worked out here");
+    out->ifmt = f.srgb ? uint32_t(R2D_UNORM8_SRGB) : b.ifmt;
+    // (A8's one channel is alpha, its swizzle 0, 0, 0, X: r2d_clear_value fills only the channels a swizzle names)
+    for (uint32_t i = f.fmt6 == FMT6_A8_UNORM ? 3 : 0; i < b.channels; i++) {
+        const float v = float(colour[i]);
+        switch (b.holds) {
+        case Between::kUnorm: out->value[i] = unorm8Of(f.srgb && i < 3 ? linearToSrgb(v) : v); break;
+        case Between::kSnorm: out->value[i] = snorm8Of(v); break;
+        case Between::kFloat: out->value[i] = b.ifmt == R2D_FLOAT16 ? halfOf(v) : fui(v); break;
+        case Between::kUint: case Between::kSint: out->value[i] = uint32_t(int64_t(colour[i])); break;
+        }
+    }
+    return true;
+}
+
+uint32_t kindOf(const FormatInfo& f, bool srgb) {
+    return (f.element == kElemInt ? uint32_t(pass_packets::kSint) : 0u) | (f.element == kElemUint ? uint32_t(pass_packets::kUint) : 0u) | (srgb ? uint32_t(pass_packets::kSrgb) : 0u);
+}
+
+// a slice of a level of T as the 2D engine is told of it, its texels read or written as FMT: linear, or laid out as TILE says
+pass_packets::Surface surfaceOf(const Texture& t, uint32_t level, uint32_t slice, a6xx_format fmt, a3xx_color_swap swap, uint32_t kind, a6xx_tile_mode tile = TILE6_LINEAR) {
+    pass_packets::Surface s;
+    s.at = t.levelAddress(level) + uint64_t(slice) * t.sliceBytes();
+    s.format = fmt, s.swap = swap, s.tile = tile, s.kind = kind;
+    s.pitch = uint32_t(t.level(level).pitch);
+    if (t.compressed()) {
+        // UBWC, as turnip has the 2D engine read and write one in sysmem (r2d_src and r2d_dst over a UBWC view, tu_clear_blit.cc;
+        // fdl6_view_init): TILE6_3, WZYX -- the layout's order, whatever the format's swap -- and its flag buffer
+        s.tile = TILE6_3, s.swap = WZYX, s.kind |= pass_packets::kFlags;
+        s.flags = t.flagAddress(), s.flagPitch = t.flagPitch();
+    }
+    return s;
+}
+
+// what a Clear fills of a target
+struct Area {
+    uint32_t w = ~0u, h = ~0u;
+};
+Area areaOf(const RenderPass& pass) { return {pass.width != 0 ? pass.width : ~0u, pass.height != 0 ? pass.height : ~0u}; }
+
+// The fill between the pass begin and the draw state: the render area is the whole target, or what the pass says it is, as a
+// Metal Clear covers the attachment whatever the scissor.
+pass_packets::Fill fillOf(const Texture& target, const ClearWords& c, a6xx_tile_mode tile, uint32_t level, uint32_t slice, Area area) {
+    const FormatInfo& f = target.info();
+    const TextureLevel L = target.level(level);
+    pass_packets::Fill p;
+    p.to = surfaceOf(target, level, slice, colorFmt(f), f.swap, kindOf(f, f.srgb), tile);
+    // (a multisample target is filled as the wider texture its memory is: every sample of every pixel the colour. A tiled
+    // one -- a multisample depth -- whole rows of its pitch and its rows to 16: the fill is one value, so covering every
+    // byte of the layout is right however its tiles order the samples; and one cleared past a smaller render target of the pass's own)
+    const bool wholeLayout = tile != TILE6_LINEAR && target.samples() > 1;
+    p.w = wholeLayout ? uint32_t(L.pitch / f.bytesPerPixel) : std::min(L.width, area.w) * target.samples();
+    p.h = wholeLayout ? (L.height + 15) / 16 * 16 : std::min(L.height, area.h);
+    p.between = c.ifmt;
+    std::copy(c.value, c.value + 4, p.value);
+    return p;
+}
+
+void clearStream(pm4::Stream& stream, const Texture& target, const ClearWords& c, uint64_t ts, uint32_t level, uint32_t slice, Area area) {
+    pass_packets::fill(stream, fillOf(target, c, TILE6_LINEAR, level, slice, area), {ts, 0, kClearFlushValue, 0});
+}
+
+// A depth Clear: the same fill into the depth texture as Z32_FLOAT is cleared (r2d_clear_value's R2D_FLOAT32 branch:
+// the depth's float bits in SOLID_C0; the 2D engine sees FMT6_32_FLOAT, TILE6_3 as the image is laid out)
+void depthClearStream(pm4::Stream& stream, const Texture& depth, double clearDepth, uint64_t table, uint32_t level, uint32_t slice, Area area) {
+    ClearWords c{};
+    c.ifmt = R2D_FLOAT32;
+    c.value[0] = fui(clears::depth(clearDepth));
+    pass_packets::fill(stream, fillOf(depth, c, TILE6_3, level, slice, area),
+                       {table + kTableDepthClearFlushAt, table + kTableDepthClearDepthFlushAt, kDepthClearFlushValue, kDepthClearDepthFlushValue});
+}
+
+// A stencil Clear: the S8 plane filled as an 8-bit integer image (r2d_clear_value's S8_UINT branch: the value in
+// SOLID_C0, FMT6_8_UINT through R2D_INT8, TILE6_3 as the plane is laid out)
+void stencilClearStream(pm4::Stream& stream, const Texture& t, uint32_t value, uint64_t table, Area area) {
+    // (a multisample plane is filled whole, as fillOf fills a multisample depth: every byte of its pitch, its rows to 16
+    // -- one value, so however its tiles order the samples)
+    const bool whole = t.samples() > 1;
+    pass_packets::Fill p;
+    p.to.at = t.gpuAddress() + t.stencilOffset();
+    p.to.format = FMT6_8_UINT, p.to.swap = WZYX, p.to.tile = TILE6_3, p.to.kind = pass_packets::kUint;
+    p.to.pitch = uint32_t(t.stencilPitch());
+    p.w = whole ? uint32_t(t.stencilPitch()) : std::min(t.width(), area.w), p.h = whole ? (t.height() + 15) / 16 * 16 : std::min(t.height(), area.h);
+    p.between = R2D_INT8;
+    p.value[0] = value & 0xffu;
+    pass_packets::fill(stream, p, {table + kTableStencilClearFlushAt, table + kTableStencilClearDepthFlushAt, kStencilClearFlushValue, kStencilClearDepthFlushValue});
+}
+
+// the table word attachment I's Clear waits on (render.hpp: kTableMoreClearFlushAt says why each has its own)
+uint64_t clearFlushAt(uint64_t table, uint32_t i) { return table + (i == 0 ? kTableClearFlushAt : kTableMoreClearFlushAt + 4 * (i - 1)); }
+
+bool anyColorClear(const RenderPass& pass) {
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        const Attachment a = attachmentOf(pass, i);
+        if (a.texture != nullptr && a.load == LoadAction::kClear) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+// the depth attachment's Clear and the stencil attachment's, each when asked for (tu_clear_sysmem_attachment, each aspect in turn)
+// (SKIP's bits kGmemClearDepthBit and kGmemClearStencilBit: cleared in the tiles instead, encodeGmem)
+void zsClears(pm4::Stream& stream, const RenderPass& pass, uint64_t table, uint32_t skip) {
+    if (pass.depth != nullptr && pass.depthLoad == LoadAction::kClear && !((skip >> kGmemClearDepthBit) & 1)) {
+        depthClearStream(stream, *pass.depth, pass.clearDepth, table, pass.depthLevel, pass.depthSlice, areaOf(pass));
+    }
+    if (pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear && !((skip >> kGmemClearStencilBit) & 1)) {
+        stencilClearStream(stream, *pass.stencil, pass.clearStencil, table, areaOf(pass));
+    }
+}
+
+// the Clear words of every set attachment that asks for a Clear (the rest left zero)
+bool clearsOf(const RenderPass& pass, ClearWords out[kMaxColorOutputs], std::string* why) {
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        const Attachment a = attachmentOf(pass, i);
+        out[i] = ClearWords{};
+        if (a.texture != nullptr && a.load == LoadAction::kClear && !clearWords(a.texture->info(), a.clearColor, &out[i], why)) {
+            return i == 0 ? false : refuse(why, "colour attachment " + n(i) + ": " + *why);
+        }
+    }
+    return true;
+}
+
+// the fills, attachment by attachment as turnip clears them (tu_clear_sysmem_attachment per attachment), each waited for
+// on its own word
+void clearAll(pm4::Stream& stream, const RenderPass& pass, const ClearWords c[kMaxColorOutputs], uint64_t table, uint32_t skip) {
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        const Attachment a = attachmentOf(pass, i);
+        if (a.texture != nullptr && a.load == LoadAction::kClear && !((skip >> i) & 1)) clearStream(stream, *a.texture, c[i], clearFlushAt(table, i), a.level, a.slice, areaOf(pass));
+    }
+}
+
+// the table's words the stream addresses, zeroed before the GPU sees them
+void tableStart(uint8_t* tableCpu) {
+    memset(tableCpu + kTableTimestampsAt, 0, kTableZeroedBytes);   // the tail's and the clears' values: 0 until the events write them
+    writeBorderColors(tableCpu + kTableBorderColorAt);     // the entries a sampler's BCOLOR names (the batch start points the TP here)
+    memset(tableCpu + kTableHoleAt, 0, 64);
+}
+
+// steps 1 to 3 of a pass: the batch start, the CCU set to sysmem, the pass begin -- what a draw and a Clear without a
+// draw both need before the 2D engine or the 3D pipe writes the target
+void passStart(pm4::Stream& stream, uint32_t W, uint32_t H, uint64_t table, const Options& o) {
+    using namespace pass_packets;
+    const uint32_t batch = !o.batchStart ? 0u : o.batchQuick ? uint32_t(kBatch) | uint32_t(kQuick) : uint32_t(kBatch);
+    start(stream, W, H, table + kTableBorderColorAt,
+          batch | (o.ccuCntl ? uint32_t(kCcu) : 0u) | (o.ccuConcurrentResolve ? uint32_t(kCcuResolve) : 0u) | (o.lrzOff ? uint32_t(kLrz) : 0u) |
+              (o.passBegin ? uint32_t(kPass) : 0u) | (o.binControlLrzFeedback ? uint32_t(kLrzFeedback) : 0u) | (o.marker ? uint32_t(kMarker) : 0u));
+}
+
+void seedBatchStaticRegs(registers::Held& regs, const Options& o) {
+    if (o.batchStart && o.batchQuick) {
+        // CP_SET_DRAW_STATE in batchStart clears what is held after kStaticState; only the writes after it remain in regs.
+        for (const RegWrite& w : kStaticStateAfterDrawState) regs.hold(w.reg, w.value);
+        for (uint32_t i = 0; i < kVfdFetchCount; i++) regs.hold(vfdFetchSize(i), 0);
+        for (const RegWrite& w : kStaticStateTail) regs.hold(w.reg, w.value);
+    }
+    if (!o.ccuCntl) {
+        regs.hold(REG_A6XX_RB_CCU_CNTL, rbCcuCntlSysmem() | (o.ccuConcurrentResolve ? A6XX_RB_CCU_CNTL_CONCURRENT_RESOLVE : 0u));
+    }
+}
+
+void passTail(pm4::Stream& stream, uint64_t table, const Options& o, bool depth) {
+    using namespace pass_packets;
+    tail(stream, table,
+         (o.tailCcuFlush ? uint32_t(kTailColour) : 0u) | (depth && o.tailDepthFlush ? uint32_t(kTailDepth) : 0u) | (o.tailLrzFlush ? uint32_t(kTailLrz) : 0u) |
+             (o.tailRbDone ? uint32_t(kTailDone) : 0u) | (o.tailCacheFlush ? uint32_t(kTailCache) : 0u) | (o.tailTimestampBit ? uint32_t(kTailTimestamp) : 0u));
+}
+
+bool encodeBegin(pm4::Stream& stream, const RenderPass& pass, uint64_t table, uint8_t* tableCpu, std::string* why, const Options& o, uint32_t skipClears) {
+    pass_state::Window window;
+    if (!pass_state::check(pass, true, &window, why)) return false;
+    ClearWords clears[kMaxColorOutputs];
+    if (!clearsOf(pass, clears, why)) {
+        return false;
+    }
+    tableStart(tableCpu);
+    passStart(stream, window.width, window.height, table, o);
+    clearAll(stream, pass, clears, table, skipClears);
+    zsClears(stream, pass, table, skipClears);
+    return true;
+}
+
+void encodeEnd(pm4::Stream& stream, const RenderPass& pass, uint64_t table, const Options& o) { passTail(stream, table, o, pass.depth != nullptr); }
+
+void flushCcu(pm4::Stream& stream, uint64_t table, bool cacheFlush) { pass_packets::flush(stream, table, cacheFlush); }
+
+bool encodeClear(pm4::Stream& stream, const RenderPass& pass, uint64_t table, uint8_t* tableCpu, std::string* why, const Options& o) {
+    pass_state::Window window;
+    if (!pass_state::check(pass, true, &window, why)) return false;
+    const bool depthClear = (pass.depth != nullptr && pass.depthLoad == LoadAction::kClear) || (pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear);
+    if (!anyColorClear(pass) && !depthClear) {
+        return refuse(why, "a pass without a draw and with load action " + n(uint32_t(pass.load)) + ": only a Clear writes anything then");
+    }
+    ClearWords clears[kMaxColorOutputs];
+    if (!clearsOf(pass, clears, why)) {
+        return false;
+    }
+    tableStart(tableCpu);
+    passStart(stream, window.width, window.height, table, o);
+    clearAll(stream, pass, clears, table);
+    zsClears(stream, pass, table);
+    passTail(stream, table, o, pass.depth != nullptr);
+    return true;
+}
+
+uint32_t halfBitsOf(float f) { return halfOf(f); }
+
+bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, BlitRect s, const Texture& dst, uint32_t dstLevel, BlitRect d, bool linear,
+                uint64_t table, uint8_t* tableCpu, std::string* why, const Options& o) {
+    const FormatInfo &sf = src.info(), &df = dst.info();
+    if (!copy_state::check(src, srcLevel, s, dst, dstLevel, d, linear, o.rotate2d, copy_state::State::kTiledDepth, why)) return false;
+    const TextureLevel SL = src.level(srcLevel), DL = dst.level(dstLevel);
+    const bool scaled = o.rotate2d == 0 && (s.w != d.w || s.h != d.h);
+    // (a multisample source is a resolve, turnip's resolve_sysmem through r2d: the engine reads its SAMPLES samples a pixel and, for
+    // a float or unorm format, averages them, fdl6_view_init's samples_average; an integer one takes sample 0, as Metal's does)
+    // The formats the engine is given: the texture's own, or -- for a copy of a format whose intermediate is not worked
+    // out below, pixel for pixel and unscaled -- a format of the same size that moves the bits as they are: 8-bit unorm
+    // for 1, 2 and 4 bytes (a unorm8 copy is exact), 32-bit uint pairs and quads for 8 and 16. RGBA8Snorm and
+    // RGBA16Unorm, which Resident Evil 4 uploads, go that way; nothing about them is converted, so nothing can be wrong.
+    a6xx_format srcFmt = sf.fmt6, dstFmt = colorFmt(df);
+    a3xx_color_swap srcSwap = sf.swap, dstSwap = df.swap;
+    bool dstInt = df.element == kElemInt, dstUint = df.element == kElemUint;
+    Between between;
+    const bool known = betweenOf(df, &between);
+    uint32_t ifmt = known ? between.ifmt : 0;
+    if (!known || !movesBitsAsThemselves(df)) {
+        const uint32_t bpp = df.bytesPerPixel;
+        if (!scaled && !linear && src.samples() == 1 && sf.bytesPerPixel == bpp && df.blockW == 1 && sf.blockW == 1 &&
+            (bpp == 1 || bpp == 2 || bpp == 4 || bpp == 8 || bpp == 16)) {
+            srcFmt = dstFmt = bpp == 1 ? FMT6_8_UNORM : bpp == 2 ? FMT6_8_8_UNORM : bpp == 4 ? FMT6_8_8_8_8_UNORM : bpp == 8 ? FMT6_32_32_UINT : FMT6_32_32_32_32_UINT;
+            srcSwap = dstSwap = WZYX;
+            dstInt = false;
+            dstUint = bpp >= 8;
+            ifmt = bpp >= 8 ? R2D_INT32 : R2D_UNORM8;
+        } else if (!known) {
+            return refuse(why, std::string("a copy of ") + df.name + ": the 2D engine's intermediate format for it is not worked out here, and the copy " +
+                                   "is not one of the same size pixel for pixel that could move the bits as they are");
+        }
+    }
+    // an sRGB format filtered in linear space reads and writes through the sRGB conversion (and the UNORM8_SRGB
+    // intermediate, r2d_setup_common); a copy, scaled or not, otherwise moves the stored bytes as they are
+    const bool srgb = linear && scaled && sf.srgb;
+    if (srgb) ifmt = R2D_UNORM8_SRGB;
+    tableStart(tableCpu);
+    passStart(stream, DL.width, DL.height, table, o);
+    pass_packets::Copy c;
+    const uint32_t srgbKind = srgb ? uint32_t(pass_packets::kSrgb) : 0u;
+    c.from = surfaceOf(src, srcLevel, s.slice, srcFmt, srcSwap, srgbKind);
+    c.to = surfaceOf(dst, dstLevel, d.slice, dstFmt, dstSwap, srgbKind | (dstInt ? uint32_t(pass_packets::kSint) : 0u) | (dstUint ? uint32_t(pass_packets::kUint) : 0u));
+    c.read[0] = s.x, c.read[1] = s.y, c.read[2] = s.w, c.read[3] = s.h;
+    c.write[0] = d.x, c.write[1] = d.y, c.write[2] = d.w, c.write[3] = d.h;
+    c.size[0] = SL.width, c.size[1] = SL.height;
+    c.between = ifmt, c.rotate = o.rotate2d, c.filter = linear && scaled;
+    c.samples = src.samples() == 4 ? MSAA_FOUR : src.samples() == 2 ? MSAA_TWO : MSAA_ONE;
+    c.average = src.samples() != 1 && sf.element == kElemFloat;
+    // what a Clear's fill does after it, and then the pass's tail: the copy is in memory when the next thing reads it
+    pass_packets::copy(stream, c, {table + kTableClearFlushAt, 0, kClearFlushValue, 0});
+    // Already flushed & invalidated CCU above; passTail only needs LRZ/cache tail without a duplicate CCU flush+WFI.
+    Options blitEnd = o;
+    blitEnd.tailCcuFlush = false;
+    passTail(stream, table, blitEnd, false);
+    return true;
+}
+
+void encodeRows(pm4::Stream& stream, const Rows* copies, size_t count, uint64_t table, uint8_t* tableCpu, const Options& o) {
+    // the pass is as high as its highest rectangle
+    uint32_t height = 1;
+    for (size_t i = 0; i < count; i++) {
+        const rows::Cut c = rows::cut(copies[i]);
+        height = std::max(height, std::min(c.height, c.down));
+    }
+    tableStart(tableCpu);
+    passStart(stream, rows::kSide, height, table, o);
+    pass_packets::rows(stream, copies, count);
+    // the colour cache, which the engine writes through, flushed and emptied
+    pass_packets::settle(stream, {table + kTableClearFlushAt, 0, kClearFlushValue, 0});
+    // Already flushed & invalidated CCU above; passTail only needs LRZ/cache tail without a duplicate CCU flush+WFI.
+    Options blitEnd = o;
+    blitEnd.tailCcuFlush = false;
+    passTail(stream, table, blitEnd, false);
+}
+
+void encodeBytes(pm4::Stream& stream, uint64_t from, uint64_t to, uint64_t length, uint64_t table, uint8_t* tableCpu, const Options& o) {
+    Rows r;
+    r.from = from, r.to = to, r.width = length;
+    encodeRows(stream, &r, 1, table, tableCpu, o);
+}
+
+}  // namespace arcturus::engine::render

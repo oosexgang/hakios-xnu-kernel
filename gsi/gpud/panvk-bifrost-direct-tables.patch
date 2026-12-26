@@ -1,0 +1,229 @@
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -339,6 +339,12 @@
+ 
+    PANVK_BIFROST_DESC_TABLE_COUNT,
+ };
++
++struct panvk_bifrost_direct_table {
++   uint32_t set;
++   uint32_t first;
++   uint32_t count;
++};
+ #endif
+ 
+ #define COPY_DESC_HANDLE(table, idx)           ((table << 28) | (idx))
+@@ -375,6 +381,7 @@
+       struct panvk_priv_mem map;
+       uint32_t count[PANVK_BIFROST_DESC_TABLE_COUNT];
+    } others;
++   struct panvk_bifrost_direct_table direct[PANVK_BIFROST_DESC_TABLE_COUNT];
+ #else
+    struct {
+       uint32_t map[MAX_DYNAMIC_BUFFERS];
+--- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+@@ -206,10 +206,23 @@
+       }
+    }
+ 
++   for (unsigned i = 0; i < ARRAY_SIZE(desc_info->direct); i++) {
++      const struct panvk_bifrost_direct_table *direct = &desc_info->direct[i];
++      if (!direct->count)
++         continue;
++
++      const struct panvk_descriptor_set *set = desc_state->sets[direct->set];
++      shader_desc_state->tables[i] =
++         set ? set->descs.dev + (uint64_t)direct->first * PANVK_DESCRIPTOR_SIZE
++             : 0;
++   }
++
+    uint32_t tex_count =
+-      desc_info->others.count[PANVK_BIFROST_DESC_TABLE_TEXTURE];
++      desc_info->others.count[PANVK_BIFROST_DESC_TABLE_TEXTURE] +
++      desc_info->direct[PANVK_BIFROST_DESC_TABLE_TEXTURE].count;
+    uint32_t sampler_count =
+-      desc_info->others.count[PANVK_BIFROST_DESC_TABLE_SAMPLER];
++      desc_info->others.count[PANVK_BIFROST_DESC_TABLE_SAMPLER] +
++      desc_info->direct[PANVK_BIFROST_DESC_TABLE_SAMPLER].count;
+ 
+    if (tex_count && !sampler_count) {
+       struct pan_ptr sampler = panvk_cmd_alloc_desc(cmdbuf, SAMPLER);
+--- a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
++++ b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+@@ -43,6 +43,7 @@
+    struct lower_desc_map dyn_ubos;
+    struct lower_desc_map dyn_ssbos;
+    struct lower_desc_map others[PANVK_BIFROST_DESC_TABLE_COUNT];
++   struct panvk_bifrost_direct_table direct[PANVK_BIFROST_DESC_TABLE_COUNT];
+ #else
+    uint32_t dummy_sampler_handle;
+    uint32_t dyn_bufs_start;
+@@ -129,6 +130,24 @@
+       return PANVK_BIFROST_DESC_TABLE_INVALID;
+    }
+ }
++
++static const struct panvk_bifrost_direct_table *
++get_direct_table(const struct lower_desc_ctx *ctx,
++                 const struct panvk_descriptor_set_binding_layout *layout,
++                 bool sampler_subdesc)
++{
++   enum panvk_bifrost_desc_table_type table =
++      desc_type_to_table_type(layout, sampler_subdesc);
++
++   if (table != PANVK_BIFROST_DESC_TABLE_TEXTURE &&
++       table != PANVK_BIFROST_DESC_TABLE_SAMPLER)
++      return NULL;
++
++   if (!ctx->desc_info.direct[table].count)
++      return NULL;
++
++   return &ctx->desc_info.direct[table];
++}
+ #endif
+ 
+ static uint32_t
+@@ -152,6 +171,13 @@
+    if (PAN_ARCH < 9 && bind_layout->type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+       return bind_layout->desc_idx;
+ 
++#if PAN_ARCH < 9
++   const struct panvk_bifrost_direct_table *direct = get_direct_table(
++      ctx, bind_layout, subdesc.type == VK_DESCRIPTOR_TYPE_SAMPLER);
++   if (direct)
++      return bind_layout->desc_idx - direct->first;
++#endif
++
+    struct desc_id src = {
+       .set = set,
+       .sampler_subdesc = subdesc.type == VK_DESCRIPTOR_TYPE_SAMPLER,
+@@ -1215,6 +1241,48 @@
+    return first_entry;
+ }
+ 
++#if PAN_ARCH < 9
++static void
++pick_direct_tables(struct lower_desc_ctx *ctx)
++{
++   for (unsigned t = PANVK_BIFROST_DESC_TABLE_TEXTURE;
++        t <= PANVK_BIFROST_DESC_TABLE_SAMPLER; t++) {
++      bool found = false, ok = true;
++      uint32_t set = 0, lo = UINT32_MAX, hi = 0;
++
++      hash_table_u64_foreach(ctx->ht, he) {
++         struct desc_id src = {.ht_key = he.key};
++         uint32_t count = (uintptr_t)he.data;
++         const struct panvk_descriptor_set_binding_layout *bl =
++            get_binding_layout(src.set, src.binding, ctx);
++
++         if (desc_type_to_table_type(bl, src.sampler_subdesc) != t)
++            continue;
++
++         if (bl->type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
++            ok = false;
++
++         if (found && src.set != set)
++            ok = false;
++
++         found = true;
++         set = src.set;
++         lo = MIN2(lo, bl->desc_idx);
++         hi = MAX2(hi, bl->desc_idx + count);
++      }
++
++      if (found && ok && hi - lo <= UINT16_MAX) {
++         ctx->desc_info.direct[t] = (struct panvk_bifrost_direct_table){
++            .set = set,
++            .first = lo,
++            .count = hi - lo,
++         };
++         ctx->desc_info.others[t].count = 0;
++      }
++   }
++}
++#endif
++
+ static void
+ create_copy_table(nir_shader *nir, struct lower_desc_ctx *ctx)
+ {
+@@ -1282,6 +1350,12 @@
+          .ht_key = he.key,
+       };
+ 
++#if PAN_ARCH < 9
++      if (get_direct_table(ctx, get_binding_layout(src.set, src.binding, ctx),
++                           src.sampler_subdesc))
++         continue;
++#endif
++
+       /* Until now, we were just using the hash table to track descriptors
+        * count, but after that point, it's a <set,binding> -> <table_index>
+        * map. */
+@@ -1403,6 +1477,8 @@
+                         const struct lower_desc_info *lower_info)
+ {
+ #if PAN_ARCH < 9
++   memcpy(desc_info->direct, lower_info->direct, sizeof(desc_info->direct));
++
+    unsigned copy_count = 0;
+    for (unsigned i = 0; i < ARRAY_SIZE(desc_info->others.count); i++) {
+       desc_info->others.count[i] = lower_info->others[i].count;
+@@ -1490,6 +1566,9 @@
+       ctx.desc_info.num_varying_attr_descs =
+          desc_info->fs_varying_attr_desc_count;
+ #endif
++#if PAN_ARCH < 9
++   pick_direct_tables(&ctx);
++#endif
+    create_copy_table(nir, &ctx);
+    upload_shader_desc_info(dev, desc_info, &ctx.desc_info);
+ 
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -1116,9 +1116,11 @@
+       desc_info->others.count[PANVK_BIFROST_DESC_TABLE_UBO] +
+       desc_info->dyn_ubos.count;
+    shader->info.texture_count =
+-      desc_info->others.count[PANVK_BIFROST_DESC_TABLE_TEXTURE];
++      desc_info->others.count[PANVK_BIFROST_DESC_TABLE_TEXTURE] +
++      desc_info->direct[PANVK_BIFROST_DESC_TABLE_TEXTURE].count;
+    shader->info.sampler_count =
+-      desc_info->others.count[PANVK_BIFROST_DESC_TABLE_SAMPLER];
++      desc_info->others.count[PANVK_BIFROST_DESC_TABLE_SAMPLER] +
++      desc_info->direct[PANVK_BIFROST_DESC_TABLE_SAMPLER].count;
+ 
+    /* Dummy sampler. */
+    if (!shader->info.sampler_count && shader->info.texture_count)
+@@ -1846,6 +1848,16 @@
+          blob_copy_bytes(blob, copy_table, others_count * sizeof(*copy_table));
+       }
+    }
++
++   for (unsigned i = 0; i < ARRAY_SIZE(shader->desc_info.direct); i++) {
++      struct panvk_bifrost_direct_table *direct = &shader->desc_info.direct[i];
++      direct->set = blob_read_uint32(blob);
++      direct->first = blob_read_uint32(blob);
++      direct->count = blob_read_uint32(blob);
++      if (direct->count > UINT16_MAX ||
++          (direct->count && direct->set >= MAX_SETS))
++         return panvk_error(shader, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
++   }
+ #else
+    shader->desc_info.dyn_bufs.count = blob_read_uint32(blob);
+    if (shader->desc_info.dyn_bufs.count >
+@@ -2022,6 +2034,14 @@
+    blob_write_bytes(blob,
+                     panvk_priv_mem_host_addr(shader->desc_info.others.map),
+                     sizeof(uint32_t) * others_count);
++
++   for (unsigned i = 0; i < ARRAY_SIZE(shader->desc_info.direct); i++) {
++      const struct panvk_bifrost_direct_table *direct =
++         &shader->desc_info.direct[i];
++      blob_write_uint32(blob, direct->set);
++      blob_write_uint32(blob, direct->first);
++      blob_write_uint32(blob, direct->count);
++   }
+ #else
+    blob_write_uint32(blob, shader->desc_info.dyn_bufs.count);
+    blob_write_bytes(blob, shader->desc_info.dyn_bufs.map,

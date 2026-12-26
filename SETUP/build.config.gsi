@@ -1,0 +1,46 @@
+# shellcheck shell=bash
+# build.config.gsi -- the GSI, as gsi/build.sh makes it, a layer at a time (doc/gsi/gsi.md). Each value can
+# be given in the environment instead, and what is given there is kept.
+# shellcheck source=build.config.common
+. "$DARWIN_TREE/SETUP/build.config.common"
+
+# where the layers' files and the image go: a directory a layer (1-kernel, 2-host ...), machine/ (links to all of them,
+# what mkgsi.sh is given) and 5-image/
+export GSI_OUT=${GSI_OUT:-$DARWIN_TREE/build/gsi}
+
+# layer 0, given: Google's Android GSI, aosp_arm64's system.img, unpacked, of the Android release the phone's vendor
+# partition is of or a newer one (developer.android.com/topic/generic-system-image/releases)
+export GSI_BASE=${GSI_BASE:-}
+
+# layer 1: the kernel's machine configuration, and Apple's mode that builds it as a library
+
+# layer 2: Android's NDK and SDK; unset, they are looked for where Android Studio and sdkmanager put them
+# (gsi/sdk.sh: ANDROID_NDK, ANDROID_HOME, ~/Android/Sdk, ~/Library/Android/sdk)
+export ANDROID_NDK=${ANDROID_NDK:-}
+
+# layer 3, which an image can be without: none (CoreAnimation draws on the processors), arcturus (Metal on the Adreno this
+# tree's own engine knows, the A635 family, out of this repository alone), or gpud (Metal on any phone's GPU: darwin-gpud
+# over reims-vgpu, whose checkout is REIMS, with MACOS_SDK for its plug-in; MESA_SRC adds Mesa's Turnip,
+# and ARCTURUS=1 this tree's own engine for the Adreno it knows)
+export GSI_GPU=${GSI_GPU:-none}
+export REIMS=${REIMS:-} MACOS_SDK=${MACOS_SDK:-} MESA_SRC=${MESA_SRC:-}
+export GSI_ARCTURUS=${GSI_ARCTURUS:-0}
+
+# layer 4: the IPSW you have, unpacked (userland/darwin/tools/unpack.sh IPSW DIR), and the size in MB of the data volume a phone
+# starts with (start.sh's VAR_MB says the same)
+export IOS=${IOS:-$(cd "$DARWIN_TREE/.." && pwd)/ios27}
+export GSI_VAR_MB=${GSI_VAR_MB:-3072}
+# what fips26.py puts into the shared cache of the build named, from its first boot's log ("In variable" and "MAC
+# generated"): 27.2's. Another build's are given here
+export GSI_FIPS_BUILD=${GSI_FIPS_BUILD:-24B119}
+export GSI_FIPS=${GSI_FIPS:-"AE2C707EB9149A03BA76C9B332CA5C2FBF758191271C221E28EACA40D8065C18 F0BBB5196E13FC74FEF80014965B915B0882AD557535BCAA07E34BA4959771D1"}
+
+# where iOS is: image, in the system image, made of the IPSW above; or phone, which puts it there itself from Apple's server
+# the first time it starts, by a recipe layer 4 makes instead (gsi/setup, doc/gsi/setup.md): then nothing of Apple's is in
+# the image. The recipe wants the IPSW's file as well (GSI_IPSW), and where Apple has it
+export GSI_IOS=${GSI_IOS:-image}
+export GSI_IPSW=${GSI_IPSW:-}
+export GSI_IPSW_URL=${GSI_IPSW_URL:-https://updates.cdn-apple.com/2026FallFCS/22a2de9b-5ef9-44b7-9ace-62f861167fd8/iPhone12,1_27.2_24B119_Restore.ipsw}
+
+# layer 5: the key the image is signed with (an RSA key's PEM; one is made for the build if none is given)
+export AVB_KEY=${AVB_KEY:-}

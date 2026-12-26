@@ -1,0 +1,28 @@
+[package]
+name = "arcturus-core"
+version = "0.1.0"
+edition = "2021"
+description = "Arcturus Engine's core, in Rust: the parts that have moved from C++ so far"
+license = "MIT"
+publish = false
+
+[lib]
+name = "arcturus_core"
+crate-type = ["staticlib"]
+# (a documentation test would link a build that unwinds, which this has none of)
+doctest = false
+
+# No dependencies: the library goes into the window server, and is built for iOS with no network.
+[dependencies]
+
+# (there is no unwinder where this runs)
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+debug = 1
+# an offset or a length that wraps is a fault to stop at, not a number to read on with
+overflow-checks = true
