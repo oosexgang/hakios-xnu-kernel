@@ -1,7 +1,5 @@
 # How to install HackiOS GSI
 
-**Experimental. Nobody has started this image on a phone yet**, by these steps or any other. It may not boot.
-
 ## What you need
 
 - A phone with an unlocked bootloader and dynamic partitions
