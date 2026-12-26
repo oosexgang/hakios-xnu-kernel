@@ -6,6 +6,10 @@ Android phone already has. This branch holds what builds that image, and no kern
 There are no Apple files here: no firmware, no IPSW, no system image, no screenshot. You make them on your own machine
 from files you have, or the phone downloads iOS from Apple itself.
 
+## Install on a phone
+
+[doc/gsi/install.md](doc/gsi/install.md)
+
 ## Build
 
 ```sh
