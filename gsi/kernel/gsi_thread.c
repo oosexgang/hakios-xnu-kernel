@@ -74,10 +74,23 @@ machine_set_current_thread(thread_t thread)
 	gsi_set_thread(thread);
 }
 
+/*
+ * The processor's interrupts come to this Linux thread from here on (gsi_cpu.c). Said by the thread that was
+ * woken, not by the one that woke it: the waker may be off its core by then, and say it after this thread has
+ * handed the processor on, or after it has ended and its stack's memory -- where its id is -- is freed (a data
+ * abort in gsi_kstack_run(): a panic). Interrupts are masked here, so what arrived is taken at the unmask.
+ */
+static void
+gsi_take_processor(const struct gsi_kstack *ks)
+{
+	os_atomic_store(&((thread_t)ks->to)->machine.CpuDatap->gsi_tid, ks->tid, seq_cst);
+}
+
 static void __dead2
 gsi_kstack_begin(struct gsi_kstack *ks)
 {
 	gsi_set_thread((thread_t)ks->to);
+	gsi_take_processor(ks);
 	thread_continue((thread_t)ks->from);
 }
 
@@ -94,6 +107,7 @@ gsi_kstack_sleep(struct gsi_kstack *ks)
 		case GSI_KS_RESUME:
 			/* (the mask, the one it was handed: Switch_context()) */
 			gsi_set_thread((thread_t)ks->to);
+			gsi_take_processor(ks);
 			return (thread_t)ks->from;
 		case GSI_KS_START:
 			gsi_run_on(gsi_kstack_top(ks), (const void *)gsi_kstack_begin, (uint64_t)ks, 0, 0, 0);
@@ -119,7 +133,6 @@ static void
 gsi_kstack_run(thread_t new, thread_t from)
 {
 	struct gsi_kstack *ks = gsi_kstack_at((vm_offset_t)new->machine.kstackptr);
-	cpu_data_t *cdp = new->machine.CpuDatap;        /* (handed over already: machine_switch_cpu_data()) */
 
 	ks->from = (uint64_t)from;
 	ks->to = (uint64_t)new;
@@ -134,13 +147,11 @@ gsi_kstack_run(thread_t new, thread_t from)
 		if (tid < 0) {
 			panic("gsi: no Linux thread for a kernel stack (%ld)", tid);
 		}
-		ks->tid = (int32_t)tid;
 	} else {
+		/* (from here on the stack is the other thread's: nothing of it is read or written) */
 		os_atomic_store(&ks->wake, 1, release);
 		gsi_futex_wake(&ks->wake);
 	}
-	/* (the processor's interrupts go to that thread now: gsi_cpu.c) */
-	os_atomic_store(&cdp->gsi_tid, ks->tid, release);
 }
 
 thread_t
