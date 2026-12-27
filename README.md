@@ -1,13 +1,15 @@
 # What is XNU?
 
+This is HackiOS XNU, the kernel of HackiOS.
+
 XNU is the kernel of Darwin. It joins the Mach kernel of Carnegie Mellon University with parts of FreeBSD and a C++
-framework for drivers, IOKit. This tree is Apple's `xnu-12377.121.6` made to boot on Qualcomm phones, in QEMU, and as a
-process of Linux on Android (the GSI machine). Apple publishes the kernel's source but not an iPhone's drivers or the
+framework for drivers, IOKit. HackiOS XNU is Apple's `xnu-12377.121.6` made to boot on Qualcomm phones, in QEMU, and as
+a process of Linux on Android (the GSI machine). Apple publishes the kernel's source but not an iPhone's drivers or the
 closed parts iOS needs: those are what is added here.
 
 There are no Apple files here. You make what you need from files you have.
 
-Documentation: [doc/README.md](doc/README.md), in Simplified Chinese: [中文](doc/README.md#中文).
+Documentation: [doc/README.md](doc/README.md).
 
 ## The XNU Source Tree
 
