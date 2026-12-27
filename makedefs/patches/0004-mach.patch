@@ -360,6 +360,218 @@ diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
  	addr |= size << (KALLOC_ARRAY_TYPE_BIT + 1 - PAGE_SHIFT);
  
  	return addr;
+diff --git a/osfmk/kern/lock_rw_old.c b/osfmk/kern/lock_rw_old.c
+--- a/osfmk/kern/lock_rw_old.c
++++ b/osfmk/kern/lock_rw_old.c
+@@ -315,16 +315,35 @@ lck_rw_deadline_for_spin(
+  * If interrupts were disabled when the lock primitive was called,
+  * we poll the IPI handler for pending tlb flushes in x86.
+  */
++#if DARWIN_GSI
++/* (a processor here is a Linux thread, and the lock's holder may be off its core: a waiter that only spins takes the
++ * very time the holder needs -- a fifth of the kernel's time under animations. A few waits on the word, then the
++ * core given up, then sleeps: gsi_cpu.c) */
++extern void gsi_lock_backoff(uint32_t round);
++#define GSI_RW_SPINS    4
++#endif
++
+ static inline void
+ lck_rw_lock_pause(
+-	boolean_t       interrupts_enabled)
++	boolean_t       interrupts_enabled,
++	uint32_t        *rounds)
+ {
+-#if X86_64
++#if DARWIN_GSI
++	(void) interrupts_enabled;
++	if (*rounds < GSI_RW_SPINS) {
++		(*rounds)++;
++		wait_for_event();
++	} else {
++		gsi_lock_backoff((*rounds)++ - GSI_RW_SPINS);
++	}
++#elif X86_64
++	(void) rounds;
+ 	if (!interrupts_enabled) {
+ 		handle_pending_TLB_flushes();
+ 	}
+ 	cpu_pause();
+ #else
++	(void) rounds;
+ 	(void) interrupts_enabled;
+ 	wait_for_event();
+ #endif
+@@ -344,6 +363,7 @@ lck_rw_drain_status(
+ 	boolean_t       wait,
+ 	bool            (^lock_pause)(void))
+ {
++	uint32_t        rounds = 0;
+ 	uint64_t        deadline = 0;
+ 	uint32_t        data;
+ 	boolean_t       istate = FALSE;
+@@ -371,7 +391,7 @@ lck_rw_drain_status(
+ 			return LCK_RW_DRAIN_S_NOT_DRAINED;
+ 		}
+ 
+-		lck_rw_lock_pause(istate);
++		lck_rw_lock_pause(istate, &rounds);
+ 
+ 		if (mach_absolute_time() >= deadline) {
+ 			return LCK_RW_DRAIN_S_TIMED_OUT;
+@@ -429,6 +449,7 @@ lck_rw_grab(
+ 	lck_rw_grab_flags_t flags,
+ 	bool                (^lock_pause)(void))
+ {
++	uint32_t        rounds = 0;
+ 	uint64_t        deadline = 0;
+ 	uint32_t        data, prev;
+ 	boolean_t       do_exch, istate = FALSE;
+@@ -472,7 +493,7 @@ lck_rw_grab(
+ 				return LCK_RW_GRAB_S_NOT_LOCKED;
+ 			}
+ 
+-			lck_rw_lock_pause(istate);
++			lck_rw_lock_pause(istate, &rounds);
+ 
+ 			if (mach_absolute_time() >= deadline) {
+ 				return LCK_RW_GRAB_S_TIMED_OUT;
+diff --git a/osfmk/kern/lock_ticket.c b/osfmk/kern/lock_ticket.c
+--- a/osfmk/kern/lock_ticket.c
++++ b/osfmk/kern/lock_ticket.c
+@@ -86,6 +86,21 @@ uint32_t ticket_lock_spins = DEFAULT_TICKET_LOOPS;
+ 
+ #endif /* CONFIG_PV_TICKET */
+ 
++#if DARWIN_GSI
++/*
++ * The GSI: a processor is a Linux thread, and Linux takes it off its core when it likes, the holder of a lock too. The
++ * waiters spun meanwhile, each on a core of the phone's: two thirds of the kernel's time while the home screen paged
++ * (POCO X5 Pro), and a ticket lock hands itself to one waiter in turn, who may be off its core as well. A waiter that has
++ * not got the lock after a few looks now sleeps in a futex on the lock's word, and the unlock that finds the flag wakes
++ * the one whose turn has come -- what CONFIG_PV_TICKET does with a hypervisor's calls.
++ */
++extern void gsi_ticket_sleep(const uint32_t *word, uint32_t value, uint32_t bit);
++extern void gsi_ticket_wake(const uint32_t *word, uint32_t bit);
++#define GSI_TICKET_BIT(t)       (1u << ((((uint8_t)(t)) >> 1) & 31))
++#undef TICKET_LOCK_SNOOP_LOOPS
++#define TICKET_LOCK_SNOOP_LOOPS 4
++#endif /* DARWIN_GSI */
++
+ /*
+  * Current ticket size limit--tickets can be trivially expanded
+  * to 16-bits if needed
+@@ -454,7 +469,14 @@ hw_lck_ticket_unlock_inner(hw_lck_ticket_t *lck, memory_order mo)
+ __header_always_inline void
+ hw_lck_ticket_unlock_internal_nopreempt(hw_lck_ticket_t *lck, memory_order mo)
+ {
+-#if CONFIG_PV_TICKET
++#if DARWIN_GSI
++	(void)mo;
++	const uint8_t was = (uint8_t)os_atomic_add_orig(&lck->cticket, HW_LCK_TICKET_LOCK_INCREMENT, acq_rel);
++
++	if (__improbable(was & HW_LCK_TICKET_LOCK_PVWAITFLAG)) {
++		gsi_ticket_wake(&lck->lck_value, GSI_TICKET_BIT(was + HW_LCK_TICKET_LOCK_INCREMENT));
++	}
++#elif CONFIG_PV_TICKET
+ 	if (lck->lck_is_pv) {
+ 		hw_lck_ticket_unlock_inner_pv(lck);
+ 	} else {
+@@ -532,12 +554,40 @@ hw_lck_ticket_contended(
+ 			hw_lck_ticket_lock_wait_pv(lck, arg.mt);
+ 		}
+ #endif /* CONFIG_PV_TICKET */
++#if DARWIN_GSI
++		{
++			hw_lck_ticket_t seen;
++
++			os_atomic_or(&lck->cticket, HW_LCK_TICKET_LOCK_PVWAITFLAG, acq_rel);
++			seen.lck_value = os_atomic_load(&lck->lck_value, acquire);
++			/* (an unlock from here on changes the word, and the futex does not sleep) */
++			if ((seen.cticket & HW_LCK_TICKET_LOCK_PVWAITFLAG) && !equal_tickets(seen.cticket, arg.mt)) {
++				gsi_ticket_sleep(&lck->lck_value, seen.lck_value, GSI_TICKET_BIT(arg.mt));
++			}
++		}
++#endif /* DARWIN_GSI */
+ 	}
+ 
+ 	/*
+ 	 * We now have successfully acquired the lock
+ 	 */
+ 
++#if DARWIN_GSI
++	if (__improbable(value.cticket & HW_LCK_TICKET_LOCK_PVWAITFLAG)) {
++		/* (nobody waits behind this one: the flag cleared, so that the unlock wakes nobody) */
++		const hw_lck_ticket_t olck = {
++			.cticket = value.cticket,
++			.nticket = ticket_count(value.cticket) + HW_LCK_TICKET_LOCK_INCREMENT,
++		};
++		const hw_lck_ticket_t nlck = {
++			.cticket = ticket_count(value.cticket),
++			.nticket = olck.nticket,
++		};
++
++		(void)os_atomic_cmpxchg(&lck->tcurnext, olck.tcurnext, nlck.tcurnext, acq_rel);
++	}
++#endif /* DARWIN_GSI */
++
+ #if CONFIG_PV_TICKET
+ 	PVTICKET_STATS_ADD(spin_count, pv_spin_count);
+ 	if (__improbable(value.cticket & HW_LCK_TICKET_LOCK_PVWAITFLAG)) {
+@@ -696,7 +746,7 @@ lck_ticket_lock_internal(lck_ticket_t *tlock, thread_t cthread, __unused lck_grp
+ 	LCK_TICKET_VERIFY(tlock);
+ 	tmp.lck_value = hw_lck_ticket_reserve_orig(&tlock->tu);
+ 
+-	if (__probable(tmp.cticket == tmp.nticket)) {
++	if (__probable(equal_tickets(tmp.cticket, tmp.nticket))) {
+ 		tlock_mark_owned(tlock, cthread);
+ 		return lck_grp_ticket_update_held(&tlock->tu LCK_GRP_ARG(grp));
+ 	}
+@@ -845,7 +895,7 @@ hw_lck_ticket_reserve_nopreempt(hw_lck_ticket_t *lck, uint32_t *ticket, lck_grp_
+ 	HW_LCK_TICKET_VERIFY(lck);
+ 	tmp.lck_value = *ticket = hw_lck_ticket_reserve_orig(lck);
+ 
+-	if (__probable(tmp.cticket == tmp.nticket)) {
++	if (__probable(equal_tickets(tmp.cticket, tmp.nticket))) {
+ 		lck_grp_ticket_update_held(lck LCK_GRP_ARG(grp));
+ 		return true;
+ 	}
+diff --git a/osfmk/kern/locks.c b/osfmk/kern/locks.c
+--- a/osfmk/kern/locks.c
++++ b/osfmk/kern/locks.c
+@@ -888,6 +888,11 @@ const struct hw_spin_policy hw_lock_bit_policy_2s = {
+  *	timeout is in mach_absolute_time ticks. Called with
+  *	preemption disabled.
+  */
++#if DARWIN_GSI
++extern void gsi_lock_backoff(uint32_t round);
++#define GSI_LOCK_SPINS  4
++#endif /* DARWIN_GSI */
++
+ static hw_lock_status_t NOINLINE
+ hw_lock_lock_contended(
+ 	hw_lock_t               lock,
+@@ -921,8 +926,21 @@ hw_lock_lock_contended(
+ 		lck_spinlock_timeout_set_orig_owner(lock->lock_data);
+ 	}
+ 
++#if DARWIN_GSI
++	uint32_t rounds = 0;
++#endif /* DARWIN_GSI */
++
+ 	do {
++#if DARWIN_GSI
++		/* (a processor is a Linux thread: a few looks, then its core is given back, gsi_cpu.c) */
++		if (rounds) {
++			gsi_lock_backoff(rounds - 1);
++		}
++		rounds++;
++		for (uint32_t i = 0; i < GSI_LOCK_SPINS; i++) {
++#else /* DARWIN_GSI */
+ 		for (uint32_t i = 0; i < LOCK_SNOOP_SPINS; i++) {
++#endif /* DARWIN_GSI */
+ 			cpu_pause();
+ 			if (hw_lock_trylock_contended(lock, data)) {
+ 				lck_grp_spin_update_held(lock LCK_GRP_ARG(grp));
 diff --git a/osfmk/kern/recount.c b/osfmk/kern/recount.c
 --- a/osfmk/kern/recount.c
 +++ b/osfmk/kern/recount.c
@@ -616,6 +828,26 @@ diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
  uint64_t
  thread_last_run_time(thread_t th)
  {
+diff --git a/osfmk/kern/ticket_lock.h b/osfmk/kern/ticket_lock.h
+--- a/osfmk/kern/ticket_lock.h
++++ b/osfmk/kern/ticket_lock.h
+@@ -392,6 +392,16 @@ SCALABLE_COUNTER_DECLARE(ticket_spin_count);
+ #define PVTICKET_STATS_INC(var)       /* empty */
+ #endif
+ 
++#elif DARWIN_GSI /* CONFIG_PV_TICKET */
++
++/* (the GSI: cticket's lowest bit says a waiter sleeps in Linux, lock_ticket.c) */
++#define HW_LCK_TICKET_LOCK_PVWAITFLAG ((uint8_t)1)
++#define HW_LCK_TICKET_LOCK_INCREMENT  ((uint8_t)2)
++#define HW_LCK_TICKET_LOCK_INC_WORD   0x02000000
++
++#define PVTICKET_STATS_ADD(var, i)    /* empty */
++#define PVTICKET_STATS_INC(var)       /* empty */
++
+ #else /* CONFIG_PV_TICKET */
+ 
+ #define HW_LCK_TICKET_LOCK_PVWAITFLAG ((uint8_t)0)
 diff --git a/osfmk/kern/work_interval.c b/osfmk/kern/work_interval.c
 --- a/osfmk/kern/work_interval.c
 +++ b/osfmk/kern/work_interval.c

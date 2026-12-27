@@ -144,9 +144,11 @@ static TUNABLE(bool, gsi_shadow, "gsi_shadow", false);
 /*
  * How long a thread's halves wait for each other awake before they sleep (gsi_spin_change()), in microseconds:
  * gsi_spin the process's, for the kernel's answer to its trap; gsi_kspin the kernel's, for its process's next trap.
+ * (15 and 5, not the 50 and 20 before: less of the fast cores spent waiting awake. On the POCO X5 Pro apps opened at
+ * 53-55 frames a second before and 54-59 after, over two runs: a small gain, if any.)
  */
-static TUNABLE(uint32_t, gsi_spin_us, "gsi_spin", 50);
-static TUNABLE(uint32_t, gsi_kspin_us, "gsi_kspin", 20);
+static TUNABLE(uint32_t, gsi_spin_us, "gsi_spin", 15);
+static TUNABLE(uint32_t, gsi_kspin_us, "gsi_kspin", 5);
 static uint64_t gsi_spin_ticks, gsi_kspin_ticks;
 /*
  * The kernel's wait for the next trap is each thread's own (gsi_kthread.kspin, gsi_kspin_note()): a thread whose code

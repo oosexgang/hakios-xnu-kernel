@@ -1112,6 +1112,40 @@ diff --git a/osfmk/arm/rtclock.c b/osfmk/arm/rtclock.c
  }
  
  void
+@@ -515,6 +520,11 @@ clock_interval_to_absolutetime_interval(uint32_t   interval,
+ 	*result += (nanosecs * rtclock_sec_divisor) / NSEC_PER_SEC;
+ }
+ 
++#if DARWIN_GSI
++#define GSI_DELAY_SPIN_NS       20000   /* (shorter than this is not worth a sleep of Linux's and its waking) */
++extern void gsi_delay_sleep(uint64_t nanoseconds);
++#endif
++
+ void
+ machine_delay_until(uint64_t interval,
+     uint64_t deadline)
+@@ -523,7 +533,21 @@ machine_delay_until(uint64_t interval,
+ 	uint64_t now;
+ 
+ 	do {
++#if DARWIN_GSI
++		uint64_t left = 0;
++
++		now = mach_absolute_time();
++		if (now < deadline) {
++			absolutetime_to_nanoseconds(deadline - now, &left);
++		}
++		if (left > GSI_DELAY_SPIN_NS) {
++			gsi_delay_sleep(left);
++		} else {
++			__builtin_arm_wfe();
++		}
++#else
+ 		__builtin_arm_wfe();
++#endif
+ 		now = mach_absolute_time();
+ 	} while (now < deadline);
+ }
 diff --git a/osfmk/arm/thread.h b/osfmk/arm/thread.h
 --- a/osfmk/arm/thread.h
 +++ b/osfmk/arm/thread.h
