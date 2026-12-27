@@ -19,7 +19,7 @@
 /*
  * What sysctl kern.darwin.gnss gives (version 2). The kernel uses no floating point: the report's
  * numbers travel as their IEEE bits, as the modem sent them, and the reader converts them --
- * userland/darwin/userland/gnss_device.cpp, which declares the same layout: keep the two together.
+ * gnss_device.cpp, which declares the same layout: keep the two together.
  */
 #define DARWIN_GNSS_HAS_ALT     (1u << 0)
 #define DARWIN_GNSS_HAS_VACC    (1u << 1)
@@ -76,7 +76,7 @@ struct darwin_loc_sky {
  * XTRA, Qualcomm's predicted orbits: a file of some 50-64 KB from Qualcomm's servers that saves the receiver
  * downloading the satellites' orbits from the sky (half a minute and more at each cold start). What the receiver
  * says of them, and of the last injection. sysctl kern.darwin.gnss_xtra_info gives it as it is here (version 1):
- * keep it and its reader (userland/darwin/userland/xtra_fetch.m) together.
+ * keep it and its reader (xtra_fetch.m) together.
  */
 #define DARWIN_LOC_XTRA_SERVERS 3
 #define DARWIN_LOC_XTRA_URL     128

@@ -662,7 +662,7 @@ step_pins(void)
 #define WPSS_MEMORY             (darwin_board()->wifi.dsp_memory)       /* dt: the reserved memory the DSP's node points at; */
 #define WPSS_MEMORY_SIZE        (darwin_board()->wifi.dsp_memory_size)  /* the board's wifi { } */
 
-/* A file that is in memory since before the kernel's start: the small image's fw/ (userland/build.sh puts fw-wifi/ there), the loader's pack. */
+/* A file that is in memory since before the kernel's start: the small image's fw/ (the image's build puts fw-wifi/ there), the loader's pack. */
 static const uint8_t *
 image_file(const char *name, uint64_t *size)
 {
@@ -672,7 +672,7 @@ image_file(const char *name, uint64_t *size)
 		return data;
 	}
 	step_say("no fw/%s in the small image: put the phone's /vendor/firmware_mnt/image/%s into fw-wifi/ and run "
-	    "userland/build.sh\n", name, name);
+	    "the image's build\n", name, name);
 	return NULL;
 }
 

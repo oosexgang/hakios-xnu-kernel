@@ -1,5 +1,5 @@
 /*
- * A sensor of the camera worked with: its tables read out of its module file (Android's, as userland/components/camera/tools/camsensor.py
+ * A sensor of the camera worked with: its tables read out of its module file (Android's, as camsensor.py
  * lays them out),
  * powered up and down as they say, its chip ID asked for, its registers written, its exposure set, and the lens motor of the one that
  * has one.

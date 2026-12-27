@@ -1,7 +1,7 @@
 /*
  * A file of firmware, whole, from wherever this phone has it (board/firmware.h).
  *
- * The root's: userland/build.sh puts the phone's fw-modem/, fw-audio/ and so on into /fw when it makes the system image. They are
+ * The root's: the image's build puts the phone's fw-modem/, fw-audio/ and so on into /fw when it makes the system image. They are
  * compressed there, which the file system undoes.
  */
 #include <sys/param.h>

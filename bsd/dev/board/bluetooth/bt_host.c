@@ -81,7 +81,7 @@ SYSCTL_DECL(_kern_darwin);
 /*
  * sysctl kern.darwin.bt_state, what the controller's driver has done with it (board_bt_set_state): 0 nothing (no
  * controller, or bt=0), 1 its bring-up under way, 2 it is Darwin's (bluetoothd may open it), 3 identified only (bt=1),
- * -1 its bring-up failed and it is powered down. Read by BlueTool's stand-in (userland/darwin/userland/inject_bluetool.c), which
+ * -1 its bring-up failed and it is powered down. Read by BlueTool's stand-in (inject_bluetool.c), which
  * answers bluetoothd's "boot" and "init" by it: the controller is booted by the kernel, or by Android's HAL under
  * the GSI, not by BlueTool.
  */

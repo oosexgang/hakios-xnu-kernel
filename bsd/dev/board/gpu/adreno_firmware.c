@@ -87,10 +87,10 @@ adreno_step_trustzone(void)
 /* ---- step 12: the zap shader's signature ----------------------------------------------------------------- */
 
 /*
- * A file of the small image that travels with the kernel -- userland/build.sh puts what is in
+ * A file of the small image that travels with the kernel -- the image's build puts what is in
  * fw-gpu/ into its directory fw/ -- found in the memory of the RAM disk itself: at this point of
  * the start that image is the root if there is no system image, and not mounted at all if there
- * is one (it is /dev/md1 then; see userland/src/stage0.c).
+ * is one (it is /dev/md1 then; see stage0.c).
  */
 const uint8_t *
 adreno_image_file(const char *directory, const char *name, uint64_t *size)
@@ -100,7 +100,7 @@ adreno_image_file(const char *directory, const char *name, uint64_t *size)
 
 	if (data == NULL) {
 		step_say("no %s/%s in the small image: put the phone's /vendor/firmware/%s into fw-gpu/ and run "
-		    "userland/build.sh\n", directory, name, name);
+		    "the image's build\n", directory, name, name);
 		return NULL;
 	}
 	step_say("%s/%s: %llu bytes in the image of /dev/md%d\n", directory, name, *size, disk);

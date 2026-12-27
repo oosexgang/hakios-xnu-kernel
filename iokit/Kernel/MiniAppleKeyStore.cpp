@@ -9,7 +9,7 @@
  * unwrapped (kAKSUnwrapKey) to read the item: that is answered, so that the keychain works -- but
  * with nothing secret to wrap with, the "wrapping" is a reversible transformation and protects
  * nothing. The keychain lives in /private/var, in memory, and is gone at the next start -- unless
- * the data volume is kept in the phone's flash (userland/init/var_store.c) and the keychain with it, which
+ * the data volume is kept in the phone's flash (var_store.c) and the keychain with it, which
  * var_store does only when asked (var_store_keychain=1): then whoever reads the flash reads every
  * item, as good as in plaintext. The passcode-only class is refused, as on a device without a
  * passcode.

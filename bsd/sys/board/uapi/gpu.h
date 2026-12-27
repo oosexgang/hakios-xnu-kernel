@@ -4,8 +4,8 @@
  * user client: the selector is the request's number, its structure goes in and comes back as it is. A buffer's memory
  * is the client memory of the type that is its handle (what Linux does with mmap() on the device).
  *
- * The programs that speak it: Arcturus Engine (userland/arcturus/core/gpu.hpp) and the stand-in for
- * libdrm inside Mesa (userland/arcturus/compiler/mesa/darwin-drm). Both keep their own copies of what they use; the sizes
+ * The programs that speak it: GPU driver (gpu/core/gpu.hpp) and the stand-in for
+ * libdrm inside Mesa (gpu/compiler/mesa/darwin-drm). Both keep their own copies of what they use; the sizes
  * asserted at the end are the ones they assert too.
  */
 #ifndef _UAPI_BOARD_GPU_H_
@@ -138,7 +138,7 @@ struct darwin_boot_progress {
 /*
  * kDarwinGPUWorked: the GPU's own side of a measurement a program makes with its own clock.
  *
- * A program timing this driver (userland/components/metal/src/metal_drv_test.m --time) can measure only wall
+ * A program timing this driver (metal_drv_test.m --time) can measure only wall
  * time: the whole of a draw, which is its own work, this ioctl, the submission, the core's
  * execution and the wait. Nothing it can reach says how much of that was the core -- and the
  * kernel has known all along, because bsd/dev/board/gpu/adreno_queue.c times every submission off

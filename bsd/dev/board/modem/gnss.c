@@ -1,9 +1,9 @@
 /*
  * The modem's GNSS receiver for the GPS daemon: what is between its location service (QMI LOC: bsd/dev/board/modem/loc.c) and the programs.
  *
- * gpsd's device (userland/darwin/userland/gnss_device.cpp) writes kern.darwin.gnss_run 1 when gpsd starts a session and 0 when it stops it, reads
+ * gpsd's device (gnss_device.cpp) writes kern.darwin.gnss_run 1 when gpsd starts a session and 0 when it stops it, reads
  * kern.darwin.gnss once a second while it runs, and gives what it knows of the place and the time through kern.darwin.gnss_inject.
- * xtra_fetch (userland/darwin/userland/xtra_fetch.m) reads kern.darwin.gnss_xtra_info and writes the predicted orbits into kern.darwin.gnss_xtra.
+ * xtra_fetch (xtra_fetch.m) reads kern.darwin.gnss_xtra_info and writes the predicted orbits into kern.darwin.gnss_xtra.
  * All of them answer ENODEV while the modem's location service is not there, so that gpsd's device knows there is no receiver rather than
  * no fix; kern.darwin.gnss_state is a line for people.
  *

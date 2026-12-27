@@ -19,7 +19,7 @@ for every board it was built with. The board is identified at boot from `/chosen
 | `lx/` | The Wi-Fi driver's other half: Linux's ath11k, compiled unmodified on FreeBSD's LinuxKPI headers and ours (`lx/include`, `lx/src`, `lx/patches`), into one object the kernel links when it is there. `lx/build.sh` fetches the pinned sources and makes it. |
 
 Our files are at their paths in Apple's tree, from the top of the repository: `bsd/kern/kern_minimac.c` is
-`bsd/kern/kern_minimac.c`. `makedefs/lib.sh` lists the directories (`OVERLAY_DIRS`), and the few that are kept apart here and
+at that path in both. `makedefs/lib.sh` lists the directories (`OVERLAY_DIRS`), and the few that are kept apart here and
 are another of the tree's (`OVERLAY_PLACES`); `assemble.sh`, `export.sh`, `verify.sh` and `syntax-check.sh` go by it.
 `tools/kernel-view.sh DIR` lays them out at their paths in the tree, as links, for the host's tests.
 
@@ -32,7 +32,7 @@ are another of the tree's (`OVERLAY_PLACES`); `assemble.sh`, `export.sh`, `verif
 | `bsd/kern/` | The MAC policy (`bsd/kern/kern_minimac.c`), the pthread kext's static part. |
 | `osfmk/arm64/`, `pexpert/pexpert/arm64/`, `config/` | Platform support: PSCI and CPU bring-up, GICv3, return to the loader, profiling; the machine's header; the build configuration. |
 | `libkern/amfi/`, `osfmk/minicrypto/` | Code-signing policy and crypto stand-ins. |
-| `gsi/kernel/`, `gsi/drivers/`, `gsi/iokit/`, `gsi/pexpert/`, `gsi/config/` (in the tree `osfmk/gsi/`, `bsd/dev/gsi/`, `iokit/Kernel/`, `pexpert/pexpert/arm64/`, `config/`) | The kernel as a Linux program, for the Android GSI ([gsi/README.md](../gsi/README.md)). In no phone's own kernel. |
+| `osfmk/gsi/`, `bsd/dev/gsi/` | The GSI machine: the kernel as a Linux program and its drivers. In no phone's own kernel. |
 
 ## Building
 

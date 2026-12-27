@@ -6,7 +6,7 @@
 #   OVERLAY_DIRS      the files Darwin adds, each at its path in Apple's tree, from the repository's top: bsd/kern/kern_minimac.c,
 #                     osfmk/arm64/psci_smp.c, iokit/Kernel/ ...
 #   OVERLAY_PLACES    ... but for a few directories that are kept apart here and are another of the tree's: the drivers, a
-#                     directory for each kind, which are all bsd/dev/board/ there, and the GSI's
+#                     directory for each kind, which are all bsd/dev/board/ there
 #   patches/          the changes to Apple's own files, one patch a topic (patches/series)
 # and an "assembled tree" is a checkout of the release with the overlay copied in and the patches
 # applied: what is compiled, and where the kernel is worked on. It is a git repository of its own:
@@ -35,11 +35,6 @@ OVERLAY_PLACES=(
 	"bsd/dev/board/modem:bsd/dev/board"
 	"bsd/dev/board/storage:bsd/dev/board"
 	"bsd/dev/board/soc:bsd/dev/board"
-	"gsi/kernel:osfmk/gsi"
-	"gsi/drivers:bsd/dev/gsi"
-	"gsi/iokit:iokit/Kernel"
-	"gsi/pexpert:pexpert/pexpert/arm64"
-	"gsi/config:config"
 )
 
 # overlay_view DIR: every file of the overlay at its path in the kernel's tree, as a link to the repository's file
@@ -89,7 +84,6 @@ in_repository() {
 	[ -z "$first" ] || { echo "$first"; return 0; }
 	for place in "${OVERLAY_PLACES[@]}"; do
 		case "$place" in
-		gsi/kernel:* | gsi/drivers:*) case "$1" in "${place#*:}"/*) echo "${place%%:*}/${1#"${place#*:}"/}"; return 0 ;; esac ;;
 		esac
 	done
 	for dir in "${OVERLAY_DIRS[@]}"; do

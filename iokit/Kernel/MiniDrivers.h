@@ -32,10 +32,9 @@ void MiniIOReportStart(void);
 /* Metal's step 2 reads exactly these two, in this order, off this service (docs/metal.md 1). */
 #define kAcceleratorPluginNameKey      "MetalPluginName"
 #define kAcceleratorPluginClassNameKey "MetalPluginClassName"
-/* ... and the only values they take here: Arcturus Engine's plug-in (arcturus).
- * Keep kAcceleratorPluginName as "DarwinMetal" so existing flashed system volumes (/System/Library/Extensions/DarwinMetal.bundle)
- * resolve via /darwin/lib/DarwinMetal.bundle -> ArcturusEngine.bundle and instantiate ArcturusDevice. */
+/* ... and the only values they take here: the GPU's plug-in (gpu/). The bundle keeps the name the system volumes made
+ * earlier look for (/System/Library/Extensions/DarwinMetal.bundle). */
 #define kAcceleratorPluginName         "DarwinMetal"
-#define kAcceleratorPluginClassName    "ArcturusDevice"
+#define kAcceleratorPluginClassName    "GpuDevice"
 
 #endif /* _IOKIT_MINIDRIVERS_H */

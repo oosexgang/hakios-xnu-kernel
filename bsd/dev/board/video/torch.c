@@ -27,7 +27,7 @@
  * What Darwin's flashlight is on this machine: the loader says the camera has a flash (with torch=N,
  * /product/camera "flash": MobileGestalt's camera-flash, Control Center's flashlight button), and
  * libdarwin-media.dylib in mediaserverd hands FigFlashlight, which finds no camera here, a device
- * of ours whose torch level is written to /dev/darwin-torch (userland/src/inject_media.c).
+ * of ours whose torch level is written to /dev/darwin-torch (inject_media.c).
  *
  * Nothing here is done unless a boot-arg asks for it:
  *

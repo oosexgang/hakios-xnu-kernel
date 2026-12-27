@@ -151,7 +151,7 @@ void camera_look_around(void);
 #define CAMERA_HEADER_BYTES     4096
 #define CAMERA_FRAMES           2
 
-/* What the loader hands to the host (userland/components/camera/tools/camraw.py reads it), before the frames themselves. */
+/* What the loader hands to the host (camraw.py reads it), before the frames themselves. */
 struct camera_header {
 	char            magic[8];       /* "RWCAM001" */
 	uint32_t        width, height;  /* pixels */
@@ -191,7 +191,7 @@ void camera_capture_tpg(void);                  /* cam=3 */
 
 /*
  * The sensor's tables are Android's, read at run time from fw/ of the small image, where
- * userland/build.sh puts what userland/components/camera/tools/camsensor.py makes of the sensor's module file ("RWCTAB02"):
+ * the image's build puts what camsensor.py makes of the sensor's module file ("RWCTAB02"):
  * the slave address and the chip ID's read, the lane assignment, the modes, the power sequences
  * (Android's cam_sensor kinds: 0 MCLK, 1 VANA, 2 VDIG, 3 VIO, 8 RESET, with their delays) and the
  * register tables (init, res0.., on, off, ...).

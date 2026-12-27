@@ -21,7 +21,7 @@ vm_offset_t camera_tlmm;
 /* the sensor chips this driver knows (tools/boards.py's CAMERA_CHIPS is this list's names) */
 static const struct chip {
 	const char *    name;           /* as the board names it, and for the frames' header */
-	const char *    tab;            /* its module file, in fw/ of the small image (userland/components/camera/tools/camsensor.py) */
+	const char *    tab;            /* its module file, in fw/ of the small image (camsensor.py) */
 	uint8_t         regs;           /* the exposure registers: CAMERA_REGS_... */
 	uint8_t         bayer;          /* the picture's order as it comes here (camraw.py's codes: 1 GRBG, 3 BGGR) */
 	uint8_t         pattern_bayer;  /* ... and its own colour bars' (its module file's "tpgon") */

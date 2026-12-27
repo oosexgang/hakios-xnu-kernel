@@ -4,7 +4,7 @@
  * Besides its file systems (bsd/dev/board/modem/rmtfs.c), the modem reads files of its firmware partition -- the carrier configurations
  * (mcfg), shared objects -- through TFTP carried in QRTR datagrams, from a service numbered 4096 that Linux's tqftpserv and Android's
  * provide; until it has them it stays offline ("device not ready" to every request to go online). Here the partition's directory
- * image/ is in the system image under /fw/image (userland/build.sh: fw-modem/image, pulled from the phone's
+ * image/ is in the system image under /fw/image (the image's build: fw-modem/image, pulled from the phone's
  * /vendor/firmware_mnt/image), and served read-only: a read request names a file as /readonly/firmware/image/..., its options
  * (RFC 2347: blksize, tsize, timeoutms; Qualcomm's wsize, a window of blocks sent without waiting, rsize, how much of the file, and
  * seek, from where) are answered in an OACK, and the blocks go from a port of ours opened for the transfer, as TFTP wants.

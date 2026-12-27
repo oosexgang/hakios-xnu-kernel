@@ -3,7 +3,7 @@
  * running while the phone is off, on the coin cell or the battery. It is not the time of day. The
  * operating system cannot set it on these phones (the firmware keeps it to itself), so Android keeps
  * the difference between it and the right time in a file of its own and adds the two at every boot;
- * Darwin's process 1 does the same here (userland/init/init.c, clock_rtc(): /private/var/db/rtc-offset, written
+ * Darwin's process 1 does the same here (init.c, clock_rtc(): /private/var/db/rtc-offset, written
  * when the host gave the time with epoch=). This driver only gives the count:
  *
  *   hw.rtc_seconds     the count now: what was read at boot, plus the whole seconds since (read only;

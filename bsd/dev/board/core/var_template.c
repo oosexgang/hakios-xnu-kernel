@@ -1,6 +1,6 @@
 /*
  * The template of /private/var: a line for each directory, link and file that a new data volume starts with
- * (userland/darwin/tools/mkvarskel.py takes the directories from Apple's own system volume). Fields between tabs:
+ * (mkvarskel.py takes the directories from Apple's own system volume). Fields between tabs:
  *
  *   d MODE UID GID PATH           a directory
  *   l TARGET PATH                 a symbolic link

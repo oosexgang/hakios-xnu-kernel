@@ -24,7 +24,7 @@
  * own LMh, the SoC's limits-management hardware, sets when hot -- below the row asked for when it throttles,
  * whatever this driver does) and as asked (PERF_STATE's row); and the GPU's core clock as the SoC's frequency
  * counter measures it (darwin_adreno_core_mhz(); 0 while the GPU is not up). A frame rate that drops as the
- * phone warms is then told apart from one that is slow by itself (userland/darwin/tools/frames.py shows them per gesture).
+ * phone warms is then told apart from one that is slow by itself (frames.py shows them per gesture).
  *
  * Boot-args:
  *   thermal=0          off: nothing read
@@ -386,7 +386,7 @@ darwin_thermal_init(void)
 
 	PE_parse_boot_argn("thermal", &mode, sizeof(mode));
 #if DARWIN_GSI
-	/* (gsi: the launcher keeps the phone from getting hot, through Linux, with the same arithmetic -- gsi/host/thermal.c) */
+	/* (gsi: the launcher keeps the phone from getting hot, through Linux, with the same arithmetic -- thermal.c of the launcher's (branch gsi)) */
 	mode = 0;
 #endif
 	if (mode == 0) {

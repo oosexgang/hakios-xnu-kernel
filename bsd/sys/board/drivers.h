@@ -50,7 +50,7 @@ void darwin_adreno_init(void);         /* adreno=N: the first N steps of waking 
 /* the GSI (doc/gsi/gsi-internals.md): each the phone's own, through the launcher or a daemon of Android's side */
 void darwin_gsi_disk_init(void);        /* /dev/gsi_NAME: the files the launcher was given as disks */
 void darwin_gsi_input_init(void);       /* the touch screen and the keys */
-void darwin_gsi_gpu_init(void);         /* gsi/kernel/gsi_gpu.c: darwin-gpud's channels */
+void darwin_gsi_gpu_init(void);         /* osfmk/gsi/gsi_gpu.c: darwin-gpud's channels */
 void darwin_gsi_haptic_init(void);      /* darwin-hapticd's */
 void darwin_gsi_audio_init(void);       /* darwin-audiod's */
 void darwin_gsi_camera_init(void);      /* darwin-camerad's */

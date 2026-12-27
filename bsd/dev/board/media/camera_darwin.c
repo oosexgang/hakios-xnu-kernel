@@ -1,5 +1,5 @@
 /*
- * The camera for Darwin (cam=5): /dev/darwin-camera, which cameracaptured reads (userland/components/camera/src/camera_device.c). A sensor's
+ * The camera for Darwin (cam=5): /dev/darwin-camera, which cameracaptured reads (camera_device.c). A sensor's
  * frames kept coming into a ring of places while somebody reads; the exposure and focus it is asked for set between frames; the sensor
  * switched when another is asked for; and with cam_fake=1 a chart drawn here instead, for a phone whose sensor is not known yet.
  */

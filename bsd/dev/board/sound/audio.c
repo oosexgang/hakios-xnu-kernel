@@ -27,7 +27,7 @@
  * (The audio server writes for as long as its device runs, a second or two beyond the sound.)
  *
  * /dev/darwin-out: files for the bench, in the same slot, with boot-arg out_mb=N and no rec_sound. A run's
- * program writes into N MB of one piece (userland/init/to_bench.c packs a directory so) and the loader hands what was
+ * program writes into N MB of one piece (to_bench.c packs a directory so) and the loader hands what was
  * written to the host as it hands a recording of the sound ("bench out"): the shader stages the window
  * server compiled, off a phone with no network, for the next image.
  *

@@ -101,8 +101,8 @@ camera_give_up(const char *why)
 /* ---- cam=4: the sensor's own frames ------------------------------------------------------------------ */
 
 /*
- * The sensor's tables are Android's, read at run time: userland/components/camera/tools/camsensor.py makes camera-ov02b10.tab
- * and camera-s5khm2sd.tab out of the module files (userland/build.sh puts them into fw/ of the small
+ * The sensor's tables are Android's, read at run time: camsensor.py makes camera-ov02b10.tab
+ * and camera-s5khm2sd.tab out of the module files (the image's build puts them into fw/ of the small
  * image). The sequence is Android's: power up, the chip ID, the initialisation ("init": the macro's
  * 108 writes, a soft reset and then its registers page by page; the wide one's 1441), the mode's own
  * table ("resN": the one cam_mode names, or the mode with the fewest pixels: the macro's 1600x1200 RAW10
@@ -178,7 +178,7 @@ capture_sensor(void)
 	 * The picture's order is the one each sensor's module file gives its modes (resolutionData's
 	 * colorFilterArrangement, in CamX's order: 0 BGGR, 1 GBRG, 2 GRBG, 3 RGGB -- camera.qcom.so's
 	 * TranslateColorFilterArrangement turns it into Android's by the table 3, 2, 1, 0): the OV02B10's
-	 * and the OV16A1Q's BGGR, the S5KHM2SD's and the S5K4H7's GRBG (userland/components/camera/tools/camsensor.py lists it).
+	 * and the OV16A1Q's BGGR, the S5KHM2SD's and the S5K4H7's GRBG (camsensor.py lists it).
 	 * Their greens are where a picture of a room has them (the sites of a cell that track each
 	 * other); red against blue had been guessed from raw levels under a warm light, the other way
 	 * round, and every picture had the two swapped. The OV02B10's own colour bars (cam_pattern=1)

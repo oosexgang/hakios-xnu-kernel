@@ -110,7 +110,7 @@ tools/boards.py compare renoir --dts device-tree.dts        # a board and its So
   They read the board's name from `/chosen/darwin-board` in the registry.
 
 None of the three is kept in the repository. The builds make them (`makedefs/build.sh`,
-`boot/loader/build.sh`, `userland/darwin/userland/inj26.sh`), so what is built knows exactly the boards whose packages
+`boot/loader/build.sh`, `inj26.sh`), so what is built knows exactly the boards whose packages
 were present: bring the package in, then build. The tests make their own, with the stand-in phones
 of `tests/devices`.
 

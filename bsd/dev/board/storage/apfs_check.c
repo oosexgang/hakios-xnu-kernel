@@ -6,7 +6,7 @@
  *   apfs_check=1              walk the whole volume and print only the totals
  *   apfs_check=2              also print a line per entry
  *   apfs_check=3              mount it and stop, leaving it for user space to read
- *                             (userland/src/apfs_mmap_test.c, which is the only way the
+ *                             (apfs_mmap_test.c, which is the only way the
  *                             driver's vnop_pagein ever runs)
  *   apfs_check=4              mount nothing: walk the root filesystem, which is what the
  *                             root already is when the volume was handed to the kernel as
@@ -1979,7 +1979,7 @@ apfs_check_runner(void *arg, wait_result_t wr)
  * synthetic one).  devfs stays on /dev (vfs_switch_root() keeps it there).  This is how
  * the Darwin root volume on the phone's flash becomes the root: the kernel starts from the
  * small image, whose init mounts the volume, puts in place what the system needs on it
- * and then asks for this (userland/src/init.c, boot-arg root_apfs=).  Process 1 only, once.
+ * and then asks for this (init.c, boot-arg root_apfs=).  Process 1 only, once.
  */
 static int darwin_root_switched;
 
@@ -2027,7 +2027,7 @@ SYSCTL_PROC(_kern, OID_AUTO, darwin_switch_root, CTLTYPE_STRING | CTLFLAG_RW | C
 /*
  * apfs_volume=DEV: a volume for user space in an ordinary boot.  Mounted read only (and
  * nosuid, nodev) on apfs_volume_at -- by default /System/Volumes/Darwin, which the system image
- * has for it (userland/build.sh) -- right here, after the root and devfs and before launchd,
+ * has for it (the image's build) -- right here, after the root and devfs and before launchd,
  * so that all of user space sees it from the start.  apfs_volume=ufs_darwin is the Darwin root
  * container on the phone's flash (ufs=2 for the loader, bootcpu=7).
  */

@@ -112,7 +112,7 @@ static TUNABLE(uint32_t, gFBCanvas, "fbcanvas", kFBCanvas);
  * before it are there. The header ("RWREC003") says where the oldest frame is (frames are all
  * the same size, one after the other) and when the recording began, in the kernel's time, for the
  * frames to be matched with what the window server's per-frame lines (glframes=1,
- * userland/src/eagl.c) say. rec_step=N (2 to 8, default 3) keeps one pixel of every N instead of 3:
+ * eagl.c) say. rec_step=N (2 to 8, default 3) keeps one pixel of every N instead of 3:
  * N = 4 holds 1.8 times as many frames, 6 four times. The memory is taken from the system's for the
  * whole run: 640 MB of it under a long session of applications had Darwin killing processes for
  * memory, SpringBoard and the window server among them (two respring in one run); 256 did not.
@@ -761,7 +761,7 @@ IOMobileFramebuffer::start(IOService * provider)
 		}
 	}
 	{
-		/* the panel, for what user space places in its pixels (userland/components/island/inject_island.c) */
+		/* the panel, for what user space places in its pixels (inject_island.c) */
 		IORegistryEntry * chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
 		const uint32_t panel[2] = { fPanelWidth, fPanelHeight };
 
@@ -839,7 +839,7 @@ IOMobileFramebuffer::start(IOService * provider)
 	}
 
 	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
-	/* for who draws with the GPU (userland/src/eagl.c): a frame need not be waited for before it is handed over */
+	/* for who draws with the GPU (eagl.c): a frame need not be waited for before it is handed over */
 	setProperty("DarwinWaitsForGPU", kOSBooleanTrue);
 	publishModes();
 	setName("disp0");
@@ -905,7 +905,7 @@ IOMobileFramebuffer::flipStart(void)
 	/*
 	 * ... or reims-vgpu's (darwin-gpud's device over the phone's Vulkan): its bundle copies each frame the GPU drew back
 	 * from the frame's block into the frame's own pages, which are then the display's memory -- neither drawn here nor
-	 * copied on by the launcher and the layer. Arcturus Engine over the phone's Vulkan does the same (userland/arcturus/vulkan/).
+	 * copied on by the launcher and the layer. GPU driver over the phone's Vulkan does the same (gpu/vulkan/).
 	 */
 	uint64_t displayBase = 0;
 	bool copied = false;

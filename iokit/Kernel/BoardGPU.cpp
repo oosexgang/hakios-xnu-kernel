@@ -5,7 +5,7 @@
  * starts this service. A program that opens it speaks the interface of Linux's msm DRM driver,
  * the one Mesa's freedreno knows: every request of that interface is a call of the user client
  * with the request's number as the selector and the request's structure passed in and back
- * (userland: userland/arcturus/compiler/mesa/darwin-drm, which stands in for libdrm inside Mesa). What Linux does
+ * (userland: gpu/compiler/mesa/darwin-drm, which stands in for libdrm inside Mesa). What Linux does
  * with mmap() on the device is the client memory of the type that is the buffer's handle.
  *
  * What there is of the interface is what freedreno uses to draw: parameters, buffers (made,
@@ -1728,7 +1728,7 @@ DarwinGPUUserClient::hostBuffer(struct darwin_host * request)
 
 /*
  * What a request says of a surface's pixels: where they start in the buffer (OFFSET, the surface's), their rows, size,
- * FourCC and planes. Of a surface of several planes, plane 0's start and rows, as the GPU's side takes them: Arcturus
+ * FourCC and planes. Of a surface of several planes, plane 0's start and rows, as the GPU's side takes them: GPU
  * lays a two-plane texture's first plane over these and is given the second's by the program (texture.hpp,
  * SurfacePlane: "the kernel describes plane 0 alone"). The surface's own bytesPerRow is its maker's word and need not be
  * plane 0's: the camera's 1654x1240 '420f' frames say 2516 bytes, and 1240 rows of that would run past the chroma plane's
@@ -1943,7 +1943,7 @@ DarwinGPUUserClient::clientSurfaceBuffer(MiniIOSurface * s, struct darwin_surfac
  * Pages of the client's own as a buffer, as Linux's userptr: wired for as long as the buffer is there,
  * entered into the GPU's address space, and seen by the kernel through a mapping of its own (for the
  * cache: they are ordinary memory, pushed out of this processor's cache at every submission that
- * names them). Vulkan's VK_EXT_external_memory_host over it (Turnip, userland/arcturus/compiler/mesa/darwin-drm): Metal's
+ * names them). Vulkan's VK_EXT_external_memory_host over it (Turnip, gpu/compiler/mesa/darwin-drm): Metal's
  * no-copy buffers, CoreAnimation's backing stores.
  */
 IOReturn

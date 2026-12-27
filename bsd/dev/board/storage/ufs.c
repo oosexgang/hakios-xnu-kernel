@@ -17,7 +17,7 @@
  * writing is refused. With ufs_write=1 one character device alone takes writes -- /dev/rufs_darwin,
  * the port's own partition -- and in it only whole blocks from UFS_WRITE_FIRST on, past the Darwin
  * volume and both cryptexes that the build writes from the computer (tools/darwin-write.py); that
- * is where the data volume of Darwin is kept between runs (userland/init/var_store.c). The partition
+ * is where the data volume of Darwin is kept between runs (var_store.c). The partition
  * has to be the one the port was set up with (its name, size, place and logical unit here; its
  * GUIDs as well on the loader's side), and the loader refuses the same things over again and reads
  * every write back before it answers. Without ufs_write=1 nothing writes at all.
@@ -219,7 +219,7 @@ static LCK_MTX_DECLARE(ufs_lock, &ufs_lck_grp);
 static LCK_MTX_DECLARE(ufs_write_mtx, &ufs_lck_grp);
 
 /*
- * Saving the data volume without being asked (userland/init/var_store.c).
+ * Saving the data volume without being asked (var_store.c).
  *
  * The volume is packed and written by a program, not by this kernel, so the kernel's part is to
  * say when and to let only one program at a time do it:

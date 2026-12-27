@@ -6,7 +6,7 @@
  * KPI, the way bsd/net/if_fake.c makes its "feth": family Ethernet, the stock Ethernet framing
  * and demultiplexing, one function that is given a frame to send and one call to hand a frame
  * that has arrived to the stack. What Darwin's user space makes of an interface that has no
- * IOKit object behind it is another matter: see userland/src/net_test.m.
+ * IOKit object behind it is another matter: see net_test.m.
  *
  * What carries the frames is a link driver's business; sys/board/net.h is all that the two
  * know of each other. The first link is QEMU's virtio network device (bsd/dev/board/net/virtio_net.c).

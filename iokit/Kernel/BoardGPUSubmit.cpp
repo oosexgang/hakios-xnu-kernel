@@ -85,7 +85,7 @@ DarwinGPUUserClient::submit(struct msm_gem_submit * request)
 	 * (somebody has written it, or has read it, as the display's driver does, and the GPU is to
 	 * draw into it again) goes out of the cache now: when the surface is said to have changed
 	 * (its seed: who writes one is to lock it, and so does a program that has had the GPU draw
-	 * into one: userland/src/eagl.c), and in any case once in a few milliseconds, which is once
+	 * into one: eagl.c), and in any case once in a few milliseconds, which is once
 	 * a frame and not once a submission: not everybody who draws into a surface says so (an
 	 * application drawing a picture that is on the screen meanwhile). A surface this program
 	 * has mapped, every time. The buffers made here need none of that, unless they are

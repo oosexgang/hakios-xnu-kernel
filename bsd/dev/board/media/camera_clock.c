@@ -366,7 +366,7 @@ camera_look_around(void)
  * cam_vfe_bus_ver2.c), whose write master 0 writes each frame as it comes (Android's RDI frame mode)
  * to memory through the SMMU, as stream 0x800 with the mask 0x4e0 (dt: msm_cam_smmu_ife), into a
  * context of ours. The memory is one physically contiguous piece that the loader hands to the host
- * after the run ("the first generation's xl camera"; userland/components/camera/tools/camraw.py makes pictures of it).
+ * after the run ("the first generation's xl camera"; camraw.py makes pictures of it).
  *
  * What it takes, in Android's order and with Android's numbers (camcc-yupik.c, gcc-yupik.c, the
  * device tree's clock rates at the "svs" level of csid-lite 0, the sensor's csiphy and cpas):

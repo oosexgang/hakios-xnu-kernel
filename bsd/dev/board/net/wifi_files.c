@@ -170,7 +170,7 @@ darwin_wifi_radio_address(uint8_t *address)
 
 /*
  * The network the radio is to join: the file "network" among the firmware in the small image,
- * the name on its first line, the passphrase on its second (userland/build.sh takes it from
+ * the name on its first line, the passphrase on its second (the image's build takes it from
  * fw-wifi/network, which is in no repository). Not a boot argument: those are echoed by the
  * loader and printed with a panic. The log says how long the two are, and nothing else of them.
  */

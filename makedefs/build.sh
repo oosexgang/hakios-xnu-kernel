@@ -120,7 +120,7 @@ chmod +x "$K/host/xnu-clang" "$K/host/iig"
 link "$K/host/iig" host/bin/iig
 link "$K/host/xnu-clang" host/bin/xnu-clang
 link xnu-clang host/bin/xnu-clang++
-# the clang it runs, kept for what is built with it later (userland/darwin/userland: the libraries need the same
+# the clang it runs, kept for what is built with it later (userland: the libraries need the same
 # clang, and a newer one than Ubuntu's /usr/bin/clang for <ptrauth.h>); XNU_CLANG_DIR then still wins
 echo "$XNU_CLANG_DIR" > host/clang-dir
 # the iig output of xnu-12377.121 (what Apple's closed iig would generate for the kernel), as the
@@ -231,7 +231,7 @@ xnumake() {
 }
 
 # The GSI's kernel runs on any phone's cores, ARMv8.0's too (a Cortex-A53 or A73): it is made without ARMv8.1's
-# atomics (LSE), each atomic a call of gsi/kernel/gsi_atomics.s, which takes the instruction where the processor
+# atomics (LSE), each atomic a call of osfmk/gsi/gsi_atomics.s, which takes the instruction where the processor
 # has it. So are the two libraries linked into it (section 3), compiled with the same flags.
 if [ "${MACHINE_CONFIG:-}" = GSI ]; then
 	export XNU_CPU_FLAGS="${XNU_CPU_FLAGS:-} -march=armv8.2-a+nolse -moutline-atomics"
@@ -296,11 +296,11 @@ if [ "${XNU_WARNINGS:-0}" = 1 ]; then
 		log "no warning in our files (of those this build compiled)"
 	fi
 fi
-# The GSI's kernel is a library, which gsi/host/build.sh links (RC_ProjectName=xnu_libraries among the arguments)
+# The GSI's kernel is a library, which makedefs/link-gsi.sh links (RC_ProjectName=xnu_libraries among the arguments)
 if [ "$MACHINE_CONFIG" = GSI ]; then
 	KF=$XNU_SRC/BUILD/obj/${KERNEL_CONFIG}_${ARCH_CONFIG}_${MACHINE_CONFIG}/lib$OBJECT.a
 	[ -f "$KF" ] || die "no $KF"
-	log "kernel library: $KF ($(wc -c < "$KF" | tr -d ' ') bytes); next: gsi/host/build.sh"
+	log "kernel library: $KF ($(wc -c < "$KF" | tr -d ' ') bytes); next: makedefs/link-gsi.sh"
 	exit 0
 fi
 KF=$XNU_SRC/BUILD/obj/$OBJECT

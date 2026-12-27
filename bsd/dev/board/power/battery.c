@@ -314,7 +314,7 @@ battery_tell_ios(const struct loader_battery *sample)
 	{
 		uint64_t now_ns;
 
-		/* (a line a look, beside the thermal ones: userland/darwin/tools/frames.py shows what the battery did in each phase) */
+		/* (a line a look, beside the thermal ones: frames.py shows what the battery did in each phase) */
 		absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
 		darwin_tl("tl: b at %llu shown %d mv %d ma %d c %d external %d\n", now_ns / 1000, battery_shown_tenths, mv,
 		    -ma, battery_plausible_c(sample->temperature_c), external);

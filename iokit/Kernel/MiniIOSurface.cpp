@@ -791,7 +791,7 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 	}
 	/*
 	 * The same with alpha in a plane of its own: what CoreAnimation makes the screen's own
-	 * surfaces of once it draws with a GPU's renderer (OpenGL ES, userland/src/eagl.c) instead
+	 * surfaces of once it draws with a GPU's renderer (OpenGL ES, eagl.c) instead
 	 * of its software one. One plane of BGRA here too; the framebuffer shows nothing else.
 	 */
 	if (format == 'b3a8') {

@@ -290,7 +290,7 @@
 		//                              // interrupts to (the intc node's reg plus 0x40); 0x17a10040 if not said
 	// };
 
-	// What Darwin's interface is told of the screen (userland/components/statusbar/inject_statusbar.c). Only for a phone whose
+	// What Darwin's interface is told of the screen (inject_statusbar.c). Only for a phone whose
 	// front camera is a hole at the top left, where the status bar's clock would be drawn.
 	// screen {
 		// statusbar-leading-shift = <24>; // points (not pixels) the status bar's leading items move right
@@ -316,7 +316,7 @@
 		// header-version = <1>;        // the Android boot image header its bootloader takes (default 1)
 	// };
 
-	// How tools/bench and userland/darwin/tools/boot26.py (--board NAME) start this phone. Optional; when it is there, all three keys are.
+	// How tools/bench and boot26.py (--board NAME) start this phone. Optional; when it is there, all three keys are.
 	// boot {
 		// fastboot-product = "codename"; // what `fastboot getvar product` must answer: the tool refuses any other phone
 		// cpus = <8>;                  // how many cores the kernel is given

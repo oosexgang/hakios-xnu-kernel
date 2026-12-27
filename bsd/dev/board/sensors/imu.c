@@ -32,7 +32,7 @@
  *              not any more once the chip stops answering) and hw.sensors.accel (milli-g, "x y z" on Darwin's
  *              axes). While it is followed, hw.sensors.hid says 1: backboardd's library then gives the
  *              orientation to Darwin's HID event system, as an iPhone's always-on processor does
- *              (userland/userland/src/hid_orientation.h; after the idea of the OnePlus Nord 2 port's piece 0761).
+ *              (hid_orientation.h; after the idea of the OnePlus Nord 2 port's piece 0761).
  *
  *   orientation_hid=0  the orientation is followed and said all the same, but Darwin is not given it:
  *              hw.sensors.hid stays 0, backboardd's library makes no orientation service, and only the log
@@ -49,7 +49,7 @@
  * The samples for Darwin's motion stack (CoreMotion, through locationd): while hw.sensors.hid says 1, and unless
  * the boot-arg above keeps them, hw.sensors.motion says 1 too, and backboardd's library gives each sample of
  * hw.sensors.sample (its number, the time it was read and the three milli-g, read together) to the HID event system
- * as an accelerometer event (userland/userland/src/hid_motion.h; after the idea of the OnePlus Nord 2 port's piece
+ * as an accelerometer event (hid_motion.h; after the idea of the OnePlus Nord 2 port's piece
  * 0760). As often as this file reads the chip and no more: about 10 times a second (POLL_MS), where an iPhone's
  * motion stack is used to fifty or a hundred. Each read is some 135 bits on a bus driven by hand at 100 kHz, about
  * 1.4 ms of a core spun (i2c_gpio.h): 1.4 % of a core at 10 a second, 7 % at 50, 14 % at 100, for as long as the
@@ -66,7 +66,7 @@
  * turned back, sensor_axes_core.h: sensor_gyro_mount()) and into milli-rad/s, and put out with the accelerometer's
  * sample under the same lock: hw.sensors.sample says "NUMBER TIME X Y Z GX GY GZ" for a read that has the
  * gyroscope's rates, "NUMBER TIME X Y Z" as before for one that has not (a reader of the five reads what it read).
- * backboardd's library sends them from a gyroscope service of their own (userland/userland/src/hid_gyro.h).
+ * backboardd's library sends them from a gyroscope service of their own (hid_gyro.h).
  *
  * What it costs: the bus time is no more than before -- this file has always read the twelve bytes in one go, the
  * gyroscope's six with the accelerometer's (a read of the accelerometer's six alone, from OUTX_L_A, would be some 81
@@ -769,14 +769,14 @@ SYSCTL_UINT(_hw_sensors, OID_AUTO, samples, CTLFLAG_RD | CTLFLAG_LOCKED, __DEVOL
     "accelerometer samples read");
 /*
  * The latest sample with its number and the time it was read, the five together: what backboardd's library gives
- * Darwin's motion stack (userland/userland/src/hid_motion.h), which must not take one sample twice nor date it by
+ * Darwin's motion stack (hid_motion.h), which must not take one sample twice nor date it by
  * when it happened to look. "0 0 0 0 0" until the first is read.
  */
 SYSCTL_PROC(_hw_sensors, OID_AUTO, sample, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_sample, "A",
     "the latest sample: its number, the time it was read (mach_absolute_time), x y z in milli-g on Darwin's axes, "
     "and the gyroscope's x y z in milli-rad/s when it has them");
 /*
- * Whether backboardd's library is to give the orientation to Darwin (userland/userland/src/hid_orientation.h): 1 from
+ * Whether backboardd's library is to give the orientation to Darwin (hid_orientation.h): 1 from
  * the moment the orientation is followed until the reading stops -- the chip lost, the run's end -- and never with
  * orientation_hid=0. The library looks at it before it makes its service and at every look after, and lets the service
  * fall silent when it goes back to 0: what it said last stands, as on a phone whose sensor has gone quiet.

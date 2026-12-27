@@ -6,7 +6,7 @@
  * The modem ("MPSS", Android's "modem") is a Hexagon of its own inside the SoC, exactly as the
  * Wi-Fi's and the audio's are (bsd/dev/board/net/wifi.c, bsd/dev/board/soc/adsp.c): it stays in reset until somebody
  * loads its signed image -- modem.mdt and modem.b00 to modem.b29 from /vendor/firmware_mnt/image
- * of its Android, 85 MB, in the system image under /fw (MODEM=1 SYSTEM=1 userland/build.sh, from
+ * of its Android, 85 MB, in the system image under /fw (the system image's build, from
  * fw-modem/) -- into the 246 MB reserved for it and asks TrustZone to authenticate and start it.
  * From there everything is conversation through the shared memory: SMP2P for "up", "given up",
  * "stopped"; GLINK for channels; QRTR on the channel "IPCRTR" for the modem's services, which

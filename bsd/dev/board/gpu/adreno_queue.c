@@ -311,7 +311,7 @@ darwin_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
  * of the SoC, the loader's too, without a word. So every register of the 3D core touched after the steps is touched
  * only once this has said yes; the first no is said, with what the GMU and the core's power switch say, and the GPU is
  * then given nothing more (adreno_is.core_lost; nor is it looked at or halted when it is given back). It is a guard, not the
- * cause of the runs that stop dead on a submission never seen done (userland/darwin/tools/gpuhang.py): one did, at 550 MHz,
+ * cause of the runs that stop dead on a submission never seen done (gpuhang.py): one did, at 550 MHz,
  * with it in place and never having said no.
  */
 
