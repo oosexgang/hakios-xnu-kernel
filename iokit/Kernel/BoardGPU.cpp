@@ -515,6 +515,16 @@ gpuMakeMemory(uint64_t size)
 			break;
 		}
 	}
+#if DARWIN_GSI
+	/*
+	 * Here a mapping is one mmap() of Linux's a page, made and taken away again only to zero and clean: 1024 of each
+	 * for 4 MB, in every new buffer. The pages wired come zero-filled; they are cleaned out of the cache where the
+	 * machine's memory is mapped already.
+	 */
+	if (memory != NULL) {
+		pushPhysical(memory, 0, size);
+	}
+#else
 	if (memory != NULL) {
 		IOMemoryMap * passing = memory->map(kIOMapAnywhere | kIOMapDefaultCache);
 		if (passing != NULL) {
@@ -523,6 +533,7 @@ gpuMakeMemory(uint64_t size)
 			passing->release();
 		}
 	}
+#endif
 	return memory;
 }
 
@@ -1535,6 +1546,21 @@ DarwinGPUUserClient::gemNew(struct msm_gem_new * request)
 	if (size == 0 || size > GPU_BUFFER_MAX) {
 		return kIOReturnBadArgument;
 	}
+#if DARWIN_GSI
+	/*
+	 * Sizes in classes an eighth of a power of two apart, so that a buffer kept serves a size a little different: an
+	 * animation asks for sizes that change from frame to frame, and a new buffer is 7 to 16 ms here (POCO X5 Pro).
+	 * At most an eighth more memory; the caller never sees past what it asked for.
+	 */
+	if (size > (128u << 10)) {
+		const uint64_t step = (1ull << (63 - __builtin_clzll(size))) >> 3;
+		const uint64_t fits = round_page_64((size + step - 1) & ~(step - 1));
+
+		if (fits <= GPU_BUFFER_MAX) {
+			size = fits;
+		}
+	}
+#endif
 	/* one kept of this size and kind, if there is one (the one kept last: likeliest still in the caches' way) */
 	IOLockLock(gGPULock);
 	if (fClosed) {

@@ -120,6 +120,14 @@ struct gsi_display {
 	 */
 	volatile uint32_t backlight;
 	volatile uint32_t backlight_seq;
+	/*
+	 * One of the panel's refreshes, in the host's counter (cntvct_el0), and their period in its ticks, as Android's
+	 * Choreographer says them (darwin-sfshow, then the launcher); 0 while not known. The kernel times the window
+	 * server's vsync by them: a timer of its own at the panel's rate drifts against the panel, and frames are then
+	 * shown twice or not at all.
+	 */
+	volatile uint64_t vsync_at;
+	volatile uint32_t vsync_ticks;
 };
 
 #endif /* _GSI_BOOT_H_ */

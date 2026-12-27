@@ -543,7 +543,10 @@ MiniIOSurfaceSetScanout(uint32_t width, uint32_t height)
 		 */
 		const uint32_t row = gsi_display_row();
 		const vm_size_t rows = row != 0 && row > ((width * 4 + 255) & ~255u) ? row : ((width * 4 + 255) & ~255u);
-		const vm_size_t piece = row != 0 ? PAGE_SIZE + round_page(rows * (vm_size_t) height + 65536) : bytes;
+		/* (64 rows and 256 KB to spare: CoreAnimation asks for more than the rows take -- 10649600 bytes for 1080x2400
+		 * on rows of 4352 -- and with 65536 to spare no piece was large enough, every frame at that size copied by the
+		 * processors) */
+		const vm_size_t piece = row != 0 ? PAGE_SIZE + round_page(rows * (vm_size_t) (height + 64) + 262144) : bytes;
 		uint64_t at = 0;
 
 		for (unsigned i = 0; kernel != NULL && i < SCANOUT_SLOTS; i++) {

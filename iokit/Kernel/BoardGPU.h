@@ -94,9 +94,15 @@ struct gpu_kept {
 	uint64_t                        address, size, since;
 	uint32_t                        flags;
 };
+#if DARWIN_GSI                                  /* (a new buffer costs more here: more of them kept, longer) */
+#define GPU_KEPT                192
+#define GPU_KEPT_BYTES          (288ull << 20)
+#define GPU_KEPT_SECONDS        180
+#else
 #define GPU_KEPT                96
 #define GPU_KEPT_BYTES          (192ull << 20)
 #define GPU_KEPT_SECONDS        60              /* a buffer not asked for again in so long is let go */
+#endif
 #define GPU_PROMISES            4               /* surfaces a client may have promised to draw into at a time (kDarwinPromise) */
 #define GPU_KEEP_FROM           (16u << 10)     /* bytes: smaller ones are not worth it */
 

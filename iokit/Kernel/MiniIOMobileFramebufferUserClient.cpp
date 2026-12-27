@@ -4,6 +4,12 @@
  * of each refresh, on time and told how late.
  */
 #include "MiniIOMobileFramebuffer.h"
+#if DARWIN_GSI
+#include <pexpert/pexpert.h>
+extern "C" bool gsi_display_vsync(uint64_t *at, uint64_t *period);
+static TUNABLE(bool, gsi_vsync_lock, "vsync_lock", true);
+static TUNABLE(uint32_t, gsi_vsync_shift, "vsync_shift", 0);
+#endif
 
 /* darwin: once user space owns the console the kernel's IOLog reaches no log we can read: say it in the loader's */
 #define IOLog(...) darwin_tl(__VA_ARGS__)
@@ -72,7 +78,12 @@ IOMobileFramebufferUserClient::start(IOService * provider)
 		return false;
 	}
 	fLock = IOLockAlloc();
+#if DARWIN_GSI
+	fVSyncCall = thread_call_allocate_with_priority(&IOMobileFramebufferUserClient::vsyncFired, this,
+	    THREAD_CALL_PRIORITY_KERNEL_HIGH);
+#else
 	fVSyncCall = thread_call_allocate(&IOMobileFramebufferUserClient::vsyncFired, this);
+#endif
 	return fLock != NULL && fVSyncCall != NULL;
 }
 
@@ -179,6 +190,31 @@ IOMobileFramebufferUserClient::armVSync(void)
 			return;
 		}
 	}
+#if DARWIN_GSI
+	uint64_t at;
+
+	/*
+	 * Android shows the frames, on a panel whose refreshes it knows: the vsync at them, not at a timer's own rate,
+	 * which would drift against the panel's. Not coalesced with other timers: a millisecond late is an eighth of a
+	 * frame. (Measured on the POCO X5 Pro: no difference in frames a second or in their evenness against the timer,
+	 * whose drift there is small. boot-arg vsync_lock=0: the timer, as before; vsync_shift=us: so long after the
+	 * panel's)
+	 */
+	if (gsi_vsync_lock && gsi_display_vsync(&at, &period)) {
+		uint64_t after = now + usToAbs(500);
+
+		at += usToAbs(gsi_vsync_shift);
+		if (fVSyncTime != 0 && after < fVSyncTime + period / 2) {
+			after = fVSyncTime + period / 2;
+		}
+		if (at > after) {
+			at -= ((at - after) / period + 1) * period;
+		}
+		fVSyncTime = at + ((after - at) / period + 1) * period;
+		thread_call_enter_delayed_with_leeway(fVSyncCall, NULL, fVSyncTime, 0, THREAD_CALL_DELAY_SYS_CRITICAL);
+		return;
+	}
+#endif
 	nanoseconds_to_absolutetime(NSEC_PER_SEC / refreshHz(), &period);
 	fVSyncTime += period;
 	if (fVSyncTime <= now || fVSyncTime > now + 2 * period) {
