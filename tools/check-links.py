@@ -5,8 +5,7 @@ here, not by the one it gets in the kernel's tree (bsd/dev/board/thermal.c), whi
 a line that speaks of the tree may say both. And every #include by a relative path ("../../bsd/dev/board/power/thermal_core.h")
 in a source that is built where it is kept, not in the kernel's tree, finds its file. Part of `make lint`.
 
-The first generation's documents (userland/) describe a workspace that is not this
-repository's layout and are left out. A document that has to name paths that no longer exist puts them
+A document that has to name paths that no longer exist puts them
 between `<!-- paths of the old layout -->` and `<!-- end -->`; links are checked there all the same.
 """
 import fnmatch
@@ -18,7 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import files  # noqa: E402  (the repository's files: git's list, or a release's)
 
 ROOT = Path(__file__).resolve().parents[1]
-LEGACY = ('userland/README.md', 'userland/userland/', 'userland/tools/')
 
 
 def made_here():
@@ -34,7 +32,7 @@ def made(target, outputs):
     return any(fnmatch.fnmatchcase(target, p) or target.startswith(p + '/') for p in outputs)
 LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)\)')
 # a path in backticks: starts at one of the repository's top-level directories and names a file or a directory
-TOP = ('arcturus', 'boot', 'gsi', 'devices', 'makedefs', 'SETUP', 'tests', 'tools', 'doc', 'userland', 'libsyscall', 'pexpert/boards', 'docs',
+TOP = ('gpu', 'boot', 'devices', 'makedefs', 'SETUP', 'tests', 'tools', 'doc', 'pexpert/boards', 'docs',
        # (of the kernel's, the directories that have nothing of Apple's in them)
        'bsd/dev/board/[a-z]+', 'bsd/sys/board', 'bsd/miscfs/apfs', 'bsd/miscfs/ramfs', 'osfmk/minicrypto', 'libkern/amfi')
 PATH = re.compile(r'`((?:' + '|'.join(TOP) + r')/[A-Za-z0-9_./-]+)`')
@@ -73,7 +71,7 @@ def includes(mapped):
     file may be Apple's, and the kernel's build says so; nothing here builds an Android program without the NDK"""
     kernel = [repo + '/' for repo, _ in mapped] + [name + '/' for name in same_path()]
     for name in files.listed(['*.c', '*.h', '*.cpp', '*.hpp', '*.m', '*.mm', '*.S'], root=ROOT):
-        if name.startswith(LEGACY) or name.startswith(tuple(kernel)):
+        if name.startswith(tuple(kernel)):
             continue
         for number, line in enumerate((ROOT / name).read_text(errors='replace').split('\n'), 1):
             found = INCLUDE.match(line)
@@ -87,13 +85,11 @@ def main():
     documents = files.listed(['*.md'], root=ROOT)
     outputs = made_here()
     for name in documents:
-        if name.startswith(LEGACY):
-            continue
         path = ROOT / name
         text = path.read_text()
         past = False
         for number, line in enumerate(text.split('\n'), 1):
-            # between these two marks a document names paths that are gone on purpose (doc/building/migrating.md)
+            # between these two marks a document names paths that are gone on purpose
             if '<!-- paths of the old layout -->' in line:
                 past = True
             elif '<!-- end -->' in line:
@@ -111,19 +107,15 @@ def main():
                 # placeholders (NAME, SOC, …) and globs are not paths
                 if re.search(r'NAME|SOC|[*…]|\.\.\.', target):
                     continue
-                # (from the repository's top, or from the document's own directory: userland/arcturus/README.md names userland/arcturus/'s
-                # files as userland/arcturus/ itself does, tools/ and tests/ of its own)
-                # (or from the top of the component the document is in: userland/components/metal/docs/air.md names tools/air/ as
-                # userland/components/metal's scripts are run, from userland/components/metal)
-                parts = Path(name).parts
-                component = ROOT / Path(*parts[:3]) if len(parts) > 3 and parts[:2] == ('userland', 'components') else None
+                # (from the repository's top, or from the document's own directory: gpu/README.md names gpu/'s
+                # files as gpu/ itself does, tools/ and tests/ of its own)
                 if not (ROOT / target.rstrip('/.')).exists() and not (path.parent / target.rstrip('/.')).exists() and \
-                        not (component and (component / target.rstrip('/.')).exists()) and not made(target, outputs):
+                        not made(target, outputs):
                     problems.append(f'{name}:{number}: `{target}` is not in the repository')
     for problem in problems:
         print(problem, file=sys.stderr)
     if not problems:
-        print(f'check-links: {len([f for f in documents if not f.startswith(LEGACY)])} documents, ok')
+        print(f'check-links: {len(documents)} documents, ok')
     return 1 if problems else 0
 
 

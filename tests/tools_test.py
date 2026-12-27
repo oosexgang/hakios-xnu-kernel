@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """The repository's own checks, checked: tools/check-links.py finds a link and a path that lead nowhere
-and nothing else, tools/components.py finds a pin that the fetching script no longer has, tools/translations.py
-a translation that names no original or no commit, and how far one is behind."""
+and nothing else, tools/check-patches.py a hunk that does not count its lines."""
 import contextlib
 import importlib.util
 import io
@@ -114,117 +113,6 @@ class Links(Sandbox):
         code, _, complained = self.run_tool(self.links)
         self.assertEqual(code, 1)
         self.assertEqual(complained, 'README.md:1: `bsd/dev/board/thermal.c` is `bsd/dev/board/power/thermal.c` in the repository\n')
-
-    def test_the_first_generation_is_left_out(self):
-        self.write('userland/README.md', '[gone](nowhere.md) `tools/gone.py`\n')
-        self.write('README.md', 'x\n')
-        code, said, _ = self.run_tool(self.links)
-        self.assertEqual(code, 0)
-        self.assertIn('2 documents, ok', said)        # (README.md and docs/guide.md: not the one under userland/)
-
-
-class Translations(Sandbox):
-    def setUp(self):
-        super().setUp()
-        self.translations = tool('translations')
-        self.translations.ROOT = self.dir
-        self.write('docs/guide.md', 'A guide.\n')
-        self.commit()
-
-    def commit(self):
-        subprocess.run(['git', '-C', str(self.dir), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x'], check=True)
-        return subprocess.run(['git', '-C', str(self.dir), 'rev-parse', '--short=8', 'HEAD'], capture_output=True, text=True,
-                              check=True).stdout.strip()
-
-    def test_a_translation_is_in_step_until_its_original_changes(self):
-        first = subprocess.run(['git', '-C', str(self.dir), 'rev-parse', '--short=8', 'HEAD'], capture_output=True, text=True).stdout.strip()
-        self.write('docs/guide.zh.md', f'# 指南\n\n> 英文原文：[guide.md](guide.md)，译自提交 {first}。译文如与原文不一致，以原文为准。\n\n指南。\n')
-        self.commit()
-        code, said, complained = self.run_tool(self.translations, ['--check'])
-        self.assertEqual((code, complained), (0, ''))
-        self.assertIn('translations: 1, each with its original and commit', said)
-        code, said, _ = self.run_tool(self.translations, [])
-        self.assertIn(f'docs/guide.md at {first}: in step', said)
-        # the translation's own commits do not count; the original's do
-        self.write('docs/guide.md', 'A guide, longer.\n')
-        self.commit()
-        self.write('docs/guide.md', 'A guide, longer still.\n')
-        self.commit()
-        code, said, _ = self.run_tool(self.translations, [])
-        self.assertIn(f'docs/guide.md at {first}: 2 commits since: git log {first}..HEAD -- docs/guide.md', said)
-        self.assertEqual(self.run_tool(self.translations, ['--check'])[0], 0, 'behind is said, not refused')
-
-    def test_a_header_that_is_missing_or_wrong_is_refused_with_the_reason(self):
-        self.write('docs/a.zh.md', '# 甲\n\n没有说明原文。\n')
-        self.write('docs/b.zh.md', '# 乙\n\n> 英文原文：[gone.md](gone.md)，译自提交 0123abcd。\n')
-        self.write('docs/c.zh.md', '# 丙\n\n> 英文原文：[guide.md](guide.md)，译自提交 0123abcd。\n')
-        code, _, complained = self.run_tool(self.translations, ['--check'])
-        self.assertEqual(code, 1)
-        self.assertIn('docs/a.zh.md: no "> 英文原文：', complained)
-        self.assertIn('docs/b.zh.md: its original docs/gone.md is not there', complained)
-        self.assertIn('docs/c.zh.md: 0123abcd is not a commit of this repository', complained)
-
-    def test_a_commit_that_a_rebase_left_behind_is_refused(self):
-        run = lambda *a: subprocess.run(['git', '-C', str(self.dir), '-c', 'user.name=t', '-c', 'user.email=t@t', *a],
-                                        check=True, capture_output=True, text=True).stdout.strip()
-        base = run('rev-parse', 'HEAD')
-        run('checkout', '-qb', 'side')
-        self.write('docs/guide.md', 'A guide, on a side branch.\n')
-        side = self.commit()
-        run('checkout', '-q', '-')
-        self.write('docs/guide.zh.md', f'# 指南\n\n> 英文原文：[guide.md](guide.md)，译自提交 {side}。\n')
-        self.commit()
-        code, _, complained = self.run_tool(self.translations, ['--check'])
-        self.assertEqual(code, 1)
-        self.assertIn(f'docs/guide.zh.md: {side} is not in the history of HEAD (a rebase rewrites the commits', complained)
-        code, said, _ = self.run_tool(self.translations, [])
-        self.assertIn('cannot tell here', said)
-        self.assertTrue(base)
-
-
-COMPONENT = '''	thing {
-		what = "a thing";
-		source = "https://example.org/thing.git";
-		pins = "0123456789abcdef";
-		pinned-in = "fetch.sh";
-		used-for = "the workbench";
-		licence = "MIT";
-	};
-'''
-
-
-def manifest(*components):
-    """A components file of these nodes."""
-    return '/ {\n' + ''.join(components) + '};\n'
-
-
-class Components(Sandbox):
-    def setUp(self):
-        super().setUp()
-        self.components = tool('components')
-        self.components.ROOT = self.dir
-        self.components.MANIFEST = self.dir / 'components'
-        self.write('fetch.sh', 'git fetch https://example.org/thing.git 0123456789abcdef\n')
-
-    def problems(self, text):
-        self.write('components', text)
-        return '\n'.join(self.components.check(self.components.load()))
-
-    def test_a_pin_the_script_has_passes(self):
-        self.assertEqual(self.problems(manifest(COMPONENT)), '')
-
-    def test_a_pin_the_script_no_longer_has_is_found(self):
-        self.write('fetch.sh', 'git fetch https://example.org/thing.git fedcba9876543210\n')
-        self.assertIn('thing: fetch.sh does not pin "0123456789abcdef"', self.problems(manifest(COMPONENT)))
-
-    def test_every_pin_is_looked_for(self):
-        self.assertIn('does not pin "a-checksum"',
-                      self.problems(manifest(COMPONENT.replace('"0123456789abcdef";', '"0123456789abcdef", "a-checksum";'))))
-
-    def test_what_is_missing_or_twice_is_said(self):
-        self.assertIn('thing: "licence" is missing', self.problems(manifest(COMPONENT.replace('\t\tlicence = "MIT";\n', ''))))
-        self.assertIn('thing: listed twice', self.problems(manifest(COMPONENT, COMPONENT)))
-        self.assertIn("pinned-in 'gone.sh' is not a file", self.problems(manifest(COMPONENT.replace('fetch.sh', 'gone.sh'))))
 
 
 class Patches(unittest.TestCase):
@@ -362,7 +250,7 @@ class Repository(unittest.TestCase):
 
     def test_the_pictures_are_pictures_and_nothing_else(self):
         pictures = sorted((ROOT / 'doc/assets').glob('*.svg'))
-        self.assertIn('banner.svg', [path.name for path in pictures])
+        self.assertIn('boot-chain.svg', [path.name for path in pictures])
         for path in pictures:
             text = path.read_text().replace('http://www.w3.org/2000/svg', '')
             for unwanted in ('<script', 'href=', '<image', 'http://', 'https://'):
@@ -387,8 +275,7 @@ class Repository(unittest.TestCase):
         # the kernel reads (doc/boot/boot-args.md) or Darwin's side of ours does (its sources say "NAME=")
         defconfig = tool('defconfig')
         documented = set(re.findall(r'(?m)^\| `([^`]+)` \|', (ROOT / 'doc/boot/boot-args.md').read_text()))
-        darwin_side = '\n'.join(p.read_text(errors='replace') for d in ('userland/components', 'userland/userland/src', 'userland/darwin', 'userland/arcturus/metal',
-                                                                          'userland/arcturus/core', 'userland/arcturus/cpu', 'userland/arcturus/adreno')
+        darwin_side = '\n'.join(p.read_text(errors='replace') for d in ('gpu/metal', 'gpu/core', 'gpu/cpu', 'gpu/adreno')
                                 for p in (ROOT / d).rglob('*') if p.suffix in ('.c', '.cpp', '.m', '.h') and p.is_file())
         # (and the loader takes some for itself before the kernel starts: its sources look for "NAME=" too)
         loader_side = '\n'.join(p.read_text(errors='replace') for p in (ROOT / 'boot/loader/src').rglob('*.c'))
@@ -405,8 +292,8 @@ class Repository(unittest.TestCase):
                 self.assertTrue(name in documented or f'{name}=' in darwin_side or f'"{name}="' in loader_side,
                                 f'{path.name}: {name} is read by nothing here')
 
-    def test_this_repository_passes_both(self):
-        for name, arguments in (('check-links', []), ('check-patches', []), ('components', ['check']), ('translations', ['--check'])):
+    def test_this_repository_passes_them(self):
+        for name, arguments in (('check-links', []), ('check-patches', [])):
             done = subprocess.run([str(ROOT / 'tools' / f'{name}.py')] + arguments, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
 

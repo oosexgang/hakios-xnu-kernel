@@ -7,7 +7,6 @@ What can be built, from the least setup to the most.
 | The checks | `make check` | A C compiler, Python 3.12+, git. Optional: `gcc-aarch64-linux-gnu` and `qemu-user` (driver tests as arm64 code), `shellcheck`, `clang` and `lld` (the loader). |
 | The loader | `boot/loader/build.sh` | `clang`, `lld`. |
 | The kernel | `makedefs/build.sh` | Linux or macOS, the host packages below, the iPhoneOS SDK and the device package of the phone it is for. |
-| Darwin images, and a boot | [darwin26-boot.md](../boot/darwin26-boot.md) | Apple's IPSW, the phone, and parts of the team's working tree that are not published yet. |
 
 ## The checks
 
@@ -46,15 +45,14 @@ version), read by each target's own:
 | File | Read by | What it sets |
 |---|---|---|
 | `build.config.arm64` | `makedefs/env.sh` (`makedefs/build.sh` and every kernel tool) | `ARCH_CONFIG=ARM64`, `MACHINE_CONFIG=BCM2837`, `XNU_ARCH=arm64` (no pointer authentication): the kernel is `BUILD/obj/mach.development.bcm2837` |
-| `build.config.darwin27` | `userland/darwin/userland/env.sh` (the image scripts) | `IOS` (the unpacked IPSW, `../ios27`), `WALLPAPER=yellow`, `METAL` |
+| `build.config.darwin27` | `env.sh` (the image scripts) | `IOS` (the unpacked IPSW, `../ios27`), `WALLPAPER=yellow`, `METAL` |
 | `build.config.arm64.llvm` | `makedefs/env.sh` with `BUILD_CONFIG=build.config.arm64.llvm` (`make kernel-check`) | the kernel of `build.config.arm64`, its Mach-O tools LLVM's: `TOOLCHAIN=llvm`, `XNU_CLANG_DIR` the newest `/usr/lib/llvm-N/bin` with `ld64.lld` |
 | `build.config.loader` | `boot/loader/build.sh` (`make loader`) | `LOADER_CC=clang`, `LOADER_TARGET`, `LOADER_LINK=lld-link`, `LOADER_BASE=0xA1000000`, `LOADER_CFLAGS` (a payload reserved elsewhere: `-DPAYLOAD_BASE=`, `-DPAYLOAD_MAX_SIZE=`) |
 | `build.config.qemu` | `tools/qemu-kernel.sh`, `tests/loader_boot_test.sh` | `QEMU`, `QEMU_CPU=cortex-a76`, `QEMU_MEMORY=6G`, `QEMU_ACCEL`, `QEMU_GIC=3`, `QEMU_FIRMWARE` (else the first of `QEMU_FIRMWARE_PLACES`) |
 | `build.config.bench` | `tools/bench` | `BENCH_BOARD`, `BENCH_SECS=180`, `BENCH_FOLLOW=10` |
-| `build.config.release` | `tools/release.sh` | `RELEASE_NAME=darwin-kernel`, `RELEASE_DIR=build/release`, `RELEASE_GZIP_LEVEL=9` |
 
 A value given in the environment is kept (`KERNEL_CONFIG=RELEASE makedefs/build.sh`, `WALLPAPER=blue
-userland/darwin/userland/root26-darwin.sh`, `QEMU_MEMORY=8G tools/qemu-kernel.sh ...`), and `BUILD_CONFIG=FILE`,
+root26-darwin.sh`, `QEMU_MEMORY=8G tools/qemu-kernel.sh ...`), and `BUILD_CONFIG=FILE`,
 `DARWIN_BUILD_CONFIG=FILE`, `LOADER_BUILD_CONFIG=FILE`, `QEMU_BUILD_CONFIG=FILE` or `RELEASE_BUILD_CONFIG=FILE` names
 another file of the top to read instead: a configuration of your own is a file there that reads the one it changes
 (or `build.config.common`) first.
@@ -192,17 +190,17 @@ shell. [qemu.md](../boot/qemu.md) says how to run it by hand, what the machine h
 
 ## Darwin's libraries
 
-`userland/darwin/userland/inj26.sh` builds our libraries for iOS 26/27 into `$OBJ` with the kernel's cross compiler
+`inj26.sh` builds our libraries for iOS 26/27 into `$OBJ` with the kernel's cross compiler
 (`xnu-clang`, which runs the clang the kernel was built with), then takes their PAC instructions out (`pacstrip`)
 and signs them (`ldid`).
 
 | Variable | Default | |
 | --- | --- | --- |
 | `DARWIN_SDK` | `$THEOS/sdks/iPhoneOS16.5.sdk` | The SDK they are built against, as for the kernel. |
-| `DARWIN_LD` | `$THEOS/toolchain/linux/iphone/bin/ld` | cctools' ld64, which links them as arm64e. Without it LLVM's `ld64.lld` links them as arm64 with chained fixups, and their header is then named arm64e: dyld refuses what `ld64.lld` makes of arm64e code ([darwin26-boot.md](../boot/darwin26-boot.md)). |
+| `DARWIN_LD` | `$THEOS/toolchain/linux/iphone/bin/ld` | cctools' ld64, which links them as arm64e. Without it LLVM's `ld64.lld` links them as arm64 with chained fixups, and their header is then named arm64e: dyld refuses what `ld64.lld` makes of arm64e code. |
 | `LDID` | `ldid` on the path, else theos' | For their signatures. |
 
-A file that `pacstrip` refuses stops the build (`pac_strip` in `userland/darwin/userland/env.sh`).
+A file that `pacstrip` refuses stops the build (`pac_strip` in `env.sh`).
 
 ## Wi-Fi
 
@@ -231,9 +229,9 @@ passphrase): neither is ever published.
 | The loader build | Compiles without a warning with the boards of the repository and the tests' stand-in phones, on every push; the parts that are plain C (the payload, the device tree, NVRAM, the memory window, a download's bounds, the system image's place, the partition a write may reach) also run on the host. Its last on-phone run was before its board table was generated and before `uefi-charger` replaced a board's name in its code. |
 | The porting procedure | Its tool and data steps run on a made-up phone in `tests/porting_test.sh`, on every push. Not on a third real phone. |
 | Drivers whose constants became board data | The GPU's profile and blocks, the audio DSP's firmware and memory, the keys, the PMIC arbiter, RPMh and the Wi-Fi radio now come from a device package and `soc/`. The values are the ones the code had and the drivers compile. The keys' driver and the flashlight's also run on the host and under `qemu-aarch64` against a model of the arbiter, on two chips (`tests/buttons_driver_test.c`, `tests/torch_driver_test.c`), the CPU frequency driver against a model of the EPSS block (`tests/cpufreq_driver_test.c`), and the memory vote against a model of the RPMh sequencer (`tests/ddr_driver_test.c`). None has run on a phone since the change. |
-| The full kernel build | Run to the end on Ubuntu 24.04 (2026-11-12, and again on 2026-11-16 from the layout of `arch/`, `bsd/miscfs/` and `userland/components/`) with LLVM 20's tools and no theos, from a tree `makedefs/assemble.sh` made: every file compiled, the ten `syntax-check.sh` cannot check among them, and the kernel linked with nothing undefined (18 MB, the 212 functions of HackiOS' drivers in it), with the two device packages. With `XNU_WARNINGS=1` the files of HackiOS give no warning. LLVM's linker does not lay the kernel out as cctools' does, so this is a check, not a kernel for a phone: with theos' cctools, as the team builds, the build was last run before this restructuring. |
+| The full kernel build | Run to the end on Ubuntu 24.04 (2026-11-12, and again on 2026-11-16) with LLVM 20's tools and no theos, from a tree `makedefs/assemble.sh` made: every file compiled, the ten `syntax-check.sh` cannot check among them, and the kernel linked with nothing undefined (18 MB, the 212 functions of HackiOS' drivers in it), with the two device packages. With `XNU_WARNINGS=1` the files of HackiOS give no warning. LLVM's linker does not lay the kernel out as cctools' does, so this is a check, not a kernel for a phone: with theos' cctools, as the team builds, the build was last run before this restructuring. |
 | A boot | In QEMU, the kernel linked by LLVM's linker from the new layout: `make qemu` (2026-11-16) boots it to its first process, its 34 tests pass (1477 checks), and on one processor and on several. On a phone: not since the restructuring. |
-| Darwin's libraries and small image | `userland/darwin/userland/inj26.sh` (all 19, for 24B119) both with cctools' ld64 and with LLVM's alone, and `root26-darwin.sh` over 27.2's root file system and cryptexes, on 2026-11-16: arm64e, nothing left for `pacstrip` to rewrite. Not loaded on a phone since. |
+| Darwin's libraries and small image | `inj26.sh` (all 19, for 24B119) both with cctools' ld64 and with LLVM's alone, and `root26-darwin.sh` over 27.2's root file system and cryptexes, on 2026-11-16: arm64e, nothing left for `pacstrip` to rewrite. Not loaded on a phone since. |
 | `makedefs/deps/stage1.sh` | Run end to end on Ubuntu 24.04 (2026-11-12): every pinned source fetched at its commit, the macOS 13.3 SDK's checksum matched, `mig`, `migcom`, `tcsh`, `unifdef` and `unzbm` built and run. Not in CI: it fetches several hundred megabytes. |
 
 The first boot after the restructuring is the one to watch. If a driver behaves differently on the phone, compare

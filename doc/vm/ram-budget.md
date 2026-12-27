@@ -71,10 +71,10 @@ and `system.manifest` (mode/uid/gid/symlinks, used by `tools/apfs/mkapfs.py`). R
 - Applications: taken without their media or ML models. `private/var/staged_system_apps` moves into
   `/Applications`. The rest of `private/var` is left out.
 - Fonts: those ≤ 25 MB, plus AppleColorEmoji and PingFang, which are trimmed afterwards
-  (`userland/tools/font_trim.py`).
+  (`font_trim.py`).
 
 `darwin165/fetch.sh` adds the OS cryptex. It leaves out the dyld cache and DriverKit, then adds the dyld
-cache separately without `.symbols`. `userland/userland/build.sh` (system image section) does the rest:
+cache separately without `.symbols`. `build.sh` (system image section) does the rest:
 
 - hard-links the selection into `sysroot`;
 - replaces LaunchDaemons with a link to `/darwin/LaunchDaemons`;
@@ -100,7 +100,7 @@ Measured from `system.apfs` (2,546,769,920 B; `7z l -slt`, "Packed Size" = store
 
 ## 2. Darwin 26 dyld cache, raw and as mkapfs stores it
 
-Method: `userland/darwin/tools/ram-budget/zchunks.py` reproduces `compressed_fork`/`zlib_rsrc` from `mkapfs.py`
+Method: `ram-budget/zchunks.py` reproduces `compressed_fork`/`zlib_rsrc` from `mkapfs.py`
 exactly. It was checked byte-exact against three files in the 16.5 image (SpringBoard
 112048 → 16384, `dyld_shared_cache_arm64.35` 115834880 → 48005120, `.32` 606208 → 159744). It runs as
 16 processes over 4 MB spans: 24 s for 5.2 GB.
@@ -254,7 +254,7 @@ The scenarios B–D at the top subtract the measured savings from A:
 
 ## Reproduce
 
-Run in WSL. Scripts are in `userland/darwin/tools/ram-budget/`; intermediate files go to a directory of your own,
+Run in WSL. Scripts are in `ram-budget/`; intermediate files go to a directory of your own,
 `$RB` below: `ram-budget` in `$XDG_CACHE_HOME` (`~/.cache`), or `RAM_BUDGET_CACHE`, which `cachedir.py` makes
 0700 and prints. They are pickles, which run code as they are read: not in a shared `/tmp`.
 
@@ -266,5 +266,5 @@ python3 .../cache_images.py $RB/dyld26.pkl jobs|apps|broad     # writes $RB/used
 python3 .../rootfs_select.py            # writes $RB/rootfs26.pkl
 python3 .../loctable_trim.py            # needs $RB/rootfs26.pkl
 python3 .../prune_candidates.py         # needs $RB/rootfs26.pkl
-7z l -slt userland/userland/system.apfs > $RB/sys165.slt && python3 .../slt_summary.py $RB/sys165.slt
+7z l -slt system.apfs > $RB/sys165.slt && python3 .../slt_summary.py $RB/sys165.slt
 ```

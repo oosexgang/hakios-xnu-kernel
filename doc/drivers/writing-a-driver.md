@@ -123,7 +123,7 @@ needs it. What each header takes for granted of a chip, for a chip nobody has ru
 6. **Document it**: a comment in the file that names each boot argument as `name=…` (`make docs` puts
    them in [boot-args.md](../boot/boot-args.md)), and a row in [drivers.md](drivers.md). A device node's
    interface in `bsd/sys/board/*.h` that the Darwin side compiles against has a copy in
-   `userland/userland/src/board/`: change both (`make lint` holds what programs see of them to be the same).
+   `board/`: change both (`make lint` holds what programs see of them to be the same).
 7. **On the phone**: level 1 first. Send the log lines with the change, and say in the device
    package's README what was seen ([CONTRIBUTING.md](../../.github/CONTRIBUTING.md)).
 

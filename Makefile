@@ -24,21 +24,14 @@ help:
 	@echo "make verify-kernel  Apple's release + the files of ours + patches assemble and export back unchanged (network)"
 	@echo "make syntax-kernel  compile the kernel files Darwin adds, for syntax and types, with this machine's clang (network)"
 	@echo "make analyze-kernel clang's static analyzer on the files Darwin adds; what it finds, to be judged (network; TREE=DIR)"
-	@echo "make analyze-userland the same analyzer on the Darwin side's libraries and programs (DARWIN_SDK=DIR)"
 	@echo "make logcheck [LOG=FILE]   what a run's log says, part by part (the newest of logs/ unless told)"
 	@echo "make ready [RUNS=\"phone_look phone_bt\"] is everything here that those runs need, before the phone is connected"
 	@echo "make day [RUNS=\"phone_look phone_bt\"]   a day with the phone: each run through tools/bench, logs and a summary in logs/day-*/"
 	@echo "make changed        the tests of what changed since the last commit, run (tools/tests-for.py --changed --run)"
 	@echo "make new-driver NAME=name  a new driver from the guide's example, with its test (tools/new-driver.py)"
-	@echo "make release VERSION=x.y   the sources of a release, checked, in build/release/ (tools/release.sh)"
-	@echo "make package DEVICE=NAME [MODE=auto|open|full]   build product package in out/target/product/NAME/"
-	@echo "make bootimage DEVICE=NAME   build OpenCore EFI + OpenDuet boot.img into out/target/product/NAME/"
-	@echo "make opencore [CMD=\"...\"]   run embedded Darwin OpenCore (boot/opencore)"
-	@echo "make arcturus       build and test arcturus + arcturus-helper"
-	@echo "make clean-out      remove out/target packaging outputs"
+	@echo "make gpu            build and test the GPU driver"
+	@echo "make clean-out      remove out/"
 	@echo "make kernel         build the kernel (makedefs/build.sh; doc/building/building.md says what it needs)"
-	@echo "make gsi            iOS as an Android GSI, a layer at a time (gsi/build.sh; doc/gsi/gsi.md)"
-	@echo "make gsi-check      what each layer of the GSI still needs, all of it at once"
 	@echo "make loader         build the loader (boot/loader/build.sh: clang and lld)"
 	@echo "make kernel-check   compile every file and link the kernel with LLVM's tools, warnings shown (no theos)"
 	@echo "make setup-macos    check the Xcode and Homebrew tools for a native macOS kernel build"
@@ -92,15 +85,6 @@ device:
 phone: device kernel loader
 	tools/image.py build $(if $(DEVICE),--board $(DEVICE)) $(if $(DEFCONFIG),--defconfig $(DEFCONFIG)) $(IMAGE_KERNEL)
 
-# iOS as an Android GSI: LAYERS="kernel image" makes those again, else every layer that is not made yet, then the image
-.PHONY: gsi
-gsi:
-	gsi/build.sh $(LAYERS)
-
-.PHONY: gsi-check
-gsi-check:
-	gsi/build.sh check $(LAYERS)
-
 .PHONY: loader
 loader:
 	boot/loader/build.sh
@@ -137,10 +121,6 @@ changed:
 new-driver:
 	tools/new-driver.py $(NAME)
 
-.PHONY: release
-release:
-	tools/release.sh $(VERSION)
-
 .PHONY: compare
 compare:
 	tools/boards.py compare $(DEVICE) --dts $(DTS)
@@ -166,10 +146,6 @@ syntax-kernel:
 analyze-kernel:
 	makedefs/syntax-check.sh --analyze $(if $(TREE),--tree $(TREE))
 
-.PHONY: analyze-userland
-analyze-userland:
-	tools/analyze-userland.sh
-
 .PHONY: kernel
 kernel:
 	makedefs/build.sh
@@ -192,21 +168,9 @@ qemu:
 	tests/qemu_post_test.sh $(KERNEL)
 	tests/qemu_smp_test.sh $(KERNEL)
 
-DEVICE ?= redwood
-VARIANT ?= userdebug
-MODE ?= auto
-.PHONY: package bootimage opencore arcturus clean-out
-package:
-	tools/package.sh --device $(DEVICE) --variant $(VARIANT) --mode $(MODE) $(if $(DEFCONFIG),--defconfig $(DEFCONFIG))
-
-bootimage:
-	tools/package.sh --device $(DEVICE) --variant $(VARIANT) --mode $(MODE) --no-zip $(if $(DEFCONFIG),--defconfig $(DEFCONFIG))
-
-opencore:
-	tools/opencore.sh $(CMD)
-
-arcturus:
-	$(MAKE) -C userland/arcturus check helper-test helper
+.PHONY: gpu clean-out
+gpu:
+	$(MAKE) -C gpu check helper-test helper
 
 clean-out:
 	rm -rf out

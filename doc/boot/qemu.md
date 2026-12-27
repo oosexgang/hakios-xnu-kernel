@@ -230,4 +230,3 @@ one, where nothing is sent to another processor: threads and the lock all the sa
 
 A Darwin user space: launchd, dyld and the rest are Apple's and are not here. With an IPSW and the
 team's tools the Darwin 16.5 generation ran in QEMU; the current Darwin 26
-and 27 images are made for phones ([darwin27-ubuntu.ru.md](darwin27-ubuntu.ru.md)).

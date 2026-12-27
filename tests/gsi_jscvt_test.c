@@ -1,5 +1,5 @@
 /*
- * The trampoline the kernel puts in place of FJCVTZS (ARMv8.3's JSCVT) on a core without it (gsi/kernel/gsi_lse.h,
+ * The trampoline the kernel puts in place of FJCVTZS (ARMv8.3's JSCVT) on a core without it (osfmk/gsi/gsi_lse.h,
  * gsi_lse_jscvt()). Built for aarch64 and run under qemu-aarch64 twice: with -cpu cortex-a53, an ARMv8.0 core, where
  * the trampoline must run without a trap (a SIGILL fails the test); and with -cpu max, where the processor also runs
  * FJCVTZS itself. Both against a model written from the architecture's FPToFixedJS with C's doubles (trunc and fmod,
@@ -23,7 +23,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "../gsi/kernel/gsi_lse.h"
+#include "../osfmk/gsi/gsi_lse.h"
 
 #ifndef HWCAP_JSCVT
 #define HWCAP_JSCVT     (1 << 13)

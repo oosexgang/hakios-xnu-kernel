@@ -12,8 +12,8 @@
 #   bench screenshot [F]   the phone's screen as a PNG (default logs/screen.png); during a run too
 #   bench recording [F]    the screen recording the last run made (rec_secs=N), as a video
 #   bench sound [F]        the sound the last run recorded (rec_sound=N), as a WAV file
-#   bench out [F]          what the last run wrote into /dev/darwin-out (out_mb=N, userland/init/to_bench.c), raw
-#                       (default logs/out.raw; userland/darwin/tools/bench-out.py makes files of it)
+#   bench out [F]          what the last run wrote into /dev/darwin-out (out_mb=N, to_bench.c), raw
+#                       (default logs/out.raw; bench-out.py makes files of it)
 #   bench stop             end the run in progress (the kernel returns as when its time is up)
 #   bench selftest         only the kernel-to-loader return path
 #   bench hang             make the loader hang on purpose: tests the watchdog
@@ -42,7 +42,7 @@
 #                iPhone's DeviceTree.bin or a blob mkidentity.py --blob made (default firmware/NAME/identity.bin when it is
 #                there); for a loader built without one, as an image's is (doc/building/images.md)
 #   BENCH_RAMDISK   the small image sent with the kernel, mounted on /darwin (default $IOS/root26-darwin.apfs, the one
-#                userland/darwin/userland/root26-darwin.sh writes, else $IOS/root.apfs; none: none)
+#                root26-darwin.sh writes, else $IOS/root.apfs; none: none)
 #   IOS          the extracted IPSW and the images made from it (default: ios27 beside the repository)
 #   BENCH_HOME=fastboot   after a hang, keep the phone in its bootloader instead of Android: the next run
 #                starts at once. BENCH_REBOOT_AFTER=1: back to Android when a run is over (it charges there)

@@ -117,7 +117,7 @@ class Checkout(unittest.TestCase):
         self.assertEqual(found['loader'][0], 'MISSING')
         self.assertIn('boot/loader/build.sh (make loader)', found['loader'][1])
         self.assertEqual(found['small image'][0], 'MISSING')
-        self.assertIn('ios/root26-darwin.apfs: userland/darwin/userland/root26-darwin.sh', found['small image'][1])
+        self.assertIn('ios/root26-darwin.apfs: a small image of your own', found['small image'][1])
         self.assertEqual(found['identity'][0], 'ok', 'the one given with each run is there')
         (self.dir / 'firmware/zeta/identity.bin').unlink()
         self.assertNotIn('identity', self.lines(), 'none given, and no loader to say whether it has one: nothing said')
@@ -221,10 +221,10 @@ class Checkout(unittest.TestCase):
         state, text = found['phone_bt: bt firmware']
         self.assertEqual(state, 'NOTE', 'the run goes, and does less')
         self.assertIn('no patch.tlv, conf.bin in', text)
-        (self.dir / 'userland/fw-bt').mkdir(parents=True)
-        (self.dir / 'userland/fw-bt/patch.tlv').write_bytes(b'p')
+        (self.dir / 'firmware/bt').mkdir(parents=True)
+        (self.dir / 'firmware/bt/patch.tlv').write_bytes(b'p')
         self.assertIn('no conf.bin in', self.lines('phone_bt')['phone_bt: bt firmware'][1])
-        (self.dir / 'userland/fw-bt/conf.bin').write_bytes(b'c')
+        (self.dir / 'firmware/bt/conf.bin').write_bytes(b'c')
         self.assertEqual(self.lines('phone_bt')['phone_bt: bt firmware'][0], 'ok')
         self.assertNotIn('phone_rom: bt firmware', self.lines('phone_rom'), 'bt_fw=0 sends none')
 

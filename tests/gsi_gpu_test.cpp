@@ -1,6 +1,6 @@
 /*
- * The GPU's user clients of the GSI: DarwinMali (gsi/iokit/GsiMali.cpp) with the kernel's side of the phone's Mali under it
- * (gsi/drivers/gsi_mali.c), and the clients of reims-vgpu's Metal (gsi/iokit/GsiGpu.cpp), compiled as they are over the
+ * The GPU's user clients of the GSI: DarwinMali (iokit/Kernel/GsiMali.cpp) with the kernel's side of the phone's Mali under it
+ * (bsd/dev/gsi/gsi_mali.c), and the clients of reims-vgpu's Metal (iokit/Kernel/GsiGpu.cpp), compiled as they are over the
  * stand-in for IOKit (fakeiokit/). The test is the programs, the surfaces, and darwin-gpud behind its channels: it holds a job to
  * the memory it was given until the job is done, and has no more channels than the kernel gets.
  *
@@ -988,7 +988,7 @@ written_surfaces(void)
 	MiniIOSurfaceDrop(b);
 }
 
-/* Arcturus Engine over the phone's Vulkan: its clients alone, whose surfaces the display waits for too */
+/* GPU driver over the phone's Vulkan: its clients alone, whose surfaces the display waits for too */
 static void
 vulkan_clients(void)
 {

@@ -25,11 +25,9 @@ our files. There are none now: keep it so.
 | A change to one of Apple's files | An assembled tree, then `makedefs/export.sh` | Never edit `makedefs/patches/*.patch` by hand: `makedefs/verify.sh` rejects it. |
 | A boot argument | A comment naming it as `name=…` beside its read | `make docs` |
 | The loader | `boot/loader/loader.c`, `boot/loader/src/` | `boot/loader/build.sh`; boards come from the board files, not from code. |
-| A library inserted into a Darwin process | `userland/darwin/userland/` | - |
 
 [doc/architecture.md](../doc/architecture.md) explains the split; [makedefs/README.md](../makedefs/README.md)
 has the two ways of working on the kernel. If you have a branch or a patch from before the
-restructuring: [doc/building/migrating.md](../doc/building/migrating.md).
 
 ## Rules that keep the project portable
 

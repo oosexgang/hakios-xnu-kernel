@@ -14,15 +14,15 @@ tools/setup-ubuntu.sh --check                 # всё ли стоит на ма
 make kernel && make loader                      # ядро и загрузчик
 ```
 
-Прошивки телефона кладутся в `userland/fw-*/`, по одной папке на часть (их нет и не будет в репозитории,
-`.gitignore` их не пропустит): см. `userland/README.md`. Для Bluetooth, из корня рабочей копии:
+Прошивки телефона кладутся в `firmware/`, по одной папке на часть (их нет и не будет в репозитории,
+`.gitignore` их не пропустит). Для Bluetooth, из корня рабочей копии:
 
 ```sh
-adb pull /vendor/bt_firmware/image/ userland/fw-bt/    # msbtfw*.mbn или .tlv и msnv*.bin
+adb pull /vendor/bt_firmware/image/ firmware/bt/    # msbtfw*.mbn или .tlv и msnv*.bin
 ```
 
 В `board.dts` телефона в разделе `bluetooth { }` укажите `rampatch` и `nvm` — имена этих файлов. Потом соберите малый
-образ, как обычно (`userland/userland/build.sh` напишет, какие прошивки вошли), и:
+образ, как обычно (`build.sh` напишет, какие прошивки вошли), и:
 
 Перед тем как подключать телефон, проверьте, что всё на месте:
 

@@ -41,7 +41,7 @@ left in a comment.
 ## 4. The UEFI (2)
 
 Port Mu-Silicium to the phone, put its three files into `firmware/MIDO/uefi/` (`SILICIUM_UEFI.fd`, `BootShim.bin`,
-`device-tree.dtb`: [firmware/README.md](../../firmware/README.md)) and its address into the board file
+`device-tree.dtb`) and its address into the board file
 (`uefi { fd-base; fd-size; }`). Then:
 
 ```sh
@@ -80,7 +80,7 @@ yourself: `tools/qemu-kernel.sh --interactive --ramdisk root.img --boot-args rd=
 
 ## 7. The first boot (4)
 
-The system image built by `userland/darwin/tools/` ([darwin26-boot.md](../boot/darwin26-boot.md)), sent once:
+A system image made from your own files, sent once:
 
 ```sh
 tools/bench ramdisk

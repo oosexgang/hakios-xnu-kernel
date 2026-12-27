@@ -7,7 +7,7 @@ usage: mkidentity.py DeviceTree.<board>.im4p|.bin > identity.h
                                                     boot/loader/src/identity_given.c): for a loader built with the
                                                     placeholder, as an image that is passed around has, given at boot
 
-The input is Firmware/all_flash/DeviceTree.<board>.im4p of the IPSW as it is (userland/darwin/tools/aea.py get IPSW
+The input is Firmware/all_flash/DeviceTree.<board>.im4p of the IPSW as it is (aea.py get IPSW
 MEMBER OUT fetches one member), or the device tree already taken out of it. An IM4P is unwrapped here: its
 DER sequence's payload, decompressed when it is LZFSE ("bvx2", through the LZFSE library aea.py uses:
 liblzfse1, or LZFSE_LIB=PATH).

@@ -32,7 +32,7 @@ What never goes into an image that is published: Apple's data. Which iPhone Darw
 is taken from an IPSW; a loader built with it (identity.h), or a payload carrying it, is for its builder's own phone.
 `publish` refuses both, and the system image (bench ramdisk) is never part of an image. Whoever boots a published
 image gives it the identity of their own IPSW: `personalize --identity DeviceTree.bin` (the device tree
-userland/darwin/tools/unpack.sh leaves beside the IPSW, or a blob mkidentity.py --blob made), which the loader takes from the
+unpack.sh leaves beside the IPSW, or a blob mkidentity.py --blob made), which the loader takes from the
 payload (boot/loader/src/identity_given.c). A phone's UEFI build carries its vendor's drivers: boot.img goes into
 a repository only with --with-uefi, which says the repository's owner may publish them.
 """

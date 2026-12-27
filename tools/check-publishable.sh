@@ -52,15 +52,15 @@ scan -HIoE "[A-Za-z0-9._%+-]+@(gmail|qq|163|outlook|hotmail|icloud|me)\\.com" | 
 scan -lIi "cl[a]ude\\|anthrop[i]c" | while read -r f; do echo "tool name: $f"; done | grep . && bad=1
 # the project's name misspelt: it is HackiOS (the code's own names are darwin's). Licences and copyright lines, the
 # changelog of the time it was called otherwise and OpenCore's old copy here keep what they say
-scan -HI "Hak[i]OS" | grep -vE "^\./(LICENSES/|CHANGELOG\.md|boot/opencore/)|Copyright|HakiOS authors|SPDX" | cut -d: -f1 | sort -u |
+scan -HI "Hak[i]OS" | grep -vE "^\./(LICENSES/|CHANGELOG\.md)|Copyright|HakiOS authors|SPDX" | cut -d: -f1 | sort -u |
 	while read -r f; do echo "old name: $f"; done | grep . && bad=1
 tr '\0' '\n' < "$list" | grep -i "hak[i]os" | grep -v "^./boot/opencore/" | while read -r f; do echo "old name in path: $f"; done | grep . && bad=1
-# embedded byte arrays (a firmware turned into a header) above 64 rows; the Arcturus library's test fixtures are
-# the bitcode of its own kernels (userland/arcturus/tests/shaders/*.ll, made by userland/arcturus/Makefile), not someone else's;
+# embedded byte arrays (a firmware turned into a header) above 64 rows; the GPU library's test fixtures are
+# the bitcode of its own kernels (gpu/tests/shaders/*.ll, made by gpu/Makefile), not someone else's;
 # gsi/host/font8x16.h is a font's glyphs (Darwin console's, free for any use, its notice at its top)
 for f in $(scan -lIE "0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x"); do
 	n=$(grep -cE "0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x[0-9a-f]{2}, 0x" "$f")
-	case "$f" in ./userland/arcturus/tests/fixtures/*_bc.hpp | ./gsi/host/font8x16.h) continue ;; esac
+	case "$f" in ./gpu/tests/fixtures/*_bc.hpp | ./gsi/host/font8x16.h) continue ;; esac
 	[ "$n" -gt 64 ] && say "byte array ($n rows): $f"
 done
 [ $bad = 0 ] && echo "nothing found"

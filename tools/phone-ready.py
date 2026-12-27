@@ -30,7 +30,7 @@ import defconfig  # noqa: E402  (SETUP/configs)
 
 RUNS = ('phone_first', 'phone_look', 'phone_ufs_check', 'phone_perf', 'phone_metal', 'phone_bt')
 # what the kernel is built from (tools/kernel-view.sh puts them into the tree), and the loader
-KERNEL_SOURCES = ('bsd', 'config', 'EXTERNAL_HEADERS', 'iokit', 'libkern', 'libsyscall', 'makedefs', 'osfmk', 'pexpert/pexpert', 'userland/init')
+KERNEL_SOURCES = ('bsd', 'config', 'EXTERNAL_HEADERS', 'iokit', 'libkern', 'makedefs', 'osfmk', 'pexpert/pexpert')
 LOADER_SOURCES = ('boot/loader/src', 'boot/loader/build.sh')
 PLACEHOLDER = b'darwin-placeholder'     # what a loader built without an iPhone's identity carries (tools/image.py)
 
@@ -159,7 +159,7 @@ def check(name, board, runs, env):
         report.add('ok', 'identity', identity + (' (BENCH_IDENTITY)' if env.get('BENCH_IDENTITY') else ''))
     elif loader:
         report.add('MISSING', 'identity', f'none: the loader was built without one, and there is no {identity}. The '
-                   'DeviceTree.bin userland/darwin/tools/unpack.sh leaves beside your IPSW, put there or named by BENCH_IDENTITY')
+                   'DeviceTree.bin unpack.sh leaves beside your IPSW, put there or named by BENCH_IDENTITY')
 
     # the small image every run sends with the kernel, and the system image tools/bench ramdisk sends once
     ramdisk = env.get('BENCH_RAMDISK')
@@ -169,7 +169,7 @@ def check(name, board, runs, env):
         small = Path(ramdisk) if ramdisk else next((p for p in (ios / 'root26-darwin.apfs', ios / 'root.apfs')
                                                      if p.is_file()), ios / 'root26-darwin.apfs')
         report.add('ok' if small.is_file() else 'MISSING', 'small image', f'{small}' if small.is_file() else
-                   f'no {small}: userland/darwin/userland/root26-darwin.sh (BENCH_RAMDISK, IOS)')
+                   f'no {small}: a small image of your own (BENCH_RAMDISK, IOS)')
     system = ios / 'system.apfs'
     report.add('ok' if system.is_file() else 'NOTE', 'system image', f'{system}' if system.is_file() else
                f'no {system}: enough when the phone still holds the one tools/bench ramdisk sent (tools/bench state says)')
@@ -181,10 +181,10 @@ def check(name, board, runs, env):
         if arguments.get('bt', '').split('=', 1)[-1] == '2' and 'rampatch' in bt and \
                 arguments.get('bt_fw', 'bt_fw=1').split('=', 1)[-1] != '0' and bt.get('firmware', 'fw') == 'fw':
             files = [bt['rampatch']] + ([bt['nvm']] if 'nvm' in bt else [])
-            directory = ROOT / 'userland/fw-bt'
+            directory = ROOT / 'firmware/bt'
             absent = [f for f in files if not (directory / f).is_file()]
             report.add('NOTE' if absent else 'ok', f'{run}: bt firmware',
-                       f'no {", ".join(absent)} in {directory}: adb pull /vendor/bt_firmware/image/ userland/fw-bt/, then '
+                       f'no {", ".join(absent)} in {directory}: adb pull /vendor/bt_firmware/image/ firmware/bt/, then '
                        'the small image again (bt_fw=0: the controller on its ROM)' if absent else
                        f'{", ".join(files)} in {directory} (in the small image once it is made again after them)')
         if any(k == 'wifi' and v.split('=', 1)[-1] not in ('', '0') for k, v in arguments.items()):

@@ -94,7 +94,7 @@ fb_command(char *cmd)
 			 * "oem peek ADDRESS LENGTH" (hex, at most 4 MB, inside the window a kernel is given): that memory as it is
 			 * into the staged buffer, for "fastboot get_staged". After a hang the watchdog resets the phone without
 			 * clearing its RAM, so the log of the kernel that hung is still where it wrote it: its last seconds,
-			 * which the host never fetched (userland/darwin/tools or bench hanglog).
+			 * which the host never fetched (tools or bench hanglog).
 			 */
 			const char *c = cmd + 9;
 			uint64_t at, len;

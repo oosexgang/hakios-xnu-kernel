@@ -9,7 +9,7 @@ are, made by apfsprogs' mkapfs in a sparse file; what mkapfs wrote of it (the fi
     "HKVAPFS1"  u32 version 1, u32 block size, u64 container blocks, u32 runs, u32 0, u64 FNV-1a of what follows
     runs:       u64 first block, u64 blocks; then every run's bytes, in order
 
-userland/init/init.c (var_apfs=1) writes them into /dev/rufs_darwin_var when its block 0 is no container yet.
+init.c (var_apfs=1) writes them into /dev/rufs_darwin_var when its block 0 is no container yet.
 """
 import os
 import struct

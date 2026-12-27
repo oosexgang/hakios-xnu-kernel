@@ -1,18 +1,11 @@
-<p align="center">
-  <img src="doc/assets/logo.png" alt="HackiOS" width="160">
-</p>
+# What is XNU?
 
-# What is this kernel?
+XNU is the kernel of Darwin. It joins the Mach kernel of Carnegie Mellon University with parts of FreeBSD and a C++
+framework for drivers, IOKit. This tree is Apple's `xnu-12377.121.6` made to boot on Qualcomm phones, in QEMU, and as a
+process of Linux on Android (the GSI machine). Apple publishes the kernel's source but not an iPhone's drivers or the
+closed parts iOS needs: those are what is added here.
 
-HackiOS XNU is Apple's XNU, the kernel of Darwin, made to boot on Qualcomm phones and in QEMU. XNU joins the Mach kernel
-of Carnegie Mellon University with parts of FreeBSD and a C++ framework for drivers, IOKit. Apple publishes its source,
-but not an iPhone's drivers nor the closed parts iOS needs: those are what this repository adds, with the loader that
-starts the kernel on a phone and the tools that build Darwin's images.
-
-It is made from `xnu-12377.121.6` and runs Darwin 26 and 27.
-
-There are no Apple files here: no firmware, no IPSW, no system image, no screenshot. You make them on your own machine
-from files you have.
+There are no Apple files here. You make what you need from files you have.
 
 Documentation: [doc/README.md](doc/README.md), in Simplified Chinese: [中文](doc/README.md#中文).
 
@@ -22,27 +15,20 @@ The tree is laid out as Apple's is. A file of ours is at the path it has in Appl
 copied here: `makedefs/assemble.sh` fetches the pinned release, puts our files into it and applies the patches of
 `makedefs/patches`.
 
-  * `config` - The machine's build configuration
-  * `SETUP` - What a build is: `build.config.*`, the Kconfig fragments, the boot arguments of each kind of run, the products
+  * `bsd` - The BSD part: the drivers (`dev/board`), the GSI's (`dev/gsi`), APFS and the file system in memory (`miscfs`)
+  * `config` - The machine configurations
   * `EXTERNAL_HEADERS` - Headers of Apple's closed parts that the open release lacks
+  * `gpu` - The [GPU driver](gpu/README.md): Metal on the phone's GPU or on its processor
+  * `iokit` - Stand-ins for Apple's closed kernel extensions: the display, IOSurface, the GPU, the keystore, the battery
   * `libkern` - The code signing policy in the place of Apple's (`amfi`)
-  * `libsyscall` - `libmini`, the small C library of the first programs Darwin runs
-  * `makedefs` - The pinned release, the patches to Apple's files, and the scripts that assemble, check and build the kernel
-  * `osfmk` - Mach's part: the other processors, interrupts, the profiler (`arm64`), and the cryptography (`minicrypto`)
-  * `pexpert` - The machine's header, and the boards: a phone is described here as data (`boards`)
-  * `iokit` - Stand-ins for Apple's closed kernel extensions: the display, IOSurface, the GPU service, the keystore, the battery
-  * `bsd` - The drivers, a directory for each kind (`dev/board`), APFS and the file system in memory (`miscfs`), the headers shared with programs (`sys/board`)
-  * `tools` - Tools for boards, images, logs, QEMU and the phone on the bench (`bench`)
+  * `makedefs` - The pinned release, the patches to Apple's files, and the scripts that assemble, check and build
+  * `osfmk` - The Mach part: processors, interrupts, the profiler (`arm64`), cryptography (`minicrypto`), the GSI machine (`gsi`)
+  * `pexpert` - The machines' headers, and the boards: a phone is described here as data (`boards`)
+  * `SETUP` - What a build is: `build.config.*`, the Kconfig fragments, the boot arguments, the products
   * `tests` - The tests, none of which needs a phone
-  * `doc` - The documentation, by subject
+  * `tools` - Tools for boards, logs, QEMU and the phone on the bench
 
-What Apple's tree has no place for:
-
-  * `boot` - The loader that starts the kernel from UEFI (`loader`) and the OpenCore kit (`opencore`)
-  * `userland` - Darwin's user space: the image builders, the libraries put into its programs, its first programs
-  * `userland/arcturus` - [Arcturus Engine](userland/arcturus/README.md): Metal on the phone's GPU, or on its processor
-  * `gsi` - iOS as an Android GSI: the kernel as a Linux program, Android's side of it, the image's build
-  * `firmware` - Where your phone's own files go. None are in the repository
+`boot/loader`, which Apple's tree has no place for, is the loader that starts the kernel from UEFI.
 
 Each directory, and what it is in the tree that is compiled: [doc/layout.md](doc/layout.md).
 
@@ -93,8 +79,7 @@ Every file compiled and the kernel linked with no theos, and the warnings of our
   * `make loader` - The loader
   * `make image DEVICE=NAME` - One image of the loader, the kernel and the boot arguments
   * `make qemu` - Boot the kernel in QEMU and run its own tests
-  * `make gsi-check` - What each layer of the GSI still needs
-  * `make arcturus` - Build and test the graphics engine
+  * `make gpu` - Build and test the GPU driver
 
 ## Working on the Kernel
 
@@ -111,23 +96,20 @@ One of Apple's is edited in the tree, and the work taken back as a change of the
 
 [makedefs/README.md](makedefs/README.md) has the rest.
 
+## Building the GSI Kernel
+
+The same sources make the kernel that runs as a process of Linux, which the GSI's launcher loads:
+
+    MACHINE_CONFIG=GSI makedefs/build.sh RC_ProjectName=xnu_libraries XNU_LibAllFiles=1 XNU_LibFlavour=GSI
+    makedefs/link-gsi.sh
+
+The result is `build/gsi/kernel`. The launcher and the Android image are not in this branch.
+
 ## Building Boot Images
 
 A phone boots one file made of the loader, the kernel and its boot arguments:
 
     tools/image.py build --board NAME
-
-Darwin's own images are made from your IPSW:
-
-    userland/darwin/userland/inj26.sh
-    userland/darwin/userland/root26-darwin.sh
-
-Or, for a phone's whole kit in `out/target/product/NAME`:
-
-    source SETUP/envsetup.sh
-    lunch darwin_redwood-userdebug
-    mka bootimage
-    mka package
 
 More: [doc/building/images.md](doc/building/images.md).
 

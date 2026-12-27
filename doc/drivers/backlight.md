@@ -2,7 +2,7 @@
 
 The panel's brightness and automatic brightness, for any device. Kernel: `bsd/dev/board/video/backlight.c`
 (`bsd/dev/board/video/backlight.c`, the arithmetic in `bsd/dev/board/video/backlight_core.h`). Darwin side:
-`userland/components/brightness/inject_brightness.c` (`libdarwin-brightness.dylib`).
+`inject_brightness.c` (`libdarwin-brightness.dylib`).
 
 ## How it fits together
 

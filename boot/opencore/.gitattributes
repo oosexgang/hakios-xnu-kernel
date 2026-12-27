@@ -1,3 +1,0 @@
-* text=auto eol=lf
-# Windows runs a batch file with its own line endings.
-*.bat text eol=crlf

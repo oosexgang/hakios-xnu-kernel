@@ -11,7 +11,7 @@
 # usage: tools/apfs/check-image.sh IMAGE [VOLUME=]DIR[,manifest=FILE] ...   (the volumes as mkapfs.py had them)
 #
 # One container: the first one in IMAGE. Containers back to back (flashboot.apfs) are checked one by
-# one before they are put together (userland/userland/build.sh, CHECK=1).
+# one before they are put together (build.sh, CHECK=1).
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../../userland" && pwd)   # the first generation's workspace: apfs-work/, xnu-deps/, darwin165/

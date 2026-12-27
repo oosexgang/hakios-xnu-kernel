@@ -14,7 +14,7 @@
 # (boot/loader/src/conventions.h has both).
 #
 # Which iPhone Darwin is told it runs on is identity.h, made here from the device tree of your own IPSW: the one
-# userland/darwin/tools/unpack.sh leaves as $IOS/DeviceTree.bin (IOS: ios27 beside the repository), or IDENTITY=FILE.
+# unpack.sh leaves as $IOS/DeviceTree.bin (IOS: ios27 beside the repository), or IDENTITY=FILE.
 # Without one the loader gets a placeholder with nothing of Apple's in it: the open kernel starts, Darwin does not.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)

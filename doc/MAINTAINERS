@@ -10,43 +10,20 @@ tool belongs to a part. Areas are in alphabetical order.
 	K:	The feature of a board, or the boot argument, that starts it
 
 ANDROID GSI
-F:	gsi/
-F:	SETUP/build.config.gsi
+F:	osfmk/gsi/
+F:	bsd/dev/gsi/
+F:	makedefs/link-gsi.sh
+F:	makedefs/a53fix.c
 T:	tests/gsi_gpu_test.cpp
 T:	tests/gsi_drivers_test.c
-T:	tests/kgsl_buffers_test.cpp
-T:	tests/kgsl_queue_test.cpp
-T:	tests/gles_wire_test.cpp
-T:	tests/wifid_test.c
-T:	tests/audiod_test.c
-T:	tests/fakeaaudio/
-T:	tests/dsuput_test.c
-T:	tests/gsi_image_test.c
-T:	tests/gsi_tree_test.c
-T:	tests/gsi_hosts_test.c
-T:	tests/gsi_stub_map_test.c
-T:	tests/gsi_thermal_test.c
-T:	tests/gsi_clock_test.c
-T:	tests/gsi_haptic_test.c
-T:	tests/gsi_display_test.c
 T:	tests/fakelinux/
 T:	tests/gsi_kept.h
-T:	tests/gsi_layers_test.py
-T:	tests/gsi_install_test.py
-T:	tests/gsi_try_gpu_test.py
-T:	tests/fbpixel_test.c
-T:	tests/a64v80_test.c
-T:	tests/a64simd_test.c
 T:	tests/gsi_a53_test.c
 T:	tests/gsi_atomics_test.c
-T:	tests/gsi_fp16_test.c
-T:	tests/gsi_idregs_test.c
 T:	tests/gsi_jscvt_test.c
 T:	tests/gsi_lse_test.c
 T:	tests/gsi_objc_test.c
 T:	tests/heartbeat_test.c
-D:	doc/gsi/gsi.md
-D:	doc/gsi/gsi-internals.md
 K:	gsi_
 
 APFS AND THE RAM DISKS
@@ -77,12 +54,9 @@ F:	bsd/dev/board/sound/speaker.c
 F:	bsd/dev/board/sound/mic.c
 F:	bsd/dev/board/sound/guard.c
 F:	bsd/dev/board/soc/adsp.c
-F:	userland/components/audio/
 F:	bsd/sys/board/audio.h
 F:	bsd/sys/board/uapi/audio.h
 T:	tests/audio_device_test.c
-T:	tests/audio_plugin_test.c
-T:	tests/record_analysis_test.c
 T:	tests/sound_driver_test.c
 T:	tests/speaker_driver_test.c
 T:	tests/mic_driver_test.c
@@ -96,12 +70,10 @@ F:	bsd/dev/board/video/backlight.c
 F:	bsd/dev/board/video/backlight_core.h
 F:	bsd/dev/board/video/display_scan.c
 F:	bsd/dev/board/core/bus_watch.c
-F:	userland/components/brightness/
 T:	tests/backlight_driver_test.c
 T:	tests/backlight_test.c
 T:	tests/bus_watch_test.c
 T:	tests/display_scan_test.c
-T:	tests/brightness_slider_test.c
 D:	doc/drivers/backlight.md
 K:	backlight { }; backlight=
 
@@ -202,11 +174,8 @@ F:	bsd/dev/board/media/camera_clock.c
 F:	bsd/dev/board/media/camera_power.c
 F:	bsd/dev/board/media/camera_regs.h
 F:	bsd/dev/board/video/torch.c
-F:	userland/components/camera/
 F:	bsd/sys/board/uapi/camera.h
-T:	tests/camera_device_test.c
 T:	tests/camera_driver_test.c
-T:	tests/camera_isp_test.c
 T:	tests/camera_wiring_test.c
 T:	tests/torch_driver_test.c
 K:	camera-sm7325, torch-pm8350c; cam=, torch=
@@ -214,39 +183,13 @@ K:	camera-sm7325, torch-pm8350c; cam=, torch=
 CLOCK AND THE TIME OF DAY
 F:	bsd/dev/board/power/rtc.c
 T:	tests/rtc_driver_test.c
-T:	tests/init_test.c
 K:	rtc=
-
-DARWIN USER SPACE
-F:	userland/
-F:	libsyscall/
-F:	userland/components/apple-id/
-F:	tools/sapd/
-F:	userland/components/location/
-F:	userland/components/statusbar/
-F:	userland/components/tweaks/
-F:	userland/components/wallpaper/
-F:	userland/components/upstream.dts
-T:	tests/qemu_post_test.sh (with a kernel: make qemu)
-T:	tests/darwin_tools_test.py
-T:	tests/jb_preinstall_test.py
-T:	tests/var_store_test.c
-T:	tests/to_bench_test.c
-T:	tests/darwin_host.c
-T:	tests/init_test.c
-T:	tests/backboard_input_test.c
-T:	tests/backboard_input16_test.c
-T:	tests/springboard_remote_test.c
-D:	userland/darwin/README.md
-D:	doc/boot/darwin26-boot.md
-D:	doc/boot/darwin27-ubuntu.ru.md
 
 DEFCONFIGS AND BOOT ARGUMENTS
 F:	SETUP/configs/
 F:	tools/defconfig.py
 F:	tools/bootargs.py
 F:	tools/samples/my_defconfig
-T:	make docs-check
 T:	tests/bootargs_test.py
 D:	doc/boot/boot-args.md
 
@@ -280,16 +223,14 @@ F:	iokit/Kernel/MiniIOMobileFramebuffer.cpp
 F:	iokit/Kernel/MiniIOMobileFramebuffer.h
 F:	iokit/Kernel/MiniIOMobileFramebufferUserClient.cpp
 F:	iokit/Kernel/MiniIOAccelerator.cpp
-F:	userland/arcturus/
+F:	gpu/
 T:	tests/board_gpu_test.cpp
 T:	tests/framebuffer_test.cpp
 T:	tests/adreno_address_test.c
 T:	tests/adreno_driver_test.c
 T:	tests/board_test.c
 T:	tests/iosurface_test.cpp
-T:	userland/arcturus/Makefile (make -C userland/arcturus test)
-D:	doc/graphics/metal-glass.md
-D:	doc/graphics/metal-plugin.md
+T:	gpu/Makefile (make -C gpu test)
 K:	gpu-a660; gpu=, metal=, metal_cpu=
 
 HAPTICS
@@ -300,10 +241,6 @@ K:	haptic-aw86927; haptic=
 
 IMAGES
 F:	tools/image.py
-F:	tools/opencore.sh
-F:	tools/package.py
-F:	SETUP/device/
-F:	SETUP/envsetup.sh
 F:	boot/loader/mkboot.py
 F:	boot/loader/mkpayload.py
 F:	boot/loader/mkidentity.py
@@ -346,7 +283,6 @@ F:	osfmk/arm64/
 F:	bsd/sys/board/trace.h
 F:	bsd/sys/board/vm.h
 F:	pexpert/pexpert/
-F:	tools/arm64/
 F:	EXTERNAL_HEADERS/
 T:	tests/kernel_tools_test.sh
 T:	tests/place_kernel_test.py
@@ -460,7 +396,6 @@ T:	tests/sensor_axes_test.c
 T:	tests/sensors_test.c
 T:	tests/lsm6dso_test.c
 T:	tests/bmi160_test.c
-T:	tests/backboard_input_test.c
 K:	orient_; imu-lsm6dso; imu-bmi160; sensors=; orientation_hid=; motion_hid=; gyro_hid=
 
 QEMU
@@ -475,6 +410,7 @@ F:	bsd/dev/board/storage/virtio_blk.c
 F:	bsd/dev/board/net/virtio_net.c
 F:	bsd/dev/board/sound/virtio_sound.c
 T:	tests/qemu_boot_test.sh (with a kernel: make qemu)
+T:	tests/qemu_post_test.sh (with a kernel: make qemu)
 T:	tests/qemu_smp_test.sh (with a kernel: make qemu)
 T:	tests/qemu_helpers_test.py
 T:	tests/virtio_net_test.c
@@ -570,7 +506,6 @@ D:	doc/drivers/writing-a-driver.md
 SECURITY AND CRYPTOGRAPHY
 F:	libkern/amfi/
 F:	osfmk/minicrypto/
-F:	userland/components/sep/
 F:	iokit/Kernel/MiniAppleKeyStore.cpp
 F:	iokit/Kernel/MiniFairPlay.cpp
 F:	doc/security/crypto.md
@@ -616,14 +551,11 @@ F:	Makefile
 F:	tools/lint.sh
 F:	tools/check-links.py
 F:	tools/check-patches.py
-F:	tools/translations.py
 F:	tools/files.py
 F:	tools/check-publishable.sh
-F:	tools/components.py
 F:	tools/heredoc-python.py
 F:	tools/kernel-view.sh
 F:	tools/logcheck.py
-F:	tools/analyze-userland.sh
 F:	tools/recording.py
 F:	tools/mk-focaltech-fw.py
 F:	tools/mk-libdeflate.sh
@@ -643,11 +575,9 @@ T:	tests/logcheck_test.py
 T:	tests/phone_day_test.py
 T:	tests/compat_test.sh
 T:	tests/phone_ready_test.py
-T:	tests/release_test.py
 D:	tools/README.md
 D:	tests/README.md
 D:	.github/CONTRIBUTING.md
-D:	doc/building/release.ru.md
 
 TOUCH SCREENS
 F:	bsd/dev/board/input/goodix.c

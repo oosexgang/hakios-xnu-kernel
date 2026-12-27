@@ -10,25 +10,12 @@ __pycache__/
 *.apfs
 *.metallib
 tools/export.local
-tools/arm64/a64census
-tools/arm64/pacstrip
-userland/darwin/userland/obj26/
-userland/darwin/userland/obj27/
 *.obj
 
 # what tools/boards.py gen writes (the tables the code is built with, for the boards that are there)
 /build/
 # Packaged device outputs (out/target/product/<codename>/)
 /out/
-# OpenCore dumps, EFI build outputs, and standalone OpenDuet artifacts
-/boot/opencore/out/
-/boot/opencore/EFI/
-/boot/opencore/*.img
-/boot/opencore/*.bin
-# the userland's own builds
-/userland/build/
-# Metal's builds (userland/components/metal/tools/air/mk-host.sh: Mesa for this machine; mk-mesa26-linux.sh, mk-metal-linux.sh)
-/components/metal/build
 # device packages brought in with tools/device.py: they are kept on the devices branch, not here
 /pexpert/boards/*/
 !/pexpert/boards/_template/
@@ -36,16 +23,13 @@ userland/darwin/userland/obj27/
 /devices/
 qemu-kernel.log
 
-# the package manager's prefix userland/components/tweaks/tools/mk-jb.sh fetches (Procursus, Sileo, ElleKit): somebody else's packages
-/userland/components/tweaks/jb/
-
 # a phone's own files, taken from it or built from its firmware (boot/loader/mkboot.py, doc/porting/porting.md): never published
-/firmware/*
-!/firmware/README.md
-!/firmware/README.zh.md
-# ... and the vendor's firmware userland/userland/build.sh puts into the small image (userland/README.md): fw-gpu, fw-wifi,
-# fw-audio, fw-haptic, fw-bt, fw-camera beside it
-/userland/fw-*/
+/firmware/
+
+# the GPU driver's builds
+/gpu/out/
+/gpu/rust/target/
+/gpu/helper/target/
 
 # what bench makes and fetches: its logs, the images it sends
 /logs/
