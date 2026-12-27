@@ -252,6 +252,8 @@ nothing. That is deliberate: these drivers write to pins and PMIC registers.
 
 ## 7. Darwin user space
 
+It is built by `userland/` ([hackios-xnu-userland](https://github.com/oosexgang/hackios-xnu-userland), `git submodule
+update --init`). What in it depends on the phone:
 
 - which iPhone Darwin is told it is (`identity.h`, which `boot/loader/build.sh` makes from the IPSW's device tree), and through that the screen layout;
 - the status bar's clock offset for a hole-punch camera at the top left: `statusbar-leading-shift`

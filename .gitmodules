@@ -1,0 +1,4 @@
+[submodule "userland"]
+	path = userland
+	url = https://github.com/oosexgang/hackios-xnu-userland.git
+	branch = main

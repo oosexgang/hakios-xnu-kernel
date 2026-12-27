@@ -29,6 +29,8 @@ copied here: `makedefs/assemble.sh` fetches the pinned release, puts our files i
   * `SETUP` - What a build is: `build.config.*`, the Kconfig fragments, the boot arguments, the products
   * `tests` - The tests, none of which needs a phone
   * `tools` - Tools for boards, logs, QEMU and the phone on the bench
+  * `userland` - The user space Darwin needs on a phone, a submodule:
+    [hackios-xnu-userland](https://github.com/oosexgang/hackios-xnu-userland). `git submodule update --init` fetches it
 
 `boot/loader`, which Apple's tree has no place for, is the loader that starts the kernel from UEFI.
 

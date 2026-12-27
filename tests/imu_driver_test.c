@@ -549,7 +549,7 @@ lost_is_not_known(void)
 
 /*
  * Darwin is to be given the orientation (hw.sensors.hid, which backboardd's library looks at:
- * userland/userland/src/hid_orientation.h) only while it is followed: not before the chip is configured, 1 from then
+ * userland/base/src/hid_orientation.h) only while it is followed: not before the chip is configured, 1 from then
  * on, 0 again once nothing more is read -- the chip lost, or the run's end.
  */
 static void
@@ -595,7 +595,7 @@ kept_from_darwin(void)
 
 /*
  * The samples for Darwin's motion stack (hw.sensors.motion, which backboardd's library looks at:
- * userland/userland/src/hid_motion.h): 1 only while hw.sensors.hid is -- set no later than it, gone with it at the
+ * userland/base/src/hid_motion.h): 1 only while hw.sensors.hid is -- set no later than it, gone with it at the
  * run's end -- and never with motion_hid=0, nor with orientation_hid=0, which leaves Darwin nothing.
  */
 static void
