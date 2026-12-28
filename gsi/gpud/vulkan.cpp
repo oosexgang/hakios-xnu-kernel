@@ -305,6 +305,16 @@ call(Client *c, int fd, const gsi_gpu_msg &m, const void *data, gsi_gpu_msg *out
 		if (c->refused++ < 8) {
 			say("%s (%d): call %u refused: %s", c->name.c_str(), c->pid, m.selector, why.c_str());
 		}
+		/* who holds the region, when memory runs out */
+		if (why.find("no room") != std::string::npos) {
+			std::lock_guard<std::mutex> g(mu);
+			for (const auto &entry : clients) {
+				const std::shared_ptr<Client> cl = entry.second;
+				if (cl->served != nullptr) {
+					say("%s (%d): holds %" PRIu64 " MB of the region", cl->name.c_str(), cl->pid, cl->served->held() >> 20);
+				}
+			}
+		}
 		return kBadArgument;
 	}
 	if (m.selector == (uint32_t)vk::Ask::kOpen) {
@@ -441,6 +451,10 @@ vulkan_start(int channels, uint64_t *region_size)
 	if (fd < 0) {
 		return -1;
 	}
+	/* (the mark of a build whose per-process cap is the whole region, not half) */
+	say("a process may hold %s of the region of %" PRIu64 " MB",
+	    getenv("DARWIN_VULKAN_PROCESS_MB") != nullptr ? "DARWIN_VULKAN_PROCESS_MB MB" : "the whole",
+	    region->is().bytes >> 20);
 	if (const char *path = getenv("DARWIN_VULKAN_PIPELINES")) {
 		pthread_t t;
 		read_pipelines(path);

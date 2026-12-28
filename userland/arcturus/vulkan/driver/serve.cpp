@@ -3,12 +3,18 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 
 namespace arcturus::engine::vulkan {
 
 namespace {
 uint64_t whole(uint64_t bytes) { return (bytes + Region::kPage - 1) / Region::kPage * Region::kPage; }
+/* Where the two sizes keep: a surface's texture and its rows are 6 to 12 MB, the command slabs 256 KB
+   and less. Cutting each from its own end of the region keeps the churn of the small pieces from
+   leaving room enough in all and none in one piece (seen on an Adreno 830: "no room for 5983744
+   bytes, 44564480 are left"). */
+constexpr uint64_t kLargePiece = 512 * 1024;
 }  // namespace
 
 // --- the region ----------------------------------------------------------------------------------------------------------------------------
@@ -18,11 +24,23 @@ bool Region::take(uint64_t bytes, uint64_t* at) {
     bytes = whole(bytes);
     {
         std::lock_guard<std::mutex> g(lock_);
-        const auto it = std::find_if(free_.begin(), free_.end(), [&](const auto& f) { return f.second >= bytes; });
-        if (it == free_.end()) return false;
-        const auto [from, room] = *it;
-        free_.erase(it);
-        if (room != bytes) free_[from + bytes] = room - bytes;
+        // Two-ended: a large piece is cut from the end of the highest room that fits, a small one from
+        // the front of the lowest, so each size churns in its own end of the region
+        const bool large = bytes >= kLargePiece;
+        auto found = free_.end();
+        for (auto i = free_.begin(); i != free_.end(); ++i) {
+            if (i->second < bytes) continue;
+            if (!large) {
+                found = i;
+                break;
+            }
+            if (found == free_.end() || i->first > found->first) found = i;
+        }
+        if (found == free_.end()) return false;
+        const uint64_t block = found->first, room = found->second;
+        free_.erase(found);
+        const uint64_t from = large ? block + room - bytes : block;
+        if (room != bytes) free_[large ? block : from + bytes] = room - bytes;
         *at = from;
     }
     memset(is_.at + *at, 0, size_t(bytes));
@@ -81,7 +99,16 @@ bool Served::answer(Ask what, const uint64_t* in, uint32_t count, const void* da
     case Ask::kAllocate: {
         if (count != 1) return refuse("memory asked for in no size");
         // (half of it at most: the window server draws in the same region)
-        if (in[0] > region_.is().bytes / 2 || held_ > region_.is().bytes / 2 - in[0]) return refuse(std::to_string(in[0]) + " bytes for a process that holds " + std::to_string(held_));
+        // The window server's bursts want more than half of a region the vendor's gralloc caps small
+        // (Adreno 830: ENOENT above 384 MB), so the per-process cap is the whole region unless
+        // DARWIN_VULKAN_PROCESS_MB names one in MB.
+        static const uint64_t asked = [] {
+            const char* s = getenv("DARWIN_VULKAN_PROCESS_MB");
+            const uint64_t mb = s != nullptr ? strtoull(s, nullptr, 0) : 0;
+            return mb << 20;
+        }();
+        const uint64_t cap = asked != 0 && asked < region_.is().bytes ? asked : region_.is().bytes;
+        if (in[0] > cap || held_ > cap - in[0]) return refuse(std::to_string(in[0]) + " bytes for a process that holds " + std::to_string(held_));
         Piece p{0, in[0], 0};
         if (!region_.take(p.bytes, &p.at)) return refuse("no room for " + std::to_string(p.bytes) + " bytes, " + std::to_string(region_.left()) + " are left");
         if (!mapper.map(p.at, whole(p.bytes), &p.address)) {
