@@ -13,6 +13,7 @@
 #define GSI_IRQ_GPU     0x8     /* gpud answered on a channel a thread sleeps on (gsi_gpu.c) */
 #define GSI_IRQ_WIFI    0x10    /* darwin-wifid said something, or frames arrived (bsd/dev/gsi/gsi_wifi.c) */
 #define GSI_IRQ_BT      0x20    /* darwin-btd said something: a packet of the controller's, or its HELLO (bsd/dev/gsi/gsi_bt.c) */
+#define GSI_IRQ_MODEM   0x40    /* darwin-modemd or cellular packet socket updated (bsd/dev/gsi/gsi_modem.c) */
 
 struct arm_saved_state;
 struct cpu_data;
@@ -24,6 +25,7 @@ void gsi_input_irq(void);               /* bsd/dev/gsi/gsi_input.c */
 void gsi_gpu_irq(void);                 /* gsi_gpu.c */
 void gsi_wifi_irq(void);                /* bsd/dev/gsi/gsi_wifi.c */
 void gsi_bt_irq(void);                  /* bsd/dev/gsi/gsi_bt.c */
+void gsi_modem_irq(void);               /* bsd/dev/gsi/gsi_modem.c */
 void gsi_cpu_raise_master(uint32_t bits);
 void gsi_take_interrupts(struct arm_saved_state *from);
 

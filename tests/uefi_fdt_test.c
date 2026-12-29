@@ -244,6 +244,11 @@ scenario_qcom_fdt_parse(void)
 	dtb_prop_u64x2(&db, "reg", 0x0f100000ULL, 0x1000000ULL, 0, 0, 1);
 	dtb_end(&db);
 
+	dtb_begin(&db, "remoteproc@4080000");
+	dtb_prop(&db, "compatible", "qcom,sm7325-mpss-pas\0qcom,mss", sizeof("qcom,sm7325-mpss-pas\0qcom,mss"));
+	dtb_prop_u64x2(&db, "reg", 0x04080000ULL, 0x10000ULL, 0, 0, 1);
+	dtb_end(&db);
+
 	dtb_end(&db); /* soc@0 */
 	dtb_end(&db); /* root */
 	dtb_sz = dtb_finish(&db);
@@ -262,7 +267,8 @@ scenario_qcom_fdt_parse(void)
 	}
 	if (info.gic_dist != 0x17a00000ULL || info.gic_redist != 0x17a60000ULL ||
 	    info.ufs != 0x01d84000ULL || info.ufs_irq != 265u ||
-	    info.cpufreq_epss != 0x18591000ULL || info.tlmm != 0x0f100000ULL) {
+	    info.cpufreq_epss != 0x18591000ULL || info.tlmm != 0x0f100000ULL ||
+	    !info.has_modem) {
 		fprintf(stderr, "mmio mismatch: gic=%llx/%llx ufs=%llx irq=%u\n",
 		    (unsigned long long)info.gic_dist, (unsigned long long)info.gic_redist,
 		    (unsigned long long)info.ufs, info.ufs_irq);

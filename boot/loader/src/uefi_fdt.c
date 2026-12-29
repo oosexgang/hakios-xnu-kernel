@@ -36,6 +36,7 @@ struct uefi_fdt_info {
 	int core_shift;
 	uint32_t small_cores;
 	int has_charger;
+	int has_modem;
 };
 
 static struct uefi_fdt_info uefi_fdt;
@@ -196,6 +197,7 @@ enum {
 	FDT_NODE_CPUFREQ = 1 << 5,
 	FDT_NODE_TLMM    = 1 << 6,
 	FDT_NODE_VIRTIO  = 1 << 7,
+	FDT_NODE_MODEM   = 1 << 8,
 };
 
 struct fdt_node_state {
@@ -278,6 +280,9 @@ fdt_commit_node(struct uefi_fdt_info *info, int depth, const struct fdt_node_sta
 			info->virtio_mmio = st->reg_base[0];
 		}
 		info->virtio_transports++;
+	}
+	if (st->kind & FDT_NODE_MODEM) {
+		info->has_modem = 1;
 	}
 }
 
@@ -454,6 +459,11 @@ uefi_fdt_parse(const void *dtb, uint32_t max_bytes, struct uefi_fdt_info *info)
 					if (fdt_compat_has(pval, plen, "virtio,mmio", 1)) {
 						st->kind |= FDT_NODE_VIRTIO;
 					}
+					if (fdt_compat_has(pval, plen, "qcom,mss", 0) ||
+					    fdt_compat_has(pval, plen, "qcom,mpss", 0) ||
+					    fdt_compat_has(pval, plen, "modem-pas", 0)) {
+						st->kind |= FDT_NODE_MODEM;
+					}
 					if (fdt_compat_has(pval, plen, "cortex-a53", 0) ||
 					    fdt_compat_has(pval, plen, "cortex-a55", 0) ||
 					    fdt_compat_has(pval, plen, "cortex-a510", 0) ||
@@ -572,7 +582,7 @@ uefi_fill_platform(struct platform *p, const struct uefi_fdt_info *info, uint64_
 static uint32_t
 uefi_synthesize_board_text(char *buf, uint32_t cap, const struct uefi_fdt_info *info, const struct platform *plat)
 {
-	const char *features[4];
+	const char *features[8];
 	unsigned nf = 0;
 	uint32_t len;
 	char feat_line[96];
@@ -590,6 +600,9 @@ uefi_synthesize_board_text(char *buf, uint32_t cap, const struct uefi_fdt_info *
 	}
 	if (info->virtio_mmio != 0) {
 		features[nf++] = "virtio";
+	}
+	if (info->has_modem) {
+		features[nf++] = "modem";
 	}
 
 	for (unsigned i = 0; i < nf; i++) {

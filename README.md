@@ -30,7 +30,9 @@ copied here: `makedefs/assemble.sh` fetches the pinned release, puts our files i
   * `tests` - The tests, none of which needs a phone
   * `tools` - Tools for boards, logs, QEMU and the phone on the bench
   * `userland` - The user space Darwin needs on a phone, a submodule:
-    [hackios-xnu-userland](https://github.com/oosexgang/hackios-xnu-userland). `git submodule update --init` fetches it
+    [xnu-hackios-userland](https://github.com/oosexgang/xnu-hackios-userland). `git submodule update --init` fetches it
+  * `modem-engine` - Cellular modem, GSI transport, and offline Rust runtime, a submodule:
+    [hxnu-modem-engine](https://github.com/oosexgang/hxnu-modem-engine), linked into kernel and userland paths via symlinks
 
 `boot/loader`, which Apple's tree has no place for, is the loader that starts the kernel from UEFI.
 

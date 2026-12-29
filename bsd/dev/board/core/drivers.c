@@ -212,6 +212,7 @@ darwin_drivers_init(void)
 	darwin_gsi_sensors_init(); /* the phone's sensors (the light), darwin-sensord's (bsd/dev/gsi/gsi_sensors.c) */
 	darwin_gsi_wifi_init(); /* the phone's Wi-Fi, darwin-wifid's, and en0 on it (bsd/dev/gsi/gsi_wifi.c) */
 	darwin_gsi_bt_init();   /* the phone's Bluetooth, darwin-btd's, for bluetoothd (bsd/dev/gsi/gsi_bt.c) */
+	darwin_gsi_modem_init(); /* the phone's cellular modem, darwin-modemd's (bsd/dev/gsi/gsi_modem.c) */
 	darwin_gsi_battery_init(); /* the phone's battery, Linux's power supply class (bsd/dev/gsi/gsi_battery.c) */
 #endif
 	if (CONFIG_VIRTIO_BLK) {

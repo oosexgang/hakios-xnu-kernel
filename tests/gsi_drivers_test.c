@@ -26,6 +26,7 @@
 #include "gsi_gnss.h"
 #include "gsi_sensors.h"
 #include "gsi_wifi.h"
+#include "gsi_modem.h"
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
@@ -344,6 +345,7 @@ gsi_clone_thread(void *stack, void (*fn)(void *), void *arg)
 
 void gsi_input_irq(void);
 void gsi_wifi_irq(void);
+void gsi_modem_irq(void);
 
 void
 gsi_cpu_raise_master(uint32_t bits)
@@ -353,6 +355,9 @@ gsi_cpu_raise_master(uint32_t bits)
 	}
 	if (bits & 0x10) {
 		gsi_wifi_irq();
+	}
+	if (bits & 0x40) {
+		gsi_modem_irq();
 	}
 }
 
@@ -450,6 +455,50 @@ void darwin_net_link_state(bool up) { link_is_up = up; }
 void darwin_sta_attach(const struct darwin_sta_ops *ops) { sta = ops; }
 void darwin_sta_lost(int error) { (void)error; lost_said++; }
 int darwin_sta_ask_join_standing(const struct darwin_sta_join *what) { standing = *what; return 0; }
+
+/* Cellular mocks shared with gsi_modem.c */
+static struct {
+	bool up, registered, sim_ready, airplane, data_active, attached, session_up;
+	uint8_t bars, radio;
+	int32_t dbm;
+	uint16_t mcc, mnc;
+	uint32_t mtu, ip, mask, gw, dns1, dns2, delivered;
+	char op[40], imei[24], iccid[24], number[24];
+	darwin_cell_tx_fn tx;
+	int (*ctrl)(const char *);
+} fake_cell;
+
+void darwin_cell_set_transport(darwin_cell_tx_fn tx) { fake_cell.tx = tx; }
+void darwin_cell_attach_unit(void) { fake_cell.attached = true; }
+void darwin_cell_session(bool up, uint32_t addr, uint32_t mask, uint32_t gw, uint32_t d1, uint32_t d2, uint32_t mtu)
+{
+	fake_cell.session_up = up; fake_cell.ip = addr; fake_cell.mask = mask;
+	fake_cell.gw = gw; fake_cell.dns1 = d1; fake_cell.dns2 = d2; fake_cell.mtu = mtu;
+}
+void darwin_cell_deliver(const uint8_t *p, size_t len, bool is_eth)
+{
+	(void)p; (void)len; (void)is_eth;
+	fake_cell.delivered++;
+}
+void darwin_cellular_publish_radio(bool up, bool reg, bool sim, bool ap, uint8_t bars, int32_t dbm,
+    uint8_t radio, uint16_t mcc, uint16_t mnc, const char *op)
+{
+	fake_cell.up = up; fake_cell.registered = reg; fake_cell.sim_ready = sim; fake_cell.airplane = ap;
+	fake_cell.bars = bars; fake_cell.dbm = dbm; fake_cell.radio = radio; fake_cell.mcc = mcc; fake_cell.mnc = mnc;
+	strlcpy(fake_cell.op, op ? op : "", sizeof(fake_cell.op));
+}
+void darwin_cellular_publish_identity(const char *imei, const char *iccid, const char *num)
+{
+	if (imei) strlcpy(fake_cell.imei, imei, sizeof(fake_cell.imei));
+	if (iccid) strlcpy(fake_cell.iccid, iccid, sizeof(fake_cell.iccid));
+	if (num) strlcpy(fake_cell.number, num, sizeof(fake_cell.number));
+}
+void darwin_cellular_publish_data(bool active, uint32_t mtu, uint32_t ip, uint32_t gw, uint32_t d1, uint32_t d2)
+{
+	fake_cell.data_active = active; fake_cell.mtu = mtu; fake_cell.ip = ip;
+	fake_cell.gw = gw; fake_cell.dns1 = d1; fake_cell.dns2 = d2;
+}
+void darwin_cellular_set_control(int (*handler)(const char *)) { fake_cell.ctrl = handler; }
 int
 mbuf_copydata(mbuf_t m, size_t offset, size_t length, void *to)
 {
@@ -1161,6 +1210,93 @@ wifi_passphrase(void)
 	CHECK(found == 0, "the passphrase stays in the kernel's memory");
 }
 
+/* ---- cellular modem (bsd/dev/gsi/gsi_modem.c) ----------------------------------------------------------------------- */
+
+#define MODEM_FD        14
+void darwin_gsi_modem_init(void);
+
+static void
+modemd_says(uint32_t op, uint32_t seq, int32_t a0, const void *body, uint32_t len)
+{
+	struct { struct gsi_modem_msg m; uint8_t body[GSI_MODEM_BODY_MOST]; } n = {
+		.m = { .magic = GSI_MODEM_MAGIC, .op = op, .seq = seq, .length = len, .a = { a0 } },
+	};
+	if (len > 0 && body != NULL) {
+		memcpy(n.body, body, len);
+	}
+	say(MODEM_FD, &n, sizeof(n.m) + len);
+}
+
+static uint32_t
+hbo_to_nbo_u32(uint32_t h)
+{
+	uint32_t out;
+	uint8_t *b = (uint8_t *)&out;
+	b[0] = (uint8_t)(h >> 24); b[1] = (uint8_t)(h >> 16); b[2] = (uint8_t)(h >> 8); b[3] = (uint8_t)h;
+	return out;
+}
+
+static void
+modem_data(void)
+{
+	struct gsi_modem_state st = {
+		.up = 1, .registered = 1, .sim_ready = 1, .data_active = 1, .bars = 4, .radio = 12, .raw_ip = 1,
+		.dbm = -82, .mcc = 255, .mnc = 3, .mtu = 1420, .ifindex = 7,
+		.ipv4 = hbo_to_nbo_u32(0x0a400105u), .netmask = hbo_to_nbo_u32(0xffffff00u),
+		.gateway = hbo_to_nbo_u32(0x0a400101u), .dns1 = hbo_to_nbo_u32(0x01010101u),
+		.ifname = "rmnet_data0", .operator_name = "Kyivstar", .imei = "351111222233334",
+	};
+	uint8_t eth_pkt[60] = { [12] = 0x08, [13] = 0x00, [14] = 0x45 };
+	uint8_t rx_pkt[40] = { 0x45 };
+
+	opened(MODEM_FD, SOCKET);
+	given_number("/gsi-modem", "fd", MODEM_FD);
+	darwin_gsi_modem_init();
+	modemd_says(GSI_MODEM_READY, 0, 0, &st, sizeof(st));
+	WAIT_FOR(fake_cell.session_up, 2000);
+	CHECK(fake_cell.up && fake_cell.registered && fake_cell.sim_ready && fake_cell.bars == 4 && fake_cell.radio == 12,
+	    "modem telemetry published");
+	CHECK(fake_cell.attached && fake_cell.ip == 0x0a400105u && fake_cell.mtu == 1420 && strcmp(fake_cell.op, "Kyivstar") == 0,
+	    "en1 session IP=0x%x op=%s", fake_cell.ip, fake_cell.op);
+	/* Raw IPv4 TX (strips 14B Ethernet header) and RX delivery */
+	CHECK(fake_cell.tx != NULL && fake_cell.tx(eth_pkt, sizeof(eth_pkt), true), "raw IP tx");
+	CHECK(heard(last_socket, rx_pkt, sizeof(eth_pkt) - 14) == sizeof(eth_pkt) - 14, "raw packet sent on AF_PACKET");
+	say(last_socket, rx_pkt, sizeof(rx_pkt));
+	EVENTUALLY(fake_cell.delivered == 1, 2000, "rx packet delivered %u", fake_cell.delivered);
+	hang_up(MODEM_FD);
+	EVENTUALLY(!fake_cell.up && !fake_cell.session_up, 2000, "modem offline on hangup");
+}
+
+static struct { int res; } modem_ctrl_out;
+static void *
+modem_ctrl_caller(void *cmd)
+{
+	modem_ctrl_out.res = fake_cell.ctrl((const char *)cmd);
+	return NULL;
+}
+
+static void
+modem_ctrl(void)
+{
+	struct gsi_modem_state st = { .up = 1, .registered = 1, .sim_ready = 1, .bars = 3, .radio = 8 };
+	struct gsi_modem_msg req;
+	size_t n = 0;
+	pthread_t thr;
+
+	opened(MODEM_FD, SOCKET);
+	given_number("/gsi-modem", "fd", MODEM_FD);
+	darwin_gsi_modem_init();
+	modemd_says(GSI_MODEM_READY, 0, 0, &st, sizeof(st));
+	WAIT_FOR(fake_cell.up && fake_cell.ctrl != NULL, 2000);
+	modem_ctrl_out.res = -1;
+	pthread_create(&thr, NULL, modem_ctrl_caller, (void *)"airplane=1");
+	WAIT_FOR((n = heard(MODEM_FD, &req, sizeof(req))) != 0, 2000);
+	CHECK(n == sizeof(req) && req.op == GSI_MODEM_SET_AIRPLANE && req.a[0] == 1, "airplane ctrl sent");
+	modemd_says(GSI_MODEM_DONE, req.seq, 0, NULL, 0);
+	pthread_join(thr, NULL);
+	CHECK(modem_ctrl_out.res == 0, "ctrl done: %d", modem_ctrl_out.res);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1170,6 +1306,7 @@ main(int argc, char **argv)
 		{ "microphone_told", microphone_told }, { "sensors", sensors }, { "camera", camera }, { "positions", positions },
 		{ "receiver_told", receiver_told }, { "wifi", wifi }, { "wifi_down", wifi_down },
 		{ "wifi_lost_at_once", wifi_lost_at_once }, { "wifi_passphrase", wifi_passphrase },
+		{ "modem_data", modem_data }, { "modem_ctrl", modem_ctrl },
 	};
 
 	for (unsigned i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {

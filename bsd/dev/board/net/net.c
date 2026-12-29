@@ -419,6 +419,9 @@ darwin_net_attach(const struct darwin_net_link *link)
 	} else {
 		printf("net: en%u attached on %s, address %02x:%02x:%02x:%02x:%02x:%02x, link %s\n", unit, link->name, address[0],
 		    address[1], address[2], address[3], address[4], address[5], n->up ? "up" : "down");
+		if (unit == 1) {
+			DarwinCellularStart(uniqueid + 7, address);
+		}
 	}
 	if (kernel_thread_start(net_thread, n, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);

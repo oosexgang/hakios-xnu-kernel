@@ -204,6 +204,8 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	int torch_requested = 0;
 	/* "cam=5" there too: the phone's wide camera is Darwin's (bsd/dev/board/media/camera.c) */
 	int camera_requested = 0;
+	/* "modem=1" / "modem=0" or UEFI FDT modem presence: publish /baseband and cellular capability */
+	int modem_requested = 0, modem_disabled = 0;
 	/* (the loader stays for run after run: what the last run's arguments said must not hold for this one) */
 	gamut_p3 = 0;
 	/* a run that does not ask for writes does not get them, whatever an earlier run of this
@@ -221,6 +223,8 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		    (c[9] == 0 || c[9] == ' ');
 		torch_requested |= starts_with(c, "torch=") && (c == pi.cmdline || c[-1] == ' ') && c[6] >= '1' && c[6] <= '9';
 		camera_requested |= starts_with(c, "cam=5") && (c == pi.cmdline || c[-1] == ' ') && (c[5] == 0 || c[5] == ' ');
+		modem_requested |= starts_with(c, "modem=1") && (c == pi.cmdline || c[-1] == ' ') && (c[7] == 0 || c[7] == ' ');
+		modem_disabled |= starts_with(c, "modem=0") && (c == pi.cmdline || c[-1] == ' ') && (c[7] == 0 || c[7] == ' ');
 		gamut_p3 |= starts_with(c, "gamut=p3") && (c == pi.cmdline || c[-1] == ' ');
 		if (starts_with(c, "ufs=") && (c == pi.cmdline || c[-1] == ' ') && c[4] >= '1' && c[4] <= '2' &&
 		    (c[5] == 0 || c[5] == ' ')) {
@@ -570,6 +574,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	dt_prop_u32(&w, "board-id", 0x06);
 	dt_prop(&w, "mac-address-wifi0", unit.wifi_address, sizeof(unit.wifi_address));
 	dt_prop(&w, "mac-address-bluetooth0", unit.bluetooth_address, sizeof(unit.bluetooth_address));
+	if ((modem_requested || uefi_fdt.has_modem) && !modem_disabled) {
+		dt_prop_u32(&w, "cellular-capable", 1u);
+	}
 	dt_prop(&w, "boot-manifest-hash", unit.manifest_hash, sizeof(unit.manifest_hash));
 	dt_prop(&w, "software-behavior", no_behavior, sizeof(no_behavior));
 	dt_prop_str(&w, "firmware-version", "iBoot-8422.100.650");
@@ -789,6 +796,13 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		dt_end(&w);
 	}
 	dt_end(&w);
+
+	if ((modem_requested || uefi_fdt.has_modem) && !modem_disabled) {
+		dt_begin(&w, "baseband");
+		dt_prop_str(&w, "compatible", "apple,baseband-qcom");
+		dt_prop(&w, "local-mac-address", unit.wifi_address, sizeof(unit.wifi_address));
+		dt_end(&w);
+	}
 
 	dt_end(&w);
 

@@ -34,7 +34,8 @@ their paths in the tree for the host's tests. A `README.md` and a `Kconfig` in t
 
 | Directory | What |
 | --- | --- |
-| `userland/` | The user space Darwin needs on a phone: image scripts, injected libraries, first programs, their tests. A submodule, [hackios-xnu-userland](https://github.com/oosexgang/hackios-xnu-userland). |
+| `userland/` | The user space Darwin needs on a phone: image scripts, injected libraries, first programs, their tests. A submodule, [xnu-hackios-userland](https://github.com/oosexgang/xnu-hackios-userland). |
+| `modem-engine/` | Cellular modem, GSI transport, and offline Rust runtime. A submodule, [hxnu-modem-engine](https://github.com/oosexgang/hxnu-modem-engine). |
 | `gpu/` | The GPU driver: Metal on the phone's GPU or its processor. `core/`, `compiler/`, `adreno/`, `cpu/`, the plug-in in `metal/`, the parts in Rust in `rust/`. [gpu/README.md](../gpu/README.md). |
 | `boot/loader/` | The loader: the UEFI application that starts the kernel, and the tools that pack its payload and the phone's boot image; `uefi/`, the changes every UEFI port needs. |
 | `tools/` | What the builds and the checks run, and what a person does: boards, devices, images, logs, QEMU, setting a machine up. `bench` is the phone on the bench; `samples/`, starting points to copy. [tools/README.md](../tools/README.md). |

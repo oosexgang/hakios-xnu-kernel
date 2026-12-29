@@ -240,6 +240,9 @@ gsi_irq_handler(__unused void *target, __unused void *refCon, __unused void *nub
 	if (bits & GSI_IRQ_BT) {
 		gsi_bt_irq();
 	}
+	if (bits & GSI_IRQ_MODEM) {
+		gsi_modem_irq();
+	}
 }
 
 /* --- idle -------------------------------------------------------------------------------- */

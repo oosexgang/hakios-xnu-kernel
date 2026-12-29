@@ -250,7 +250,7 @@ job "gsi_gpu_test (host${CXX_SANITIZE[0]:+, sanitizers})" gsi_gpu_test
 gsi_drivers_test() {
 	local driver flags=(-DDARWIN_GSI=1 -DKERNEL "${DRIVER_FLAGS[@]}" "${SANITIZE[@]}") objects=()
 
-	for driver in disk input audio sensors camera gnss; do
+	for driver in disk input audio sensors camera gnss modem; do
 		"$CC" "${flags[@]}" -c "$WORK/kernel/bsd/dev/gsi/gsi_$driver.c" -o "$WORK/gsi_drivers_test.$driver.o" || return 1
 		objects+=("$WORK/gsi_drivers_test.$driver.o")
 	done

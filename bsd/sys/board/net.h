@@ -61,4 +61,17 @@ void darwin_net_link_state_unit(unsigned unit, bool up);
 errno_t darwin_apple80211_ioctl(u_long command, void *data);
 void darwin_virtio_net_init(void);     /* boot-arg virtio_net=1: QEMU's virtio network device */
 
+/* Cellular data plane (en1) & telemetry shared between native MPSS and GSI modem (bsd/dev/board/modem/cell.c, cellular.c, wds.c). */
+typedef bool (*darwin_cell_tx_fn)(const uint8_t *packet, size_t length, bool is_ethernet);
+void darwin_cell_set_transport(darwin_cell_tx_fn tx);
+void darwin_cell_attach_unit(void);
+void darwin_cell_session(bool up, uint32_t address, uint32_t mask, uint32_t gateway, uint32_t dns1, uint32_t dns2, uint32_t mtu);
+void darwin_cell_deliver(const uint8_t *packet, size_t length, bool is_ethernet);
+
+void darwin_cellular_publish_radio(bool up, bool registered, bool sim_ready, bool airplane, uint8_t bars,
+    int32_t dbm, uint8_t radio, uint16_t mcc, uint16_t mnc, const char *op_name);
+void darwin_cellular_publish_identity(const char *imei, const char *iccid, const char *number);
+void darwin_cellular_publish_data(bool active, uint32_t mtu, uint32_t ip, uint32_t gw, uint32_t dns1, uint32_t dns2);
+void darwin_cellular_set_control(int (*handler)(const char *cmd));
+
 #endif /* _SYS_DARWIN_NET_H_ */

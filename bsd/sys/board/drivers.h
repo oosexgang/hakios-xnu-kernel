@@ -58,6 +58,7 @@ void darwin_gsi_gnss_init(void);        /* darwin-gnssd's */
 void darwin_gsi_sensors_init(void);     /* darwin-sensord's */
 void darwin_gsi_wifi_init(void);        /* darwin-wifid's */
 void darwin_gsi_bt_init(void);          /* darwin-btd's */
+void darwin_gsi_modem_init(void);       /* darwin-modemd's */
 void darwin_gsi_battery_init(void);     /* Linux's power supply class */
 #endif
 void darwin_backlight_init(void);      /* backlight=N: the panel's light */

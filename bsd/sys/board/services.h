@@ -19,6 +19,9 @@ void DarwinHapticsGone(void);
 /* The radio behind an interface and its address, 6 bytes, as configd and wifid look for them (BoardWLAN.cpp): once, when it is there. */
 void DarwinWLANStart(const char *interface, const uint8_t *address);
 
+/* The cellular interface (en1) and baseband service nubs, published when modem/cell is up (BoardBaseband.cpp). */
+void DarwinCellularStart(const char *interface, const uint8_t *address);
+
 /*
  * An IOMedia of that name (BoardMedia.cpp), where Darwin's programs look for their disk: "disk0" of BYTES, whose device node is
  * MAJOR, MINOR. 0, or an errno.

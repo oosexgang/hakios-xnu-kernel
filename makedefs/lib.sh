@@ -55,12 +55,12 @@ overlay_files() {
 	local place dir prefix apart=() dirs=()
 	for place in "${OVERLAY_PLACES[@]}"; do apart+=(! -path "${place%%:*}/*"); done
 	for dir in "${OVERLAY_DIRS[@]}"; do [ ! -d "$REPO_DIR/$dir" ] || dirs+=("$dir"); done
-	[ ${#dirs[@]} = 0 ] || (cd "$REPO_DIR" && find "${dirs[@]}" -type f ! -name README.md ! -name Kconfig "${apart[@]}" | LC_ALL=C sort) |
+	[ ${#dirs[@]} = 0 ] || (cd "$REPO_DIR" && find -L "${dirs[@]}" -type f ! -name README.md ! -name Kconfig "${apart[@]}" | LC_ALL=C sort) |
 		awk '{ printf "%s\t%s\n", $0, $0 }'
 	for place in "${OVERLAY_PLACES[@]}"; do
 		dir=${place%%:*} prefix=${place#*:}
 		[ -d "$REPO_DIR/$dir" ] || continue
-		(cd "$REPO_DIR/$dir" && find . -type f ! -name README.md ! -name Kconfig | sed 's|^\./||' | LC_ALL=C sort) |
+		(cd "$REPO_DIR/$dir" && find -L . -type f ! -name README.md ! -name Kconfig | sed 's|^\./||' | LC_ALL=C sort) |
 			awk -v d="$dir" -v p="$prefix" '{ printf "%s/%s\t%s/%s\n", d, $0, p, $0 }'
 	done
 }

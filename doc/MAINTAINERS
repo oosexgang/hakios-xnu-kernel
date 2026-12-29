@@ -354,6 +354,7 @@ F:	bsd/dev/board/modem/cellular.c
 F:	bsd/dev/board/modem/dms.c
 F:	bsd/dev/board/modem/gnss.c
 F:	bsd/dev/board/modem/loc.c
+F:	iokit/Kernel/BoardBaseband.cpp
 F:	bsd/sys/board/ipa.h
 F:	bsd/sys/board/loc.h
 F:	bsd/sys/board/nas.h
