@@ -1,0 +1,10 @@
+[package]
+name = "gpu-helper"
+version = "0.1.0"
+edition = "2021"
+description = "Cache, telemetry, and workspace diagnostics helper for the GPU driver"
+license = "MIT"
+
+[[bin]]
+name = "gpu-helper"
+path = "src/main.rs"

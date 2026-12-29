@@ -1,0 +1,1180 @@
+/*
+ * The audio DSP, started, and spoken to: step 1 of sound. Its memory and its firmware's directory
+ * are the board's adsp { }, the way to it the SoC file's ipc { } and rpmh { }; nothing here is touched
+ * unless a boot-arg asks for it.
+ *
+ * The SoC's audio (LPASS: its clocks, its I2S and SoundWire, the codec's macros) does not belong
+ * to the application processor. It is the audio DSP's -- a Hexagon of its own inside LPASS,
+ * Android's "adsp" -- which stays in reset until somebody loads it, exactly as the Wi-Fi's does
+ * (bsd/dev/board/net/wifi.c): the phone's own signed image, adsp.mdt and adsp.b02 to adsp.b36 from
+ * /vendor/firmware_mnt/image of its Android (20 MB: in the system image under /fw, or with ADSP=1 in
+ * the small one: board/firmware.c), goes into the 64 MB reserved for it, TrustZone is
+ * asked to authenticate and start it, and from there everything is conversation through the
+ * shared memory: SMP2P for "up", "given up", "stopped"; GLINK for channels; QRTR on the channel
+ * "IPCRTR" for the services the DSP offers. (Reading an LPASS clock register from here ends the
+ * kernel with an external abort: the DSP owns that block, and talks about it only this way.)
+ * What audio needs of it later -- the audio services, the codec, the speaker's path -- is for the
+ * steps after this one; this file only brings the DSP up and the link with it.
+ *
+ * The way is the Wi-Fi DSP's, taken over from bsd/dev/board/net/wifi.c with the audio DSP's numbers: its
+ * comments say why each thing is done so. What is different is said here:
+ *   - processor 2 (not 13) in the shared memory; its SMP2P items 443 (its) and 429 (ours), its
+ *     last words in item 423; GLINK's three items in our partition with it
+ *   - its doorbells are IPCC client 3 (LPASS): signal 0 GLINK, signal 2 SMP2P
+ *   - TrustZone knows it as image 1; its memory is the board's (adsp { } memory and memory_size; dt:
+ *     the reserved memory the DSP's node points at), every byte of which the image may take
+ *   - the always-on processor is told of it as "adsp"
+ *   - the Wi-Fi DSP may be running at the same time (wifi=1): the mailbox to the always-on
+ *     processor and the lock for allocating in the shared memory are the two things both use,
+ *     each behind a lock both take (bsd/dev/board/net/wifi.c); the doorbells are only counted here, and
+ *     only the audio DSP's are cleared from here
+ * The code is a copy, not a shared library, for now: step 1 is not to change what the Wi-Fi does.
+ *
+ * Boot-arg adsp_step=N performs steps 1 to N and stops; as with wifi_step, a step says what it is
+ * about to touch before it touches it, and a step that does not find what it needs ends the
+ * sequence. adsp=1 is all of them, on a thread beside the system's start.
+ *
+ *   1  reads   the shared memory: our partition with the DSP, its items, whether it has run
+ *              since the phone was started (its SMP2P item is there if so), its last words
+ *   2  reads   the firmware in the small image: is it whole, does it fit the reserved memory
+ *   3  writes  the always-on processor's mailbox open, unless it is (the Wi-Fi may have opened it)
+ *   4  asks    TrustZone to take the image's header (image 1) and where the image will be; a
+ *              DSP that a kernel before this one left running is asked to stop and shut down first
+ *   5  writes  the image into the DSP's memory, and reads it back
+ *   6  writes  our SMP2P item (429) into the shared memory, and our two marks of GLINK to zero
+ *   7  asks    RPMh for the DSP's rails, writes "adsp: on" to the always-on processor, asks
+ *              TrustZone to authenticate and start the DSP, and watches for its first words
+ *              (answering in our item what SMP2P has us answer)
+ *   8  reads   GLINK's queues
+ *   9  writes  our side of GLINK: the versions, the channel "IPCRTR" opened both ways, our intents;
+ *              from here a thread of ours listens to the DSP
+ *  10  talks   QRTR on that channel: hello both ways, and the services the DSP tells of, written
+ *              down for adsp_listen seconds (default 3)
+ *  11  talks   APR, on the channel apr_audio_svc that the DSP opens and we answer as well: whether
+ *              the audio services are up, and which there are (see step_apr())
+ *
+ * Once everything is up with adsp=1, the sound's path takes over (bsd/dev/board/sound/sound.c, boot-arg sound=N):
+ * darwin_adsp_apr() is how it speaks to the audio services (any service, port and token; what
+ * nobody waits for goes to its handler of events), and it is stopped before the DSP is.
+ *
+ * What is started is stopped: when the steps are over (unless adsp_keep=1, and then when the run
+ * ends), and on a panic's way back to the loader. The DSP is asked first (bit 0 of our entry
+ * "master-kernel"), then TrustZone shuts it down, then the always-on processor hears "adsp: off".
+ * A DSP that a kernel before this one left running is found by its item and treated the same way
+ * before this one is started; one that was shut down without having said it stopped is not
+ * started again unless adsp_again=1 (the Wi-Fi DSP reset the phone, twice, when that was tried).
+ *
+ * More boot-args: adsp_new=K (steps K on have not been seen to work, and wait adsp_pause=MS after
+ * each announcement, default 2200: what the loader needs to note the end of the log), adsp_wait=S
+ * (how long step 7 watches for "up", default 10), adsp_keep=1, adsp_again=1, adsp_return=1 (back
+ * to the loader when the steps are over).
+ *
+ * Nothing here writes a clock or changes a pin. One request goes to RPMh, as Linux makes it: the
+ * DSP's two rails, LCX and LMX, at level 384 while it boots, given back when it says it has asked
+ * for its own (see rails()).
+ *
+ * Addresses are from the phone's own device tree (qcom,lpass@3700000, qcom,smp2p-adsp,
+ * qcom,glink/adsp, qcom,ipcc@408000, power-controller@c300000, reserved-memory), layouts from
+ * Linux (see bsd/dev/board/net/wifi.c for the files).
+ */
+#include <kern/clock.h>
+#include <kern/locks.h>
+#include <kern/thread.h>
+#include <libkern/libkern.h>
+#include <os/atomic_private.h>
+#include <mach/mach_types.h>
+#include <mach/vm_param.h>
+#include <vm/memory_types.h>
+#include <pexpert/pexpert.h>
+#include <sys/errno.h>
+#include <sys/systm.h>
+#include <sys/vnode_internal.h>        /* rootvnode */
+#include <sys/board/drivers.h>
+#include <sys/board/audio.h>
+#include <sys/board/battery.h>
+#include <sys/board/qrtr.h>
+#include <sys/board/motion.h>
+#include "kernel.h"
+#include "scm.h"
+#include "board.h"
+#include "log.h"
+#include "option.h"
+#include "time.h"
+#include "text.h"
+#include "mdt_loader.h"
+
+/* What the Wi-Fi's DSP and this one both use (bsd/dev/board/net/wifi.c). */
+
+static LCK_GRP_DECLARE(adsp_lock_group, "darwin-adsp");
+
+#define STEPS                   11
+
+static uint32_t last_step, listen_seconds = 3;
+static bool leaving;                    /* on the way back to the loader after a panic: no lock is taken, nothing sleeps */
+
+/*
+ * What the steps say goes to both logs (board/log.h), and with adsp=1 to the kernel's own alone: for the loader's, which an
+ * ordinary session is read from, are then the few lines that say how it went (tell()).
+ */
+static bool quiet;
+DARWIN_DEFINE_LOG(say, leaving ? DARWIN_LOG_LOADER : quiet ? DARWIN_LOG_KERNEL : DARWIN_LOG_BOTH)
+DARWIN_DEFINE_LOG(tell, leaving ? DARWIN_LOG_LOADER : DARWIN_LOG_BOTH)
+#define printf say
+
+/* ---- what the kernel starts, hears and stops it with (bsd/dev/board/soc/remoteproc.h) ----------------------------- */
+
+#define DARWIN_MMIO_EXACT
+#include "mmio.h"
+#define BRINGUP_OF              "adsp"
+#define BRINGUP_LEAVING         leaving
+#define REMOTE                  "the audio DSP"
+#define REMOTE_LOUD             "THE AUDIO DSP"
+#define REMOTE_HOST             2               /* dt: qcom,remote-pid of qcom,smp2p-adsp and qcom,glink/adsp */
+#define REMOTE_CLIENT           IPCC_LPASS
+#define REMOTE_IMAGE            "adsp"
+#define REMOTE_GLINK_BELL       true
+/*
+ * The DSP's items (dt: qcom,smem of qcom,smp2p-adsp, <443 429>: the item the DSP writes first, then
+ * ours -- the Wi-Fi's <617 616> are in the same order; taken the other way round, the DSP made
+ * our item its own and never said "up" --, and qcom,smem-id of qcom,lpass@3700000).
+ */
+#define ITEM_SMP2P_OURS         429
+#define ITEM_SMP2P_THEIRS       443
+#define ITEM_CRASH_REASON       423
+#include "remoteproc.h"
+
+/* ---- RPMh: the DSP's two rails, asked for while it boots ------------------------------------------------ */
+
+/*
+ * The audio DSP's logic and memories run from LPASS's own rails, LCX and LMX (dt: vdd_cx and
+ * vdd_mx of qcom,lpass@3700000 are PM7325 L5 and L4 "level" regulators, RPMh resources lcx.lvl and
+ * lmx.lvl), which the boot loader leaves at retention (16). Linux and Android ask for level 384
+ * while the DSP boots, until it says it has asked for its own (bit 2, "proxy-unvote"); without it
+ * the DSP rang once and left "SFR Init: wdog or kernel error suspected." in its last words.
+ */
+static bool
+rails(uint32_t level)
+{
+	static const char *const names[2] = { "lcx.lvl", "lmx.lvl" };
+
+	return rails_ask(names, level);
+}
+
+/* ---- step 1: the shared memory --------------------------------------------------------------------- */
+
+static bool
+step_survey(void)
+{
+	struct smp2p words;
+	uint32_t size = 0;
+
+	announce("read our partition with the audio DSP in the shared memory, and its items");
+	show_partition();
+	if (dsp_words(&words)) {
+		show_words("the DSP's item (443) is there: it has run since the phone was started", &words);
+	} else {
+		step_say("the DSP's SMP2P item (443) is not there: it has not run since the phone was started\n");
+	}
+	step_say("our SMP2P item (429): %s; GLINK's descriptor (478): %s, our queue (479): %s, the DSP's (480): %s\n",
+	    smem_item(ITEM_SMP2P_OURS, &size) ? "there" : "not there", smem_item(478, &size) ? "there" : "NOT THERE",
+	    smem_item(479, &size) ? "there" : "NOT THERE", smem_item(480, &size) ? "there" : "not there (the DSP makes it)");
+	show_crash_reason();
+	need(&ipcc);
+	step_say("the doorbells say %#x\n", rd(ipcc.base + IPCC_RECEIVED));
+	return darwin_soc_smem_partition(SMEM_US, REMOTE_HOST, &size, &size) != 0;
+}
+
+/* ---- step 2: the firmware -------------------------------------------------------------------------- */
+
+#define ADSP_MEMORY             adsp_memory     /* dt: the reserved memory the DSP's node points at (memory-region) */
+#define ADSP_MEMORY_SIZE        adsp_memory_size
+static uint32_t adsp_memory, adsp_memory_size;  /* the board's adsp { } memory and memory_size */
+static const char *adsp_firmware = "fw";        /* ... and its firmware directory */
+static uint32_t charge_counter_divisor = 1;     /* ... and what its battery manager counts charge in */
+#define PAS_ADSP                1               /* dt: qcom,pas-id */
+
+/*
+ * The image (bsd/dev/board/soc/mdt_loader.h), from the small image or the phone's partitions, else from the root file system: once that is
+ * mounted, so only adsp=1, which waits for it on its own thread, finds it there.
+ */
+static struct darwin_mdt_image image = { .who = "adsp", .what = "the audio DSP", .say = say, .loud = tell, .trustzone = scm, .pas = PAS_ADSP };
+
+static bool
+step_firmware(void)
+{
+	announce("find the audio DSP's image in the small image or on the root, and check it against its own header");
+	image.memory = ADSP_MEMORY;
+	image.memory_size = ADSP_MEMORY_SIZE;
+	return darwin_mdt_read(&image, adsp_firmware, "adsp");
+}
+
+/* ---- TrustZone, and stopping the DSP --------------------------------------------------------------- */
+
+static LCK_MTX_DECLARE(dsp_lock, &adsp_lock_group);     /* the DSP being started or stopped */
+static bool rails_asked;                /* our request for its rails stands (until it asks for its own, or is shut down) */
+
+static void link_stop(void);
+
+/* Our request for its rails, if it stands, given back. */
+static void
+rails_give_back(void)
+{
+	if (rails_asked) {
+		rails(0);
+		rails_asked = false;
+	}
+}
+
+/* ... once the DSP has asked for its own */
+static void
+own_power(void)
+{
+	lck_mtx_lock(&dsp_lock);
+	rails_give_back();
+	lck_mtx_unlock(&dsp_lock);
+}
+
+/* Asked to stop, then shut down by TrustZone, then the always-on processor told that the image is gone. */
+static bool
+dsp_shutdown(const char *why)
+{
+	step_say("%s: the audio DSP is asked to stop, then TrustZone to shut it down\n", why);
+	if (!leaving) {
+		link_stop();
+	}
+	if (!remote_stop(&image)) {
+		return false;
+	}
+	rails_give_back();
+	return true;
+}
+
+/* ---- step 4: TrustZone takes the header ------------------------------------------------------------ */
+
+static bool
+step_header(void)
+{
+	struct smp2p words;
+
+	if (image.segments == 0) {
+		return false;
+	}
+	if (dsp_words(&words)) {
+		show_words("the DSP has left words in the shared memory", &words);
+		announce("ask TrustZone to shut down an audio DSP that a kernel before this one may have left running");
+		if (!dsp_shutdown("it may be running")) {
+			return false;
+		}
+		if (!stopped_by_its_word && !darwin_boot_option("adsp_again")) {
+			step_say("THE AUDIO DSP IS NOT STARTED AGAIN: it was shut down without having acknowledged a stop, and "
+			    "with the Wi-Fi's DSP a start after that reset the phone (adsp_again=1 to try all the same)\n");
+			return false;
+		}
+	} else {
+		step_say("the DSP has left nothing in the shared memory: it has not run since the phone was started\n");
+	}
+
+	announce("hand the image's header to TrustZone to check its signature, in a page of ours, and tell it where the image will be");
+	return darwin_mdt_introduce(&image);
+}
+
+/* ---- step 5: the image, in the DSP's memory --------------------------------------------------------- */
+
+static bool
+step_image(void)
+{
+	bool placed;
+
+	if (image.segments == 0) {
+		return false;
+	}
+	announce("put the image's segments into the audio DSP's memory (memory of nobody's until TrustZone starts the DSP), "
+	    "with zeroes where a segment is longer than its file, and read them back");
+	step_did("wrote the image at %#x", ADSP_MEMORY);
+	placed = darwin_mdt_place(&image);
+	darwin_mdt_release_files(&image);       /* (it is in the DSP's memory now: what was read of the root, given back) */
+	return placed;
+}
+
+/* ---- step 6: our SMP2P item ------------------------------------------------------------------------ */
+
+static void glink_reset(void);
+
+static bool
+step_our_item(void)
+{
+	announce("look for an SMP2P item of ours (429) in our partition with the audio DSP, make it if there is none, and fill it in");
+	if (!our_words_ready(&(struct smp2p_word){ OUR_WORD_STOP, 0 }, 1)) {
+		return false;
+	}
+	glink_reset();
+	return true;
+}
+
+/* ---- step 7: the DSP, started ---------------------------------------------------------------------- */
+
+/*
+ * Android's kernel (this phone, dmesg): the image loaded at 8.92 s, "brought out of reset" at
+ * 9.10, "error ready" 40 ms later; the audio services' protection domain up at 9.39.
+ * Here (runs 085341 and later): the DSP's SMP2P item appears 17 ms after TrustZone returns, with
+ * a ring of its SMP2P and GLINK doorbells; at 41 ms "slave-kernel" says 6, up and asking for its
+ * own power, and our request for the rails is given back; at 2.2 s it adds "sleepstate_see".
+ * Asked to stop, it acknowledges within 25 ms (0x10e), and it starts again in the same session.
+ */
+static bool
+step_start(void)
+{
+	struct smp2p before;
+	uint64_t started = 0;
+	uint32_t wait_seconds = 10;
+	bool had, up, spoke;
+
+	if (!image.placed) {
+		step_say("the image is not in place\n");
+		return false;
+	}
+	PE_parse_boot_argn("adsp_wait", &wait_seconds, sizeof(wait_seconds));
+	had = dsp_words(&before);
+	announce("listen for the audio DSP's doorbells, ask RPMh for its rails, tell the always-on processor that its image is "
+	    "loaded, and ask TrustZone to authenticate the image and let the DSP out of reset");
+	remote_listen();
+	lck_mtx_lock(&dsp_lock);
+	up = (rails_asked = rails(384)) && remote_start(&image, &started);
+	if (!up) {
+		rails_give_back();
+	}
+	lck_mtx_unlock(&dsp_lock);
+	if (!up) {
+		return false;
+	}
+	step_say("TRUSTZONE HAS AUTHENTICATED THE IMAGE AND LET " REMOTE_LOUD " OUT OF RESET; watching for %u s\n", wait_seconds);
+	up = remote_watch(had ? &before : NULL, started, wait_seconds, 3, own_power, &spoke);
+	show_partition();
+	show_partition_bottom();
+	return up;
+}
+
+/* ---- GLINK ----------------------------------------------------------------------------------------------- */
+
+#include "glink.h"                  /* the engine: queues, channels, intents */
+
+/*
+ * The channels we answer when the DSP opens them, each with our number for it and the intents we give it when it is open both
+ * ways (how many buffers of which size the DSP may send into): IPCRTR, which carries QRTR (dt: qcom,intents of
+ * qcom,adsp_qrtr), and apr_audio_svc, which carries APR, the audio services' own protocol (below; Android's apr_tal_rpmsg.c
+ * asks for no particular intents: what the DSP sends there is a few hundred bytes, up to a few kilobytes).
+ */
+enum { CHANNEL_QRTR, CHANNEL_APR, CHANNEL_PMIC, CHANNEL_FASTRPC, CHANNELS };
+
+static struct glink_channel glink_channels[CHANNELS] = {
+	[CHANNEL_QRTR] = { .name = "IPCRTR", .ours = 1, .intents = { { 0x800, 5 }, { 0x2000, 3 }, { 0x4400, 2 } } },
+	[CHANNEL_APR] = { .name = "apr_audio_svc", .ours = 2, .intents = { { 0x200, 8 }, { 0x1000, 4 }, { 0x2000, 2 } } },
+	/* the battery manager's (battmgr below): answers of a few dozen bytes, a name of 128 */
+	[CHANNEL_PMIC] = { .name = "PMIC_RTR_ADSP_APPS", .ours = 3, .intents = { { 0x200, 6 }, { 0x1000, 2 } } },
+	/* FastRPC's (bsd/dev/board/soc/fastrpc.c): its answers are 16 bytes each, a context and a value */
+	[CHANNEL_FASTRPC] = { .name = "fastrpcglink-apps-dsp", .ours = 4, .intents = { { 0x40, 16 }, { 0x200, 2 } } },
+};
+
+/* What comes on the last three (below, at the link's thread). Of a DSP that has given up the battery is told too: its figures stop. */
+static void link_input(unsigned channel, const uint8_t *data, uint32_t length);
+
+#define LINK_LOCKS              adsp_lock_group
+#define LINK_SAY                say
+#define LINK_INPUT(channel, data, length)       link_input(channel, data, length)
+#define LINK_LOST()             darwin_battery_source_lost("the audio DSP has given up")
+#include "remoteproc_link.h"         /* GLINK, the QRTR router on it, and the thread that listens */
+
+/* ---- QRTR: the audio DSP's services, and ports of ours on its router --------------------------------- */
+
+/*
+ * The router is bsd/dev/board/soc/qrtr_router.c's; here is which link it is on. It is for the QMI clients of the rest of the kernel
+ * (sys/board/qrtr.h): the sensors' hub, Qualcomm's SSC, is one of the services this DSP offers (400, bsd/dev/board/sensors/ssc.c). We offer
+ * it none; the link's thread also carries APR, the battery's channel and FastRPC.
+ */
+
+/* FastRPC's channel, for bsd/dev/board/soc/fastrpc.c: whether it is open both ways, and one message on it (may sleep). */
+bool
+darwin_adsp_fastrpc_open(void)
+{
+	return glink.up && glink.channel[CHANNEL_FASTRPC].open;
+}
+
+int
+darwin_adsp_fastrpc_send(const void *message, uint32_t length)
+{
+	if (!darwin_adsp_fastrpc_open()) {
+		return ENXIO;
+	}
+	return darwin_glink_send(&glink, CHANNEL_FASTRPC, message, length);
+}
+
+/* ---- APR: the audio services' protocol, on the channel apr_audio_svc ------------------------------------- */
+
+/*
+ * What Android's audio drivers say to the DSP's audio services (Linux: drivers/soc/qcom/apr.c,
+ * include/linux/soc/qcom/apr.h; Android's q6core.c): a packet of a header of eight words -- a
+ * word of kind, header length and version and the packet's length, who it is from and to (a
+ * service, a domain, a port each: we are domain 5, the DSP 4), a token the answer carries back,
+ * an opcode -- and what the opcode takes. The DSP's core service (3) answers whether the audio
+ * services are up (AVCS_CMD_ADSP_EVENT_GET_STATE, which Android asks again and again after the DSP
+ * has started, until the answer is 1) and which services it has and in which versions.
+ */
+#define APR_DOMAIN_ADSP                 4
+#define APR_DOMAIN_APPS                 5
+#define APR_SVC_ADSP_CORE               3
+#define APR_MSG_TYPE_SEQ_CMD            2
+#define APR_HDR_FIELD(type, bytes)      ((uint16_t)((type) << 8 | ((bytes) / 4) << 4))      /* version 0 */
+#define APR_BASIC_RSP_RESULT            0x000110e8u
+#define AVCS_GET_VERSIONS               0x00012905u
+#define AVCS_GET_VERSIONS_RSP           0x00012906u
+#define AVCS_CMD_ADSP_EVENT_GET_STATE   0x0001290cu
+#define AVCS_CMDRSP_ADSP_EVENT_GET_STATE 0x0001290du
+
+struct apr_header {
+	uint16_t field, size;
+	uint8_t from_service, from_domain;
+	uint16_t from_port;
+	uint8_t to_service, to_domain;
+	uint16_t to_port;
+	uint32_t token, opcode;
+};
+
+static struct {
+	uint32_t opcode, token, length;
+	uint32_t words[64];
+	bool there;                     /* (written and read with __atomic_*: set after the rest) */
+} apr_answer;
+static uint32_t apr_in, apr_out, apr_next_token = 1;
+static bool audio_up;                   /* the core service has said that the audio services are up (step 11) */
+static uint32_t apr_waited_for;         /* the token a question waits for the answer to; 0: none */
+static darwin_apr_events_t apr_events; /* the sound's (bsd/dev/board/sound/sound.c): what nobody waits for */
+static darwin_apr_events_t apr_events_second;  /* the microphones' (bsd/dev/board/sound/mic.c) */
+static LCK_MTX_DECLARE(apr_lock, &adsp_lock_group);     /* one question at a time */
+
+/* A packet from the DSP's audio services. From the link's thread. */
+static void
+apr_input(const uint8_t *data, uint32_t length)
+{
+	struct apr_header header;
+	uint32_t header_length, payload;
+
+	if (length < sizeof(header)) {
+		printf("adsp: apr: %u bytes, no APR packet\n", length);
+		return;
+	}
+	memcpy(&header, data, sizeof(header));
+	header_length = ((header.field >> 4) & 0xf) * 4;
+	if (header_length < sizeof(header) || header_length > length || header.size < header_length) {
+		printf("adsp: apr: a header of %u bytes in a packet of %u that says it has %u: dropped\n", header_length, length,
+		    header.size);
+		return;
+	}
+	payload = (header.size < length ? header.size : length) - header_length;
+	apr_in++;
+	if (header.token != apr_waited_for || apr_waited_for == 0) {
+		darwin_apr_events_t events = apr_events;
+		uint32_t words[64];
+
+		bzero(words, sizeof(words));
+		memcpy(words, data + header_length, payload < sizeof(words) ? payload : sizeof(words));
+		if (events != NULL && events(header.from_service, header.from_port, header.opcode, header.token, words,
+		    payload < sizeof(words) ? payload : sizeof(words))) {
+			return;
+		}
+		events = apr_events_second;
+		if (events != NULL && events(header.from_service, header.from_port, header.opcode, header.token, words,
+		    payload < sizeof(words) ? payload : sizeof(words))) {
+			return;
+		}
+	}
+	if (apr_in <= 40) {
+		uint32_t w[4] = { 0, 0, 0, 0 };
+
+		memcpy(w, data + header_length, payload < sizeof(w) ? payload : sizeof(w));
+		printf("adsp: apr: < from service %u of domain %u (port %u) to %u of %u (port %u): opcode %#x, token %u, %u bytes: %#x %#x "
+		    "%#x %#x\n", header.from_service, header.from_domain, header.from_port, header.to_service, header.to_domain,
+		    header.to_port, header.opcode, header.token, payload, w[0], w[1], w[2], w[3]);
+	}
+	/*
+	 * Kept only as the answer to the question waited for: a packet nobody took that came while a question waited (or
+	 * after its asker had let go of apr_lock and went on reading apr_answer) is not to stand in for its answer.
+	 */
+	if (header.token == 0 || header.token != __atomic_load_n(&apr_waited_for, __ATOMIC_ACQUIRE)) {
+		return;
+	}
+	if (__atomic_load_n(&apr_answer.there, __ATOMIC_ACQUIRE)) {
+		/* the first answer to the question stands: a second packet with the same token (a basic result after the
+		 * command's own) would be written over it while the asker on another core is copying it out */
+		return;
+	}
+	bzero(apr_answer.words, sizeof(apr_answer.words));
+	memcpy(apr_answer.words, data + header_length, payload < sizeof(apr_answer.words) ? payload : sizeof(apr_answer.words));
+	apr_answer.length = payload;
+	apr_answer.opcode = header.opcode;
+	apr_answer.token = header.token;
+	/* (the words before the flag, for the waiter on another core: released, and acquired there) */
+	__atomic_store_n(&apr_answer.there, true, __ATOMIC_RELEASE);
+}
+
+/*
+ * A command to one of the DSP's services (and its answer waited for, with ms): true when it was
+ * sent and, if waited for, answered; the answer is in apr_answer and, if asked for, in *answer.
+ * The port is the service's own numbering of what the command is for (ASM: session << 8 | stream).
+ */
+bool
+darwin_adsp_apr(uint8_t service, uint16_t port, uint32_t token, uint32_t opcode, const void *payload, uint32_t length,
+    uint32_t ms, struct darwin_apr_answer *answer)
+{
+	uint8_t packet[sizeof(struct apr_header) + 256];
+	struct apr_header *header = (struct apr_header *)packet;
+	bool answered = false;
+	int error;
+
+	if (length > sizeof(packet) - sizeof(*header) || !glink.channel[CHANNEL_APR].open) {
+		return false;
+	}
+	bzero(packet, sizeof(packet));
+	header->field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD, sizeof(*header));
+	header->size = (uint16_t)(sizeof(*header) + length);
+	header->from_service = service;
+	header->from_domain = APR_DOMAIN_APPS;
+	header->from_port = port;
+	header->to_service = service;
+	header->to_domain = APR_DOMAIN_ADSP;
+	header->to_port = port;
+	header->opcode = opcode;
+	if (length != 0) {
+		memcpy(packet + sizeof(*header), payload, length);
+	}
+	if (ms == 0) {
+		/* (sent and not waited for: what comes back is the events' handler's) */
+		header->token = token;
+		error = darwin_glink_send(&glink, CHANNEL_APR, packet, (uint32_t)sizeof(*header) + length);
+		apr_out += error == 0;
+		return error == 0;
+	}
+	lck_mtx_lock(&apr_lock);
+	if (token == 0) {
+		token = apr_next_token++;
+		if (apr_next_token >= 0x01000000u) {
+			apr_next_token = 1;
+		}
+	}
+	header->token = token;
+	apr_answer.there = false;
+	__atomic_store_n(&apr_waited_for, token, __ATOMIC_RELEASE);
+	error = darwin_glink_send(&glink, CHANNEL_APR, packet, (uint32_t)sizeof(*header) + length);
+	if (error != 0) {
+		printf("adsp: apr: > opcode %#x to service %u: NOT SENT (%d)\n", opcode, service, error);
+	} else {
+		apr_out++;
+		for (uint32_t waited = 0; waited < ms && !answered; waited++) {
+			if (__atomic_load_n(&apr_answer.there, __ATOMIC_ACQUIRE) && apr_answer.token == token) {
+				answered = true;
+				if (answer != NULL) {
+					answer->opcode = apr_answer.opcode;
+					answer->token = apr_answer.token;
+					answer->length = apr_answer.length;
+					memcpy(answer->words, apr_answer.words, sizeof(answer->words));
+				}
+				break;
+			}
+			sleep_ms(1);
+		}
+	}
+	__atomic_store_n(&apr_waited_for, 0, __ATOMIC_RELEASE);
+	lck_mtx_unlock(&apr_lock);
+	return answered;
+}
+
+void
+darwin_adsp_apr_events(darwin_apr_events_t handler)
+{
+	apr_events = handler;
+}
+
+void
+darwin_adsp_apr_events_second(darwin_apr_events_t handler)
+{
+	apr_events_second = handler;
+}
+
+/* A command to one of the DSP's services, and its answer waited for: true, and the answer in apr_answer, if it came. */
+static bool
+apr_ask(uint8_t service, uint32_t opcode, const void *payload, uint32_t length, uint32_t ms)
+{
+	return darwin_adsp_apr(service, 0, 0, opcode, payload, length, ms, NULL);
+}
+
+/* ---- the battery manager, on the channel PMIC_RTR_ADSP_APPS ------------------------------------------ */
+
+/*
+ * On this SoC the audio DSP also runs the battery's and the charger's management -- the fuel gauge,
+ * the charging -- and the operating system only asks it how things are: Android's
+ * qti_battery_charger.c, Linux's qcom_battmgr.c over pmic_glink.c, on the channel PMIC_RTR_ADSP_APPS
+ * that the DSP opens. A message is a header (owner 32778, the battery manager; type 1, request and
+ * answer, or 2, a notice; an opcode) and its words; a property is asked for with opcode 0x30 (the
+ * battery's) or 0x32 (the USB port's), the battery's number (0), the property's number and a word
+ * that a get does not use, and is answered with the property's number, its value and a result (0:
+ * good). Only gets are sent from here: nothing is set, no limit, no current, no notice asked for.
+ * With adsp=1 (battmgr=0: not) it is asked every BATTMGR_SECONDS while the DSP runs, and what it says
+ * goes to bsd/dev/board/power/battery.c (darwin_battery_report()), and from there to the power source
+ * that Darwin reads (iokit/Kernel/BoardBattery.cpp). battmgr=2: every property once, for the log.
+ * Between two rounds the USB port alone is asked about every half second, and a charger plugged in or
+ * pulled out has a round made at once and two more after it (bsd/dev/board/power/plug_watch_core.h): Darwin hears of it
+ * within a second, not up to a round later (after the idea of the OnePlus Nord 2 port's piece 0703).
+ * battmgr_plug=MS: the port looked at every MS milliseconds instead (100 to 5000); battmgr_plug=0: the rounds alone, as before.
+ * Units: capacity in hundredths of a percent, voltage in uV, current in uA (more than 0 while the
+ * battery takes charge), the temperature in hundredths of a degree, charges in uAh.
+ * The properties' numbers are this phone's firmware's, read with battmgr=2 and checked against what
+ * Android shows at the same moment (dumpsys battery, /sys/class/power_supply/battery): up to 9 they
+ * are those of Linux's qcom_battmgr.c (sm8350), from there on one more property comes before the
+ * temperature, so the temperature is 13, not 12, and the charge counter, the cycles, the designed and
+ * the learnt full charge are 15 to 18.
+ */
+#define BATTMGR_OWNER           32778
+#define BATTMGR_REQUEST         1
+#define BATTMGR_NOTICE          2
+#define BATTMGR_BATTERY_GET     0x30
+#define BATTMGR_USB_GET         0x32
+#define BATT_STATUS             0               /* Linux's POWER_SUPPLY_STATUS_*: 1 charging, 2 discharging, 3 not charging, 4 full */
+#define BATT_HEALTH             1
+#define BATT_PRESENT            2
+#define BATT_CAPACITY           4
+#define BATT_VOLT_NOW           7
+#define BATT_CURR_NOW           9
+#define BATT_TEMP               13              /* hundredths of a degree: 3900 when Android says 39.0 */
+#define BATT_CHG_COUNTER        15              /* the charge in the battery now, uAh */
+#define BATT_CYCLE_COUNT        16
+#define BATT_CHG_FULL_DESIGN    17              /* 5000000 uAh */
+#define BATT_CHG_FULL           18              /* the full charge as the fuel gauge has learnt it, uAh */
+#define USB_VOLT_NOW            1               /* uV */
+#define USB_CURR_NOW            3               /* uA, what the port gives */
+#define USB_TYPE                6               /* Linux's POWER_SUPPLY_USB_TYPE_*: 1 here, a computer's port */
+#define USB_ONLINE              0
+#define BATTMGR_SECONDS         10
+#include "plug_watch_core.h"         /* when a plug between two rounds calls for one at once */
+
+struct battmgr_message {
+	uint32_t owner, type, opcode;
+	uint32_t words[3];                      /* asked: battery, property, value; answered: property, value, result */
+};
+
+static struct {
+	volatile uint32_t answers, notices;
+	uint32_t opcode, property, value, result, length;
+	bool wanted;
+	volatile bool runs;
+	int last_send;                          /* the last request's: glink_send()'s error, 0 when it went */
+	uint32_t last_result, others;           /* its answer's result; answers of another question in its wait */
+	char last_why;                          /* s: not sent; t: no answer in its second; r: answered with an error */
+} battmgr;
+
+static void
+battmgr_input(const uint8_t *data, uint32_t length)
+{
+	struct battmgr_message m;
+
+	bzero(&m, sizeof(m));
+	memcpy(&m, data, length < sizeof(m) ? length : sizeof(m));
+	if (m.owner != BATTMGR_OWNER || length < 12) {
+		printf("adsp: battmgr: < %u bytes of owner %u, type %u, opcode %#x: not the battery manager's\n", length, m.owner,
+		    m.type, m.opcode);
+		return;
+	}
+	if (m.type == BATTMGR_NOTICE) {
+		if (battmgr.notices++ < 8) {
+			tell("adsp: battmgr: < a notice, opcode %#x, %u bytes (%#x %#x %#x)\n", m.opcode, length, m.words[0], m.words[1],
+			    m.words[2]);
+		}
+		return;
+	}
+	battmgr.opcode = m.opcode;
+	battmgr.property = m.words[0];
+	battmgr.value = m.words[1];
+	battmgr.result = m.words[2];
+	battmgr.length = length;
+	os_atomic_inc(&battmgr.answers, release);
+}
+
+/* One property asked for and its answer waited for (a second at most); one thread asks at a time (battmgr_thread). */
+static bool
+battmgr_get(uint32_t opcode, uint32_t property, uint32_t *value)
+{
+	struct battmgr_message q = { BATTMGR_OWNER, BATTMGR_REQUEST, opcode, { 0, property, 0 } };
+	uint32_t before = os_atomic_load(&battmgr.answers, acquire);
+
+	battmgr.last_send = darwin_glink_send(&glink, CHANNEL_PMIC, &q, sizeof(q));
+	if (battmgr.last_send != 0) {
+		battmgr.last_why = 's';
+		return false;
+	}
+	battmgr.last_why = 't';
+	for (unsigned ms = 0; ms < 1000; ms++) {
+		if (os_atomic_load(&battmgr.answers, acquire) != before) {
+			if (battmgr.opcode != opcode || battmgr.property != property || battmgr.length < sizeof(struct battmgr_message)) {
+				before = battmgr.answers;       /* (somebody else's answer: wait on) */
+				battmgr.others++;
+				continue;
+			}
+			if (battmgr.result != 0) {
+				battmgr.last_why = 'r';
+				battmgr.last_result = battmgr.result;
+				return false;
+			}
+			*value = battmgr.value;
+			return true;
+		}
+		sleep_ms(1);
+	}
+	return false;
+}
+
+/* Some gauges report the charge counter in 1/100 uAh, unlike their full and design capacity fields
+ * (Linux's qti_battery_charger.c divides the property by 100 for POWER_SUPPLY_PROP_CHARGE_COUNTER):
+ * the board's adsp { } charge_counter_divisor says which. */
+static uint32_t
+battmgr_charge_uah(uint32_t raw)
+{
+	return (uint32_t)((raw + charge_counter_divisor / 2ull) / charge_counter_divisor);
+}
+
+static void
+battmgr_thread(__unused void *parameter, __unused wait_result_t result)
+{
+	struct plug_watch watch;
+	uint32_t look_ms = PLUG_LOOK_MS_DEFAULT;
+
+	battmgr.runs = true;
+	/* boot-arg battmgr_plug=MS: the port looked at that often between rounds; 0: not at all (this part's head) */
+	PE_parse_boot_argn("battmgr_plug", &look_ms, sizeof(look_ms));
+	look_ms = plug_watch_look_ms(look_ms);
+	plug_watch_reset(&watch);
+	for (unsigned ms = 0; ms < 15000 && battmgr.wanted && !glink.channel[CHANNEL_PMIC].open; ms += 10) {
+		sleep_ms(10);
+	}
+	if (!glink.channel[CHANNEL_PMIC].open) {
+		tell("adsp: battmgr: the DSP has not opened PMIC_RTR_ADSP_APPS: nothing is asked\n");
+		battmgr.runs = false;
+		thread_terminate(current_thread());
+	}
+	{
+		/* boot-arg battmgr=2: every property once, for the log (which number is which on this phone's firmware) */
+		uint32_t mode = 1;
+
+		PE_parse_boot_argn("battmgr", &mode, sizeof(mode));
+		for (uint32_t p = 0; mode == 2 && p < 32; p++) {
+			uint32_t v = 0;
+			bool ok = battmgr_get(BATTMGR_BATTERY_GET, p, &v);
+
+			tell("adsp: battmgr: battery property %u: %s %u (%d)\n", p, ok ? "" : "NO ANSWER", v, (int)v);
+		}
+		for (uint32_t p = 0; mode == 2 && p < 12; p++) {
+			uint32_t v = 0;
+			bool ok = battmgr_get(BATTMGR_USB_GET, p, &v);
+
+			tell("adsp: battmgr: USB property %u: %s %u (%d)\n", p, ok ? "" : "NO ANSWER", v, (int)v);
+		}
+	}
+	for (unsigned round = 0; battmgr.wanted && glink.up && glink.channel[CHANNEL_PMIC].open; round++) {
+		struct darwin_battery_state b = { 0 };
+		uint32_t capacity = 0, status = 0, present = 0, volt = 0, curr = 0, temp = 0, usb = 0;
+		uint32_t usb_type = 0, usb_volt = 0, usb_curr = 0, charge = 0;
+		static uint32_t full, design, cycles;
+		bool good = battmgr_get(BATTMGR_BATTERY_GET, BATT_CAPACITY, &capacity) &&
+		    battmgr_get(BATTMGR_BATTERY_GET, BATT_STATUS, &status) &&
+		    battmgr_get(BATTMGR_BATTERY_GET, BATT_PRESENT, &present) &&
+		    battmgr_get(BATTMGR_BATTERY_GET, BATT_VOLT_NOW, &volt) &&
+		    battmgr_get(BATTMGR_BATTERY_GET, BATT_CURR_NOW, &curr) &&
+		    battmgr_get(BATTMGR_BATTERY_GET, BATT_TEMP, &temp) &&
+		    battmgr_get(BATTMGR_USB_GET, USB_ONLINE, &usb);
+
+		if (good) {
+			/* (what may be missing without harm, and the capacities and the cycles only now and then: they hardly change) */
+			(void)battmgr_get(BATTMGR_BATTERY_GET, BATT_CHG_COUNTER, &charge);
+			charge = battmgr_charge_uah(charge);
+			if (usb) {
+				(void)battmgr_get(BATTMGR_USB_GET, USB_TYPE, &usb_type);
+				(void)battmgr_get(BATTMGR_USB_GET, USB_VOLT_NOW, &usb_volt);
+				(void)battmgr_get(BATTMGR_USB_GET, USB_CURR_NOW, &usb_curr);
+			}
+			if (round % 30 == 0 || full == 0) {
+				(void)battmgr_get(BATTMGR_BATTERY_GET, BATT_CHG_FULL, &full);
+				(void)battmgr_get(BATTMGR_BATTERY_GET, BATT_CHG_FULL_DESIGN, &design);
+				(void)battmgr_get(BATTMGR_BATTERY_GET, BATT_CYCLE_COUNT, &cycles);
+			}
+			b.percent_hundredths = (int32_t)capacity;
+			b.voltage_uv = (int32_t)volt;
+			b.current_ua = (int32_t)curr;
+			b.temperature_hundredths = (int32_t)temp;
+			b.present = present != 0;
+			b.external = usb != 0;
+			b.status = (int32_t)status;
+			b.charge_uah = (int32_t)charge;
+			b.full_uah = (int32_t)full;
+			b.design_uah = (int32_t)design;
+			b.cycles = (int32_t)cycles;
+			b.usb_type = (int32_t)usb_type;
+			b.usb_voltage_uv = (int32_t)usb_volt;
+			b.usb_current_ua = (int32_t)usb_curr;
+			darwin_battery_report(&b);
+		}
+		if (round < 3 || round % 6 == 0 || !good) {
+			tell("adsp: battmgr: %s capacity %u (hundredths of a percent), status %u, present %u, %d uV, %d uA, temperature %d "
+			    "(hundredths of a degree), charge %u uAh, USB online %u (type %u, %u uV, %u uA)\n",
+			    good ? "the DSP says:" : "NO ANSWER to all of", capacity, status, present, (int)volt, (int)curr, (int)temp,
+			    charge, usb, usb_type, usb_volt, usb_curr);
+			if (!good) {
+				/* (why: what the link was like at the last question, for the log) */
+				struct glink_channel *pmic = &glink.channel[CHANNEL_PMIC];
+				unsigned there = 0, in_use = 0;
+				uint32_t room;
+
+				lck_mtx_lock(&glink_lock);
+				for (unsigned n = 0; n < sizeof(pmic->their_intents) / sizeof(pmic->their_intents[0]); n++) {
+					there += pmic->their_intents[n].there;
+					in_use += pmic->their_intents[n].there && pmic->their_intents[n].in_use;
+				}
+				room = glink.up ? darwin_glink_room(&glink) : 0;
+				lck_mtx_unlock(&glink_lock);
+				tell("adsp: battmgr: why: %s (send %d, result %u); answers %u, notices %u, others %u; link up %d broken %d "
+				    "given up %d, channel open %d, its intents %u (%u in use), request answered %d granted %d, room %u\n",
+				    battmgr.last_why == 's' ? "not sent" : battmgr.last_why == 'r' ? "answered with an error" :
+				    "no answer in a second", battmgr.last_send, battmgr.last_result, battmgr.answers, battmgr.notices,
+				    battmgr.others, glink.up, glink.broken, glink.stopping, pmic->open, there, in_use,
+				    pmic->request_answered, pmic->request_granted, room);
+			}
+			if (round % 30 == 0 && good) {
+				tell("adsp: battmgr: full charge %u uAh, as designed %u uAh, %u cycles\n", full, design, cycles);
+			}
+		}
+		/*
+		 * The wait for the next round, cut short when a look at the port finds it is not as this round read it, and
+		 * when a round after such a change is due (bsd/dev/board/power/plug_watch_core.h)
+		 */
+		plug_watch_round(&watch, good ? usb != 0 : -1);
+		for (unsigned ms = 0, next_look = look_ms; ms < BATTMGR_SECONDS * 1000 && battmgr.wanted && glink.up; ms += 50) {
+			sleep_ms(50);
+			if (look_ms != 0 && ms + 50 >= next_look) {
+				uint32_t online = 0;
+				bool answered = battmgr_get(BATTMGR_USB_GET, USB_ONLINE, &online);
+
+				next_look += look_ms;
+
+				if (plug_watch_look(&watch, answered ? online != 0 : -1, now_us() / 1000)) {
+					if (watch.changes <= 20) {
+						tell("adsp: battmgr: %s the USB port between two rounds: asked again at once\n",
+						    online ? "something plugged into" : "nothing on");
+					}
+					break;
+				}
+			}
+			if (plug_watch_due(&watch, now_us() / 1000)) {
+				break;
+			}
+		}
+	}
+	battmgr.runs = false;
+	thread_terminate(current_thread());
+}
+
+static void
+battmgr_start(void)
+{
+	thread_t thread;
+
+	uint32_t wanted = 1;            /* (on with adsp=1 unless battmgr=0) */
+
+	PE_parse_boot_argn("battmgr", &wanted, sizeof(wanted));
+	if (wanted == 0 || battmgr.runs) {
+		return;
+	}
+	/*
+	 * The DSP and resident loader can both report.  battery.c arbitrates them: the DSP wins while
+	 * it is speaking, and the loader's cache is the fallback if the DSP goes quiet.  This matters
+	 * when a UEFI has no Qualcomm charger protocols: the loader cache stays unknown, but the DSP
+	 * can still provide real fuel-gauge readings.
+	 */
+	battmgr.wanted = true;
+	if (kernel_thread_start(battmgr_thread, NULL, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	}
+}
+
+static void
+battmgr_stop(void)
+{
+	battmgr.wanted = false;
+	for (unsigned ms = 0; ms < 2000 && battmgr.runs; ms++) {
+		sleep_ms(1);
+	}
+}
+
+/* ---- the link's thread ----------------------------------------------------------------------------- */
+
+static void
+link_input(unsigned channel, const uint8_t *data, uint32_t length)
+{
+	if (channel == CHANNEL_PMIC) {
+		battmgr_input(data, length);
+	} else if (channel == CHANNEL_FASTRPC) {
+		darwin_fastrpc_input(data, length);
+	} else {
+		apr_input(data, length);
+	}
+}
+
+static void
+link_stop(void)
+{
+	if (link_end()) {
+		printf("adsp: link: APR sent %u and received %u packets\n", apr_out, apr_in);
+	}
+}
+
+/* ---- step 9: GLINK, spoken -------------------------------------------------------------------------- */
+
+static bool
+step_link(void)
+{
+	bool open;
+
+	if (!link_runs) {
+		apr_in = apr_out = 0;
+		audio_up = false;
+	}
+	open = link_take_up();
+	step_say("the channel \"apr_audio_svc\" is %s\n", glink.channel[CHANNEL_APR].open ? "OPEN" : "NOT OPEN");
+	return open;
+}
+
+/* ---- step 10: QRTR ---------------------------------------------------------------------------------- */
+
+static bool
+step_qrtr(void)
+{
+	unsigned services;
+
+	if (!glink.channel[CHANNEL_QRTR].open) {
+		return false;
+	}
+	/* boot-arg adsp_listen=N: for how many seconds (default 3) the services the DSP tells of are written down */
+	PE_parse_boot_argn("adsp_listen", &listen_seconds, sizeof(listen_seconds));
+	announce("listen to QRTR on the channel: the DSP's hello (answered from the link's thread), and the services it tells of");
+	for (unsigned ms = 0; ms < listen_seconds * 1000; ms++) {
+		sleep_ms(1);
+	}
+	services = darwin_qrtr_services(&qrtr);
+	step_say("after %u s: %s; the DSP is node %u and has told of %u services; it looked for %u of ours; QRTR received %u "
+	    "and sent %u datagrams\n", listen_seconds, qrtr.hellos ? "HELLO BOTH WAYS" : "NO HELLO FROM THE DSP", qrtr.peer,
+	    services, qrtr.lookups, qrtr.in, qrtr.out);
+	return qrtr.hellos != 0;
+}
+
+/* ---- step 11: APR ---------------------------------------------------------------------------------- */
+
+static bool
+step_apr(void)
+{
+	uint32_t wait_seconds = 10, asked = 0, state = 0;
+	uint64_t began = now_us();
+
+	/* boot-arg adsp_apr_wait=N: for how many seconds (default 10) the core service is asked whether the audio services are up */
+	PE_parse_boot_argn("adsp_apr_wait", &wait_seconds, sizeof(wait_seconds));
+	announce("ask the audio DSP's core service over APR whether the audio services are up (again and again, as Android "
+	    "does), then which services it has");
+	for (unsigned ms = 0; ms < 3000 && !glink.channel[CHANNEL_APR].open; ms++) {
+		sleep_ms(1);
+	}
+	if (!glink.channel[CHANNEL_APR].open) {
+		step_say("the channel \"apr_audio_svc\" is not open: the DSP has not opened it\n");
+		return false;
+	}
+	while (now_us() - began < wait_seconds * 1000000ull) {
+		asked++;
+		if (apr_ask(APR_SVC_ADSP_CORE, AVCS_CMD_ADSP_EVENT_GET_STATE, NULL, 0, 500) &&
+		    apr_answer.opcode == AVCS_CMDRSP_ADSP_EVENT_GET_STATE) {
+			state = apr_answer.words[0];
+			if (state == 1) {
+				break;
+			}
+		}
+		sleep_ms(200);
+	}
+	audio_up = state == 1;
+	step_say("%s after %llu ms and %u questions (the last answer: opcode %#x, %u bytes, %#x)\n", state == 1 ?
+	    "THE AUDIO SERVICES ARE UP" : "THE AUDIO SERVICES DO NOT SAY THEY ARE UP", (now_us() - began) / 1000, asked,
+	    apr_answer.opcode, apr_answer.length, apr_answer.words[0]);
+	if (apr_ask(APR_SVC_ADSP_CORE, AVCS_GET_VERSIONS, NULL, 0, 1000)) {
+		char line[400];
+		int at = 0;
+
+		for (uint32_t i = 0; i < apr_answer.length / 4 && i < 64 && at < (int)sizeof(line) - 12; i++) {
+			at += snprintf(line + at, sizeof(line) - (size_t)at, " %#x", apr_answer.words[i]);
+		}
+		step_say("the services and their versions (opcode %#x, %u bytes):%s\n", apr_answer.opcode, apr_answer.length, line);
+	} else {
+		step_say("no answer to the question of the services' versions\n");
+	}
+	return state == 1;
+}
+
+/* ---- the steps, and their end ----------------------------------------------------------------------- */
+
+static bool (*const steps[STEPS])(void) = {
+	step_survey, step_firmware, step_mailbox_ready, step_header, step_image, step_our_item, step_start, step_queues, step_link,
+	step_qrtr, step_apr,
+};
+
+static bool keep;                       /* the DSP and the link stay up while the system runs (adsp_keep, adsp=1) */
+
+static void
+steps_over(uint32_t done)
+{
+	lck_mtx_lock(&dsp_lock);
+	if (dsp_started && done == last_step && keep) {
+		printf("adsp: THE AUDIO DSP STAYS ON while the system runs%s\n", link_runs ? ", and the link with it" : "");
+	} else if (dsp_started) {
+		dsp_shutdown("the steps are over");
+	}
+	lck_mtx_unlock(&dsp_lock);
+}
+
+/* When the run ends in order: a DSP that runs is shut down, for the next kernel to start again. */
+void
+darwin_adsp_stop(void)
+{
+	battmgr_stop();
+	darwin_ssc_dsp_down();                 /* (the sensors' streams stopped and their port given back first) */
+	darwin_fastrpc_dsp_down();             /* (and the sensors' domain no longer served) */
+	darwin_sound_dsp_down();               /* the amplifiers, the stream and the port first, while the DSP still listens */
+	darwin_mic_dsp_down();                 /* ... and the microphones' path: its stream, its votes and clocks, the codec */
+	lck_mtx_lock(&dsp_lock);
+	if (dsp_started) {
+		unsigned services;
+		uint32_t node = qrtr.peer;
+		bool down;
+
+		services = darwin_qrtr_services(&qrtr);
+		down = dsp_shutdown("the run is about to end");
+		/* (said again at the end: a long run's log keeps its beginning and its end, and the middle may be gone) */
+		tell("adsp: the audio DSP is off: it had been up%s (node %u, %u services; audio services %s), it %s, and TrustZone %s\n",
+		    node ? " and linked" : ", NOT LINKED", node, services, audio_up ? "up" : "NOT UP", stopped_by_its_word ?
+		    "stopped when asked" : "DID NOT SAY IT HAD STOPPED", down ? "has shut it down" : "DID NOT SHUT IT DOWN");
+	}
+	lck_mtx_unlock(&dsp_lock);
+}
+
+/* The same on a panic's way back to the loader: one processor, interrupts off, no lock, no sleep. */
+void
+darwin_adsp_quiesce(void)
+{
+	darwin_sound_quiesce();                /* the amplifiers off, whatever the DSP's state */
+	if (!dsp_started) {
+		return;
+	}
+	leaving = true;
+	bringup.new_from = ~0u;
+	dsp_shutdown("the kernel is on its way back to the loader");
+}
+
+static void
+run_steps(void)
+{
+	uint32_t failed;
+	const uint32_t done = bringup_run(steps, last_step, 0, &failed);
+
+	steps_over(done);
+	printf("adsp: over after step %u; %s\n", done, bringup.last_write);
+}
+
+static void
+whole_thread(__unused void *parameter, __unused wait_result_t result)
+{
+	uint64_t began = now_us();
+	unsigned services;
+
+	/* (the firmware may be on the root file system, which is not mounted yet when this begins: a minute at most) */
+	for (unsigned waited = 0; waited < 300 && rootvnode == NULLVP; waited++) {
+		sleep_ms(200);
+	}
+	run_steps();
+	services = darwin_qrtr_services(&qrtr);
+	if (bringup.step == STEPS && dsp_started) {
+		tell("adsp: THE AUDIO DSP IS UP AND LINKED, its audio services up (APR), %llu ms after the kernel began on it (the "
+		    "root's waited for included): node %u, %u services; it stays on\n", (now_us() - began) / 1000, qrtr.peer, services);
+		darwin_sound_dsp_up();         /* (boot-arg sound=N: the speakers' path, bsd/dev/board/sound/sound.c) */
+		darwin_mic_dsp_up();           /* (boot-arg mic=N: the microphones' path, bsd/dev/board/sound/mic.c) */
+		battmgr_start();                /* (how the battery is, from the DSP; battmgr=0: not asked) */
+		darwin_fastrpc_dsp_up();        /* (boot-arg sensors=1: its sensors' domain served its files: bsd/dev/board/soc/fastrpc.c) */
+		darwin_ssc_dsp_up(&qrtr.ops);   /* (boot-arg sensors=1: the motion sensors, from its sensor hub: bsd/dev/board/sensors/ssc.c) */
+	} else {
+		tell("adsp: THE AUDIO DSP DID NOT COME UP: step %u failed (%s); see the kernel's own log for the steps\n", bringup.step + 1,
+		    bringup.last_write);
+	}
+	thread_terminate(current_thread());
+}
+
+/* Called while the system starts (bsd/dev/board/core/drivers.c), after the Wi-Fi's start has been set going. */
+void
+darwin_adsp_init(void)
+{
+	const struct darwin_board *board = darwin_board();
+	uint32_t on = 0;
+	thread_t thread;
+
+	PE_parse_boot_argn("adsp_step", &last_step, sizeof(last_step));
+	if (last_step == 0 && (!PE_parse_boot_argn("adsp", &on, sizeof(on)) || on != 1)) {
+		return;
+	}
+	if (!darwin_board_has(DARWIN_HAS_ADSP) || board->adsp.firmware == NULL || board->adsp.memory == 0 ||
+	    board->adsp.memory_size == 0) {
+		printf("adsp: adsp=1 and adsp_step=N are for a phone's audio DSP: this board's board.dts lists no \"adsp\" with "
+		    "an adsp { } section\n");
+		return;
+	}
+	if (board->rpmh.cmd_db == 0 || board->rpmh.rsc == 0 || board->ipc.aoss == 0 || board->ipc.ipcc == 0 ||
+	    board->ipc.smem == 0 || board->ipc.smem_lock == 0) {
+		printf("adsp: disabled: the SoC file does not say where RPMh and the way to the other processors are (rpmh { }, "
+		    "ipc { }): the DSP's supplies are asked for there, and the DSP is talked to through it\n");
+		return;
+	}
+	ipcc.phys = board->ipc.ipcc;
+	adsp_firmware = board->adsp.firmware;
+	adsp_memory = board->adsp.memory;
+	adsp_memory_size = board->adsp.memory_size;
+	if (board->adsp.charge_counter_divisor != 0) {
+		charge_counter_divisor = board->adsp.charge_counter_divisor;
+	}
+	if (last_step == 0) {
+		/* all of it, on a thread of its own, and left up */
+		last_step = STEPS;
+		keep = true;
+		quiet = true;
+		bringup.pause_ms = 0;
+		listen_seconds = 1;
+		bringup.new_from = STEPS + 1;
+		if (kernel_thread_start(whole_thread, NULL, &thread) != KERN_SUCCESS) {
+			printf("adsp: no thread: the audio DSP is not brought up\n");
+			return;
+		}
+		thread_deallocate(thread);
+		tell("adsp: the audio DSP is being brought up beside the system's start (adsp=1)\n");
+		return;
+	}
+	if (last_step > STEPS) {
+		last_step = STEPS;
+	}
+	keep = darwin_boot_option("adsp_keep");
+	bringup.new_from = last_step;
+	PE_parse_boot_argn("adsp_new", &bringup.new_from, sizeof(bringup.new_from));
+	PE_parse_boot_argn("adsp_pause", &bringup.pause_ms, sizeof(bringup.pause_ms));
+	printf("adsp: steps up to %u; those from %u on are new and wait %u ms after each announcement\n", last_step, bringup.new_from,
+	    bringup.pause_ms);
+	run_steps();
+	if (darwin_boot_option("adsp_return")) {
+		printf("adsp: back to the loader (adsp_return)\n");
+		loader_return();
+	}
+	printf("adsp: the system goes on starting\n");
+}

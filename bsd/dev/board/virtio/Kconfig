@@ -1,0 +1,24 @@
+# The transport of an emulator's devices (QEMU's virtio-mmio bus), and the choice of the drivers on it: each is with its kind,
+# bsd/dev/board/net, bsd/dev/board/storage, bsd/dev/board/input and bsd/dev/board/sound.
+
+menu "The emulator (QEMU)"
+
+config VIRTIO_INPUT
+	bool "QEMU's keyboard and pointer"
+	default y
+	help
+	  virtio input devices as the touch screen and the keys (bsd/dev/board/input/virtio_input.c, virtio_input=1).
+
+config VIRTIO_SOUND
+	bool "QEMU's sound device"
+	default y
+	help
+	  A virtio sound device as the sink of what Darwin plays (bsd/dev/board/sound/virtio_sound.c, virtio_sound=1).
+
+config VIRTIO_BLK
+	bool "A disk image of the host"
+	default y
+	help
+	  A virtio block device as /dev/rvblk0 (bsd/dev/board/storage/virtio_blk.c).
+
+endmenu

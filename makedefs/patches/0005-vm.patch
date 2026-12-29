@@ -1,0 +1,335 @@
+diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -1724,7 +1724,19 @@ after_root_check:
+ #define PREBOOT_CRYPTEX_PATH "/private/preboot/Cryptexes"
+ #endif
+ 			error = vnode_lookup(PREBOOT_CRYPTEX_PATH, 0, &preboot_vp, vfs_context_current());
+-			if (error || srfmp->vp->v_mount != preboot_vp->v_mount) {
++			/*
++			 * (darwin) Or a volume of its own mounted on a directory right inside it: Darwin
++			 * grafts each cryptex image into the Preboot volume (graftdmg), so its files are
++			 * that volume's; this port mounts the image there as it is (bsd/miscfs/apfs), a
++			 * mount of its own whose covered directory is Preboot's Cryptexes/<name>.
++			 */
++			if (error == 0 && srfmp->vp->v_mount != preboot_vp->v_mount &&
++			    srfmp->vp->v_mount != NULL && srfmp->vp->v_mount->mnt_vnodecovered != NULLVP &&
++			    srfmp->vp->v_mount->mnt_vnodecovered->v_mount == preboot_vp->v_mount &&
++			    srfmp->vp->v_mount->mnt_vnodecovered->v_parent == preboot_vp) {
++				(void)vnode_put(preboot_vp);
++				preboot_vp = NULL;
++			} else if (error || srfmp->vp->v_mount != preboot_vp->v_mount) {
+ 				SHARED_REGION_TRACE_ERROR(
+ 					("shared_region: %p [%d(%s)] map(%p:'%s'): "
+ 					"not on process' root volume nor preboot volume\n",
+diff --git a/osfmk/mach/shared_region.h b/osfmk/mach/shared_region.h
+--- a/osfmk/mach/shared_region.h
++++ b/osfmk/mach/shared_region.h
+@@ -88,7 +88,13 @@
+ /* ARM64_TODO: move to higher memory */
+ #endif
+ #define SHARED_REGION_BASE_ARM64                0x180000000ULL
+-#define SHARED_REGION_SIZE_ARM64                0x180000000ULL
++/*
++ * darwin: 7 GiB and not 6. Darwin 27's dyld shared cache ends at 0x30794C000 and slides by up to 0x20000000
++ * (cache header: max slide 512 MiB): at most 0x32794C000, beyond 6 GiB from the base, and dyld's
++ * "syscall to map cache into shared region failed" (KERN_INVALID_ADDRESS) left nothing to run.
++ * A multiple of the 32 MiB a twig table nests on 16 KiB pages.
++ */
++#define SHARED_REGION_SIZE_ARM64                0x1C0000000ULL
+ #define SHARED_REGION_NESTING_BASE_ARM64        SHARED_REGION_BASE_ARM64
+ #define SHARED_REGION_NESTING_SIZE_ARM64        SHARED_REGION_SIZE_ARM64
+ #define SHARED_REGION_NESTING_MIN_ARM64         ?
+diff --git a/osfmk/vm/vm_dyld_pager.c b/osfmk/vm/vm_dyld_pager.c
+--- a/osfmk/vm/vm_dyld_pager.c
++++ b/osfmk/vm/vm_dyld_pager.c
+@@ -63,8 +63,18 @@
+ #if defined(HAS_APPLE_PAC)
+ #include <ptrauth.h>
+ #include <arm/misc_protos.h>
++#elif defined(__arm64__)
++#include <ptrauth.h>            /* (ptrauth_key: a core without pointer authentication runs arm64e code too) */
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
++/*
++ * The arm64e fixup formats: with pointer authentication, and on a core without it (arm64) too, where
++ * an authenticated pointer is written unsigned (see bsd/dev/arm/kern_machdep.c).
++ */
++#if defined(HAS_APPLE_PAC) || defined(__arm64__)
++#define DYLD_PAGER_ARM64E_FIXUPS 1
++#endif
++
+ 
+ /* For speculation macros */
+ #if __arm64__
+@@ -557,7 +567,7 @@ fixupPage32(
+ 	return KERN_SUCCESS;
+ }
+ 
+-#if defined(HAS_APPLE_PAC)
++#if DYLD_PAGER_ARM64E_FIXUPS
+ /*
+  * Sign a pointer needed for fixups.
+  */
+@@ -576,6 +586,17 @@ signPointer(
+ 		*signedAddr = 0;
+ 		return KERN_SUCCESS;
+ 	}
++#if !defined(HAS_APPLE_PAC)
++	(void)loc;
++	(void)addrDiv;
++	(void)diversity;
++	(void)pager;
++	if (key > ptrauth_key_asdb) {
++		return KERN_FAILURE;
++	}
++	*signedAddr = unsignedAddr;     /* darwin: no pointer authentication, nothing is signed */
++	return KERN_SUCCESS;
++#else /* !defined(HAS_APPLE_PAC) */
+ 
+ 	uint64_t extendedDiscriminator = diversity;
+ 	if (addrDiv) {
+@@ -585,7 +606,14 @@ signPointer(
+ 	switch (key) {
+ 	case ptrauth_key_asia:
+ 	case ptrauth_key_asda:
+-		if (pager->dyld_a_key == 0 || arm_user_jop_disabled()) {
++		/*
++		 * dyld_a_key == 0 is the default shared region (launchd).  On Apple that means the
++		 * process-independent default key and the pointer is left as-is; the standard-PAC
++		 * backend instead derives a real key from the jop value (0 included) and the process
++		 * authenticates with it, so we must sign for key 0 too (same as the shared-region
++		 * pager -- vm_shared_region.c; docs/ARM64E.md milestone 3).
++		 */
++		if (arm_user_jop_disabled()) {
+ 			*signedAddr = unsignedAddr;
+ 		} else {
+ 			*signedAddr = (uintptr_t)pmap_sign_user_ptr((void *)unsignedAddr, key, extendedDiscriminator, pager->dyld_a_key);
+@@ -601,6 +629,7 @@ signPointer(
+ 		return KERN_FAILURE;
+ 	}
+ 	return KERN_SUCCESS;
++#endif /* !defined(HAS_APPLE_PAC) */
+ }
+ 
+ /*
+@@ -813,7 +842,7 @@ fixupCachePageAuth64(
+ 	} while (valid_chain);
+ 	return KERN_SUCCESS;
+ }
+-#endif /* defined(HAS_APPLE_PAC) */
++#endif /* DYLD_PAGER_ARM64E_FIXUPS */
+ 
+ 
+ /*
+@@ -922,7 +951,7 @@ fixup_page(
+ 	 * Route to the appropriate fixup routine
+ 	 */
+ 	switch (hdr->mwli_pointer_format) {
+-#if defined(HAS_APPLE_PAC)
++#if DYLD_PAGER_ARM64E_FIXUPS
+ 	case DYLD_CHAINED_PTR_ARM64E:
+ 		fixupPageAuth64(userVA, contents, pager, segInfo, pageIndex, false);
+ 		break;
+@@ -933,7 +962,7 @@ fixup_page(
+ 	case DYLD_CHAINED_PTR_ARM64E_SHARED_CACHE:
+ 		fixupCachePageAuth64(userVA, contents, pager, segInfo, pageIndex);
+ 		break;
+-#endif /* defined(HAS_APPLE_PAC) */
++#endif /* DYLD_PAGER_ARM64E_FIXUPS */
+ 	case DYLD_CHAINED_PTR_64:
+ 		fixupPage64(userVA, contents, link_info, segInfo, pageIndex, false);
+ 		break;
+diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -9570,6 +9570,13 @@ is_page_wired(vm_page_t page)
+ kern_return_t
+ revalidate_text_page(task_t task, vm_map_offset_t code_addr)
+ {
++#if DARWIN_GSI
++	/* (gsi changes text pages on purpose before a process runs them, osfmk/gsi/gsi_user.c's
++	 * gsi_user_patch_text(): their signatures would find every one of them corrupt, and toss it) */
++	(void)task;
++	(void)code_addr;
++	return KERN_SUCCESS;
++#endif /* DARWIN_GSI */
+ 	kern_return_t          kr;
+ 	vm_map_t               map;
+ 	vm_object_t            object = NULL;
+diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -4005,3 +4005,27 @@ SYSCTL_TEST_REGISTER(kmem_basic, kmem_basic_test);
+ 
+ 
+ #endif /* MACH_ASSERT */
++
++/*
++ * darwin: how much of the addresses drivers' buffers come from is taken, in MB, for the "memory:" line of the kernel's log
++ * (osfmk/arm64/loader_return.c): they can run out with memory free, and then nothing says why.
++ */
++void darwin_kmem_use(uint32_t *private_mb, uint32_t *shared_mb, uint32_t *of_mb);
++void
++darwin_kmem_use(uint32_t *private_mb, uint32_t *shared_mb, uint32_t *of_mb)
++{
++	uint64_t used[2] = { 0, 0 };
++
++	vm_map_ilk_lock(kernel_map);
++	for (vm_map_entry_t e = vm_map_first_entry(kernel_map); e != vm_map_to_entry(kernel_map); e = e->vme_next) {
++		if (kmem_range_id_contains(KMEM_RANGE_ID_DATA_PRIVATE, e->vme_start, e->vme_end - e->vme_start)) {
++			used[0] += e->vme_end - e->vme_start;
++		} else if (kmem_range_id_contains(KMEM_RANGE_ID_DATA_SHARED, e->vme_start, e->vme_end - e->vme_start)) {
++			used[1] += e->vme_end - e->vme_start;
++		}
++	}
++	vm_map_ilk_unlock(kernel_map);
++	*private_mb = (uint32_t)(used[0] >> 20);
++	*shared_mb = (uint32_t)(used[1] >> 20);
++	*of_mb = (uint32_t)(kmem_range_id_size(KMEM_RANGE_ID_DATA_PRIVATE) >> 20);
++}
+diff --git a/osfmk/vm/vm_object.c b/osfmk/vm/vm_object.c
+--- a/osfmk/vm/vm_object.c
++++ b/osfmk/vm/vm_object.c
+@@ -2363,7 +2363,12 @@ page_is_paged_out(
+  */
+ #if DEVELOPMENT || DEBUG
+ int madvise_free_debug = 0;
+-int madvise_free_debug_sometimes = 1;
++/*
++ * darwin: 0, as on a phone's RELEASE kernel. iOS's own code is not tested against the zero-fill: caulk's
++ * consolidating_free_map (audiomxd's allocator) reads back a free-map node in a page it gave MADV_FREE and
++ * asserts on the zeros ("assertion failed: 24B119: caulk + 9152"); validation_disables=0x1000 had the same effect.
++ */
++int madvise_free_debug_sometimes = 0;
+ #else /* DEBUG */
+ int madvise_free_debug = 0;
+ int madvise_free_debug_sometimes = 0;
+@@ -2551,6 +2556,12 @@ deactivate_pages_in_object(
+ 						pmap_options |= PMAP_OPTIONS_SET_REUSABLE;
+ 					}
+ 				}
++#if DARWIN_GSI
++				/* (gsi: see vm_object_deactivate_pages()) */
++				if (flags & DEACTIVATE_REUSABLE) {
++					clear_refmod_mask = 0;
++				}
++#endif /* DARWIN_GSI */
+ 				if (flags & DEACTIVATE_CLEAR_REFMOD) {
+ 					/*
+ 					 * The caller didn't clear the refmod bits in advance.
+@@ -2822,6 +2833,21 @@ vm_object_deactivate_pages(
+ 		if (reusable_page) {
+ 			pmap_clear_refmod_options |= PMAP_OPTIONS_SET_REUSABLE;
+ 		}
++#if DARWIN_GSI
++		/*
++		 * (gsi: a page made reusable keeps its mappings' access and modified bits. Clearing them takes
++		 * the page from the process's Linux mappings -- a request to the process, a quarter of a
++		 * millisecond on the Galaxy M21 -- and its next touch is a fault of a signal's cost, where a
++		 * processor's TLB invalidation and access-flag fault take nanoseconds and a microsecond: malloc
++		 * gives a page back and takes it again 16 KB at a time, some 800 pages a second of backboardd's
++		 * while the home screen moved, two seconds of the processors' in ten. The page is still reusable
++		 * and counted so; left modified, the pageout scan compresses it, where it would have dropped it
++		 * clean -- a write the process makes to it in between, which no fault now tells of, is kept.)
++		 */
++		if (reusable_page) {
++			pmap_clear_refmod_mask = 0;
++		}
++#endif /* DARWIN_GSI */
+ 
+ 		refmod_cleared = pmap_clear_refmod_range_options(pmap, pmap_offset, pmap_offset + size, pmap_clear_refmod_mask, pmap_clear_refmod_options);
+ 		if (refmod_cleared) {
+diff --git a/osfmk/vm/vm_resident.c b/osfmk/vm/vm_resident.c
+--- a/osfmk/vm/vm_resident.c
++++ b/osfmk/vm/vm_resident.c
+@@ -954,6 +954,9 @@ vm_pages_free_mask_clear(uint32_t index, int8_t bit)
+ 
+ #endif /* CONFIG_SPTM */
+ 
++/* darwin: freed pages in front of the free queue (see vm_page_free_queue_enter) */
++static TUNABLE(bool, darwin_free_hot, "darwin_free_hot", true);
++
+ __attribute__((always_inline))
+ void
+ vm_page_free_queue_enter(vm_memory_class_t class, vm_page_t mem, ppnum_t pnum)
+@@ -1010,7 +1013,12 @@ vm_page_free_queue_enter(vm_memory_class_t class, vm_page_t mem, ppnum_t pnum)
+ 		mem->vmp_on_specialq = VM_PAGE_SPECIAL_Q_EMPTY;
+ 		mem->vmp_lopage      = false;
+ 		mem->vmp_canonical   = true;
+-		enter_first          = false;
++		/* darwin: a page freed once the system runs goes in front, to be the next one taken -- its lines are
++		 * still in the caches, and the zeroing of a fresh page or the copy into it writes over them instead of
++		 * evicting another's, as Linux's per-CPU lists of hot pages do. Apple's way, at the back, takes each
++		 * time the page longest free: cold, and on a virtual machine perhaps compressed by its host.
++		 * Boot-arg darwin_free_hot=0: a freed page at the back of the free queue, as Apple has it (cold pages taken). */
++		enter_first          = darwin_free_hot && startup_phase >= STARTUP_SUB_KMEM;
+ 		break;
+ 	}
+ 
+diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
+--- a/osfmk/vm/vm_shared_region.c
++++ b/osfmk/vm/vm_shared_region.c
+@@ -1937,6 +1937,10 @@ vm_shared_region_map_file_final(
+ 	mach_vm_offset_t   sfm_min_address,
+ 	mach_vm_offset_t   sfm_max_address);
+ 
++#if DARWIN_GSI
++extern void gsi_lse_region_mapped(vm_map_t config_map, vm_map_t sr_map, int nfiles, struct _sr_file_mappings *files);
++#endif /* DARWIN_GSI */
++
+ /*
+  * Establish some mappings of a file in the shared region.
+  * This is used by "dyld" via the shared_region_map_np() system call
+@@ -2108,6 +2112,13 @@ done:
+ 	}
+ 
+ 	if (kr == KERN_SUCCESS) {
++#if DARWIN_GSI
++		/*
++		 * (gsi: the region's holes, for the trampolines of the atomics a processor lacks, and its cache's
++		 * instructions, read through the config map: osfmk/gsi/gsi_lse.c)
++		 */
++		gsi_lse_region_mapped(shared_region->sr_config_map, sr_map, sr_file_mappings_count, sr_file_mappings);
++#endif /* DARWIN_GSI */
+ 		vm_map_deallocate(shared_region->sr_config_map);
+ 		shared_region->sr_config_map = VM_MAP_NULL;
+ 	}
+@@ -3331,7 +3342,7 @@ vm_shared_region_slide_page_v3(
+ 				discriminator = __builtin_ptrauth_blend_discriminator((void*)(((uintptr_t)uservaddr) + pageOffset), discriminator);
+ 			}
+ 
+-			if (jop_key != 0 && si->si_ptrauth && !arm_user_jop_disabled()) {
++			if (si->si_ptrauth && !arm_user_jop_disabled()) {
+ #if CONFIG_SPTM
+ 				pmap_batch_sign_user_ptr(rebaseLocation, (void *)value, key, discriminator, jop_key);
+ #else /* CONFIG_SPTM */
+@@ -3345,6 +3356,9 @@ vm_shared_region_slide_page_v3(
+ 			} else {
+ 				memcpy(rebaseLocation, &value, sizeof(value));
+ 			}
++#else /* __has_feature(ptrauth_calls) */
++			/* darwin: no pointer authentication, the pointer stays unsigned (see bsd/dev/arm/kern_machdep.c) */
++			memcpy(rebaseLocation, &value, sizeof(value));
+ #endif /* __has_feature(ptrauth_calls) */
+ 		} else {
+ 			// The new value for a rebase is the low 51-bits of the threaded value plus the slide.
+@@ -3550,7 +3564,7 @@ vm_shared_region_slide_page_v5(
+ 				discriminator = __builtin_ptrauth_blend_discriminator((void*)(((uintptr_t)uservaddr) + pageOffset), discriminator);
+ 			}
+ 
+-			if (jop_key != 0 && si->si_ptrauth && !arm_user_jop_disabled()) {
++			if (si->si_ptrauth && !arm_user_jop_disabled()) {
+ #if CONFIG_SPTM
+ 				pmap_batch_sign_user_ptr(rebaseLocation, (void *)value, key, discriminator, jop_key);
+ #else /* CONFIG_SPTM */
+@@ -3564,6 +3578,9 @@ vm_shared_region_slide_page_v5(
+ 			} else {
+ 				memcpy(rebaseLocation, &value, sizeof(value));
+ 			}
++#else /* __has_feature(ptrauth_calls) */
++			/* darwin: no pointer authentication, the pointer stays unsigned (see bsd/dev/arm/kern_machdep.c) */
++			memcpy(rebaseLocation, &value, sizeof(value));
+ #endif /* __has_feature(ptrauth_calls) */
+ 		} else {
+ 			// the value already has the correct low bits, so just add in the high8 if it exists
