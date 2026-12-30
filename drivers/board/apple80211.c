@@ -31,6 +31,7 @@
  * outcome as one of Apple80211's result numbers, which the framework turns into its errors:
  * 1 success, 21 "invalid PMK" (a wrong passphrase), 9 a timeout, 2 anything else.
  */
+#include <kern/clock.h>                 /* absolutetime_to_nanoseconds (a scan result's TIMESTAMP) */
 #include <kern/kalloc.h>
 #include <kern/locks.h>
 #include <libkern/libkern.h>
@@ -161,6 +162,9 @@ struct apple80211_scan_result {
 	uint8_t elements[1024];
 };
 
+#define SCAN_RESULT_27_TIMESTAMP        0x8d0   /* iOS 27's 2280-byte result: "TIMESTAMP", 8 bytes (ns since boot) */
+extern uint64_t mach_continuous_time(void);
+
 /* ASSOCIATE (20): 592 bytes; of what follows the key (the RSN element wifid built, flags) nothing is used */
 struct apple80211_assoc {
 	uint32_t version;
@@ -174,6 +178,26 @@ struct apple80211_assoc {
 	uint8_t rest[0x250 - 0x88];
 };
 
+/*
+ * ASSOCIATE (20) as iOS 27 sends it: 656 bytes (0x290). The two authentication words grew to 32 bits, so the
+ * name and all behind it lie 4 bytes further on (read out of IO80211.framework's _performAssociation in ios-hyper).
+ */
+struct apple80211_assoc_27 {
+	uint32_t version;
+	uint16_t mode, unused_0;
+	uint32_t auth_lower, auth_upper;
+	uint32_t ssid_length;
+	uint8_t ssid[32];
+	uint8_t bssid[6], unused_1[2];
+	uint32_t key_version, key_length, key_cipher;
+	uint16_t key_flags, key_index;
+	uint8_t key[64];
+};
+#define ASSOC_27_LENGTH         0x290u
+
+/* What iOS 27 reads of event 9 (the end of a join): result at 0x214, present flag at 0x218. */
+#define ASSOC_DONE_LENGTH       0x21cu
+
 #define CIPHER_PMK              6
 #define CIPHER_PASSPHRASE       10
 
@@ -186,10 +210,11 @@ struct apple80211_assoc {
 #define AUTH_UPPER_PASSPHRASE   (0x2u | 0x8u)
 
 static const struct {
-	uint16_t bits;
+	uint32_t bits;
 	const char *name, *why;
 } auth_unbuilt[] = {
-	{ 0x1000, "WPA3 Personal (SAE)", "the radio's firmware leaves SAE's exchange to the host, and the station has none" },
+	{ 0x1000 | 0x2000 | 0x10000 | 0x20000, "WPA3 Personal (SAE)", "the radio's firmware leaves SAE's exchange to the host, and "
+	  "the station has none" },
 	{ 0x0400, "WPA2 with a passphrase and SHA-256 (PSK-SHA256)", "the station's handshake is HMAC-SHA1's alone, and the "
 	  "protected management frames this kind comes with are not done" },
 	{ 0x1 | 0x4 | 0x80 | 0x800 | 0x4000 | 0x8000, "an enterprise network (802.1X)", "the station has no EAP" },
@@ -238,6 +263,9 @@ _Static_assert(sizeof(struct apple80211_scan_request) == 5456 && offsetof(struct
 _Static_assert(sizeof(struct apple80211_scan_result) == 1164 && offsetof(struct apple80211_scan_result, ssid_length) == 0x60 &&
     offsetof(struct apple80211_scan_result, age_ms) == 0x84 && offsetof(struct apple80211_scan_result, elements) == 0x8c,
     "a scan's result as Darwin 16.5 has it");
+_Static_assert(offsetof(struct apple80211_assoc_27, ssid_length) == 0x10 && offsetof(struct apple80211_assoc_27, bssid) == 0x34 &&
+    offsetof(struct apple80211_assoc_27, key_length) == 0x40 && offsetof(struct apple80211_assoc_27, key_cipher) == 0x44 &&
+    offsetof(struct apple80211_assoc_27, key) == 0x4c, "the association request as iOS 27 has it");
 
 /* Apple80211's events (APPLE80211_M_...) */
 enum { EVENT_POWER_CHANGED = 1, EVENT_SSID_CHANGED = 2, EVENT_BSSID_CHANGED = 3, EVENT_LINK_CHANGED = 4, EVENT_ASSOC_DONE = 9,
@@ -373,6 +401,27 @@ give_network(const struct apple80211req *request, const struct hakios_sta_bss *b
 		}
 	}
 	error = give(request, result, sizeof(*result));
+	{
+		static unsigned res_said, res5_said;
+		uint64_t heard_ns = 0;
+
+		if (error == 0 && request->req_data != USER_ADDR_NULL && request->req_len >= SCAN_RESULT_27_TIMESTAMP + 8) {
+			uint64_t age = (uint64_t)bss->age_ms * NSEC_PER_MSEC;
+
+			absolutetime_to_nanoseconds(mach_continuous_time(), &heard_ns);
+			heard_ns = heard_ns > age ? heard_ns - age : 0;
+			error = copyout(&heard_ns, request->req_data + SCAN_RESULT_27_TIMESTAMP, sizeof(heard_ns));
+		}
+		if (error == 0 && (res_said < 8 || (bss->frequency >= 5000 && res5_said < 12))) {
+			res_said++;
+			if (bss->frequency >= 5000) {
+				res5_said++;
+			}
+			hakios_say("apple80211: [res] freq %u ch %u flags %#x rssi %d age %u ms ssid_len %u elems %u ts %llu\n",
+			    bss->frequency, result->channel.channel, result->channel.flags, bss->rssi, bss->age_ms,
+			    result->ssid_length, result->elements_length, (unsigned long long)heard_ns);
+		}
+	}
 	kfree_data(result, sizeof(*result));
 	return error;
 }
@@ -450,8 +499,25 @@ get(struct apple80211req *request)
 		}
 		answer->version = 1;
 		answer->count = count;
-		for (unsigned i = 0; i < count; i++) {
-			channel_fill(&answer->channels[i], channels[i].frequency, channels[i].flags);
+		{
+			static bool ch_said;
+			unsigned c2 = 0, c5 = 0, c6 = 0;
+
+			for (unsigned i = 0; i < count; i++) {
+				if (channels[i].frequency < 4000) {
+					c2++;
+				} else if (channels[i].frequency < 5935) {
+					c5++;
+				} else {
+					c6++;
+				}
+				channel_fill(&answer->channels[i], channels[i].frequency, channels[i].flags);
+			}
+			if (!ch_said) {
+				ch_said = true;
+				hakios_say("apple80211: channels (%d): total %u (2.4G %u, 5G %u, 6G %u)\n",
+				    request->req_type, count, c2, c5, c6);
+			}
 		}
 		error = give(request, answer, sizeof(*answer));
 		kfree_data(answer, sizeof(*answer));
@@ -483,10 +549,21 @@ get(struct apple80211req *request)
 		request->req_val = 0;
 		return 0;
 	case 51: {                              /* the regulatory country the radio keeps to: three bytes, the code and a NUL */
+		static bool cc_said;
 		char code[3] = { 0 };
 
 		if (!hakios_sta_country(code) || request->req_len < 2) {
+			if (!cc_said) {
+				cc_said = true;
+				hakios_say("apple80211: get COUNTRY_CODE: none (req_len %u)\n", request->req_len);
+			}
 			return ENXIO;
+		}
+		if (!cc_said) {
+			cc_said = true;
+			hakios_say("apple80211: get COUNTRY_CODE: %c%c\n",
+			    code[0] >= 0x20 && code[0] <= 0x7e ? code[0] : '?',
+			    code[1] >= 0x20 && code[1] <= 0x7e ? code[1] : '?');
 		}
 		return give(request, code, sizeof(code));
 	}
@@ -683,27 +760,67 @@ set_join(const struct apple80211req *request, char *said, size_t said_size)
 	struct apple80211_assoc *asked;
 	struct hakios_sta_join *what;
 	int error = 0, refused;
+	uint32_t auth_lower = 0, auth_upper = 0;
 
 	if (request->req_len < offsetof(struct apple80211_assoc, rest)) {
 		return EINVAL;
 	}
 	asked = kalloc_data(sizeof(*asked), Z_WAITOK | Z_ZERO);
 	what = kalloc_data(sizeof(*what), Z_WAITOK | Z_ZERO);
-	if (asked == NULL || what == NULL || (error = copyin(request->req_data, asked, offsetof(struct apple80211_assoc, rest))) != 0) {
-		error = asked == NULL || what == NULL ? ENOMEM : error;
+	if (asked == NULL || what == NULL) {
+		error = ENOMEM;
 		goto out;
 	}
+	if (request->req_len >= ASSOC_27_LENGTH) {
+		struct apple80211_assoc_27 *new = kalloc_data(sizeof(*new), Z_WAITOK | Z_ZERO);
+		uint32_t new_lower = 0, new_upper = 0;
+
+		if (new == NULL) {
+			error = ENOMEM;
+			goto out;
+		}
+		if ((error = copyin(request->req_data, new, sizeof(*new))) == 0) {
+			asked->version = new->version;
+			asked->mode = new->mode;
+			asked->auth_lower = (uint16_t)new->auth_lower;
+			asked->auth_upper = (uint16_t)new->auth_upper;
+			new_lower = new->auth_lower;
+			new_upper = new->auth_upper;
+			asked->ssid_length = new->ssid_length;
+			memcpy(asked->ssid, new->ssid, sizeof(asked->ssid));
+			memcpy(asked->bssid, new->bssid, sizeof(asked->bssid));
+			asked->key_version = new->key_version;
+			asked->key_length = new->key_length;
+			asked->key_cipher = new->key_cipher;
+			memcpy(asked->key, new->key, sizeof(asked->key));
+		}
+		memset_s(new, sizeof(*new), 0, sizeof(*new));
+		kfree_data(new, sizeof(*new));
+		if (error != 0) {
+			goto out;
+		}
+		auth_lower = new_lower;
+		auth_upper = new_upper;
+	} else if ((error = copyin(request->req_data, asked, offsetof(struct apple80211_assoc, rest))) != 0) {
+		goto out;
+	} else {
+		auth_lower = asked->auth_lower;
+		auth_upper = asked->auth_upper;
+	}
+	hakios_say("apple80211: a join asked for: request of %u bytes (%s's layout), a name of %u bytes, authentication %#x/%#x, a key "
+	    "of %u bytes of kind %u\n", request->req_len, request->req_len >= ASSOC_27_LENGTH ? "iOS 27" : "16.5", asked->ssid_length,
+	    auth_lower, auth_upper, asked->key_length, asked->key_cipher);
 	/* (lengths and kinds only: the name, the access point and the key stay out of the log) */
 	snprintf(said, said_size, " (a join: a name of %u bytes, %s access point, authentication %#x/%#x, a key of %u bytes of kind %u)",
 	    asked->ssid_length, asked->bssid[0] | asked->bssid[1] | asked->bssid[2] | asked->bssid[3] | asked->bssid[4] |
-	    asked->bssid[5] ? "a given" : "any", asked->auth_lower, asked->auth_upper, asked->key_length, asked->key_cipher);
+	    asked->bssid[5] ? "a given" : "any", auth_lower, auth_upper, asked->key_length, asked->key_cipher);
 	/*
 	 * Refused here, with the reason said, rather than handed to the station as WPA2 with a passphrase: it would scan, find
 	 * the network cannot be joined that way and give back only "failed", after leaving the network joined before.
 	 */
-	if ((refused = auth_refused(asked->auth_upper)) >= 0) {
+	if ((refused = auth_refused(auth_upper)) >= 0) {
 		hakios_say("apple80211: A JOIN OF %s IS REFUSED (authentication %#x): %s; the station joins WPA2 networks with a "
-		    "passphrase\n", auth_unbuilt[refused].name, asked->auth_upper, auth_unbuilt[refused].why);
+		    "passphrase\n", auth_unbuilt[refused].name, auth_upper, auth_unbuilt[refused].why);
 		error = EINVAL;
 		goto out;
 	}
@@ -767,6 +884,23 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 	}
 	case 10:
 		return set_scan(request, said, said_size);
+	case 51: {
+		static unsigned cc_set_said;
+		uint8_t buf[8] = { 0 };
+
+		if (cc_set_said < 3 && request->req_data != USER_ADDR_NULL && request->req_len > 0) {
+			size_t n = request->req_len < sizeof(buf) ? request->req_len : sizeof(buf);
+
+			if (copyin(request->req_data, buf, n) == 0) {
+				cc_set_said++;
+				hakios_say("apple80211: set COUNTRY_CODE refused: %u bytes: %02x %02x %02x %02x %02x %02x %02x %02x (%c%c)\n",
+				    request->req_len, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7],
+				    buf[0] >= 0x20 && buf[0] <= 0x7e ? buf[0] : '?',
+				    buf[1] >= 0x20 && buf[1] <= 0x7e ? buf[1] : '?');
+			}
+		}
+		return EOPNOTSUPP;
+	}
 	/*
 	 * What wifid tells the driver of the phone around it, to be taken and acted on as the driver can: the display on or
 	 * off (365), on a charger or not (483), the foreground application's state (485), the device's orientation (571),
@@ -856,8 +990,9 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
 
 	if (said < 200) {
 		said++;
-		printf("apple80211: the station says: %s, %d\n", event == HAKIOS_STA_POWER ? "power" : event == HAKIOS_STA_SCAN_DONE ?
-		    "a scan is over" : event == HAKIOS_STA_JOIN_DONE ? "a join is over" : "the link", status);
+		(said <= 60 || event != HAKIOS_STA_LINK ? hakios_say : printf)("apple80211: the station says: %s, %d\n",
+		    event == HAKIOS_STA_POWER ? "power" : event == HAKIOS_STA_SCAN_DONE ? "a scan is over" :
+		    event == HAKIOS_STA_JOIN_DONE ? "a join is over" : event == HAKIOS_STA_QUALITY ? "quality" : "the link", status);
 	}
 	switch (event) {
 	case HAKIOS_STA_POWER:
@@ -881,7 +1016,19 @@ hakios_apple80211_event(enum hakios_sta_event event, int status)
 		lck_mtx_lock(&apple80211_lock);
 		join_result = status == 0 ? 1 : status == EAUTH ? 21 : status == ETIMEDOUT ? 9 : 2;
 		lck_mtx_unlock(&apple80211_lock);
-		post(EVENT_ASSOC_DONE, NULL, 0);
+		{
+			static uint8_t done[ASSOC_DONE_LENGTH];
+			uint32_t result, there = 1;
+
+			lck_mtx_lock(&apple80211_lock);
+			result = join_result;
+			lck_mtx_unlock(&apple80211_lock);
+			bzero(done, sizeof(done));
+			memcpy(done + 0x214, &result, 4);
+			memcpy(done + 0x218, &there, 4);
+			hakios_say("apple80211: join done: result %u told in the event\n", result);
+			post(EVENT_ASSOC_DONE, done, sizeof(done));
+		}
 		break;
 	case HAKIOS_STA_LINK: {
 		struct apple80211_link_changed link = { .down = status != 1, .involuntary = status != 1 && status != 0,
@@ -927,10 +1074,10 @@ static struct {
 } kinds[96];
 static unsigned kind_count;
 
-static void
+static unsigned
 note(const struct apple80211req *request, bool is_set, int error)
 {
-	unsigned i;
+	unsigned i, times = 0;
 
 	lck_mtx_lock(&apple80211_lock);
 	for (i = 0; i < kind_count && !(kinds[i].type == request->req_type && kinds[i].set == is_set); i++) {
@@ -939,11 +1086,12 @@ note(const struct apple80211req *request, bool is_set, int error)
 		if (i == kind_count) {
 			kinds[kind_count++] = (typeof(kinds[0])) { .type = request->req_type, .set = is_set };
 		}
-		kinds[i].times++;
+		times = ++kinds[i].times;
 		kinds[i].answered += error == 0;
 		kinds[i].last_error = error != 0 ? error : kinds[i].last_error;
 	}
 	lck_mtx_unlock(&apple80211_lock);
+	return times;
 }
 
 void
@@ -975,8 +1123,9 @@ hakios_apple80211_summary(void)
 errno_t
 hakios_apple80211_ioctl(u_long command, void *data)
 {
-	static unsigned said;
+	static unsigned said, aloud;
 	struct apple80211req *request = data;
+	unsigned times;
 	char who[32] = "?", what[200] = "";
 	bool is_set = command == SIOCSA80211;
 	int error;
@@ -991,7 +1140,25 @@ hakios_apple80211_ioctl(u_long command, void *data)
 	 * what it heard anybody may read.
 	 */
 	error = !is_set ? get(request) : suser(kauth_cred_get(), NULL) != 0 ? EPERM : set(request, what, sizeof(what));
-	note(request, is_set, error);
+	times = note(request, is_set, error);
+	{
+		static unsigned scan_said;
+		int32_t type = request->req_type;
+
+		if ((type == 10 || type == 11 || type == 20 || type == 86 || type == 115) && scan_said < 300) {
+			scan_said++;
+			hakios_say("apple80211: [scan] %s %s %d (%s), %u bytes%s: %d\n", who, is_set ? "sets" : "gets", type,
+			    type_name(type), request->req_len, what, error);
+			return error;
+		}
+	}
+	if ((times == 1 || times == 2 || (is_set && times <= 12)) && aloud < 120) {
+		aloud++;
+		hakios_say("apple80211: %s %s %d (%s), value %d, %u bytes%s: %s%d\n", who, is_set ? "sets" : "gets", request->req_type,
+		    type_name(request->req_type), request->req_val, request->req_len, what, error == 0 ? "answered " : error ==
+		    EOPNOTSUPP ? "REFUSED " : "error ", error);
+		return error;
+	}
 	/* (a request that is repeated for ever is said a few hundred times) */
 	if (said < 800) {
 		said++;

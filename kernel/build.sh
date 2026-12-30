@@ -204,7 +204,14 @@ update $SL/include/kernel/os/firehose_types.defs < libdispatch/src/firehose/fire
 # names /usr/bin/plutil, so the no-op wrapper is passed as well.
 # The Wi-Fi driver (Linux's ath11k on kernel/lx), when kernel/lx/build.sh has made it: an object linked into
 # the kernel. Without it the kernel has no radio, and wifi=1 says so.
-WIFI_OBJECT=$XNUDEPS/build/ath11k/out/ath11k.o
+WIFI_DRIVER=${WIFI_DRIVER:-}
+if [ -n "$WIFI_DRIVER" ]; then
+	WIFI_OBJECT=$XNUDEPS/build/$WIFI_DRIVER/out/$WIFI_DRIVER.o
+elif [ -f "$XNUDEPS/build/ath12k/out/ath12k.o" ]; then
+	WIFI_OBJECT=$XNUDEPS/build/ath12k/out/ath12k.o
+else
+	WIFI_OBJECT=$XNUDEPS/build/ath11k/out/ath11k.o
+fi
 [ -f "$WIFI_OBJECT" ] || WIFI_OBJECT=
 # (make does not know the kernel depends on it: an ath11k.o newer than the linked kernel would not be in it, the old
 # driver linked again from the link's leftovers. Those go, and the kernel is linked anew with it.)

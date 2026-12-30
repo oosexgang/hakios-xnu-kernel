@@ -136,6 +136,7 @@ K:	rtc=
 
 DARWIN USER SPACE
 F:	darwin/
+F:	tools/sapd/
 F:	userland/
 F:	init/
 F:	lib/
@@ -168,6 +169,8 @@ D:	Documentation/boot-args.md
 
 GPU AND METAL
 F:	drivers/board/adreno.c
+F:	drivers/board/adreno_a750.c
+F:	drivers/board/adreno_a750.h
 F:	drivers/board/adreno_profile.h
 F:	drivers/board/gen8_regs.h
 F:	drivers/iokit/BoardGPU.cpp
@@ -180,7 +183,7 @@ T:	workbench/board_test.c
 T:	components/metal/plugin/Makefile (make -C components/metal/plugin test)
 D:	Documentation/metal-glass.md
 D:	Documentation/metal-plugin.md
-K:	gpu-a660; gpu=, metal=
+K:	gpu-a660, gpu-a750; gpu=, metal=
 
 HAPTICS
 F:	drivers/board/haptic.c
@@ -421,6 +424,7 @@ F:	drivers/board/fts.c
 F:	drivers/board/fts_protocol.h
 F:	drivers/board/ft5x06.c
 F:	drivers/board/ft5x06_report.h
+F:	drivers/board/synaptics.c
 F:	drivers/board/synaptics_report.h
 T:	workbench/touch_goodix_wiring_test.c
 T:	workbench/touch_goodix_poll_test.c
@@ -430,11 +434,14 @@ T:	workbench/touch_fts_read_test.c
 T:	workbench/touch_fts_reports_test.c
 T:	workbench/touch_fts_thread_test.c
 T:	workbench/touch_ft5x06_test.c
+T:	workbench/touch_synaptics_test.c
 T:	workbench/synaptics_report_test.c
-K:	touch-goodix, touch-ft3658u, touch-ft5x06; touchscreen=
+K:	touch-goodix, touch-ft3658u, touch-ft5x06, touch-synaptics; touchscreen=
 
 WI-FI AND THE NETWORK
 F:	drivers/board/wifi.c
+F:	drivers/board/wifi_wcn7850.c
+F:	drivers/board/wifi_wcn7850.h
 F:	drivers/board/wlfw.c
 F:	drivers/board/lx.c
 F:	drivers/board/sta.c
@@ -448,6 +455,7 @@ F:	include/board/sta.h
 F:	kernel/lx/src/lx_80211.c
 F:	kernel/lx/src/lx_wpa.c
 F:	kernel/lx/src/lx_wpa.h
+F:	kernel/lx/ath12k/
 T:	workbench/wifi_driver_test.c
 T:	workbench/apple80211_test.c
 T:	workbench/station_test.c
@@ -455,4 +463,4 @@ T:	workbench/lx_test.c
 T:	workbench/lx_base_test.c
 T:	workbench/lx_wpa_test.c
 D:	Documentation/drivers.md
-K:	wifi-wcn6750; wifi=
+K:	wifi-wcn6750, wifi-wcn7850; wifi=

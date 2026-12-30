@@ -1040,9 +1040,15 @@ hakios_haptic_init(void)
 }
 
 /* At the run's end and on a panic's way out: the chip back into reset, if it was let out. */
+extern void hakios_haptic_hap525_quiesce(void);
+
 void
 hakios_haptic_quiesce(void)
 {
+	if (hakios_board_has(HAKIOS_HAS_HAPTIC_HAP525)) {
+		hakios_haptic_hap525_quiesce();
+		return;
+	}
 	if (released && tlmm != 0) {
 		leaving = true;
 		reset_pin(false);

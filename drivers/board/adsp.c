@@ -3239,9 +3239,16 @@ steps_over(uint32_t done)
 }
 
 /* When the run ends in order: a DSP that runs is shut down, for the next kernel to start again. */
+extern void hakios_adsp_sm8650_stop(void);
+extern void hakios_adsp_sm8650_quiesce(void);
+
 void
 hakios_adsp_stop(void)
 {
+	if (hakios_board_has(HAKIOS_HAS_ADSP_SM8650)) {
+		hakios_adsp_sm8650_stop();
+		return;
+	}
 	battmgr_stop();
 	hakios_ssc_dsp_down();                 /* (the sensors' streams stopped and their port given back first) */
 	hakios_fastrpc_dsp_down();             /* (and the sensors' domain no longer served) */
@@ -3269,6 +3276,10 @@ hakios_adsp_stop(void)
 void
 hakios_adsp_quiesce(void)
 {
+	if (hakios_board_has(HAKIOS_HAS_ADSP_SM8650)) {
+		hakios_adsp_sm8650_quiesce();
+		return;
+	}
 	hakios_sound_quiesce();                /* the amplifiers off, whatever the DSP's state */
 	if (!dsp_started) {
 		return;

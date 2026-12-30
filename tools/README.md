@@ -33,6 +33,7 @@ first lines; `make` lists the common ones.
 | `recording.py` | A video of a screen recording the kernel's display driver left (`rec_secs=N`, `./bench recording`). |
 | `apfs/` | APFS on this machine, from the kernel's own sources: `mkapfs.py` makes images, `apfs-tool` reads and checks them, `mksparse.py` makes the sparse images `/dev/rsp0` stands for; their tests (`run-tests.sh`). |
 | `qemu/` | Helpers for a kernel in QEMU: `screendump.sh` (a picture of its screen), `touch.py` (a touch through QMP). |
+| `sapd/` | Builds the on-device SAP signing daemon (`tools/sapd/README.md`). |
 | `qemu-init/` | The program that is `/sbin/launchd` of `qemu-root.sh`'s root: says what the kernel says of itself, then a shell whose commands try the rest of the kernel. |
 
 The tools need Python 3.12 or newer and git, nothing else. They are tested in `workbench/`

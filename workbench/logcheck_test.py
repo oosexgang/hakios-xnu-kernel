@@ -174,6 +174,14 @@ class LogCheck(unittest.TestCase):
         code, said = run('Darwin Kernel Version 1\nft5x06: step 5: touch screen ready, 1080 x 2340, 10 fingers; the interrupt line '
                          '(gpio59) is looked at every 8 ms\n')
         self.assertRegex(said, r'Touch \(FocalTech on I2C\) +ok +ft5x06: step 5: touch screen ready')
+        # Synaptics over SPI
+        code, said = run('Darwin Kernel Version 1\nsyna: touchscreen=-1: looking only\n'
+                         'syna: touchscreen=-1: nothing powered\n')
+        self.assertRegex(said, r'Touch \(Synaptics\) +said +syna: touchscreen=-1: nothing powered')
+        code, said = run('Darwin Kernel Version 1\nsyna: no Synaptics touch screen found\n')
+        self.assertRegex(said, r'Touch \(Synaptics\) +STOPPED +syna: no Synaptics touch screen found')
+        code, said = run('Darwin Kernel Version 1\nsyna: touch screen ready, 1440 x 3200\n')
+        self.assertRegex(said, r'Touch \(Synaptics\) +ok +syna: touch screen ready')
 
     def test_a_kernel_that_never_started(self):
         code, said = run('loader: platform phone\nno kernel in payload\n')

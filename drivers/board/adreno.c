@@ -109,6 +109,7 @@
 #include "scm.h"
 #include "smmu.h"
 #include "cache.h"
+#include "adreno_a750.h"
 #include "adreno_profile.h"
 
 #include "board.h"
@@ -3217,6 +3218,10 @@ gpu_block_stop(void)
 void
 hakios_adreno_quiesce(void)
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		adreno_a750_quiesce();
+		return;
+	}
 	if (cx_off) {
 		return;
 	}
@@ -3314,6 +3319,7 @@ static uint32_t gpu_exact = 1;          /* boot-arg gpu_exact=0: the core does n
 static uint32_t gpu_recover;            /* boot-arg gpu_recover=1: a core that has stopped answering is reset and given work again */
 static uint32_t gpu_recoveries;         /* ... and how many times that has been done in this run */
 uint32_t gpu_log;                       /* boot-arg gpu_log=1: a line for every submission and the time the core spent on it */
+bool hakios_gpu_plain;                  /* the submission is a raw metal stream, not Mesa 25.0.7 gallium */
 extern void hakios_tl(const char *format, ...) __printflike(1, 2);
 static struct {
 	uint64_t start, size;
@@ -3404,8 +3410,28 @@ static void gpu_block_stop(void);
  * a panic's in this respect, to see that work.
  */
 void
+hakios_gpu_addresses(uint64_t start, uint64_t size)
+{
+	gpu_free[0].start = start;
+	gpu_free[0].size = size;
+	gpu_free_count = 1;
+}
+
+void
+hakios_gpu_dcvs(void)
+{
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		adreno_a750_gpu_dcvs();
+	}
+}
+
+void
 hakios_gpu_stop(void)
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		adreno_a750_gpu_stop();
+		return;
+	}
 	if (gpu_kept) {
 		uint32_t waited = 0;
 
@@ -3432,6 +3458,11 @@ hakios_adreno_stop(void)
 {
 	uint32_t dirty = 0;
 
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		adreno_a750_stop();
+		return;
+	}
+
 	if (gpu_kept && !(PE_parse_boot_argn("adreno_dirty", &dirty, sizeof(dirty)) && dirty)) {
 		HakiosGPUStop();
 	}
@@ -3440,6 +3471,9 @@ hakios_adreno_stop(void)
 bool
 hakios_gpu_ready(void)
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		return adreno_a750_gpu_ready();
+	}
 	return gpu_kept;
 }
 
@@ -3453,6 +3487,10 @@ hakios_adreno_core_mhz(void)
 {
 	uint32_t hz;
 
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		return adreno_a750_core_mhz();
+	}
+
 	if (!gpu_kept || !core_is_on) {
 		return 0;
 	}
@@ -3464,6 +3502,9 @@ hakios_adreno_core_mhz(void)
 bool
 hakios_gpu_parameter(uint32_t which, uint64_t *value)
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		return adreno_a750_gpu_parameter(which, value);
+	}
 	if (gpu_profile == NULL) { return false; }
 	switch (which) {
 	case 0x01:                              /* GPU_ID: none, the chip ID says it */
@@ -3622,19 +3663,31 @@ hakios_gpu_space(uint64_t *used, uint32_t *live, uint64_t *largest, unsigned *ho
 bool
 hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only)
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		return adreno_a750_gpu_map(address, phys, read_only);
+	}
 	return space_map(&core_space, address, phys, PTE_CORE | (read_only ? PTE_READ_ONLY : 0));
 }
 
 void
 hakios_gpu_mapped(void)
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		adreno_a750_gpu_mapped();
+		return;
+	}
 	space_commit(&core_space);
 }
 
 bool
 hakios_gpu_unmap(uint64_t address, uint64_t size)
 {
-	uint32_t context = smmu_context(&core_space);
+	uint32_t context;
+
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		return adreno_a750_gpu_unmap(address, size);
+	}
+	context = smmu_context(&core_space);
 
 	for (uint64_t offset = 0; offset < size; offset += 4096) {
 		space_map(&core_space, address + offset, 0, 0);
@@ -3661,6 +3714,10 @@ hakios_gpu_unmap(uint64_t address, uint64_t size)
 void
 hakios_gpu_to_memory(void *start, uint64_t size)
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		adreno_a750_gpu_to_memory(start, size);
+		return;
+	}
 	to_memory((vm_offset_t)start, size);
 }
 
@@ -3710,7 +3767,12 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, gpu_memory, CTLTYPE_STRING | CTLFLAG_RD | CT
 bool
 hakios_gpu_done(uint32_t fence)
 {
-	volatile uint32_t *word = (volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT);
+	volatile uint32_t *word;
+
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		return adreno_a750_gpu_done(fence);
+	}
+	word = (volatile uint32_t *)(core_scratch.memory + GPU_FENCE_AT);
 
 	to_memory((vm_offset_t)word, 4);
 	return (int32_t)(*word - fence) >= 0;
@@ -3719,6 +3781,9 @@ hakios_gpu_done(uint32_t fence)
 uint32_t
 hakios_gpu_last(void)
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		return adreno_a750_gpu_last();
+	}
 	return gpu_fence;
 }
 
@@ -3777,6 +3842,10 @@ gpu_times(void)
 void
 hakios_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		adreno_a750_gpu_worked(microseconds, submissions, by);
+		return;
+	}
 	gpu_times();
 	*microseconds = gpu_ticks * 10 / 192;
 	*submissions = gpu_timed_count;
@@ -3794,6 +3863,9 @@ hakios_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
 uint32_t
 hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count)
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		return adreno_a750_gpu_submit(addresses, words, count);
+	}
 	uint32_t wanted, room = 0;
 
 	if (count > RING_WORDS / 4) {
@@ -3853,6 +3925,10 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 void
 hakios_gpu_ib(uint64_t ib[2])
 {
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		adreno_a750_gpu_ib(ib);
+		return;
+	}
 	ib[0] = rd(gpu.base + CP_IB1_REM_SIZE) != 0 ? (uint64_t)rd(gpu.base + CP_IB1_BASE + 4) << 32 | rd(gpu.base + CP_IB1_BASE) : 0;
 	ib[1] = rd(gpu.base + CP_IB2_REM_SIZE) != 0 ? (uint64_t)rd(gpu.base + CP_IB2_BASE + 4) << 32 | rd(gpu.base + CP_IB2_BASE) : 0;
 }
@@ -3861,7 +3937,13 @@ hakios_gpu_ib(uint64_t ib[2])
 void
 hakios_gpu_report(const char *why)
 {
-	uint32_t context = smmu_context(&core_space);
+	uint32_t context;
+
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		adreno_a750_gpu_report(why);
+		return;
+	}
+	context = smmu_context(&core_space);
 
 	if (!gpu_kept) {
 		printf("adreno: gpu: %s: the GPU has been given back: nothing of it is read\n", why);
@@ -3939,6 +4021,10 @@ bool
 hakios_gpu_recover(void)
 {
 	uint32_t fence_status;
+
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		return adreno_a750_gpu_recover();
+	}
 
 	if (!gpu_kept || !gpu_recover) {
 		return false;
@@ -4049,6 +4135,11 @@ hakios_adreno_minute(void)
 {
 	int32_t tenths[2];
 
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		adreno_a750_minute();
+		return;
+	}
+
 	if (!gpu_kept || tsens.phys == 0) {
 		return;
 	}
@@ -4090,7 +4181,7 @@ hakios_adreno_minute(void)
  * count although the register that enables them reads 0; the line counter goes from 0 to 2431,
  * 429 lines in 1.47 ms. (The first clock is found off again by the next kernel.)
  */
-static struct block dispcc = { "dispcc", 0, 0x4000 };                   /* soc: clocks { } dispcc */
+static struct block dispcc = { "dispcc", 0, 0x10000 };                  /* soc: clocks { } dispcc */
 static struct block disp_intf;                                          /* the interface the panel hangs on */
 #define GCC_DISP_AHB_CBCR       (hakios_board()->clocks.gcc_disp_ahb_cbcr)      /* gcc_disp_ahb_clk */
 /*
@@ -4465,8 +4556,37 @@ hakios_adreno_init(void)
 	uint32_t only = 0, done = 0, failed = 0, keep = 0;
 	bool by_itself = false;
 
-	if (!hakios_board_has(HAKIOS_HAS_GPU_A660)) {
+	if (!hakios_board_has(HAKIOS_HAS_GPU_A660) && !hakios_board_has(HAKIOS_HAS_GPU_A750)) {
 		return;                 /* no Adreno on this board: nothing to say */
+	}
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750)) {
+		/* display_clocks / display_probe above used display_layout_known(), which sets gcc.phys; proceed to A750 */
+		uint32_t display_clock_probe = 0, probe_only = 0;
+
+		if (PE_parse_boot_argn("display_clocks", &display_clock_probe, sizeof(display_clock_probe)) && display_clock_probe &&
+		    display_layout_known()) {
+			const struct hakios_board *board = hakios_board();
+
+			need(&gcc);
+			if (gcc.base) {
+				uint32_t cfg = rd(gcc.base + board->clocks.gcc_disp_ahb_cbcr);
+				printf("display-clocks: gcc display ahb %#x\n", cfg);
+				if (cfg & 1) {
+					vm_offset_t cc = ml_io_map(board->clocks.dispcc, 0x10000);
+					if (cc) {
+						uint32_t gdsc = rd(cc + board->clocks.dispcc_mdss_gdscr), ahb = rd(cc + board->clocks.dispcc_mdss_ahb_cbcr);
+						printf("display-clocks: gdsc %#x mdss ahb %#x\n", gdsc, ahb);
+					}
+				} else printf("display-clocks: upstream clock disabled; not reading DISPCC\n");
+			}
+		}
+		if (PE_parse_boot_argn("display_probe", &probe_only, sizeof(probe_only)) && probe_only) {
+			if (display_layout_known()) {
+				display_probe();
+			}
+		}
+		adreno_a750_init();
+		return;
 	}
 	gpu_profile = adreno_profile_for_board();
 	if (gpu_profile == NULL) {
@@ -4493,7 +4613,7 @@ hakios_adreno_init(void)
 			uint32_t cfg = rd(gcc.base + board->clocks.gcc_disp_ahb_cbcr);
 			printf("display-clocks: gcc display ahb %#x\n", cfg);
 			if (cfg & 1) {
-				vm_offset_t cc = ml_io_map(board->clocks.dispcc, 0x5000);
+				vm_offset_t cc = ml_io_map(board->clocks.dispcc, 0x10000);
 				if (cc) {
 					uint32_t gdsc = rd(cc + board->clocks.dispcc_mdss_gdscr), ahb = rd(cc + board->clocks.dispcc_mdss_ahb_cbcr);
 					printf("display-clocks: gdsc %#x mdss ahb %#x\n", gdsc, ahb);

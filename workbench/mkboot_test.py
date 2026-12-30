@@ -75,6 +75,11 @@ class Image(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'header version 3'):
             mkboot.pack(SHIM, IMAGE, DTB, b'', dict(UEFI, header_version=3))
         self.assertEqual(fields(mkboot.pack(SHIM, IMAGE, DTB, b'', dict(UEFI, header_version=2)))[5], 2)
+        v4 = mkboot.pack(SHIM, IMAGE, DTB, b'', dict(UEFI, header_version=4))
+        self.assertEqual(struct.unpack_from('<8sI', v4, 0)[0], b'ANDROID!')
+        self.assertEqual(struct.unpack_from('<I', v4, 20)[0], 1584)
+        self.assertEqual(struct.unpack_from('<I', v4, 40)[0], 4)
+        self.assertEqual(struct.unpack_from('<I', v4, 1580)[0], 4096)
 
 
 if __name__ == '__main__':

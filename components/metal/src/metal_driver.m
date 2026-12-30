@@ -3253,6 +3253,7 @@ static NSData *rw_function_air(id function);
 static const struct { uint32_t chip; const char *name; } known_chips[] = {
 	{ 0x06030500, "Adreno 7c+ Gen 3" },     /* SM7325: docs/air.md */
 	{ 0x06060010, "Adreno 642" },           /* SM7350: the kernel's GPU profile */
+	{ 0x43051401, "Adreno 750" },           /* SM8650: shennong (FD750) */
 };
 
 - (NSString *)name

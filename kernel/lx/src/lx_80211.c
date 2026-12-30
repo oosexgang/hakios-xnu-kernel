@@ -763,19 +763,47 @@ management(struct lx_radio *radio, uint8_t *frame, unsigned kind)
 	return (frame + 24);
 }
 
-/* An Ethernet frame, through the driver's data path: the firmware makes 802.11 of it, and ciphers it once there is a key. */
+/* An Ethernet frame, through the driver's data path: Ethernet if the firmware takes it, else native 802.11 (WCN7850/ath12k). */
 static bool
 ethernet_send(struct lx_radio *radio, const uint8_t *frame, unsigned length)
 {
 	struct sk_buff *skb;
 	uint8_t *bytes;
+	bool ethernet = radio->vif != NULL && (radio->vif->offload_flags & IEEE80211_OFFLOAD_ENCAP_ENABLED) != 0;
+	bool qos = !ethernet && radio->sta != NULL && radio->sta->wme;
+	unsigned tid = qos && length >= 16 && frame[12] == 0x08 && frame[13] == 0x00 ? frame[15] >> 5 : 0;
 
-	if (radio->vif == NULL || radio->sta == NULL || (skb = frame_new(radio, length, &bytes)) == NULL) {
+	if (radio->vif == NULL || radio->sta == NULL || length < 14 ||
+	    (skb = frame_new(radio, ethernet ? length : length - 14 + 24 + (qos ? 2 : 0) + 8, &bytes)) == NULL) {
 		radio->sent_lost++;
 		return (false);
 	}
-	memcpy(bytes, frame, length);
-	IEEE80211_SKB_CB(skb)->flags |= IEEE80211_TX_CTL_HW_80211_ENCAP;
+	if (ethernet) {
+		memcpy(bytes, frame, length);
+		IEEE80211_SKB_CB(skb)->flags |= IEEE80211_TX_CTL_HW_80211_ENCAP;
+	} else {
+		/*
+		 * A firmware that does not take Ethernet (ath12k on a WCN7850 of phones: no ETH_OFFLOAD
+		 * service) takes 802.11 ("native Wi-Fi"), as mac80211 makes it: a data frame to the
+		 * access point (To DS: BSSID, SA, DA), marked protected once there is a key for the
+		 * firmware to cipher it with, then LLC and SNAP with the type, then the Ethernet payload.
+		 */
+		unsigned header = qos ? 26 : 24;
+
+		bzero(bytes, header);
+		bytes[0] = qos ? 0x88 : 0x08;
+		bytes[1] = (uint8_t)(0x01 | (radio->pairwise_key != NULL ? 0x40 : 0));
+		memcpy(bytes + 4, radio->target.address, ETH_ALEN);
+		memcpy(bytes + 10, radio->vif->addr, ETH_ALEN);
+		memcpy(bytes + 16, frame, ETH_ALEN);
+		if (qos) {
+			bytes[24] = (uint8_t)tid;
+		}
+		memcpy(bytes + header, "\xaa\xaa\x03\x00\x00\x00", 6);
+		memcpy(bytes + header + 6, frame + 12, 2);
+		memcpy(bytes + header + 8, frame + 14, length - 14);
+		skb->priority = tid;
+	}
 	IEEE80211_SKB_CB(skb)->control.hw_key = radio->pairwise_key;
 	radio->sent++;
 	radio->sent_at = lx_os_nanoseconds();
@@ -831,18 +859,23 @@ handshake_message(struct lx_radio *radio, const uint8_t *frame, unsigned length)
 		return;
 	}
 	said = lx_wpa_message(&radio->wpa, frame + 14, length - 14, reply + 14, &reply_length, &why);
+	bool reply_sent = false;
 	if (reply_length != 0) {
 		memcpy(reply, radio->target.address, ETH_ALEN);
 		memcpy(reply + 6, radio->vif->addr, ETH_ALEN);
 		reply[12] = 0x88;
 		reply[13] = 0x8e;
-		ethernet_send(radio, reply, 14 + reply_length);
+		reply_sent = ethernet_send(radio, reply, 14 + reply_length);
 	}
-	printf("lx: the handshake: a message of %u bytes from the access point: %s%s\n", length - 14, said == LX_WPA_ANSWER ?
+	lx_tell("lx: the handshake: a message of %u bytes from the access point: %s%s (reply %u bytes, sent %d, eth_offload %d, wme %d)\n",
+	    length - 14, said == LX_WPA_ANSWER ?
 	    "its first; answered with ours (message 2)" : said == LX_WPA_KEYS ? "its second, SIGNED WITH THE KEY WE HAVE TOO, and "
 	    "with the group's key; answered (message 4)" : said == LX_WPA_GROUP ? "a new key for the group; answered" :
 	    said == LX_WPA_AGAIN ? "one already taken, sent again; answered, nothing installed again" : said == LX_WPA_REFUSED ?
-	    "REFUSED, the network is left: " : said == LX_WPA_BAD ? "NOT GOOD: " : "not one to answer", why);
+	    "REFUSED, the network is left: " : said == LX_WPA_BAD ? "NOT GOOD: " : "not one to answer", why,
+	    reply_length, reply_sent ? 1 : 0,
+	    radio->vif != NULL && (radio->vif->offload_flags & IEEE80211_OFFLOAD_ENCAP_ENABLED) != 0 ? 1 : 0,
+	    radio->sta != NULL && radio->sta->wme ? 1 : 0);
 	if (said == LX_WPA_GROUP && radio->joined) {
 		lx_os_lock();
 		memcpy(radio->group_next, radio->wpa.group, sizeof(radio->group_next));
@@ -1168,7 +1201,7 @@ station_up(struct lx_radio *radio)
 	if (ret == 0) {
 		radio->started = true;
 		ret = radio->ops->add_interface(hw, vif);
-		printf("lx: an interface in station mode is added to it: %d (Ethernet frames %s the firmware, %s it)\n", ret,
+		lx_tell("lx: an interface in station mode is added to it: %d (Ethernet frames %s the firmware, %s it)\n", ret,
 		    vif->offload_flags & IEEE80211_OFFLOAD_ENCAP_ENABLED ? "to" : "NOT to", vif->offload_flags &
 		    IEEE80211_OFFLOAD_DECAP_ENABLED ? "from" : "NOT from");
 		if (ret == 0) {
@@ -1695,8 +1728,25 @@ station_state(struct lx_radio *radio, enum ieee80211_sta_state from, enum ieee80
 static void
 bss_changed(struct lx_radio *radio, u64 what)
 {
+	/*
+	 * mac80211's ieee80211_bss_info_change_notify(): a driver of one call (ath11k) gets it all through
+	 * bss_info_changed; a driver of links (ath12k) has none, and gets what is the interface's through
+	 * vif_cfg_changed first, then the rest, its link's, through link_info_changed.
+	 */
+	const u64 of_the_interface = BSS_CHANGED_ASSOC | BSS_CHANGED_IDLE | BSS_CHANGED_PS | BSS_CHANGED_IBSS |
+	    BSS_CHANGED_ARP_FILTER | BSS_CHANGED_SSID | BSS_CHANGED_MLD_VALID_LINKS | BSS_CHANGED_MLD_TTLM;
+
 	mutex_lock(&radio->wiphy->mtx);
-	radio->ops->bss_info_changed(&radio->hw, radio->vif, &radio->vif->bss_conf, what);
+	if (radio->ops->bss_info_changed != NULL) {
+		radio->ops->bss_info_changed(&radio->hw, radio->vif, &radio->vif->bss_conf, what);
+	} else {
+		if ((what & of_the_interface) != 0 && radio->ops->vif_cfg_changed != NULL) {
+			radio->ops->vif_cfg_changed(&radio->hw, radio->vif, what & of_the_interface);
+		}
+		if ((what & ~of_the_interface) != 0 && radio->ops->link_info_changed != NULL) {
+			radio->ops->link_info_changed(&radio->hw, radio->vif, &radio->vif->bss_conf, what & ~of_the_interface);
+		}
+	}
 	mutex_unlock(&radio->wiphy->mtx);
 }
 
@@ -1940,7 +1990,7 @@ station_join(struct lx_radio *radio, const struct hakios_sta_join *what)
 	radio->wpa.target_rsn = e;
 	radio->wpa.target_rsn_length = e != NULL ? 2u + e[1] : 0;
 	radio->handshake = LX_WPA_NOTHING;
-	printf("lx: the key of the name (%u bytes) and the passphrase (%u bytes; 0: the key itself was given) is there: %llu ms\n",
+	lx_tell("lx: the key of the name (%u bytes) and the passphrase (%u bytes; 0: the key itself was given) is there: %llu ms\n",
 	    name_length, what->passphrase_length, (lx_os_nanoseconds() - began) / 1000000ull);
 
 	/* the access point's address, and its channel, 20 MHz wide */
@@ -1994,7 +2044,7 @@ station_join(struct lx_radio *radio, const struct hakios_sta_join *what)
 	radio->sta->link[0] = &radio->sta->deflink;
 	station_abilities(radio, target->elements, target->elements_length);
 	ret = station_state(radio, IEEE80211_STA_NOTEXIST, IEEE80211_STA_NONE);
-	printf("lx: the access point is made known to the driver: %d\n", ret);
+	lx_tell("lx: the access point is made known to the driver: %d\n", ret);
 	if (ret != 0) {
 		kfree(radio->sta_memory);
 		radio->sta_memory = radio->sta = NULL;
@@ -2073,7 +2123,7 @@ station_join(struct lx_radio *radio, const struct hakios_sta_join *what)
 		}
 		mutex_unlock(&hw->wiphy->mtx);
 	}
-	printf("lx: the driver is told of the association (rates %#x, HT %s, VHT %s, %u streams)\n",
+	lx_tell("lx: the driver is told of the association (rates %#x, HT %s, VHT %s, %u streams)\n",
 	    radio->sta->deflink.supp_rates[channel->band], radio->sta->deflink.ht_cap.ht_supported ? "yes" : "no",
 	    radio->sta->deflink.vht_cap.vht_supported ? "yes" : "no", radio->sta->deflink.rx_nss);
 
@@ -2456,6 +2506,10 @@ boundary_channels(struct hakios_sta_channel *channels, unsigned most)
 	for (unsigned band = 0; radio != NULL && band < NUM_NL80211_BANDS; band++) {
 		const struct ieee80211_supported_band *has = radio->wiphy->bands[band];
 
+		/* apple80211's channel_fill() only encodes 2.4/5 GHz; skip 6 GHz rather than mislabelling ch 191..423 as 5 GHz. */
+		if (band == NL80211_BAND_6GHZ) {
+			continue;
+		}
 		for (int i = 0; has != NULL && i < has->n_channels && count < most; i++) {
 			if (!(has->channels[i].flags & IEEE80211_CHAN_DISABLED)) {
 				channels[count].frequency = (uint16_t)has->channels[i].center_freq;
@@ -2491,6 +2545,14 @@ lx_station_offer(void)
 	if (radio == NULL || !radio->registered) {
 		lx_tell("lx: no radio is registered: there is no station to offer\n");
 		return (ENXIO);
+	}
+	{
+		unsigned char given[ETH_ALEN];
+
+		if (lx_os_radio_address(given) && memcmp(given, radio->wiphy->perm_addr, ETH_ALEN) != 0) {
+			memcpy(radio->wiphy->perm_addr, given, ETH_ALEN);
+			lx_tell("lx: the station takes the machine's address for the radio, not the firmware's\n");
+		}
 	}
 	lx_os_net_attach(radio->wiphy->perm_addr);
 	if ((error = station_up(radio)) != 0) {

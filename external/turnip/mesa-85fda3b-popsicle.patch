@@ -1,0 +1,3195 @@
+diff --git a/meson.build b/meson.build
+index 3aed8ca16..6a2a30c89 100644
+--- a/meson.build
++++ b/meson.build
+@@ -985,6 +985,7 @@ if with_clc
+ endif
+ 
+ with_gfx_compute = [
++  with_tools.contains('freedreno'),
+   with_any_opengl,
+   with_any_vk,
+   with_clc,
+diff --git a/meson.options b/meson.options
+index 678bc67e0..8b92a2be3 100644
+--- a/meson.options
++++ b/meson.options
+@@ -222,11 +222,18 @@ option(
+   'freedreno-kmds',
+   type : 'array',
+   value : ['msm'],
+-  choices : ['msm', 'kgsl', 'virtio', 'wsl'],
++  choices : ['msm', 'kgsl', 'virtio', 'wsl', 'darwin'],
+   description : 'List of kernel-mode drivers to enable for freedreno ' +
+                 'gallium and vulkan driver',
+ )
+ 
++option(
++  'tu-darwin-abi-dir',
++  type : 'string',
++  value : '',
++  description : 'Directory holding NativeAdrenoABI.h for the Turnip darwin kernel backend (freedreno-kmds=darwin)',
++)
++
+ option(
+   'amdgpu-virtio',
+   type : 'boolean',
+@@ -899,3 +906,14 @@ option(
+   value : false,
+   description : 'Build panfrost Rust components.'
+ )
++
++option('offline-adreno-probe', type : 'string', value : '',
++       description : 'C source for an explicitly requested offline compiler fixture')
++
++option('offline-air-nir-dir', type : 'string', value : '',
++       description : 'Optional external AIR frontend source directory for offline tests')
++option('offline-air-nir-llvm-config', type : 'string', value : '',
++       description : 'Explicit LLVM config executable for the offline AIR frontend')
++
++option('tu-builtin-source-id', type : 'string', value : '', description : 'Exact builtin compiler source and profile identity')
++option('tu-builtin-pack-header', type : 'string', value : '', description : 'Explicit generated builtin pack header; empty retains compiler path')
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index f74587ca6..c104fa92d 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1370,6 +1370,28 @@ add_gpus([
+         raw_magic_regs = a8xx_base_raw_magic_regs,
+     ))
+ 
++# Adreno 840 (backported from Mesa main 2648b2059, 2026-11-07; 0x44050a01 = popsicle's KGSL id, Desktop/XiaomiOS/work/mesa-a840.py)
++add_gpus([
++        GPUId(chip_id=0xffff44050A31, name="Adreno (TM) 840"),
++        GPUId(chip_id=0x44050a01, name="Adreno (TM) 840"), # KGSL
++    ], A6xxGPUInfo(
++        CHIP.A8XX,
++        [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen2,
++         GPUProps(shading_rate_matches_vk = True)],
++        num_ccu = 6,
++        num_slices = 3,
++        tile_align_w = 96,
++        tile_align_h = 32,
++        tile_max_w = 16416,
++        tile_max_h = 16384,
++        num_vsc_pipes = 32,
++        cs_shared_mem_size = 32 * 1024,
++        wave_granularity = 2,
++        fibers_per_sp = 128 * 2 * 16,
++        magic_regs = dict(),
++        raw_magic_regs = a8xx_base_raw_magic_regs,
++    ))
++
+ add_gpus([
+         GPUId(chip_id=0x44030a20, name="Adreno (TM) 829"), # KGSL
+     ], A6xxGPUInfo(
+diff --git a/src/freedreno/ir3/ir3_disk_cache.c b/src/freedreno/ir3/ir3_disk_cache.c
+index 3b732d395..8946939ef 100644
+--- a/src/freedreno/ir3/ir3_disk_cache.c
++++ b/src/freedreno/ir3/ir3_disk_cache.c
+@@ -37,7 +37,8 @@ ir3_disk_cache_init(struct ir3_compiler *compiler)
+    const struct build_id_note *note =
+       build_id_find_nhdr_for_addr(ir3_disk_cache_init);
+    unsigned build_id_len = build_id_length(note);
+-   assert(note && build_id_len == BUILD_ID_EXPECTED_HASH_LENGTH); /* sha1 */
++   /* Mach-O identifies a build with its 16-byte LC_UUID; ELF uses SHA-1. */
++   assert(note && build_id_len == (DETECT_OS_APPLE ? 16 : BUILD_ID_EXPECTED_HASH_LENGTH));
+ 
+    const uint8_t *id_sha1 = build_id_data(note);
+    assert(id_sha1);
+diff --git a/src/freedreno/ir3/ir3_shader.c b/src/freedreno/ir3/ir3_shader.c
+index 6b8419bb2..cfe684ab0 100644
+--- a/src/freedreno/ir3/ir3_shader.c
++++ b/src/freedreno/ir3/ir3_shader.c
+@@ -352,17 +352,27 @@ create_roundtrip_variant(struct ir3_shader *shader, struct ir3_shader_variant *v
+    char *disasm_data = NULL;
+    size_t disasm_size = 0;
+    FILE *disasm_stream = open_memstream(&disasm_data, &disasm_size);
++   if (!disasm_stream)
++      goto fail;
+    ir3_shader_disasm(v, v->bin, disasm_stream);
+-   fflush(disasm_stream);
++   if (fclose(disasm_stream)) {
++      free(disasm_data);
++      goto fail;
++   }
+ 
+    struct ir3_kernel_info info;
+    memset(&info, 0, sizeof(info));
+    info.numwg = INVALID_REG;
+ 
+-   fseek(disasm_stream, 0, SEEK_SET);
+-   rt_v->ir = ir3_parse(rt_v, &info, disasm_stream);
++   /* open_memstream is a write stream; read the completed bytes separately. */
++   FILE *input = fmemopen(disasm_data, disasm_size, "r");
++   if (!input) {
++      free(disasm_data);
++      goto fail;
++   }
++   rt_v->ir = ir3_parse(rt_v, &info, input);
+ 
+-   fclose(disasm_stream);
++   fclose(input);
+    free(disasm_data);
+ 
+    if (!rt_v->ir) {
+diff --git a/src/freedreno/ir3/meson.build b/src/freedreno/ir3/meson.build
+index c6258e57a..ab6a9c0de 100644
+--- a/src/freedreno/ir3/meson.build
++++ b/src/freedreno/ir3/meson.build
+@@ -173,3 +173,31 @@ test('ir3_delay_test',
+   ),
+   suite: ['freedreno'],
+ )
++
++if get_option('offline-adreno-probe') != ''
++  executable(
++    'adreno_compiler_probe',
++    get_option('offline-adreno-probe'),
++    link_with : libfreedreno_ir3,
++    dependencies : [idep_libir3decode, idep_mesautil, idep_nir],
++    include_directories : [inc_freedreno, inc_include, inc_src],
++    build_by_default : false,
++  )
++endif
++
++if get_option('offline-air-nir-dir') != ''
++  air_llvm_config = find_program(get_option('offline-air-nir-llvm-config'), required : true)
++  air_cpp_args = run_command(air_llvm_config, '--cxxflags', check : true).stdout().strip().split()
++  air_link_args = run_command(air_llvm_config, '--ldflags', '--libs', 'core', 'bitreader', 'bitwriter', 'analysis', '--system-libs', check : true).stdout().strip().split()
++  air_dir = get_option('offline-air-nir-dir')
++  executable(
++    'air_nir',
++    [air_dir / 'Frontend.cpp', air_dir / 'MesaBackend.c', air_dir / 'Library.c'],
++    cpp_args : air_cpp_args,
++    link_args : air_link_args,
++    link_with : libfreedreno_ir3,
++    dependencies : [idep_libir3decode, idep_mesautil, idep_nir],
++    include_directories : [inc_freedreno, inc_include, inc_src],
++    build_by_default : false,
++  )
++endif
+diff --git a/src/freedreno/vulkan/meson.build b/src/freedreno/vulkan/meson.build
+index d6c8a053d..b544a9f27 100644
+--- a/src/freedreno/vulkan/meson.build
++++ b/src/freedreno/vulkan/meson.build
+@@ -100,6 +100,7 @@ libtu_includes = [
+ ]
+ 
+ tu_link_with = []
++tu_link_args = []
+ tu_deps = []
+ tu_flags = [sse2_args]
+ 
+@@ -115,6 +116,10 @@ if with_platform_wayland
+   tu_wsi = true
+ endif
+ 
++if with_platform_macos
++  tu_wsi = true
++endif
++
+ if system_has_kms_drm and not with_platform_android
+   tu_wsi = true
+ endif
+@@ -132,6 +137,19 @@ if freedreno_kmds.contains('kgsl')
+   libtu_files += files('tu_knl_kgsl.cc')
+ endif
+ 
++if freedreno_kmds.contains('darwin')
++  tu_flags += '-DTU_HAS_DARWIN'
++  libtu_files += files('tu_knl_darwin.cc', 'tu_builtin_cache.cc')
++  tu_flags += '-DTU_BUILTIN_SOURCE_ID="' + get_option('tu-builtin-source-id') + '"'
++  if get_option('tu-builtin-pack-header') != ''
++    tu_flags += '-DTU_BUILTIN_PACK_HEADER="' + get_option('tu-builtin-pack-header') + '"'
++  endif
++  libtu_includes += include_directories(get_option('tu-darwin-abi-dir'), is_system : false)
++  tu_deps += dependency('appleframeworks', modules : ['IOKit', 'CoreGraphics', 'Foundation', 'QuartzCore'])
++  # The wsi layer's device entrypoint table references weak symbols that nothing defines; ld64 needs them allowed.
++  tu_link_args += ['-Wl,-undefined,dynamic_lookup']
++endif
++
+ if freedreno_kmds.contains('msm')
+   tu_flags += '-DTU_HAS_MSM'
+   libtu_files += files('tu_knl_drm_msm.cc', 'tu_knl_drm.cc')
+@@ -225,7 +243,7 @@ libvulkan_freedreno = shared_library(
+   c_args : [no_override_init_args, tu_flags, soong_compat_c_args],
+   cpp_args : [tu_cpp_args, tu_flags, soong_compat_cpp_args],
+   gnu_symbol_visibility : 'hidden',
+-  link_args : [vulkan_icd_link_args, ld_args_bsymbolic, ld_args_gc_sections, ld_args_build_id],
++  link_args : [vulkan_icd_link_args, ld_args_bsymbolic, ld_args_gc_sections, ld_args_build_id, tu_link_args],
+   link_depends : vulkan_icd_link_depends,
+   install : true,
+ )
+diff --git a/src/freedreno/vulkan/tu_clear_blit.cc b/src/freedreno/vulkan/tu_clear_blit.cc
+index 47a2fc6ad..1d330851e 100644
+--- a/src/freedreno/vulkan/tu_clear_blit.cc
++++ b/src/freedreno/vulkan/tu_clear_blit.cc
+@@ -981,33 +981,39 @@ static void
+ compile_shader(struct tu_device *dev, struct nir_shader *nir,
+                unsigned consts, unsigned *offset, enum global_shader idx)
+ {
+-   nir->options = ir3_get_compiler_options(dev->compiler);
++   /* A provisioned variant bypasses NIR/compiler work while retaining the
++    * original global-BO upload, addresses and command emission below. */
++   struct ir3_shader_variant *so = dev->builtin_variants[idx];
++   struct ir3_shader *sh = NULL;
++   if (so) {
++      ralloc_free(nir);
++   } else {
++      nir->options = ir3_get_compiler_options(dev->compiler);
+ 
+-   nir_assign_io_var_locations(nir, nir_var_shader_in);
+-   nir_assign_io_var_locations(nir, nir_var_shader_out);
++      nir_assign_io_var_locations(nir, nir_var_shader_in);
++      nir_assign_io_var_locations(nir, nir_var_shader_out);
+ 
+-   struct ir3_const_allocations const_allocs = {};
+-   if (consts > 0)
+-      ir3_const_alloc(&const_allocs, IR3_CONST_ALLOC_UBO_RANGES, align(consts, 8), 1);
++      struct ir3_const_allocations const_allocs = {};
++      if (consts > 0)
++         ir3_const_alloc(&const_allocs, IR3_CONST_ALLOC_UBO_RANGES, align(consts, 8), 1);
+ 
+-   const struct ir3_shader_options options = {
+-      .api_wavesize = IR3_SINGLE_OR_DOUBLE,
+-      .real_wavesize = IR3_SINGLE_OR_DOUBLE,
+-      .const_allocs = const_allocs,
+-      .fragdata_dynamic_remap =
+-         idx >= GLOBAL_SH_VS_CLEAR && idx <= GLOBAL_SH_FS_CLEAR_MAX,
+-   };
++      const struct ir3_shader_options options = {
++         .api_wavesize = IR3_SINGLE_OR_DOUBLE,
++         .real_wavesize = IR3_SINGLE_OR_DOUBLE,
++         .const_allocs = const_allocs,
++         .fragdata_dynamic_remap =
++            idx >= GLOBAL_SH_VS_CLEAR && idx <= GLOBAL_SH_FS_CLEAR_MAX,
++      };
+ 
+-   ir3_finalize_nir(dev->compiler, &options.nir_options, nir);
++      ir3_finalize_nir(dev->compiler, &options.nir_options, nir);
+ 
+-   ir3_nir_lower_io(nir);
++      ir3_nir_lower_io(nir);
+ 
+-   struct ir3_shader *sh =
+-      ir3_shader_from_nir(dev->compiler, nir, &options);
++      sh = ir3_shader_from_nir(dev->compiler, nir, &options);
+ 
+-   struct ir3_shader_key key = {};
+-   struct ir3_shader_variant *so =
+-      ir3_shader_get_variant(sh, &key, false, false, NULL, NULL);
++      struct ir3_shader_key key = {};
++      so = ir3_shader_get_variant(sh, &key, false, false, NULL, NULL);
++   }
+ 
+    struct tu6_global *global = dev->global_bo_map;
+ 
+@@ -1045,6 +1051,8 @@ tu_destroy_clear_blit_shaders(struct tu_device *dev)
+       if (dev->global_shaders[i])
+          ir3_shader_destroy(dev->global_shaders[i]);
+    }
++   ralloc_free(dev->builtin_cache_owner);
++   dev->builtin_cache_owner = NULL;
+ }
+ 
+ enum r3d_type {
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 60ad3a8ef..231e5c70d 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -4039,6 +4039,72 @@ tu_cmd_render_sysmem(struct tu_cmd_buffer *cmd,
+    tu_trace_end_render_pass<CHIP>(cmd, false);
+ }
+ 
++/* data-a-live (tools/turnip/pandora_rpstats.py): how render passes are drawn, for the Metal plugin's log. */
++static struct {
++   uint64_t gmem, tiles, binned, sysmem;
++   uint64_t undef_full, undef_part;   /* GMEM passes storing an attachment neither loaded nor cleared */
++   const char *reason[8];
++   uint64_t by_reason[8];
++} pandora_rp;
++
++static void
++pandora_rp_note(struct tu_cmd_buffer *cmd, bool sysmem)
++{
++   if (!sysmem) {
++      const struct tu_vsc_config *vsc = tu_vsc_config(cmd, cmd->state.tiling);
++      p_atomic_inc(&pandora_rp.gmem);
++      p_atomic_add(&pandora_rp.tiles, (uint64_t)vsc->tile_count.width * vsc->tile_count.height);
++      if (use_hw_binning(cmd))
++         p_atomic_inc(&pandora_rp.binned);
++      /* An attachment stored but neither loaded nor cleared: in GMEM its pixels no draw reaches are
++       * stored from whatever the tile held; in sysmem they keep what memory held. */
++      const struct tu_render_pass *pass = cmd->state.pass;
++      const struct tu_framebuffer *fb = cmd->state.framebuffer;
++      bool undef = false;
++      for (uint32_t i = 0; pass && i < pass->attachment_count; i++) {
++         const struct tu_render_pass_attachment *att = &pass->attachments[i];
++         if (att->gmem && att->store && !att->load && !att->clear_mask)
++            undef = true;
++      }
++      if (undef) {
++         const VkRect2D *ra = &cmd->state.render_areas[0];
++         const bool full = fb && ra->offset.x == 0 && ra->offset.y == 0 &&
++                           ra->extent.width >= fb->width && ra->extent.height >= fb->height;
++         p_atomic_inc(full ? &pandora_rp.undef_full : &pandora_rp.undef_part);
++      }
++      return;
++   }
++   p_atomic_inc(&pandora_rp.sysmem);
++   const char *why = cmd->state.rp.gmem_disable_reason ? cmd->state.rp.gmem_disable_reason : "no reason given";
++   for (unsigned i = 0; i < ARRAY_SIZE(pandora_rp.reason); i++) {
++      const char *seen = (const char *)p_atomic_cmpxchg_ptr(&pandora_rp.reason[i], (const char *)NULL, why);
++      if (seen == NULL || seen == why) {
++         p_atomic_inc(&pandora_rp.by_reason[i]);
++         return;
++      }
++   }
++}
++
++extern "C" __attribute__((visibility("default"))) size_t tu_pandora_render_stats(char *out, size_t size);
++extern "C" __attribute__((visibility("default"))) size_t
++tu_pandora_render_stats(char *out, size_t size)
++{
++   int at = snprintf(out, size, "gmem %llu (tiles %llu, hw binning %llu, undefined store full %llu part %llu) sysmem %llu",
++                     (unsigned long long)p_atomic_read(&pandora_rp.gmem),
++                     (unsigned long long)p_atomic_read(&pandora_rp.tiles),
++                     (unsigned long long)p_atomic_read(&pandora_rp.binned),
++                     (unsigned long long)p_atomic_read(&pandora_rp.undef_full),
++                     (unsigned long long)p_atomic_read(&pandora_rp.undef_part),
++                     (unsigned long long)p_atomic_read(&pandora_rp.sysmem));
++   for (unsigned i = 0; i < ARRAY_SIZE(pandora_rp.reason) && at > 0 && (size_t)at < size; i++) {
++      const char *why = (const char *)p_atomic_read(&pandora_rp.reason[i]);
++      if (why)
++         at += snprintf(out + at, size - at, " | %s: %llu", why,
++                        (unsigned long long)p_atomic_read(&pandora_rp.by_reason[i]));
++   }
++   return at > 0 ? (size_t)at : 0;
++}
++
+ template <chip CHIP>
+ void
+ tu_cmd_render(struct tu_cmd_buffer *cmd_buffer,
+@@ -4050,10 +4116,13 @@ tu_cmd_render(struct tu_cmd_buffer *cmd_buffer,
+    tu_autotune::rp_key_opt rp_key = cmd_buffer->device->autotune->emit_preempt_latency_tracking_rp_hash(cmd_buffer);
+ 
+    tu_autotune::rp_ctx_t rp_ctx = NULL;
+-   if (use_sysmem_rendering(cmd_buffer, &rp_ctx, rp_key))
++   if (use_sysmem_rendering(cmd_buffer, &rp_ctx, rp_key)) {
++      pandora_rp_note(cmd_buffer, true);
+       tu_cmd_render_sysmem<CHIP>(cmd_buffer, rp_ctx);
+-   else
++   } else {
++      pandora_rp_note(cmd_buffer, false);
+       tu_cmd_render_tiles<CHIP>(cmd_buffer, rp_ctx, fdm_offsets);
++   }
+ }
+ 
+ static void tu_reset_render_pass(struct tu_cmd_buffer *cmd_buffer)
+@@ -4147,6 +4216,11 @@ tu_create_cmd_buffer(struct vk_command_pool *pool,
+    return VK_SUCCESS;
+ }
+ 
++struct tu_separate_zs {
++   struct tu_image image;
++   struct tu_image_view view;
++};
++
+ static void
+ tu_cmd_buffer_destroy(struct vk_command_buffer *vk_cmd_buffer)
+ {
+@@ -4191,6 +4265,10 @@ tu_cmd_buffer_destroy(struct vk_command_buffer *vk_cmd_buffer)
+       tu_destroy_memory(cmd_buffer->device, *mem);
+    }
+    util_dynarray_fini(&cmd_buffer->msrtss_depth_temporaries);
++   util_dynarray_foreach (&cmd_buffer->separate_zs,
++                          struct tu_separate_zs *, zs)
++      vk_free(&cmd_buffer->device->vk.alloc, *zs);
++   util_dynarray_fini(&cmd_buffer->separate_zs);
+ 
+    ralloc_free(cmd_buffer->patchpoints_ctx);
+    ralloc_free(cmd_buffer->pre_chain.patchpoints_ctx);
+@@ -4273,6 +4351,10 @@ tu_reset_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer,
+       tu_destroy_memory(cmd_buffer->device, *mem);
+    }
+    util_dynarray_clear(&cmd_buffer->msrtss_depth_temporaries);
++   util_dynarray_foreach (&cmd_buffer->separate_zs,
++                          struct tu_separate_zs *, zs)
++      vk_free(&cmd_buffer->device->vk.alloc, *zs);
++   util_dynarray_clear(&cmd_buffer->separate_zs);
+ 
+    u_trace_fini(&cmd_buffer->trace);
+    u_trace_init(&cmd_buffer->trace, &cmd_buffer->device->trace_context);
+@@ -7023,6 +7105,70 @@ tu_CmdBeginRenderPass2(VkCommandBuffer commandBuffer,
+ }
+ TU_GENX(tu_CmdBeginRenderPass2);
+ 
++/* Metal renders depth and stencil of two textures in one pass, which Vulkan
++ * does not take (VUID-VkRenderingInfo-pDepthAttachment-06085). The hardware
++ * does: D32_SFLOAT_S8_UINT is two planes with an address and a pitch each. So
++ * a D32_SFLOAT view beside an S8_UINT view (never UBWC, as the combined
++ * format's stencil plane) becomes one view of the combined format, made of the
++ * depth image with the stencil image as its second plane. The Metal runtime
++ * gives its pipelines the combined format too.
++ */
++static VkResult
++tu_separate_zs_view(struct tu_cmd_buffer *cmd,
++                    const VkRenderingInfo *info,
++                    VkImageView *out)
++{
++   *out = VK_NULL_HANDLE;
++   if (!info->pDepthAttachment || !info->pStencilAttachment)
++      return VK_SUCCESS;
++
++   VK_FROM_HANDLE(tu_image_view, depth, info->pDepthAttachment->imageView);
++   VK_FROM_HANDLE(tu_image_view, stencil, info->pStencilAttachment->imageView);
++   if (!depth || !stencil || depth == stencil ||
++       depth->vk.format != VK_FORMAT_D32_SFLOAT ||
++       stencil->vk.format != VK_FORMAT_S8_UINT)
++      return VK_SUCCESS;
++
++   /* The combined view names the depth image's memory only. */
++   if (!(stencil->image->vk.create_flags &
++         VK_IMAGE_CREATE_SPARSE_BINDING_BIT) &&
++       !stencil->image->mem->bo) {
++      VkResult result = tu_allocate_lazy_memory(cmd->device,
++                                                stencil->image->mem);
++      if (result != VK_SUCCESS)
++         return result;
++   }
++
++   struct tu_separate_zs *zs = (struct tu_separate_zs *)
++      vk_alloc(&cmd->device->vk.alloc, sizeof(*zs), 8,
++               VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!zs)
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   util_dynarray_append(&cmd->separate_zs, zs);
++
++   memcpy((void *) &zs->image, (const void *) depth->image, sizeof(zs->image));
++   zs->image.vk.format = VK_FORMAT_D32_SFLOAT_S8_UINT;
++   zs->image.vk.aspects =
++      VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
++   zs->image.layout[1] = stencil->image->layout[0];
++
++   memcpy((void *) &zs->view, (const void *) depth, sizeof(zs->view));
++   zs->view.image = &zs->image;
++   zs->view.vk.image = &zs->image.vk;
++   zs->view.vk.format = VK_FORMAT_D32_SFLOAT_S8_UINT;
++   zs->view.vk.view_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
++   zs->view.vk.aspects = zs->image.vk.aspects;
++   zs->view.depth_base_addr = tu_layer_address(&depth->view, 0);
++   zs->view.depth_layer_size = depth->view.layer_size;
++   zs->view.depth_pitch = depth->view.pitch;
++   zs->view.stencil_base_addr = tu_layer_address(&stencil->view, 0);
++   zs->view.stencil_layer_size = stencil->view.layer_size;
++   zs->view.stencil_pitch = stencil->view.pitch;
++
++   *out = tu_image_view_to_handle(&zs->view);
++   return VK_SUCCESS;
++}
++
+ template <chip CHIP>
+ VKAPI_ATTR void VKAPI_CALL
+ tu_CmdBeginRendering(VkCommandBuffer commandBuffer,
+@@ -7030,6 +7176,25 @@ tu_CmdBeginRendering(VkCommandBuffer commandBuffer,
+ {
+    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
+ 
++   VkImageView separate_zs;
++   VkResult zs_result =
++      tu_separate_zs_view(cmd, pRenderingInfo, &separate_zs);
++   if (zs_result != VK_SUCCESS) {
++      vk_command_buffer_set_error(&cmd->vk, zs_result);
++      return;
++   }
++   VkRenderingInfo zs_info;
++   VkRenderingAttachmentInfo zs_depth, zs_stencil;
++   if (separate_zs) {
++      zs_info = *pRenderingInfo;
++      zs_depth = *pRenderingInfo->pDepthAttachment;
++      zs_stencil = *pRenderingInfo->pStencilAttachment;
++      zs_depth.imageView = zs_stencil.imageView = separate_zs;
++      zs_info.pDepthAttachment = &zs_depth;
++      zs_info.pStencilAttachment = &zs_stencil;
++      pRenderingInfo = &zs_info;
++   }
++
+    tu_setup_dynamic_render_pass(cmd, pRenderingInfo);
+    tu_setup_dynamic_framebuffer(cmd, pRenderingInfo);
+ 
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 17bebebd1..1a499804d 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -742,6 +742,11 @@ struct tu_cmd_buffer
+    struct util_dynarray msrtss_color_temporaries;
+    struct util_dynarray msrtss_depth_temporaries;
+ 
++   /* struct tu_separate_zs *, the combined views of passes that render depth
++    * and stencil of two images (tu_CmdBeginRendering).
++    */
++   struct util_dynarray separate_zs;
++
+    uint32_t vsc_draw_strm_pitch;
+    uint32_t vsc_prim_strm_pitch;
+    uint32_t vsc_draw_strm_offset, vsc_draw_strm_size_offset;
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 82efb07af..e50d15077 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -34,6 +34,7 @@
+ #include "fdl/freedreno_layout.h"
+ #include "tu_acceleration_structure.h"
+ #include "tu_clear_blit.h"
++#include "tu_builtin_cache.h"
+ #include "tu_cmd_buffer.h"
+ #include "tu_cs.h"
+ #include "tu_descriptor_set.h"
+@@ -327,6 +328,7 @@ get_device_extensions(const struct tu_physical_device *device,
+       .EXT_extended_dynamic_state2 = true,
+       .EXT_extended_dynamic_state3 = true,
+       .EXT_external_memory_dma_buf = true,
++      .EXT_external_memory_host = device->has_host_import,
+       .EXT_filter_cubic = device->info->props.has_tex_filter_cubic,
+       .EXT_fragment_density_map = true,
+       .EXT_fragment_density_map_offset = true,
+@@ -1163,6 +1165,8 @@ tu_get_properties(struct tu_physical_device *pdevice,
+          : pdevice->info->props.max_storage_buffer_range_bytes;
+    props->maxPushConstantsSize = MAX_PUSH_CONSTANTS_SIZE;
+    props->maxMemoryAllocationCount = UINT32_MAX;
++   /* VK_EXT_external_memory_host: the kernel pins whole 4 KiB pages. */
++   props->minImportedHostPointerAlignment = 4096;
+    props->maxSamplerAllocationCount = 64 * 1024;
+    props->bufferImageGranularity = 64;          /* A cache line */
+    props->sparseAddressSpaceSize = pdevice->va_size;
+@@ -3046,6 +3050,11 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+ 
+    global = (struct tu6_global *)device->global_bo->map;
+    device->global_bo_map = global;
++#ifdef TU_HAS_DARWIN
++   result = tu_builtin_pack_load(device);
++   if (result != VK_SUCCESS)
++      goto fail_null_accel_struct;
++#endif
+    tu_init_clear_blit_shaders(device);
+ 
+    if (device->vk.enabled_features.accelerationStructure &&
+@@ -3161,6 +3170,9 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+                                  "pthread condattr init");
+       goto fail_timeline_cond;
+    }
++#ifndef __APPLE__
++   /* Darwin has no pthread_condattr_setclock: its condition variables always use the realtime clock, and the darwin
++    * backend converts monotonic deadlines itself. */
+    if (pthread_condattr_setclock(&condattr, CLOCK_MONOTONIC) != 0) {
+       pthread_condattr_destroy(&condattr);
+       result = vk_startup_errorf(physical_device->instance,
+@@ -3168,6 +3180,7 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+                                  "pthread condattr clock setup");
+       goto fail_timeline_cond;
+    }
++#endif
+    if (pthread_cond_init(&device->timeline_cond, &condattr) != 0) {
+       pthread_condattr_destroy(&condattr);
+       result = vk_startup_errorf(physical_device->instance,
+@@ -3485,6 +3498,17 @@ vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName)
+    return tu_GetInstanceProcAddr(instance, pName);
+ }
+ 
++#ifdef __APPLE__
++/* iPadOS has no Khronos loader: a consumer that opens a loader by path (the metal2vulkan runtime behind the native Metal device) opens this
++ * library and looks up the loader's name. Turnip is the only driver there, so the loader's entry is the driver's own. */
++PUBLIC
++VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
++vkGetInstanceProcAddr(VkInstance instance, const char *pName)
++{
++   return tu_GetInstanceProcAddr(instance, pName);
++}
++#endif
++
+ static VkResult
+ tu_add_to_heap(struct tu_device *dev, struct tu_bo *bo)
+ {
+@@ -3684,7 +3708,18 @@ tu_AllocateMemory(VkDevice _device,
+    const VkImportMemoryFdInfoKHR *fd_info =
+       vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_FD_INFO_KHR);
+ 
+-   if (fd_info && fd_info->handleType) {
++   const VkImportMemoryHostPointerInfoEXT *host_info =
++      vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_HOST_POINTER_INFO_EXT);
++
++   if (host_info && host_info->handleType) {
++      if (host_info->handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT ||
++          ((uintptr_t) host_info->pHostPointer | pAllocateInfo->allocationSize) & 4095) {
++         result = VK_ERROR_INVALID_EXTERNAL_HANDLE;
++      } else {
++         result = tu_bo_init_host(device, &mem->bo, host_info->pHostPointer,
++                                  pAllocateInfo->allocationSize);
++      }
++   } else if (fd_info && fd_info->handleType) {
+       assert(fd_info->handleType ==
+                 VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
+              fd_info->handleType ==
+@@ -3808,6 +3843,22 @@ tu_AllocateMemory(VkDevice _device,
+    return VK_SUCCESS;
+ }
+ 
++VKAPI_ATTR VkResult VKAPI_CALL
++tu_GetMemoryHostPointerPropertiesEXT(VkDevice _device,
++                                     VkExternalMemoryHandleTypeFlagBits handleType,
++                                     const void *pHostPointer,
++                                     VkMemoryHostPointerPropertiesEXT *pMemoryHostPointerProperties)
++{
++   VK_FROM_HANDLE(tu_device, device, _device);
++   if (handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT ||
++       !device->physical_device->has_host_import || ((uintptr_t) pHostPointer & 4095))
++      return vk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++   /* Imported pages keep the owner's CPU mapping; they are offered as the plain (host-coherent) type. On Darwin the importer cleans
++    * and invalidates its own CPU caches around GPU use (NativeAdrenoAbiBoImport), as an IOSurface's owner does. */
++   pMemoryHostPointerProperties->memoryTypeBits = 1u;
++   return VK_SUCCESS;
++}
++
+ VkResult
+ tu_allocate_lazy_memory(struct tu_device *dev,
+                         struct tu_device_memory *mem)
+@@ -4517,6 +4568,46 @@ static int debug_bos_count_compare(const void *in_a, const void *in_b)
+    return a->count - b->count;
+ }
+ 
++#ifdef __APPLE__
++#include <fcntl.h>
++/* dada: the live BOs by name (TU_DEBUG=bos), the 12 most numerous, on the console every 10 s while BOs are made (a leak hunt:
++ * g2k1..3, the render server's BOs grew to a gigabyte and the kernel ran out) */
++void tu_debug_bos_console(struct tu_device *dev);
++void
++tu_debug_bos_console(struct tu_device *dev)
++{
++   static uint64_t last;
++   const uint64_t now = os_time_get_nano();
++   if (!dev->bo_sizes || now - last < 10000000000ull)
++      return;
++   last = now;
++   struct tu_debug_bos_entry *top[12] = {};
++   mtx_lock(&dev->bo_mutex);
++   hash_table_foreach(dev->bo_sizes, entry) {
++      struct tu_debug_bos_entry *e = (struct tu_debug_bos_entry *) entry->data;
++      for (unsigned i = 0; i < 12; i++) {
++         if (!top[i] || e->count > top[i]->count) {
++            memmove(&top[i + 1], &top[i], (11 - i) * sizeof(top[0]));
++            top[i] = e;
++            break;
++         }
++      }
++   }
++   char line[1200];
++   int at = snprintf(line, sizeof(line), "gpu2-bos[%s %d]:", getprogname(), getpid());
++   for (unsigned i = 0; i < 12 && top[i] && at < (int)sizeof(line) - 80; i++)
++      at += snprintf(line + at, sizeof(line) - at, " %s %u/%lluK;", top[i]->name, top[i]->count,
++                     (unsigned long long)(top[i]->size >> 10));
++   mtx_unlock(&dev->bo_mutex);
++   line[at++] = '\n';
++   int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++   if (fd >= 0) {
++      (void)write(fd, line, at);
++      close(fd);
++   }
++}
++#endif
++
+ void
+ tu_debug_bos_print_stats(struct tu_device *dev)
+ {
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index d32a7d80f..356ab865d 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -136,6 +136,8 @@ struct tu_physical_device
+    uint64_t va_size;
+ 
+    bool has_cached_coherent_memory;
++   /* The kernel pins host pages as BOs (VK_EXT_external_memory_host). */
++   bool has_host_import;
+    bool has_cached_non_coherent_memory;
+    /* Index for device local, host-coherent, host-cached memory.
+     * Only set to positive index when overwriting device-local, uncached memory
+@@ -300,6 +302,7 @@ struct tu_device
+ {
+    struct vk_device vk;
+    struct tu_instance *instance;
++   void *darwin_retire; /* Darwin KMD's bounded deferred BO retirement state. */
+ 
+    struct tu_queue *queues[TU_MAX_QUEUE_FAMILIES];
+    int queue_count[TU_MAX_QUEUE_FAMILIES];
+@@ -309,6 +312,8 @@ struct tu_device
+    int fd;
+ 
+    struct ir3_compiler *compiler;
++   void *builtin_cache_owner;
++   struct ir3_shader_variant *builtin_variants[GLOBAL_SH_COUNT + 2];
+ 
+    /* Backup in-memory cache to be used if the app doesn't provide one */
+    struct vk_pipeline_cache *mem_cache;
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index fa2ca9029..8b0aef1e6 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -1169,8 +1169,14 @@ tu_get_image_memory_requirements(struct tu_device *dev, struct tu_image *image,
+       case VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS: {
+          VkMemoryDedicatedRequirements *req =
+             (VkMemoryDedicatedRequirements *) ext;
++         /* Host pointer imports carry no per-image metadata, so an image
++          * over one may be bound at any offset of a shared import.
++          */
++         const VkExternalMemoryHandleTypeFlags host_types =
++            VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT |
++            VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_MAPPED_FOREIGN_MEMORY_BIT_EXT;
+          req->requiresDedicatedAllocation =
+-            image->vk.external_handle_types != 0;
++            (image->vk.external_handle_types & ~host_types) != 0;
+          req->prefersDedicatedAllocation = req->requiresDedicatedAllocation;
+          break;
+       }
+diff --git a/src/freedreno/vulkan/tu_knl.cc b/src/freedreno/vulkan/tu_knl.cc
+index ab27798c0..9c545c6ef 100644
+--- a/src/freedreno/vulkan/tu_knl.cc
++++ b/src/freedreno/vulkan/tu_knl.cc
+@@ -85,6 +85,19 @@ tu_bo_init_new_explicit_iova(struct tu_device *dev,
+    return VK_SUCCESS;
+ }
+ 
++VkResult
++tu_bo_init_host(struct tu_device *dev, struct tu_bo **bo, void *pointer, uint64_t size)
++{
++   if (!dev->instance->knl->bo_init_host)
++      return vk_error(dev, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++   VkResult result = dev->instance->knl->bo_init_host(dev, bo, pointer, size);
++   if (result != VK_SUCCESS)
++      return result;
++   if (!(*bo)->unique_id)
++      (*bo)->unique_id = (*bo)->gem_handle;
++   return VK_SUCCESS;
++}
++
+ VkResult
+ tu_bo_init_dmabuf(struct tu_device *dev,
+                   struct tu_bo **bo,
+@@ -362,6 +375,14 @@ tu_enumerate_devices(struct vk_instance *vk_instance)
+       mesa_logi("Found compatible device '%s'.", path);
+ 
+    return result;
++#elif defined(TU_HAS_DARWIN)
++   struct tu_instance *instance =
++      container_of(vk_instance, struct tu_instance, vk);
++
++   VkResult result = tu_knl_darwin_load(instance);
++   if (result == VK_SUCCESS && TU_DEBUG(STARTUP))
++      mesa_logi("Found the NativeAdreno kernel client.");
++   return result;
+ #else
+    return VK_ERROR_INCOMPATIBLE_DRIVER;
+ #endif
+diff --git a/src/freedreno/vulkan/tu_knl.h b/src/freedreno/vulkan/tu_knl.h
+index 4c2bf6a41..a8ccd76bb 100644
+--- a/src/freedreno/vulkan/tu_knl.h
++++ b/src/freedreno/vulkan/tu_knl.h
+@@ -58,6 +58,13 @@ struct tu_bo {
+    int shared_fd;
+ #endif
+ 
++#ifdef TU_HAS_DARWIN
++   /* The NativeAdreno kernel client's buffer handle (64 bit, gem_handle is its low half) and the token that selects its
++    * CPU mapping (IOConnectMapMemory64 memory type). */
++   uint64_t darwin_handle;
++   uint32_t darwin_token;
++#endif
++
+    bool implicit_sync : 1;
+    bool never_unmap : 1;
+    bool cached_non_coherent : 1;
+@@ -140,6 +147,9 @@ struct tu_knl {
+                        const char *name);
+    VkResult (*bo_init_dmabuf)(struct tu_device *dev, struct tu_bo **out_bo,
+                               uint64_t size, enum tu_bo_alloc_flags flags, int prime_fd);
++   /* Optional (VK_EXT_external_memory_host): a BO over the caller's own pages at pointer. */
++   VkResult (*bo_init_host)(struct tu_device *dev, struct tu_bo **out_bo,
++                            void *pointer, uint64_t size);
+    int (*bo_export_dmabuf)(struct tu_device *dev, struct tu_bo *bo);
+    VkResult (*bo_alloc_lazy)(struct tu_device *dev, struct tu_bo *bo);
+    VkResult (*bo_map)(struct tu_device *dev, struct tu_bo *bo, void *placed_addr);
+@@ -221,6 +231,9 @@ tu_bo_init_dmabuf(struct tu_device *dev,
+ int
+ tu_bo_export_dmabuf(struct tu_device *dev, struct tu_bo *bo);
+ 
++VkResult
++tu_bo_init_host(struct tu_device *dev, struct tu_bo **bo, void *pointer, uint64_t size);
++
+ void
+ tu_bo_finish(struct tu_device *dev, struct tu_bo *bo);
+ 
+@@ -262,6 +275,7 @@ void tu_sparse_vma_finish(struct tu_device *device,
+                           struct tu_sparse_vma *vma);
+ 
+ VkResult tu_knl_kgsl_load(struct tu_instance *instance, int fd);
++VkResult tu_knl_darwin_load(struct tu_instance *instance);
+ 
+ struct _drmVersion;
+ VkResult tu_knl_drm_msm_load(struct tu_instance *instance,
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index dba43f9..aa548b3 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1958,7 +1958,10 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+ 
+    if (!executable_info) {
+       cache_hit = true;
+-      bool application_cache_hit = false;
++      /* Every required shader (and retained NIR, when requested) must come
++       * from the application's cache. Starting false makes this AND reduction
++       * report a miss even when compile-forbidden creation succeeds. */
++      bool application_cache_hit = true;
+ 
+       unsigned char shader_blake3[BLAKE3_KEY_LEN + 1];
+       memcpy(shader_blake3, pipeline_blake3, sizeof(pipeline_blake3));
+@@ -1997,7 +2000,8 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+          cache_hit &= !!nir_shaders;
+       }
+ 
+-      if (application_cache_hit && builder->cache != builder->device->mem_cache) {
++      if (cache_hit && application_cache_hit &&
++          builder->cache != builder->device->mem_cache) {
+          pipeline_feedback.flags |=
+             VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT;
+       }
+@@ -2854,13 +2858,16 @@ template <chip CHIP>
+ static unsigned
+ tu6_scissor_size(struct tu_device *dev, const struct vk_viewport_state *vp)
+ {
+-   return 1 + vp->scissor_count * 2;
++   /* A pipeline without viewport state (rasterizer discard) has no scissors: a type-4 packet of zero registers is invalid. */
++   return vp->scissor_count ? 1 + vp->scissor_count * 2 : 0;
+ }
+ 
+ template <chip CHIP>
+ void
+ tu6_emit_scissor(struct tu_cs *cs, const struct vk_viewport_state *vp)
+ {
++   if (!vp->scissor_count)
++      return;
+    tu_cs_emit_pkt4(cs, GRAS_SC_SCREEN_SCISSOR_TL(CHIP, 0).reg, vp->scissor_count * 2);
+ 
+    for (uint32_t i = 0; i < vp->scissor_count; i++) {
+@@ -3366,8 +3373,14 @@ tu6_emit_blend(struct tu_cs *cs,
+       if (cal->color_map[i] == MESA_VK_ATTACHMENT_UNUSED)
+          continue;
+       unsigned remapped_idx = cal->color_map[i];
+-      num_remapped_rts = MAX2(num_remapped_rts, remapped_idx + 1);
+       const struct vk_color_blend_attachment_state *att = &cb->attachments[i];
++      /* A target past the last one this draw writes still costs fill rate when it is counted, and iOS gives nearly every
++       * pass two more than it draws into: counted up to the last written one. Alpha-to-coverage needs one to be there.
++       * (from OneiOS, https://github.com/akshaynexus/OneiOS b8c366fb, measured there on an Adreno 730)
++       */
++      if (alpha_to_coverage_enable || i >= cb->attachment_count ||
++          ((cb->color_write_enables & (1u << i)) && att->write_mask != 0))
++         num_remapped_rts = MAX2(num_remapped_rts, remapped_idx + 1);
+       if ((cb->color_write_enables & (1u << i)) && i < cb->attachment_count) {
+          const enum a3xx_rb_blend_opcode color_op = tu6_blend_op(att->color_blend_op);
+          const enum adreno_rb_blend_factor src_color_factor =
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 8c228e9ff..d99d55c40 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3858,10 +3858,21 @@ tu_empty_fs_create(struct tu_device *dev, struct tu_shader **shader,
+    for (unsigned i = 0; i < MAX_SETS; i++)
+       (*shader)->dynamic_descriptor_sizes[i] = -1;
+ 
+-   struct ir3_shader *ir3_shader =
+-      ir3_shader_from_nir(dev->compiler, fs_b.shader, &options);
+-   (*shader)->variant = ir3_shader_create_variant(ir3_shader, &key, false);
+-   ir3_shader_destroy(ir3_shader);
++   struct ir3_shader_variant *cached =
++      dev->builtin_variants[GLOBAL_SH_COUNT + fragment_density_map];
++   if (cached) {
++      /* The shader object owns its variant independently of the global
++       * builtin context: normal shader destruction remains unchanged. */
++      ralloc_steal(NULL, cached);
++      (*shader)->variant = cached;
++      dev->builtin_variants[GLOBAL_SH_COUNT + fragment_density_map] = NULL;
++      ralloc_free(fs_b.shader);
++   } else {
++      struct ir3_shader *ir3_shader =
++         ir3_shader_from_nir(dev->compiler, fs_b.shader, &options);
++      (*shader)->variant = ir3_shader_create_variant(ir3_shader, &key, false);
++      ir3_shader_destroy(ir3_shader);
++   }
+ 
+    return tu_upload_shader(dev, *shader);
+ }
+diff --git a/src/util/cache_ops_aarch64.c b/src/util/cache_ops_aarch64.c
+index d56ab8a9e..2ab772b4d 100644
+--- a/src/util/cache_ops_aarch64.c
++++ b/src/util/cache_ops_aarch64.c
+@@ -29,9 +29,16 @@
+ static uint32_t
+ get_ctr_el0(void)
+ {
++#if defined(__APPLE__)
++   /* Darwin does not let EL0 read CTR_EL0 (the instruction raises SIGILL, which would take down whichever system process hosts the
++    * driver). The Adreno 740 hosts are Cortex cores with 64-byte data cache lines: CWG = DminLine = 4 (16 words). A line size that is
++    * too small only costs extra cache maintenance operations; one that is too large would skip lines. */
++   return (4u << 24) | (4u << 16);
++#else
+    uint32_t ctr_el0;
+    __asm("mrs\t%x0, ctr_el0" : "=r"(ctr_el0));
+    return ctr_el0;
++#endif
+ }
+ 
+ static uint32_t
+diff --git a/src/vulkan/runtime/vk_device.c b/src/vulkan/runtime/vk_device.c
+index 1b422dc8a..093c86a5f 100644
+--- a/src/vulkan/runtime/vk_device.c
++++ b/src/vulkan/runtime/vk_device.c
+@@ -422,6 +422,37 @@ _vk_device_report_lost(struct vk_device *device)
+            timeline_mode_str(device));
+ }
+ 
++#ifdef __APPLE__
++/* dada: a lost device's reason on the console (the clients' own logs do not reach it) */
++#include <fcntl.h>
++#include <unistd.h>
++/* the last loss's text, kept: printed once it may land where the phone's log ring overwrites, so the Metal plugin repeats it */
++char dada_lost_text[400];
++__attribute__((visibility("default"))) const char *tu_darwin_lost_reason(void);
++__attribute__((visibility("default"))) const char *
++tu_darwin_lost_reason(void)
++{
++   return dada_lost_text;
++}
++static void
++dada_lost_line(const char *what, const char *file, int line, const char *msg, va_list ap)
++{
++   int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++   if (fd < 0)
++      return;
++   char text[400];
++   int at = snprintf(text, sizeof(text), "gpu2-vk[%s %d]: %s lost at %s:%d: ", getprogname(), getpid(), what, file, line);
++   if (at > 0 && at < (int)sizeof(text) - 2)
++      at += vsnprintf(text + at, sizeof(text) - at - 1, msg, ap);
++   if (at > (int)sizeof(text) - 2)
++      at = sizeof(text) - 2;
++   text[at++] = '\n';
++   memcpy(dada_lost_text, text, MIN2((size_t)at, sizeof(dada_lost_text) - 1));
++   (void)write(fd, text, at);
++   close(fd);
++}
++#endif
++
+ VkResult
+ _vk_device_set_lost(struct vk_device *device,
+                     const char *file, int line,
+@@ -433,6 +464,14 @@ _vk_device_set_lost(struct vk_device *device,
+ 
+    p_atomic_inc(&device->_lost.lost);
+    device->_lost.reported = true;
++#ifdef __APPLE__
++   {
++      va_list dada_ap;
++      va_start(dada_ap, msg);
++      dada_lost_line("device", file, line, msg, dada_ap);
++      va_end(dada_ap);
++   }
++#endif
+ 
+    va_list ap;
+    va_start(ap, msg);
+diff --git a/src/vulkan/runtime/vk_queue.c b/src/vulkan/runtime/vk_queue.c
+index b6b8ba7e2..0e5fe64b5 100644
+--- a/src/vulkan/runtime/vk_queue.c
++++ b/src/vulkan/runtime/vk_queue.c
+@@ -111,6 +111,30 @@ fail_mutex:
+    return result;
+ }
+ 
++#ifdef __APPLE__
++/* dada: a lost device's reason on the console (the clients' own logs do not reach it) */
++#include <fcntl.h>
++#include <unistd.h>
++extern char dada_lost_text[400];
++static void
++dada_lost_line(const char *what, const char *file, int line, const char *msg, va_list ap)
++{
++   int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++   if (fd < 0)
++      return;
++   char text[400];
++   int at = snprintf(text, sizeof(text), "gpu2-vk[%s %d]: %s lost at %s:%d: ", getprogname(), getpid(), what, file, line);
++   if (at > 0 && at < (int)sizeof(text) - 2)
++      at += vsnprintf(text + at, sizeof(text) - at - 1, msg, ap);
++   if (at > (int)sizeof(text) - 2)
++      at = sizeof(text) - 2;
++   text[at++] = '\n';
++   memcpy(dada_lost_text, text, MIN2((size_t)at, sizeof(dada_lost_text) - 1));
++   (void)write(fd, text, at);
++   close(fd);
++}
++#endif
++
+ VkResult
+ _vk_queue_set_lost(struct vk_queue *queue,
+                    const char *file, int line,
+@@ -122,6 +146,14 @@ _vk_queue_set_lost(struct vk_queue *queue,
+    queue->_lost.lost = true;
+    queue->_lost.error_file = file;
+    queue->_lost.error_line = line;
++#ifdef __APPLE__
++   {
++      va_list dada_ap;
++      va_start(dada_ap, msg);
++      dada_lost_line("queue", file, line, msg, dada_ap);
++      va_end(dada_ap);
++   }
++#endif
+ 
+    va_list ap;
+    va_start(ap, msg);
+diff --git a/src/vulkan/runtime/vk_sync.c b/src/vulkan/runtime/vk_sync.c
+index e5eb134..120198d 100644
+--- a/src/vulkan/runtime/vk_sync.c
++++ b/src/vulkan/runtime/vk_sync.c
+@@ -411,9 +411,11 @@ __vk_sync_wait_many(struct vk_device *device,
+                                             wait_flags, abs_timeout_ns);
+    } else if (wait_flags & VK_SYNC_WAIT_ANY) {
+       /* If we have multiple syncs and they don't support wait_any or they're
+-       * not all the same type, there's nothing better we can do than spin.
++       * not all the same type, there's nothing better we can do than look at
++       * each in turn: with a pause between two rounds, as without one a wait
++       * of a few milliseconds for the GPU is tens of thousands of kernel calls.
+        */
+-      do {
++      for (;;) {
+          for (uint32_t i = 0; i < wait_count; i++) {
+             VkResult result = __vk_sync_wait(device, waits[i].sync,
+                                              waits[i].wait_value,
+@@ -422,9 +424,10 @@ __vk_sync_wait_many(struct vk_device *device,
+             if (result != VK_TIMEOUT)
+                return result;
+          }
+-      } while (os_time_get_nano() < abs_timeout_ns);
+-
+-      return VK_TIMEOUT;
++         if (os_time_get_nano() >= abs_timeout_ns)
++            return VK_TIMEOUT;
++         os_time_sleep(100);
++      }
+    } else {
+       for (uint32_t i = 0; i < wait_count; i++) {
+          VkResult result = __vk_sync_wait(device, waits[i].sync,
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index 67c3e7ff1..9fbb04262 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <TargetConditionals.h>
+ #include "wsi_common_metal_layer.h"
+ 
+ #import <QuartzCore/CAMetalLayer.h>
+@@ -137,7 +138,9 @@ void
+ wsi_metal_layer_set_immediate(const CAMetalLayer *metal_layer,
+                               bool enable_immediate)
+ {
++#if TARGET_OS_OSX
+    metal_layer.displaySyncEnabled = !enable_immediate;
++#endif /* iOS layers are always display synchronised */
+ }
+ 
+ VkResult
+@@ -169,7 +172,9 @@ wsi_metal_layer_configure(const CAMetalLayer *metal_layer,
+       metal_layer.maximumDrawableCount = image_count;
+       metal_layer.drawableSize = (CGSize){.width = width, .height = height};
+       metal_layer.opaque = enable_opaque;
++#if TARGET_OS_OSX
+       metal_layer.displaySyncEnabled = !enable_immediate;
++#endif
+       metal_layer.pixelFormat = metal_format;
+ 
+       metal_layer.colorspace = cg_color_space;
+diff --git a/src/freedreno/vulkan/tu_builtin_cache.cc b/src/freedreno/vulkan/tu_builtin_cache.cc
+new file mode 100644
+index 000000000..1251f355f
+--- /dev/null
++++ b/src/freedreno/vulkan/tu_builtin_cache.cc
+@@ -0,0 +1,259 @@
++/* SPDX-License-Identifier: MIT */
++/* Driver-owned, build-time embedded builtin variants. This is not a general
++ * untrusted shader import API. Pack generation must use this exact compiler
++ * source/profile and GPU, and the final driver must carry the normal owner
++ * signature. No disk I/O, cache thread, fake completion or shader execution. */
++#include "tu_builtin_cache.h"
++#include "tu_device.h"
++#include "tu_shader.h"
++#include "tu_cs.h"
++#include "ir3/ir3_compiler.h"
++#include "ir3/ir3_shader.h"
++#include "util/blob.h"
++#include "util/mesa-blake3.h"
++
++#ifdef TU_BUILTIN_PACK_HEADER
++#include TU_BUILTIN_PACK_HEADER
++#endif
++
++static constexpr unsigned variant_count = GLOBAL_SH_COUNT + 2;
++static constexpr size_t max_pack_size = 4 * 1024 * 1024;
++static constexpr size_t max_variant_size = 256 * 1024;
++
++static void
++identity(struct tu_device *dev, struct blob *out)
++{
++   blob_write_bytes(out, "TUBUILT1", 8);
++   blob_write_uint32(out, 1);
++   blob_write_uint32(out, variant_count);
++   blob_write_bytes(out, TU_BUILTIN_SOURCE_ID, strlen(TU_BUILTIN_SOURCE_ID));
++   blob_write_uint32(out, dev->physical_device->dev_id.gpu_id);
++   blob_write_uint64(out, dev->physical_device->dev_id.chip_id);
++   blob_write_uint64(out, ir3_shader_debug_hash_key());
++   blob_write_uint32(out, sizeof(struct ir3_shader_variant));
++   blob_write_uint32(out, VARIANT_CACHE_SIZE);
++   blob_write_uint32(out, sizeof(struct ir3_const_state));
++   blob_write_uint32(out, sizeof(struct ir3_shader_key));
++   const struct ir3_compiler_options *o = &dev->compiler->options;
++   uint32_t flags = o->push_ubo_with_preamble | (o->disable_cache << 1) |
++      (o->storage_16bit << 2) | (o->storage_8bit << 3) |
++      (o->lower_base_vertex << 4) | (o->shared_push_consts << 5) |
++      (o->dual_color_blend_by_location << 6);
++   blob_write_uint32(out, flags);
++   blob_write_uint32(out, o->bindless_fb_read_descriptor);
++   blob_write_uint32(out, o->bindless_fb_read_slot);
++   blob_write_uint64(out, o->uche_trap_base);
++}
++
++static bool
++available(const struct blob_reader *in, size_t bytes)
++{
++   return !in->overrun && bytes <= (size_t)(in->end - in->current);
++}
++
++/* Read only after bounding the record and every allocation. Unlike the
++ * general IR3 disk-cache reader, failure is checked before dereferencing an
++ * allocation, and no allocation size is taken from an unchecked short blob. */
++static struct ir3_shader_variant *
++read_variant(struct blob_reader *in, struct ir3_compiler *compiler, void *owner)
++{
++   if (!available(in, sizeof(struct ir3_shader_key) + 8))
++      return NULL;
++   struct ir3_shader_key key;
++   blob_copy_bytes(in, &key, sizeof(key));
++   const struct ir3_shader_key zero_key = {};
++   if (memcmp(&key, &zero_key, sizeof(key)))
++      return NULL;
++   const uint32_t stage = blob_read_uint32(in);
++   const uint32_t mergedregs = blob_read_uint32(in);
++   if ((stage != MESA_SHADER_VERTEX && stage != MESA_SHADER_FRAGMENT) || mergedregs > 1)
++      return NULL;
++   struct ir3_shader_variant *v = rzalloc(owner, struct ir3_shader_variant);
++   if (!v)
++      return NULL;
++   v->compiler = compiler;
++   v->key = key;
++   v->type = (mesa_shader_stage) stage;
++   v->mergedregs = mergedregs;
++   v->const_state = rzalloc(v, struct ir3_const_state);
++   if (!v->const_state)
++      return NULL;
++   unsigned count = stage == MESA_SHADER_VERTEX && ir3_has_binning_vs(&key) ? 2 : 1;
++   for (unsigned i = 0; i < count; ++i) {
++      struct ir3_shader_variant *part = v;
++      if (i) {
++         part = rzalloc(v, struct ir3_shader_variant);
++         if (!part)
++            return NULL;
++         v->binning = part;
++         part->compiler = compiler;
++         part->key = key;
++         part->type = MESA_SHADER_VERTEX;
++         part->mergedregs = mergedregs;
++         part->binning_pass = true;
++         part->nonbinning = v;
++         part->const_state = v->const_state;
++      }
++      if (!available(in, VARIANT_CACHE_SIZE))
++         return NULL;
++      blob_copy_bytes(in, VARIANT_CACHE_PTR(part), VARIANT_CACHE_SIZE);
++      const size_t size = part->info.size;
++      if (!size || size > max_variant_size || size % 4 ||
++          part->info.sizedwords * sizeof(uint32_t) > size ||
++          part->info.constant_data_offset > size || !available(in, size))
++         return NULL;
++      part->bin = (uint32_t *) ralloc_size(part, size);
++      if (!part->bin)
++         return NULL;
++      blob_copy_bytes(in, part->bin, size);
++      if (!i) {
++         if (!available(in, sizeof(*part->const_state)))
++            return NULL;
++         blob_copy_bytes(in, part->const_state, sizeof(*part->const_state));
++      }
++      if (!compiler->info->props.load_shader_consts_via_preamble) {
++         if (!available(in, 4))
++            return NULL;
++         unsigned n = blob_read_uint32(in);
++         if (n > max_variant_size / 4 || !available(in, (size_t)n * 4))
++            return NULL;
++         part->imm_state.size = part->imm_state.count = n;
++         if (n) {
++            part->imm_state.values = (uint32_t *) ralloc_size(part, (size_t)n * 4);
++            if (!part->imm_state.values)
++               return NULL;
++            blob_copy_bytes(in, part->imm_state.values, (size_t)n * 4);
++         }
++      }
++   }
++   return v;
++}
++
++static bool
++decode(struct tu_device *dev, const void *data, size_t size, void *owner,
++       struct ir3_shader_variant **variants)
++{
++   if (strlen(TU_BUILTIN_SOURCE_ID) != 64 || !data || size > max_pack_size || size < 32)
++      return false;
++   uint8_t digest[BLAKE3_OUT_LEN];
++   _mesa_blake3_compute(data, size - sizeof(digest), digest);
++   if (memcmp(digest, (const uint8_t *)data + size - sizeof(digest), sizeof(digest)))
++      return false;
++   struct blob header;
++   blob_init(&header);
++   identity(dev, &header);
++   const bool matches = !header.out_of_memory && header.size <= size - sizeof(digest) &&
++                        !memcmp(header.data, data, header.size);
++   const size_t prefix = header.size;
++   blob_finish(&header);
++   if (!matches)
++      return false;
++   struct blob_reader in;
++   blob_reader_init(&in, (const uint8_t *)data + prefix, size - prefix - sizeof(digest));
++   for (unsigned i = 0; i < variant_count; ++i) {
++      if (!available(&in, 8) || blob_read_uint32(&in) != i)
++         return false;
++      const size_t length = blob_read_uint32(&in);
++      if (!length || length > max_variant_size || !available(&in, length))
++         return false;
++      struct blob_reader entry;
++      blob_reader_init(&entry, in.current, length);
++      variants[i] = read_variant(&entry, dev->compiler, owner);
++      if (!variants[i] || entry.overrun || entry.current != entry.end ||
++          variants[i]->type != (i < 3 ? MESA_SHADER_VERTEX : MESA_SHADER_FRAGMENT))
++         return false;
++      in.current += length;
++   }
++   uint64_t words = 0;
++   for (unsigned i = 0; i < GLOBAL_SH_COUNT; ++i)
++      words += align(variants[i]->info.sizedwords, 32);
++   return words <= ARRAY_SIZE(((struct tu6_global *)0)->shaders) &&
++          !in.overrun && in.current == in.end;
++}
++
++VkResult
++tu_builtin_pack_load(struct tu_device *dev)
++{
++#ifdef TU_BUILTIN_PACK_HEADER
++   void *owner = ralloc_context(NULL);
++   if (!owner)
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   if (!decode(dev, tu_builtin_pack_bytes, sizeof(tu_builtin_pack_bytes), owner, dev->builtin_variants)) {
++      ralloc_free(owner);
++      memset(dev->builtin_variants, 0, sizeof(dev->builtin_variants));
++      /* A requested pack is mandatory: no silent runtime compiler fallback. */
++      return VK_ERROR_INITIALIZATION_FAILED;
++   }
++   dev->builtin_cache_owner = owner;
++#endif
++   return VK_SUCCESS;
++}
++
++/* Explicit offline tool interfaces. They never load a pack into a running
++ * device, replace a shader, submit commands, or change Vulkan feature reports. */
++extern "C" __attribute__((visibility("default"))) VkResult
++tu_export_builtin_shader_pack(VkDevice handle, size_t *size, void *data)
++{
++   VK_FROM_HANDLE(tu_device, dev, handle);
++   if (!dev || !size || strlen(TU_BUILTIN_SOURCE_ID) != 64)
++      return VK_ERROR_INITIALIZATION_FAILED;
++   struct blob out;
++   blob_init(&out);
++   identity(dev, &out);
++   for (unsigned i = 0; i < variant_count; ++i) {
++      const struct ir3_shader_variant *v = i < GLOBAL_SH_COUNT ? dev->global_shader_variants[i] :
++         (i == GLOBAL_SH_COUNT ? dev->empty_fs->variant : dev->empty_fs_fdm->variant);
++      if (!v) {
++         blob_finish(&out);
++         return VK_ERROR_INITIALIZATION_FAILED;
++      }
++      struct blob entry;
++      blob_init(&entry);
++      ir3_store_variant(&entry, v);
++      blob_write_uint32(&out, i);
++      blob_write_uint32(&out, entry.size);
++      blob_write_bytes(&out, entry.data, entry.size);
++      bool failed = entry.out_of_memory;
++      blob_finish(&entry);
++      if (failed) {
++         blob_finish(&out);
++         return VK_ERROR_OUT_OF_HOST_MEMORY;
++      }
++   }
++   if (out.out_of_memory || out.size > max_pack_size - BLAKE3_OUT_LEN) {
++      blob_finish(&out);
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   }
++   uint8_t digest[BLAKE3_OUT_LEN];
++   _mesa_blake3_compute(out.data, out.size, digest);
++   blob_write_bytes(&out, digest, sizeof(digest));
++   if (out.out_of_memory || out.size > max_pack_size) {
++      blob_finish(&out);
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   }
++   VkResult result = VK_SUCCESS;
++   if (data) {
++      if (*size < out.size)
++         result = VK_INCOMPLETE;
++      else
++         memcpy(data, out.data, out.size);
++   }
++   *size = out.size;
++   blob_finish(&out);
++   return result;
++}
++
++extern "C" __attribute__((visibility("default"))) VkResult
++tu_validate_builtin_shader_pack(VkDevice handle, size_t size, const void *data)
++{
++   VK_FROM_HANDLE(tu_device, dev, handle);
++   if (!dev)
++      return VK_ERROR_INITIALIZATION_FAILED;
++   void *owner = ralloc_context(NULL);
++   if (!owner)
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   struct ir3_shader_variant *variants[variant_count] = {};
++   bool valid = decode(dev, data, size, owner, variants);
++   ralloc_free(owner);
++   return valid ? VK_SUCCESS : VK_ERROR_INITIALIZATION_FAILED;
++}
+diff --git a/src/freedreno/vulkan/tu_builtin_cache.h b/src/freedreno/vulkan/tu_builtin_cache.h
+new file mode 100644
+index 000000000..74e97e638
+--- /dev/null
++++ b/src/freedreno/vulkan/tu_builtin_cache.h
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef TU_BUILTIN_CACHE_H
++#define TU_BUILTIN_CACHE_H
++#include "tu_common.h"
++VkResult tu_builtin_pack_load(struct tu_device *dev);
++extern "C" VkResult tu_export_builtin_shader_pack(VkDevice device, size_t *size, void *data);
++extern "C" VkResult tu_validate_builtin_shader_pack(VkDevice device, size_t size, const void *data);
++#endif
+diff --git a/src/freedreno/vulkan/tu_knl_darwin.cc b/src/freedreno/vulkan/tu_knl_darwin.cc
+new file mode 100644
+index 000000000..548321cc7
+--- /dev/null
++++ b/src/freedreno/vulkan/tu_knl_darwin.cc
+@@ -0,0 +1,1189 @@
++/*
++ * Native Darwin kernel backend for Turnip: talks to the NativeAdreno IOKit user client (NativeAdrenoABI.h, version 1).
++ * Modelled on tu_knl_kgsl.cc (no libdrm) and tu_knl_drm_msm.cc (the client chooses GPU addresses).
++ * SPDX-License-Identifier: MIT
++ */
++
++#include <stdlib.h>
++#include <errno.h>
++#include <pthread.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++#include <IOKit/IOKitLib.h>
++#include <mach/mach.h>
++
++#include "NativeAdrenoABI.h"
++
++#include "util/os_time.h"
++#include "util/timespec.h"
++#include "util/u_debug.h"
++#include "util/u_vector.h"
++#include "vk_util.h"
++
++#include "tu_cmd_buffer.h"
++#include "tu_cs.h"
++#include "tu_device.h"
++#include "tu_dynamic_rendering.h"
++#include "tu_knl.h"
++#include "tu_queue.h"
++#include "tu_rmv.h"
++
++/* 'NTNL': first word of a tunnelled call, as served by the driver (NativeAdrenoPublish.cpp). */
++#define DW_TUNNEL_MAGIC 0x4e544e4cu
++
++/* One GPU per process: the kernel service has a single connection slot, so the connection and the fence bookkeeping are
++ * process state rather than per tu_device state. */
++static struct {
++   io_connect_t conn;
++   bool open;
++   pthread_mutex_t lock;
++   /* Fences of the submissions still possibly in flight, oldest first (the kernel keeps at most eight jobs). */
++   uint32_t inflight[8];
++   unsigned inflight_count;
++   /* Transport. On the tablet a sandboxed process (the Metal plugin inside SpringBoard) reaches the driver through the AGX accelerator
++    * service with open type 0x4147, and the sandbox profile decides which external-method selector numbers are admitted, so every ABI
++    * method travels as {magic, method, payload} through one admitted selector (the same tunnel the plugin's own test uses). Direct
++    * selectors (selector = ABI method) stay available for an unrestricted process that opens NativeAdrenoGpuPublished. */
++   bool tunnel;
++   uint32_t selector;
++   uint32_t last_fence;
++   NativeAdrenoAbiDeviceInfo info;
++   NativeAdrenoAbiParams params;
++   /* dada: the kernel's RedwoodGPU service instead of the native one (tu_knl_darwin_redwood.h) */
++   bool redwood;
++} dw = { .lock = PTHREAD_MUTEX_INITIALIZER };
++
++#include "tu_knl_darwin_redwood.h"
++/* dada: why a device is lost, on the console (Turnip's own log does not reach it) */
++#undef vk_device_set_lost
++#define vk_device_set_lost(dev, ...) (rw_log("device lost: " __VA_ARGS__), _vk_device_set_lost(dev, __FILE__, __LINE__, __VA_ARGS__))
++
++/* Preserve the native handle, CPU view and IOVA until the captured ring fence
++ * actually completed. An unrelated later submission never extends this lease.
++ * The queue is bounded; pressure may wait, but ordinary destruction does not. */
++enum { DARWIN_RETIRED_BOS = 256 };
++struct darwin_retired_bo {
++   uint64_t handle, iova, size;
++   void *mapping;
++   uint32_t token, fence;
++};
++struct darwin_retire_state {
++   pthread_mutex_t lock;
++   struct darwin_retired_bo entries[DARWIN_RETIRED_BOS];
++   unsigned head, count;
++   VkResult failure;
++   uint64_t enqueued, reaped, pressure_waits;
++};
++
++static kern_return_t
++dw_call(uint32_t method, const void *in, size_t in_size, void *out,
++        size_t out_size)
++{
++   size_t out_bytes = out_size;
++   if (dw.redwood)
++      return rw_call(method, in, in_size, out, out_size);
++   if (!dw.tunnel)
++      return IOConnectCallStructMethod(dw.conn, method, in, in_size, out_size ? out : NULL,
++                                       out_size ? &out_bytes : NULL);
++   uint8_t buffer[8 + sizeof(NativeAdrenoAbiSubmit)];
++   if (in_size > sizeof(NativeAdrenoAbiSubmit))
++      return kIOReturnBadArgument;
++   const uint32_t header[2] = {DW_TUNNEL_MAGIC, method};
++   memcpy(buffer, header, sizeof(header));
++   if (in_size)
++      memcpy(buffer + sizeof(header), in, in_size);
++   return IOConnectCallStructMethod(dw.conn, dw.selector, buffer, sizeof(header) + in_size, out_size ? out : NULL,
++                                    out_size ? &out_bytes : NULL);
++}
++
++/* Finds an admitted selector: the driver answers a tunnel probe (method 0xffffffff) with success for every selector the sandbox lets through. */
++static bool
++dw_probe_selector(void)
++{
++   const uint32_t header[2] = {DW_TUNNEL_MAGIC, 0xffffffffu};
++   for (uint32_t s = 0; s < 256; s++) {
++      if (IOConnectCallStructMethod(dw.conn, s, header, sizeof(header), NULL, NULL) == KERN_SUCCESS) {
++         dw.selector = s;
++         return true;
++      }
++   }
++   return false;
++}
++
++static VkResult
++dw_open_connection_now(struct tu_instance *instance)
++{
++   /* TU_DARWIN_SERVICE names the IOKit service (default: the AGX accelerator the original Metal discovery finds), TU_DARWIN_OPEN_TYPE its open
++    * type (default 0x4147, the type the driver serves to the plugin). NativeAdrenoGpuPublished with type 0 is the unsandboxed direct form. */
++   const char *service_name = getenv("TU_DARWIN_SERVICE");
++   if (!service_name || !*service_name)
++      service_name = "IOAcceleratorES";
++   const char *type_text = getenv("TU_DARWIN_OPEN_TYPE");
++   uint32_t open_type = type_text && *type_text ? (uint32_t)strtoul(type_text, NULL, 0) : 0x4147u;
++   const bool direct = !strcmp(service_name, "NativeAdrenoGpuPublished");
++   if (direct && !(type_text && *type_text))
++      open_type = 0;
++   /* dada's kernel: the RedwoodGPU service, whenever it is there (TU_DARWIN_REDWOOD=0 asks for the native one). Its kernel also
++    * publishes an IOAcceleratorES for Metal's discovery, which is not the native driver's, so that name cannot decide. */
++   const char *redwood = getenv("TU_DARWIN_REDWOOD");
++   kern_return_t kr;
++   dw.redwood = !(redwood && *redwood == '0') && rw_open();
++   io_service_t service = dw.redwood ? 0 :
++      IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(service_name));
++   if (dw.redwood) {
++      dw.tunnel = false;
++   } else if (!service) {
++      return VK_ERROR_INCOMPATIBLE_DRIVER;
++   } else {
++      kr = IOServiceOpen(service, mach_task_self(), open_type, &dw.conn);
++      IOObjectRelease(service);
++      if (kr != KERN_SUCCESS) {
++         return vk_startup_errorf(instance, VK_ERROR_INITIALIZATION_FAILED,
++                                  "IOServiceOpen(%s, 0x%x) failed: 0x%x", service_name, open_type, kr);
++      }
++      dw.tunnel = !direct;
++   }
++   if (dw.tunnel && !dw_probe_selector()) {
++      IOServiceClose(dw.conn);
++      dw.conn = 0;
++      return vk_startup_errorf(instance, VK_ERROR_INITIALIZATION_FAILED, "no external-method selector is admitted for this process");
++   }
++
++   kr = dw_call(NativeAdrenoMethodQuery, NULL, 0, &dw.params, sizeof(dw.params));
++   if (kr == KERN_SUCCESS && dw.params.abi_version != NativeAdrenoAbiVersion)
++      kr = kIOReturnUnsupported;
++   if (kr == KERN_SUCCESS)
++      kr = dw_call(NativeAdrenoMethodGetDeviceInfo, NULL, 0, &dw.info, sizeof(dw.info));
++   if (kr != KERN_SUCCESS) {
++      IOServiceClose(dw.conn);
++      dw.conn = 0;
++      return vk_startup_errorf(instance, VK_ERROR_INITIALIZATION_FAILED,
++                               "NativeAdreno query failed: 0x%x", kr);
++   }
++   dw.open = true;
++   dw.inflight_count = 0;
++   dw.last_fence = 0;
++   return VK_SUCCESS;
++}
++
++/* (2026-12-08, work/gpu-1208/patch_connref.py) the process's one connection, COUNTED: every instance's enumeration and every
++ * device holds it while it needs it. Before, a second Vulkan user in the process (zink beside metal2vulkan) opened a new
++ * kernel client over the first one's, and any close pulled the connection from under the others: their buffer handles
++ * then named nothing or another's buffers (refused submissions, zeros read back, GPU hangs). */
++static pthread_mutex_t dw_conn_lock = PTHREAD_MUTEX_INITIALIZER;
++static unsigned dw_conn_refs;
++
++static VkResult
++dw_open_connection(struct tu_instance *instance)
++{
++   VkResult result = VK_SUCCESS;
++
++   pthread_mutex_lock(&dw_conn_lock);
++   if (dw.open && dw_conn_refs > 0) {
++      dw_conn_refs++;
++   } else if ((result = dw_open_connection_now(instance)) == VK_SUCCESS) {
++      dw_conn_refs = 1;
++   }
++   pthread_mutex_unlock(&dw_conn_lock);
++   return result;
++}
++
++static void
++dw_close_connection(void)
++{
++   pthread_mutex_lock(&dw_conn_lock);
++   if (dw.open && dw_conn_refs > 0 && --dw_conn_refs == 0) {
++      IOServiceClose(dw.conn);
++      dw.conn = 0;
++      dw.open = false;
++   }
++   pthread_mutex_unlock(&dw_conn_lock);
++}
++
++static VkResult
++dw_status_to_vk(struct tu_device *dev, kern_return_t kr, const char *what)
++{
++   if (kr == KERN_SUCCESS)
++      return VK_SUCCESS;
++   if (kr == kIOReturnTimeout)
++      return VK_TIMEOUT;
++   return vk_device_set_lost(&dev->vk, "%s failed: 0x%x", what, kr);
++}
++
++/* Waits for a fence in short kernel waits so the connection lock is never held for long. */
++static VkResult
++dw_wait_fence_raw(struct tu_device *dev, uint32_t fence, uint64_t abs_timeout_ns)
++{
++   for (;;) {
++      uint64_t now = os_time_get_nano();
++      /* data-a-live (tools/turnip/pandora_wait.py): the rest of the wait, at most 100 ms a call; the kernel sleeps
++       * until the fence's interrupt or the timeout, as MSM_WAIT_FENCE takes the whole timeout at once. */
++      uint64_t slice = 100000000; /* 100 ms */
++      if (abs_timeout_ns != UINT64_MAX)
++         slice = abs_timeout_ns > now ? MIN2(abs_timeout_ns - now, slice) : 0;
++      NativeAdrenoAbiWaitFence req = {.fence = fence, .timeout_ns = slice};
++      kern_return_t kr = dw_call(NativeAdrenoMethodWaitFence, &req, sizeof(req), NULL, 0);
++      if (kr == KERN_SUCCESS)
++         return VK_SUCCESS;
++      if (kr != kIOReturnTimeout)
++         return dw_status_to_vk(dev, kr, "wait fence");
++      if (slice == 0)
++         return VK_TIMEOUT;
++      if (abs_timeout_ns != UINT64_MAX && os_time_get_nano() >= abs_timeout_ns)
++         return VK_TIMEOUT;
++   }
++}
++
++static VkResult darwin_collect_retired(struct tu_device *dev);
++
++static VkResult
++dw_wait_fence_locked_free(struct tu_device *dev, uint32_t fence, uint64_t abs_timeout_ns)
++{
++   VkResult result = dw_wait_fence_raw(dev, fence, abs_timeout_ns);
++   /* Fence observation is also a retirement opportunity, so a quiet application
++    * need not allocate another BO to release completed deferred storage. */
++   return result == VK_SUCCESS ? darwin_collect_retired(dev) : result;
++}
++
++static VkResult
++darwin_queue_wait_fence(struct tu_queue *queue, uint32_t fence, uint64_t timeout_ns)
++{
++   uint64_t abs = timeout_ns == UINT64_MAX ? UINT64_MAX : os_time_get_nano() + timeout_ns;
++   return dw_wait_fence_locked_free(queue->device, fence, abs);
++}
++
++static int
++darwin_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
++{
++   /* The kernel client has queue 0 from open(); every submission rides the one shared ring. */
++   queue->msm_queue_id = 0;
++   return 0;
++}
++
++static void
++darwin_submitqueue_close(struct tu_device *dev, struct tu_queue *queue)
++{
++}
++
++/* ---- GPU address space: the client picks addresses out of [va_start, va_start + va_size). ---- */
++
++static VkResult
++darwin_allocate_iova(struct tu_device *dev, uint64_t size, uint64_t client_iova,
++                     enum tu_bo_alloc_flags flags, uint64_t *iova)
++{
++   *iova = 0;
++   mtx_lock(&dev->vma_mutex);
++   if (flags & TU_BO_ALLOC_REPLAYABLE) {
++      if (client_iova) {
++         if (util_vma_heap_alloc_addr(&dev->vma, client_iova, size))
++            *iova = client_iova;
++         else {
++            mtx_unlock(&dev->vma_mutex);
++            return VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS;
++         }
++      } else {
++         dev->vma.alloc_high = true;
++         *iova = util_vma_heap_alloc(&dev->vma, size, os_page_size);
++      }
++   } else {
++      dev->vma.alloc_high = false;
++      *iova = util_vma_heap_alloc(&dev->vma, size, os_page_size);
++   }
++   mtx_unlock(&dev->vma_mutex);
++   return *iova ? VK_SUCCESS : VK_ERROR_OUT_OF_DEVICE_MEMORY;
++}
++
++static void
++darwin_free_iova(struct tu_device *dev, uint64_t iova, uint64_t size)
++{
++   if (dw.redwood)
++      return;                               /* the kernel placed it; nothing of the heap's */
++   mtx_lock(&dev->vma_mutex);
++   util_vma_heap_free(&dev->vma, iova, size);
++   mtx_unlock(&dev->vma_mutex);
++}
++
++/* Called under retire->lock. All fence polls are nonblocking. Failed/uncertain
++ * releases retain the record and the IOVA; a busy BO is retried by a later sweep. */
++static VkResult
++darwin_reap_locked(struct tu_device *dev, struct darwin_retire_state *retire)
++{
++   if (retire->failure != VK_SUCCESS)
++      return retire->failure;
++   /* Cache only within this sweep. Persisting a bare 32-bit fence across sweeps
++    * could mistake a later wrapped value for an old observed completion. */
++   uint32_t completed_fence = 0;
++   bool have_completed_fence = false;
++   while (retire->count) {
++      struct darwin_retired_bo *bo = &retire->entries[retire->head];
++      if (bo->fence && (!have_completed_fence || bo->fence != completed_fence)) {
++         VkResult result = dw_wait_fence_raw(dev, bo->fence, 0);
++         if (result == VK_TIMEOUT)
++            return VK_SUCCESS;
++         if (result != VK_SUCCESS)
++            return retire->failure = result;
++         have_completed_fence = true;
++         completed_fence = bo->fence;
++      }
++      if (bo->token) {
++         if (bo->mapping) {
++            kern_return_t kr = IOConnectUnmapMemory64(dw.conn, bo->token, mach_task_self(),
++                                                     (mach_vm_address_t)(uintptr_t)bo->mapping);
++            if (kr != KERN_SUCCESS)
++               return retire->failure = vk_device_set_lost(&dev->vk, "deferred CPU unmap failed: 0x%x", kr);
++            bo->mapping = NULL;
++         }
++         NativeAdrenoAbiBoCpuUnmap undo = {.handle = bo->handle, .token = bo->token};
++         kern_return_t kr = dw_call(NativeAdrenoMethodBoCpuUnmap, &undo, sizeof(undo), NULL, 0);
++         if (kr != KERN_SUCCESS)
++            return retire->failure = vk_device_set_lost(&dev->vk, "deferred CPU lease release failed: 0x%x", kr);
++         bo->token = 0;
++      }
++      NativeAdrenoAbiBoFree release = {.handle = bo->handle};
++      kern_return_t kr = dw_call(NativeAdrenoMethodBoFree, &release, sizeof(release), NULL, 0);
++      if (kr == kIOReturnBusy)
++         return VK_SUCCESS;
++      if (kr != KERN_SUCCESS)
++         return retire->failure = vk_device_set_lost(&dev->vk, "deferred BoFree failed: 0x%x", kr);
++      darwin_free_iova(dev, bo->iova, bo->size);
++      *bo = {};
++      retire->head = (retire->head + 1) % DARWIN_RETIRED_BOS;
++      --retire->count;
++      ++retire->reaped;
++   }
++   return VK_SUCCESS;
++}
++
++static VkResult
++darwin_collect_retired(struct tu_device *dev)
++{
++   struct darwin_retire_state *retire = (struct darwin_retire_state *)dev->darwin_retire;
++   pthread_mutex_lock(&retire->lock);
++   VkResult result = darwin_reap_locked(dev, retire);
++   pthread_mutex_unlock(&retire->lock);
++   return result;
++}
++
++static VkResult
++darwin_map_failure(struct tu_device *dev, uint64_t handle, uint64_t iova,
++                   uint64_t size, kern_return_t map_error)
++{
++   NativeAdrenoAbiBoFree release = {.handle = handle};
++   kern_return_t cleanup = dw_call(NativeAdrenoMethodBoFree, &release, sizeof(release), NULL, 0);
++   if (cleanup == KERN_SUCCESS) {
++      darwin_free_iova(dev, iova, size);
++      return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY, "BoMap failed: 0x%x", map_error);
++   }
++   /* A failed map may have modified tables. Unknown cleanup never authorizes
++    * reusing its IOVA, even though no tu_bo could be published to the caller. */
++   struct darwin_retire_state *retire = (struct darwin_retire_state *)dev->darwin_retire;
++   pthread_mutex_lock(&retire->lock);
++   retire->failure = vk_device_set_lost(&dev->vk, "BoMap cleanup failed: 0x%x; retaining native allocation and IOVA", cleanup);
++   VkResult result = retire->failure;
++   pthread_mutex_unlock(&retire->lock);
++   return result;
++}
++
++/* ---- buffer objects ---- */
++
++void tu_debug_bos_console(struct tu_device *dev);
++
++static VkResult
++darwin_bo_init(struct tu_device *dev, struct vk_object_base *base,
++               struct tu_bo **out_bo, uint64_t size, uint64_t client_iova,
++               VkMemoryPropertyFlags mem_property,
++               enum tu_bo_alloc_flags flags, struct tu_sparse_vma *lazy_vma,
++               const char *name)
++{
++   MESA_TRACE_FUNC();
++   tu_debug_bos_console(dev);   /* dada: the leak hunt (TU_DEBUG=bos) */
++   if (lazy_vma)
++      return vk_error(dev, VK_ERROR_FEATURE_NOT_PRESENT);
++
++   VkResult collected = darwin_collect_retired(dev);
++   if (collected != VK_SUCCESS)
++      return collected;
++
++   uint64_t iova = 0;
++   if (dw.redwood && client_iova)
++      return vk_error(dev, VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS);
++   VkResult result = dw.redwood ? VK_SUCCESS : darwin_allocate_iova(dev, size, client_iova, flags, &iova);
++   if (result != VK_SUCCESS)
++      return result;
++
++   NativeAdrenoAbiBoAlloc alloc = {.bytes = size, .align_log2 = 12, .contiguous = 0};
++   NativeAdrenoAbiBoAllocReply reply = {};
++   kern_return_t kr = dw_call(NativeAdrenoMethodBoAlloc, &alloc, sizeof(alloc), &reply, sizeof(reply));
++   if (kr != KERN_SUCCESS) {
++      darwin_free_iova(dev, iova, size);
++      return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY, "BoAlloc failed: 0x%x", kr);
++   }
++   if (dw.redwood)
++      iova = rw_bo_iova(reply.handle);
++
++   NativeAdrenoAbiBoMap map = {
++      .handle = reply.handle,
++      .iova = iova,
++      .permissions = (flags & TU_BO_ALLOC_GPU_READ_ONLY) ? 1u : 3u,
++      .writeback = 0,
++      .shareability = 2,
++   };
++   NativeAdrenoAbiBoMapReply mapped = {};
++   kr = dw_call(NativeAdrenoMethodBoMap, &map, sizeof(map), &mapped, sizeof(mapped));
++   if (kr != KERN_SUCCESS) {
++      return darwin_map_failure(dev, reply.handle, iova, size, kr);
++   }
++
++   uint32_t gem_handle = (uint32_t)reply.handle;
++   struct tu_bo *bo = tu_device_lookup_bo(dev, gem_handle);
++   assert(bo && bo->gem_handle == 0);
++
++   name = tu_debug_bos_add(dev, size, name);
++
++   *bo = (struct tu_bo) {
++      .gem_handle = gem_handle,
++      .size = size,
++      .iova = iova,
++      .name = name,
++      .refcnt = 1,
++      .implicit_sync = !!(flags & TU_BO_ALLOC_IMPLICIT_SYNC),
++      .base = base,
++      .unique_id = reply.handle,
++   };
++   bo->darwin_handle = reply.handle;
++
++   tu_dump_bo_init(dev, bo);
++   TU_RMV(bo_allocate, dev, bo);
++
++   *out_bo = bo;
++   if (flags & TU_BO_ALLOC_INTERNAL_RESOURCE) {
++      TU_RMV(internal_resource_create, dev, bo);
++      TU_RMV(resource_name, dev, bo, name);
++   }
++   return VK_SUCCESS;
++}
++
++/* VK_EXT_external_memory_host: the kernel pins the caller's pages (an IOSurface's) as a BO, which is then mapped into the GPU like any
++ * other. The CPU keeps the caller's own mapping, so there is no CPU-map token and the BO is "mapped" at the caller's pointer. */
++static VkResult
++darwin_bo_init_host(struct tu_device *dev, struct tu_bo **out_bo, void *pointer, uint64_t size)
++{
++   if (!(dw.params.flags & NativeAdrenoParamsHostImport))
++      return vk_error(dev, VK_ERROR_INVALID_EXTERNAL_HANDLE);
++   VkResult collected = darwin_collect_retired(dev);
++   if (collected != VK_SUCCESS)
++      return collected;
++   uint64_t iova = 0;
++   VkResult result = dw.redwood ? VK_SUCCESS : darwin_allocate_iova(dev, size, 0, TU_BO_ALLOC_NO_FLAGS, &iova);
++   if (result != VK_SUCCESS)
++      return result;
++
++   NativeAdrenoAbiBoImport import = {.address = (uint64_t)(uintptr_t)pointer, .bytes = size};
++   NativeAdrenoAbiBoAllocReply reply = {};
++   kern_return_t kr = dw_call(NativeAdrenoMethodBoImport, &import, sizeof(import), &reply, sizeof(reply));
++   if (kr != KERN_SUCCESS) {
++      darwin_free_iova(dev, iova, size);
++      return vk_errorf(dev, VK_ERROR_INVALID_EXTERNAL_HANDLE, "BoImport failed: 0x%x", kr);
++   }
++   if (dw.redwood) {
++      iova = rw_bo_iova(reply.handle);
++      /* RedwoodGPU gives a surface this process has imported already the handle it has: the BO for it is that BO again, one more
++       * reference (as a dma-buf imported twice), not a second BO over the same handle (g2vk12: the second one's free closed the
++       * kernel buffer under the first, then failed, and the device was called lost). The transport counted this import on the
++       * handle; that count goes back, the BO's own reference stands for it. */
++      u_rwlock_wrlock(&dev->dma_bo_lock);
++      struct tu_bo *existing = tu_device_lookup_bo(dev, (uint32_t)reply.handle);
++      if (existing && existing->gem_handle == (uint32_t)reply.handle && p_atomic_read(&existing->refcnt) > 0) {
++         p_atomic_inc(&existing->refcnt);
++         u_rwlock_wrunlock(&dev->dma_bo_lock);
++         NativeAdrenoAbiBoFree back = {.handle = reply.handle};
++         (void)dw_call(NativeAdrenoMethodBoFree, &back, sizeof(back), NULL, 0);
++         *out_bo = existing;
++         return VK_SUCCESS;
++      }
++      u_rwlock_wrunlock(&dev->dma_bo_lock);
++   }
++   NativeAdrenoAbiBoMap map = {.handle = reply.handle, .iova = iova, .permissions = 3u, .writeback = 0, .shareability = 2};
++   NativeAdrenoAbiBoMapReply mapped = {};
++   kr = dw_call(NativeAdrenoMethodBoMap, &map, sizeof(map), &mapped, sizeof(mapped));
++   if (kr != KERN_SUCCESS) {
++      return darwin_map_failure(dev, reply.handle, iova, size, kr);
++   }
++
++   uint32_t gem_handle = (uint32_t)reply.handle;
++   struct tu_bo *bo = tu_device_lookup_bo(dev, gem_handle);
++   assert(bo && bo->gem_handle == 0);
++   *bo = (struct tu_bo) {
++      .gem_handle = gem_handle,
++      .size = size,
++      .iova = iova,
++      .name = tu_debug_bos_add(dev, size, "host import"),
++      .refcnt = 1,
++      .unique_id = reply.handle,
++   };
++   bo->darwin_handle = reply.handle;
++   bo->darwin_token = 0;
++   bo->map = pointer;
++   bo->never_unmap = true;
++   tu_dump_bo_init(dev, bo);
++   TU_RMV(bo_allocate, dev, bo);
++   *out_bo = bo;
++   return VK_SUCCESS;
++}
++
++static VkResult
++darwin_bo_init_dmabuf(struct tu_device *dev, struct tu_bo **out_bo,
++                      uint64_t size, enum tu_bo_alloc_flags flags, int prime_fd)
++{
++   /* Darwin has no dmabuf; the later equivalent is an IOSurface import. */
++   return vk_error(dev, VK_ERROR_FEATURE_NOT_PRESENT);
++}
++
++static int
++darwin_bo_export_dmabuf(struct tu_device *dev, struct tu_bo *bo)
++{
++   return -1;
++}
++
++static VkResult
++darwin_bo_map(struct tu_device *dev, struct tu_bo *bo, void *placed_addr)
++{
++   NativeAdrenoAbiBoCpuMap req = {.handle = bo->darwin_handle};
++   NativeAdrenoAbiBoCpuMapReply reply = {};
++   kern_return_t kr = dw_call(NativeAdrenoMethodBoCpuMap, &req, sizeof(req), &reply, sizeof(reply));
++   if (kr != KERN_SUCCESS)
++      return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED, "BoCpuMap failed: 0x%x", kr);
++
++   mach_vm_address_t address = (mach_vm_address_t)(uintptr_t)placed_addr;
++   mach_vm_size_t length = 0;
++   /* IOUserClient::mapClientMemory64 takes the cache mode from THESE flags, not from the descriptor the driver returns, so a plain
++    * kIOMapAnywhere would give a cached mapping of memory the GPU reads non-cacheable. Write combine is Normal non-cacheable: the
++    * GPU sees CPU writes after a barrier, and memcpy/unaligned stores stay legal (device-memory mappings fault on those). */
++   /* (12-09) HOST_CACHED non-coherent memory (zink's read-back staging) cached, when the process asks: TU_CACHED_MAP=1 */
++   static int cached_map = -1;
++   if (cached_map < 0)
++      cached_map = getenv("TU_CACHED_MAP") != NULL && atoi(getenv("TU_CACHED_MAP")) != 0;
++   uint32_t cache = (cached_map && bo->cached_non_coherent) ? kIOMapCopybackCache : kIOMapWriteCombineCache;
++   uint32_t options = (placed_addr ? 0 : kIOMapAnywhere) | cache;
++   kr = IOConnectMapMemory64(dw.conn, reply.token, mach_task_self(), &address, &length, options);
++   if (kr != KERN_SUCCESS || !address || length < bo->size) {
++      NativeAdrenoAbiBoCpuUnmap undo = {.handle = bo->darwin_handle, .token = reply.token};
++      dw_call(NativeAdrenoMethodBoCpuUnmap, &undo, sizeof(undo), NULL, 0);
++      return vk_errorf(dev, VK_ERROR_MEMORY_MAP_FAILED, "IOConnectMapMemory64 failed: 0x%x", kr);
++   }
++
++   bo->map = (void *)(uintptr_t)address;
++   bo->darwin_token = reply.token;
++   /* The mapping belongs to the kernel descriptor; tu_bo_unmap() must not munmap() it. It goes away in bo_finish. */
++   bo->never_unmap = true;
++   TU_RMV(bo_map, dev, bo);
++   return VK_SUCCESS;
++}
++
++static void
++darwin_bo_allow_dump(struct tu_device *dev, struct tu_bo *bo)
++{
++}
++
++static void
++darwin_bo_set_metadata(struct tu_device *dev, struct tu_bo *bo, void *metadata,
++                       uint32_t metadata_size)
++{
++   if (metadata_size > NativeAdrenoAbiMetadataBytes)
++      return;
++   NativeAdrenoAbiMetadata req = {.handle = bo->darwin_handle, .bytes = metadata_size};
++   memcpy(req.text, metadata, metadata_size);
++   dw_call(NativeAdrenoMethodSetMetadata, &req, sizeof(req), NULL, 0);
++}
++
++static int
++darwin_bo_get_metadata(struct tu_device *dev, struct tu_bo *bo, void *metadata,
++                       uint32_t metadata_size)
++{
++   NativeAdrenoAbiMetadata req = {.handle = bo->darwin_handle,
++                                  .bytes = MIN2(metadata_size, NativeAdrenoAbiMetadataBytes)};
++   NativeAdrenoAbiMetadata reply = {};
++   if (dw_call(NativeAdrenoMethodGetMetadata, &req, sizeof(req), &reply, sizeof(reply)) != KERN_SUCCESS)
++      return -1;
++   memcpy(metadata, reply.text, MIN2(reply.bytes, metadata_size));
++   return 0;
++}
++
++/* Waits until every submission made so far has retired, so a freed buffer cannot still be in flight. The kernel also
++ * retires completed jobs itself; this only covers the window before the GPU passes the last fence. */
++static VkResult
++darwin_wait_idle(struct tu_device *dev)
++{
++   pthread_mutex_lock(&dw.lock);
++   uint32_t last = dw.last_fence;
++   pthread_mutex_unlock(&dw.lock);
++   if (last)
++      return dw_wait_fence_locked_free(dev, last, os_time_get_nano() + 5000000000ull);
++   return VK_SUCCESS;
++}
++
++static void
++darwin_bo_finish(struct tu_device *dev, struct tu_bo *bo)
++{
++   assert(bo->gem_handle);
++
++   u_rwlock_rdlock(&dev->dma_bo_lock);
++
++   if (!p_atomic_dec_zero(&bo->refcnt)) {
++      u_rwlock_rdunlock(&dev->dma_bo_lock);
++      return;
++   }
++
++   tu_debug_bos_del(dev, bo);
++   tu_dump_bo_del(dev, bo);
++
++   if (bo->map && bo->darwin_token)
++      TU_RMV(bo_unmap, dev, bo);
++   TU_RMV(bo_destroy, dev, bo);
++
++   struct darwin_retire_state *retire = (struct darwin_retire_state *)dev->darwin_retire;
++   pthread_mutex_lock(&retire->lock);
++   darwin_reap_locked(dev, retire);
++   if (retire->count == DARWIN_RETIRED_BOS && retire->failure == VK_SUCCESS) {
++      ++retire->pressure_waits;
++      pthread_mutex_unlock(&retire->lock);
++      VkResult waited = darwin_wait_idle(dev);
++      pthread_mutex_lock(&retire->lock);
++      if (waited != VK_SUCCESS)
++         retire->failure = vk_device_set_lost(&dev->vk, "deferred BO pressure wait failed");
++      else
++         darwin_reap_locked(dev, retire);
++   }
++   if (retire->count < DARWIN_RETIRED_BOS) {
++      pthread_mutex_lock(&dw.lock);
++      uint32_t fence = dw.last_fence;
++      pthread_mutex_unlock(&dw.lock);
++      unsigned slot = (retire->head + retire->count) % DARWIN_RETIRED_BOS;
++      retire->entries[slot] = {bo->darwin_handle, bo->iova, bo->size, bo->map, bo->darwin_token, fence};
++      ++retire->count;
++      ++retire->enqueued;
++      darwin_reap_locked(dev, retire);
++   } else {
++      /* No reusable range is reported on error. The kernel still owns the handle
++       * and view; connection teardown must drain them, even if this record cannot fit. */
++      retire->failure = vk_device_set_lost(&dev->vk, "deferred BO queue remains full; retaining native allocation");
++   }
++   pthread_mutex_unlock(&retire->lock);
++
++   /* The BO structs live in a sparse array: zero the entry to mark it free. */
++   memset(bo, 0, sizeof(*bo));
++
++   u_rwlock_rdunlock(&dev->dma_bo_lock);
++}
++
++/* ---- submissions ---- */
++
++struct tu_darwin_queue_submit {
++   struct util_dynarray commands; /* NativeAdrenoAbiSubmitBuffer */
++};
++
++static void *
++darwin_submit_create(struct tu_device *device)
++{
++   return vk_zalloc(&device->vk.alloc, sizeof(struct tu_darwin_queue_submit), 8,
++                    VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
++}
++
++static void
++darwin_submit_finish(struct tu_device *device, void *_submit)
++{
++   struct tu_darwin_queue_submit *submit = (struct tu_darwin_queue_submit *)_submit;
++   util_dynarray_fini(&submit->commands);
++   vk_free(&device->vk.alloc, submit);
++}
++
++static void
++darwin_submit_add_entries(struct tu_device *device, void *_submit,
++                          struct tu_cs_entry *entries, unsigned num_entries)
++{
++   struct tu_darwin_queue_submit *submit = (struct tu_darwin_queue_submit *)_submit;
++   NativeAdrenoAbiSubmitBuffer *cmds = (NativeAdrenoAbiSubmitBuffer *)
++      util_dynarray_grow(&submit->commands, NativeAdrenoAbiSubmitBuffer, num_entries);
++   for (unsigned i = 0; i < num_entries; i++) {
++      cmds[i] = (NativeAdrenoAbiSubmitBuffer) {
++         .handle = entries[i].bo->darwin_handle,
++         .iova = entries[i].bo->iova + entries[i].offset,
++         .bytes = entries[i].size,
++      };
++   }
++}
++
++static void
++darwin_submit_add_bind(struct tu_device *device, void *_submit,
++                       struct tu_sparse_vma *vma, uint64_t vma_offset,
++                       struct tu_bo *bo, uint64_t bo_offset, uint64_t size)
++{
++   UNREACHABLE("sparse binding is not supported by the NativeAdreno kernel client");
++}
++
++/* ---- synchronization: a sync is either signaled, unsignaled, or pending on one kernel fence ---- */
++
++enum darwin_sync_state {
++   DARWIN_SYNC_UNSIGNALED,
++   DARWIN_SYNC_SIGNALED,
++   DARWIN_SYNC_FENCE,
++};
++
++struct vk_darwin_sync {
++   struct vk_sync vk;
++   enum darwin_sync_state state;
++   uint32_t fence;
++};
++
++static VkResult
++vk_darwin_sync_init(struct vk_device *device, struct vk_sync *sync, uint64_t initial_value)
++{
++   struct vk_darwin_sync *s = container_of(sync, struct vk_darwin_sync, vk);
++   s->state = initial_value ? DARWIN_SYNC_SIGNALED : DARWIN_SYNC_UNSIGNALED;
++   s->fence = 0;
++   return VK_SUCCESS;
++}
++
++static void
++vk_darwin_sync_finish(struct vk_device *device, struct vk_sync *sync)
++{
++}
++
++static VkResult
++vk_darwin_sync_reset(struct vk_device *device, struct vk_sync *sync)
++{
++   struct vk_darwin_sync *s = container_of(sync, struct vk_darwin_sync, vk);
++   s->state = DARWIN_SYNC_UNSIGNALED;
++   s->fence = 0;
++   return VK_SUCCESS;
++}
++
++static VkResult
++vk_darwin_sync_move(struct vk_device *device, struct vk_sync *dst, struct vk_sync *src)
++{
++   struct vk_darwin_sync *d = container_of(dst, struct vk_darwin_sync, vk);
++   struct vk_darwin_sync *s = container_of(src, struct vk_darwin_sync, vk);
++   d->state = s->state;
++   d->fence = s->fence;
++   s->state = DARWIN_SYNC_UNSIGNALED;
++   s->fence = 0;
++   return VK_SUCCESS;
++}
++
++static VkResult
++darwin_sync_wait(struct tu_device *device, struct vk_darwin_sync *s, uint64_t abs_timeout_ns)
++{
++   if (s->state == DARWIN_SYNC_UNSIGNALED) {
++      /* Wait for the sync to resolve to a submission first (no wait-before-signal support in the kernel). */
++      if (abs_timeout_ns == 0)
++         return VK_TIMEOUT;
++
++      pthread_mutex_lock(&device->submit_mutex);
++      /* os_time_get_nano() is monotonic but Darwin condition variables wait on the realtime clock. */
++      struct timespec abstime;
++      {
++         uint64_t now = os_time_get_nano();
++         uint64_t relative = abs_timeout_ns > now ? abs_timeout_ns - now : 0;
++         clock_gettime(CLOCK_REALTIME, &abstime);
++         uint64_t nsec = (uint64_t)abstime.tv_nsec + relative % 1000000000ull;
++         abstime.tv_sec += relative / 1000000000ull + nsec / 1000000000ull;
++         abstime.tv_nsec = nsec % 1000000000ull;
++      }
++      while (s->state == DARWIN_SYNC_UNSIGNALED) {
++         int ret;
++         if (abs_timeout_ns == UINT64_MAX)
++            ret = pthread_cond_wait(&device->timeline_cond, &device->submit_mutex);
++         else
++            ret = pthread_cond_timedwait(&device->timeline_cond, &device->submit_mutex, &abstime);
++         if (ret != 0) {
++            assert(ret == ETIMEDOUT);
++            pthread_mutex_unlock(&device->submit_mutex);
++            return VK_TIMEOUT;
++         }
++      }
++      pthread_mutex_unlock(&device->submit_mutex);
++   }
++
++   switch (s->state) {
++   case DARWIN_SYNC_SIGNALED:
++      return VK_SUCCESS;
++   case DARWIN_SYNC_FENCE:
++      return dw_wait_fence_locked_free(device, s->fence, abs_timeout_ns);
++   default:
++      return VK_TIMEOUT;
++   }
++}
++
++static VkResult
++vk_darwin_sync_wait(struct vk_device *_device, struct vk_sync *sync, uint64_t wait_value,
++                    enum vk_sync_wait_flags wait_flags, uint64_t abs_timeout_ns)
++{
++   struct tu_device *device = container_of(_device, struct tu_device, vk);
++   struct vk_darwin_sync *s = container_of(sync, struct vk_darwin_sync, vk);
++
++   if (wait_flags & VK_SYNC_WAIT_PENDING)
++      return VK_SUCCESS;
++
++   return darwin_sync_wait(device, s, abs_timeout_ns);
++}
++
++static VkResult
++vk_darwin_sync_wait_many(struct vk_device *_device, uint32_t wait_count,
++                         const struct vk_sync_wait *waits,
++                         enum vk_sync_wait_flags wait_flags, uint64_t abs_timeout_ns)
++{
++   struct tu_device *device = container_of(_device, struct tu_device, vk);
++
++   if (wait_flags & VK_SYNC_WAIT_PENDING)
++      return VK_SUCCESS;
++
++   if (wait_flags & VK_SYNC_WAIT_ANY) {
++      /* Poll every sync in turn until one is done or the deadline passes. */
++      for (;;) {
++         for (uint32_t i = 0; i < wait_count; i++) {
++            struct vk_darwin_sync *s = container_of(waits[i].sync, struct vk_darwin_sync, vk);
++            if (darwin_sync_wait(device, s, 0) == VK_SUCCESS ||
++                (s->state == DARWIN_SYNC_FENCE &&
++                 dw_wait_fence_locked_free(device, s->fence, 0) == VK_SUCCESS))
++               return VK_SUCCESS;
++         }
++         if (abs_timeout_ns != UINT64_MAX && os_time_get_nano() >= abs_timeout_ns)
++            return VK_TIMEOUT;
++         usleep(200);
++      }
++   }
++
++   for (uint32_t i = 0; i < wait_count; i++) {
++      struct vk_darwin_sync *s = container_of(waits[i].sync, struct vk_darwin_sync, vk);
++      VkResult result = darwin_sync_wait(device, s, abs_timeout_ns);
++      if (result != VK_SUCCESS)
++         return result;
++   }
++   return VK_SUCCESS;
++}
++
++const struct vk_sync_type vk_darwin_sync_type = {
++   .size = sizeof(struct vk_darwin_sync),
++   .features = (enum vk_sync_features)
++               (VK_SYNC_FEATURE_BINARY |
++                VK_SYNC_FEATURE_GPU_WAIT |
++                VK_SYNC_FEATURE_GPU_MULTI_WAIT |
++                VK_SYNC_FEATURE_CPU_WAIT |
++                VK_SYNC_FEATURE_CPU_RESET |
++                VK_SYNC_FEATURE_WAIT_ANY |
++                VK_SYNC_FEATURE_WAIT_PENDING),
++   .init = vk_darwin_sync_init,
++   .finish = vk_darwin_sync_finish,
++   .reset = vk_darwin_sync_reset,
++   .move = vk_darwin_sync_move,
++   .wait = vk_darwin_sync_wait,
++   .wait_many = vk_darwin_sync_wait_many,
++};
++
++static void
++darwin_note_fence(uint32_t fence)
++{
++   if (dw.inflight_count == 8) {
++      memmove(dw.inflight, dw.inflight + 1, 7 * sizeof(dw.inflight[0]));
++      dw.inflight_count = 7;
++   }
++   dw.inflight[dw.inflight_count++] = fence;
++   dw.last_fence = fence;
++}
++
++/* One kernel submission of up to NativeAdrenoAbiMaxBuffers indirect buffers; waits for the oldest job when all eight kernel job slots
++ * are taken. */
++static VkResult
++darwin_submit_chunk(struct tu_queue *queue, const NativeAdrenoAbiSubmitBuffer *entries,
++                    unsigned count, uint32_t *fence)
++{
++   struct tu_device *dev = queue->device;
++   NativeAdrenoAbiSubmit req = {};
++   req.buffer_count = count;
++   req.queue = 0;
++   for (unsigned i = 0; i < count; i++)
++      req.buffers[i] = entries[i];
++
++   for (unsigned attempt = 0; attempt < 64; attempt++) {
++      NativeAdrenoAbiSubmitReply reply = {};
++      kern_return_t kr = dw_call(NativeAdrenoMethodSubmit, &req, sizeof(req), &reply, sizeof(reply));
++      if (kr == KERN_SUCCESS) {
++         *fence = (uint32_t)reply.fence;
++         return VK_SUCCESS;
++      }
++      if (kr != kIOReturnBusy)
++         return vk_device_set_lost(&dev->vk, "submit failed: 0x%x", kr);
++
++      pthread_mutex_lock(&dw.lock);
++      uint32_t oldest = dw.inflight_count ? dw.inflight[0] : 0;
++      pthread_mutex_unlock(&dw.lock);
++      if (!oldest)
++         usleep(100);
++      else if (dw_wait_fence_locked_free(dev, oldest, os_time_get_nano() + 5000000000ull) != VK_SUCCESS)
++         return vk_device_set_lost(&dev->vk, "submit: GPU did not retire a job");
++   }
++   return vk_device_set_lost(&dev->vk, "submit: no free job slot");
++}
++
++static VkResult
++darwin_queue_submit(struct tu_queue *queue, void *_submit,
++                    struct vk_sync_wait *waits, uint32_t wait_count,
++                    struct vk_sync_signal *signals, uint32_t signal_count,
++                    struct tu_u_trace_submission_data *u_trace_submission_data)
++{
++   struct tu_darwin_queue_submit *submit = (struct tu_darwin_queue_submit *)_submit;
++   struct tu_device *dev = queue->device;
++
++   /* The kernel client has one ring and no GPU-side waits: wait on the CPU before submitting. */
++   for (uint32_t i = 0; i < wait_count; i++) {
++      struct vk_darwin_sync *s = container_of(waits[i].sync, struct vk_darwin_sync, vk);
++      VkResult result = darwin_sync_wait(dev, s, UINT64_MAX);
++      if (result != VK_SUCCESS)
++         return vk_device_set_lost(&dev->vk, "wait before submit failed");
++   }
++
++   uint32_t fence = 0;
++   const unsigned total = util_dynarray_num_elements(&submit->commands, NativeAdrenoAbiSubmitBuffer);
++   if (total) {
++      const NativeAdrenoAbiSubmitBuffer *all =
++         util_dynarray_element(&submit->commands, NativeAdrenoAbiSubmitBuffer, 0);
++      for (unsigned at = 0; at < total; at += NativeAdrenoAbiMaxBuffers) {
++         unsigned count = MIN2(total - at, (unsigned)NativeAdrenoAbiMaxBuffers);
++         uint32_t chunk_fence = 0;
++         VkResult result = darwin_submit_chunk(queue, all + at, count, &chunk_fence);
++         if (result != VK_SUCCESS)
++            return result;
++         pthread_mutex_lock(&dw.lock);
++         darwin_note_fence(chunk_fence);
++         pthread_mutex_unlock(&dw.lock);
++         fence = chunk_fence;
++      }
++      p_atomic_set(&queue->fence, fence);
++   } else {
++      /* Nothing to run: the signals resolve with the last earlier submission. */
++      fence = p_atomic_read(&queue->fence) > 0 ? (uint32_t)p_atomic_read(&queue->fence) : 0;
++   }
++
++   for (uint32_t i = 0; i < signal_count; i++) {
++      struct vk_darwin_sync *s = container_of(signals[i].sync, struct vk_darwin_sync, vk);
++      s->fence = fence;
++      s->state = fence ? DARWIN_SYNC_FENCE : DARWIN_SYNC_SIGNALED;
++   }
++
++   if (u_trace_submission_data)
++      u_trace_submission_data->gpu_ts_offset = 0;
++   return VK_SUCCESS;
++}
++
++/* ---- device ---- */
++
++static VkResult
++darwin_device_init(struct tu_device *dev)
++{
++   dev->fd = -1;
++   /* The enumeration probe gave its reference back; the device holds one of its own (the connection is counted: another
++    * Vulkan user of this process -- zink beside metal2vulkan -- may hold it too). */
++   {
++      VkResult result = dw_open_connection(dev->physical_device->instance);
++      if (result != VK_SUCCESS)
++         return result;
++   }
++   struct darwin_retire_state *retire = (struct darwin_retire_state *)
++      vk_zalloc(&dev->vk.alloc, sizeof(*retire), 8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
++   if (!retire) {
++      dw_close_connection();
++      return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
++   }
++   if (pthread_mutex_init(&retire->lock, NULL)) {
++      vk_free(&dev->vk.alloc, retire);
++      dw_close_connection();
++      return vk_error(dev, VK_ERROR_INITIALIZATION_FAILED);
++   }
++   dev->darwin_retire = retire;
++   return VK_SUCCESS;
++}
++
++static void
++darwin_device_finish(struct tu_device *dev)
++{
++   /* Closing the connection makes the kernel drain the GPU and free every object this client created. */
++   dw_close_connection();
++   struct darwin_retire_state *retire = (struct darwin_retire_state *)dev->darwin_retire;
++   if (retire) {
++      /* Some CreateDevice failure paths already destroyed the VMA heap/mutex.
++       * Never return ranges here: they are either gone or about to be destroyed. */
++      if (debug_get_bool_option("TU_DARWIN_RETIRE_TRACE", false))
++         mesa_logi("darwin BO retirement: enqueued=%llu reaped=%llu pending-at-close=%u pressure=%llu",
++                   (unsigned long long)retire->enqueued, (unsigned long long)retire->reaped,
++                   retire->count, (unsigned long long)retire->pressure_waits);
++      pthread_mutex_destroy(&retire->lock);
++      vk_free(&dev->vk.alloc, retire);
++      dev->darwin_retire = NULL;
++   }
++}
++
++static int
++darwin_device_get_gpu_timestamp(struct tu_device *dev, uint64_t *ts)
++{
++   NativeAdrenoAbiTimestamp reply = {};
++   if (dw_call(NativeAdrenoMethodGetTimestamp, NULL, 0, &reply, sizeof(reply)) != KERN_SUCCESS)
++      return -1;
++   *ts = reply.ticks;
++   return 0;
++}
++
++static int
++darwin_device_get_suspend_count(struct tu_device *dev, uint64_t *suspend_count)
++{
++   NativeAdrenoAbiStatus reply = {};
++   if (dw_call(NativeAdrenoMethodGetStatus, NULL, 0, &reply, sizeof(reply)) != KERN_SUCCESS)
++      *suspend_count = 0;
++   else
++      *suspend_count = reply.suspends;
++   return 0;
++}
++
++static VkResult
++darwin_device_check_status(struct tu_device *device)
++{
++   NativeAdrenoAbiStatus reply = {};
++   kern_return_t kr = dw_call(NativeAdrenoMethodGetStatus, NULL, 0, &reply, sizeof(reply));
++   if (kr == kIOReturnUnsupported)
++      return VK_SUCCESS; /* counters not attached in this kernel */
++   if (kr != KERN_SUCCESS)
++      return vk_device_set_lost(&device->vk, "error getting GPU status: 0x%x", kr);
++   if (reply.faults != device->fault_count) {
++      device->fault_count = reply.faults;
++      return vk_device_set_lost(&device->vk, "GPU faulted or hung");
++   }
++   return VK_SUCCESS;
++}
++
++static VkResult
++darwin_sparse_vma_init(struct tu_device *dev, struct vk_object_base *base,
++                       struct tu_sparse_vma *out_vma, uint64_t *out_iova,
++                       enum tu_sparse_vma_flags flags, uint64_t size, uint64_t client_iova)
++{
++   return vk_error(dev, VK_ERROR_FEATURE_NOT_PRESENT);
++}
++
++static void
++darwin_sparse_vma_finish(struct tu_device *dev, struct tu_sparse_vma *vma)
++{
++}
++
++static const struct tu_knl darwin_knl_funcs = {
++   .name = "darwin",
++
++   .device_init = darwin_device_init,
++   .device_finish = darwin_device_finish,
++   .device_get_gpu_timestamp = darwin_device_get_gpu_timestamp,
++   .device_get_suspend_count = darwin_device_get_suspend_count,
++   .device_check_status = darwin_device_check_status,
++   .submitqueue_new = darwin_submitqueue_new,
++   .submitqueue_close = darwin_submitqueue_close,
++   .bo_init = darwin_bo_init,
++   .bo_init_dmabuf = darwin_bo_init_dmabuf,
++   .bo_init_host = darwin_bo_init_host,
++   .bo_export_dmabuf = darwin_bo_export_dmabuf,
++   .bo_map = darwin_bo_map,
++   .bo_allow_dump = darwin_bo_allow_dump,
++   .bo_finish = darwin_bo_finish,
++   .bo_set_metadata = darwin_bo_set_metadata,
++   .bo_get_metadata = darwin_bo_get_metadata,
++   .submit_create = darwin_submit_create,
++   .submit_finish = darwin_submit_finish,
++   .submit_add_entries = darwin_submit_add_entries,
++   .submit_add_bind = darwin_submit_add_bind,
++   .queue_submit = darwin_queue_submit,
++   .queue_wait_fence = darwin_queue_wait_fence,
++   .sparse_vma_init = darwin_sparse_vma_init,
++   .sparse_vma_finish = darwin_sparse_vma_finish,
++};
++
++VkResult
++tu_knl_darwin_load(struct tu_instance *instance)
++{
++   if (instance->vk.enabled_extensions.KHR_display) {
++      return vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED, "I can't KHR_display");
++   }
++
++   VkResult result = dw_open_connection(instance);
++   if (result != VK_SUCCESS) {
++      if (result != VK_ERROR_INCOMPATIBLE_DRIVER)
++         mesa_loge("NativeAdreno: could not open the kernel client (%d)", result);
++      return result;
++   }
++
++   struct tu_physical_device *device = (struct tu_physical_device *)
++      vk_zalloc(&instance->vk.alloc, sizeof(*device), 8, VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
++   if (!device) {
++      dw_close_connection();
++      return vk_error(instance, VK_ERROR_OUT_OF_HOST_MEMORY);
++   }
++
++   const NativeAdrenoAbiDeviceInfo *info = &dw.info;
++
++   device->instance = instance;
++   device->local_fd = -1;
++   device->master_fd = -1;
++   device->kgsl_dma_fd = -1;
++   snprintf(device->fd_path, sizeof(device->fd_path), "NativeAdrenoGpu");
++
++   device->dev_id.chip_id = info->chip_id;
++   device->dev_id.gpu_id = ((info->chip_id >> 24) & 0xff) * 100 +
++                           ((info->chip_id >> 16) & 0xff) * 10 +
++                           ((info->chip_id >> 8) & 0xff);
++   /* The chip id decodes to the Adreno family only for kgsl-style ids; the freedreno device table matches this chip by
++    * chip id (0x43050a01) alone. */
++   if (info->chip_id == 0x43050a01)
++      device->dev_id.gpu_id = 740;
++   if (info->chip_id == 0x43051401)
++      device->dev_id.gpu_id = 750;
++   device->gmem_size = debug_get_num_option("TU_GMEM", info->gmem_bytes);
++   device->gmem_base = info->gmem_base;
++   device->uche_trap_base = info->uche_trap_base;
++
++   device->has_set_iova = !!(info->flags & NativeAdrenoDeviceClientIova);
++   device->va_start = info->va_start;
++   device->va_size = info->va_size;
++   device->has_lazy_bos = false;
++   device->has_sparse = false;
++   device->has_sparse_prr = false;
++   device->has_raytracing = false;
++   device->has_preemption = false;
++   device->is_perf_cntr_selectable = false;
++   device->has_cached_coherent_memory = !!(info->flags & NativeAdrenoDeviceCachedCoherent);
++   device->has_host_import = !!(dw.params.flags & NativeAdrenoParamsHostImport);
++   device->submitqueue_priority_count = 1;
++
++   device->ubwc_config.highest_bank_bit = info->highest_bank_bit;
++   device->ubwc_config.bank_swizzle_levels = info->ubwc_swizzle;
++   device->ubwc_config.macrotile_mode =
++      info->macrotile_mode ? FDL_MACROTILE_8_CHANNEL : FDL_MACROTILE_4_CHANNEL;
++
++   device->timeline_type = vk_sync_timeline_get_type(&vk_darwin_sync_type);
++   device->sync_types[0] = &vk_darwin_sync_type;
++   device->sync_types[1] = &device->timeline_type.sync;
++   device->sync_types[2] = NULL;
++
++   device->heap.size = tu_get_system_heap_size(device);
++   device->heap.used = 0u;
++   device->heap.flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
++
++   instance->knl = &darwin_knl_funcs;
++
++   result = tu_physical_device_init(device, instance);
++   /* The enumeration probe only needed the facts; the device takes the slot again in device_init. */
++   dw_close_connection();
++   if (result != VK_SUCCESS) {
++      mesa_loge("NativeAdreno: tu_physical_device_init failed (%d)", result);
++      vk_free(&instance->vk.alloc, device);
++      return result;
++   }
++
++   list_addtail(&device->vk.link, &instance->vk.physical_devices.list);
++   return VK_SUCCESS;
++}
+diff --git a/src/freedreno/vulkan/tu_knl_darwin_redwood.h b/src/freedreno/vulkan/tu_knl_darwin_redwood.h
+new file mode 100644
+index 000000000..02882a0b2
+--- /dev/null
++++ b/src/freedreno/vulkan/tu_knl_darwin_redwood.h
+@@ -0,0 +1,596 @@
++/*
++ * dada (Xiaomi 15, Adreno 830, iOS 26): the NativeAdreno ABI carried over the kernel's RedwoodGPU service, which speaks Linux's msm DRM
++ * interface as IOKit calls (selector = the ioctl's low byte; the structures as Linux's; a buffer's CPU mapping is the client memory of
++ * the type that is its handle; selector 0x7e imports an IOSurface by its ID). The kernel the phone runs has RedwoodGPU and not the
++ * NativeAdreno service, so this is how Turnip reaches the GPU there. Included by tu_knl_darwin.cc only.
++ *
++ * Differences from the native service, and how each is met:
++ *  - addresses: RedwoodGPU places every buffer itself (msm 1.7 "softpin"); the backend takes that address (rw_bo_iova) instead of
++ *    choosing one, and BoMap only checks that the address asked for is that one;
++ *  - host imports: the kernel imports an IOSurface by ID, not a range of the caller's pages. The Metal plugin names each surface it
++ *    imports (tu_darwin_note_surface) and an import of a named surface's pixels becomes the surface's; anything else is refused;
++ *  - metadata and queues are this process's own (one ring, one client per process).
++ */
++#include <fcntl.h>
++#include <stdarg.h>
++#include <time.h>
++#include "drm-uapi/msm_drm.h"
++
++#ifndef RW_SERVICE
++#define RW_SERVICE "RedwoodGPU"    /* (popsicle iOS 27: -DRW_SERVICE="HakiosGPU", work/mk-turnip27.sh) */
++#endif
++#define RW_SEL(nr) (0x40u + (nr))           /* DRM_COMMAND_BASE + DRM_MSM_x */
++#define RW_GEM_CLOSE 0x09u                  /* DRM_IOCTL_GEM_CLOSE */
++#define RW_SURFACE 0x7eu
++#define RW_HOST 0x7cu                       /* RedwoodGPU's import of the caller's own pages (kernels from 29 Oct on) */
++
++struct rw_host_import {                     /* RedwoodGPU.cpp: struct redwood_host */
++   uint64_t address, bytes;
++   uint32_t handle;                         /* out */
++   uint32_t flags;
++};
++
++struct rw_surface_import {                  /* tools/mesa/redwood-drm/xf86drm.h: struct redwood_drm_surface */
++   uint32_t surface;                        /* the IOSurface's ID */
++   uint32_t handle;                         /* out: the buffer, 1-based */
++   uint64_t size;                           /* out: whole pages */
++   uint32_t offset, row_bytes;              /* out */
++   uint32_t width, height;                  /* out */
++   uint32_t pixel_format, planes;           /* out */
++};
++
++struct rw_bo {
++   uint32_t handle;
++   uint64_t iova, size;
++   char metadata[NativeAdrenoAbiMetadataBytes];
++   uint32_t metadata_bytes;
++   bool surface;                            /* an IOSurface's import (selector 0x7e), not a GEM_NEW buffer */
++   bool host;                               /* the caller's own pages (RW_HOST): named in every submission, for the kernel's cache pushes */
++   uint32_t refs;                           /* the backend's BOs on this kernel handle: RedwoodGPU gives a surface this client
++                                             * has imported already the same handle again, and one GEM_CLOSE ends it for all */
++};
++
++static struct {
++   pthread_mutex_t lock;
++   struct rw_bo *bos;                       /* by handle */
++   uint32_t capacity;
++   struct { uint32_t id; uint64_t base, bytes; } surfaces[256];
++   unsigned surface_next;
++   uint32_t queue;                          /* the msm submit queue (0: the default one) */
++   uint32_t hosts[512];                     /* the live RW_HOST handles */
++   unsigned host_count;
++   /*
++    * dada: the live IOSurface imports, also named in every submission. RedwoodGPU marks a surface "drawn" by the last
++    * submission that names it, and the display's driver waits for that one before it copies the surface to the panel
++    * (MiniIOSurfaceDrawn). Only the command buffers were named, so no surface was ever "drawn": the window server's
++    * frames went to the panel while the GPU was still drawing them -- the wallpaper drawn and the interface not yet, or
++    * the top of a frame new and the bottom old (dada g2k37s/g2k38s recordings: the flicker and tearing of every swipe).
++    */
++   uint32_t surfs[256];
++   unsigned surf_count;
++} rw = { .lock = PTHREAD_MUTEX_INITIALIZER };
++
++static kern_return_t
++rw_raw(uint32_t selector, void *data, size_t size)
++{
++   size_t returned = size;
++   return IOConnectCallStructMethod(dw.conn, selector, data, size, data, &returned);
++}
++
++static uint64_t
++rw_param(uint32_t param, uint64_t fallback)
++{
++   struct drm_msm_param p = {.pipe = MSM_PIPE_3D0, .param = param};
++   return rw_raw(RW_SEL(DRM_MSM_GET_PARAM), &p, sizeof(p)) == KERN_SUCCESS ? p.value : fallback;
++}
++
++static struct rw_bo *
++rw_bo_slot(uint32_t handle, bool grow)
++{
++   if (handle >= rw.capacity) {
++      if (!grow)
++         return NULL;
++      uint32_t capacity = MAX2(rw.capacity * 2, MAX2(handle + 1, 1024u));
++      struct rw_bo *bos = (struct rw_bo *)realloc(rw.bos, capacity * sizeof(*bos));
++      if (!bos)
++         return NULL;
++      memset(bos + rw.capacity, 0, (capacity - rw.capacity) * sizeof(*bos));
++      rw.bos = bos;
++      rw.capacity = capacity;
++   }
++   return &rw.bos[handle];
++}
++
++static uint64_t
++rw_bo_iova(uint64_t handle)
++{
++   pthread_mutex_lock(&rw.lock);
++   struct rw_bo *b = rw_bo_slot((uint32_t)handle, false);
++   uint64_t iova = b && b->handle ? b->iova : 0;
++   pthread_mutex_unlock(&rw.lock);
++   return iova;
++}
++
++/* A buffer the kernel made: its address, kept by handle. */
++static kern_return_t
++rw_note_bo(uint32_t handle, uint64_t size)
++{
++   struct drm_msm_gem_info info = {.handle = handle, .info = MSM_INFO_GET_IOVA};
++   kern_return_t kr = rw_raw(RW_SEL(DRM_MSM_GEM_INFO), &info, sizeof(info));
++   if (kr != KERN_SUCCESS || !info.value)
++      return kr ? kr : kIOReturnError;
++   pthread_mutex_lock(&rw.lock);
++   struct rw_bo *b = rw_bo_slot(handle, true);
++   if (b && b->handle == handle && b->refs)
++      b->refs++;                            /* a surface imported again: the same kernel buffer */
++   else if (b)
++      *b = (struct rw_bo){.handle = handle, .iova = info.value, .size = size, .refs = 1};
++   pthread_mutex_unlock(&rw.lock);
++   return b ? KERN_SUCCESS : kIOReturnNoMemory;
++}
++
++/* Exported for the Metal plugin: the IOSurface whose pixels are [base, base + bytes), as it imports them. */
++extern "C" __attribute__((visibility("default"))) void tu_darwin_note_surface(uint32_t id, const void *base, uint64_t bytes);
++extern "C" __attribute__((visibility("default"))) void
++tu_darwin_note_surface(uint32_t id, const void *base, uint64_t bytes)
++{
++   if (!id || !base)
++      return;
++   pthread_mutex_lock(&rw.lock);
++   unsigned free_at = rw.surface_next % ARRAY_SIZE(rw.surfaces);
++   for (unsigned i = 0; i < ARRAY_SIZE(rw.surfaces); i++)
++      if (rw.surfaces[i].base == (uint64_t)(uintptr_t)base) {
++         free_at = i;
++         break;
++      }
++   rw.surfaces[free_at].id = id;
++   rw.surfaces[free_at].base = (uint64_t)(uintptr_t)base;
++   rw.surfaces[free_at].bytes = bytes;
++   if (free_at == rw.surface_next % ARRAY_SIZE(rw.surfaces))
++      rw.surface_next++;
++   pthread_mutex_unlock(&rw.lock);
++}
++
++/* dada: what the kernel or this transport refused, on the console (the clients' own logs do not reach it): the first 40 in a process,
++ * then every 200th. */
++static void PRINTFLIKE(1, 2)
++rw_log(const char *format, ...)
++{
++   static int fd = -2;
++   static unsigned count;
++   unsigned n = __atomic_fetch_add(&count, 1, __ATOMIC_RELAXED);
++   if (n >= 40 && n % 200)
++      return;
++   if (fd == -2)
++      fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++   if (fd < 0)
++      return;
++   char line[320];
++   int at = snprintf(line, sizeof(line), "gpu2-turnip[%s %d] #%u: ", getprogname(), getpid(), n);
++   va_list args;
++   va_start(args, format);
++   at += vsnprintf(line + at, sizeof(line) - at - 1, format, args);
++   va_end(args);
++   if (at > (int)sizeof(line) - 2)
++      at = sizeof(line) - 2;
++   line[at++] = '\n';
++   (void)write(fd, line, at);
++}
++
++/* dada: what this process holds of the GPU's memory, on the console every few seconds of allocating (g2k1: backboardd held 2336
++ * buffers, 806 MB, and the kernel refused everyone more) */
++static void
++rw_census(void)
++{
++   static uint64_t last;
++   uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++   if (now - last < 5000000000ull)
++      return;
++   last = now;
++   unsigned n[3] = {0, 0, 0}, by_size[5] = {0, 0, 0, 0, 0};
++   uint64_t bytes[3] = {0, 0, 0}, size_bytes[5] = {0, 0, 0, 0, 0};
++   pthread_mutex_lock(&rw.lock);
++   for (uint32_t h = 0; h < rw.capacity; h++) {
++      const struct rw_bo *b = &rw.bos[h];
++      if (!b->handle)
++         continue;
++      unsigned k = b->surface ? 1 : b->host ? 2 : 0;
++      n[k]++;
++      bytes[k] += b->size;
++      if (k == 0) {
++         unsigned z = b->size <= (64u << 10) ? 0 : b->size <= (1u << 20) ? 1 : b->size <= (8u << 20) ? 2 : b->size <= (32u << 20) ? 3 : 4;
++         by_size[z]++;
++         size_bytes[z] += b->size;
++      }
++   }
++   pthread_mutex_unlock(&rw.lock);
++   char line[400];
++   int at = snprintf(line, sizeof(line), "gpu2-turnip[%s %d]: holds %u buffers (%llu MB: <=64K %u/%lluM, <=1M %u/%lluM, <=8M %u/%lluM, "
++                     "<=32M %u/%lluM, more %u/%lluM), %u surface imports (%llu MB), %u host imports (%llu MB)\n",
++                     getprogname(), getpid(), n[0], (unsigned long long)(bytes[0] >> 20), by_size[0], (unsigned long long)(size_bytes[0] >> 20),
++                     by_size[1], (unsigned long long)(size_bytes[1] >> 20), by_size[2], (unsigned long long)(size_bytes[2] >> 20), by_size[3],
++                     (unsigned long long)(size_bytes[3] >> 20), by_size[4], (unsigned long long)(size_bytes[4] >> 20), n[1],
++                     (unsigned long long)(bytes[1] >> 20), n[2], (unsigned long long)(bytes[2] >> 20));
++   int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++   if (fd >= 0) {
++      (void)write(fd, line, at);
++      close(fd);
++   }
++}
++
++static kern_return_t rw_call_inner(uint32_t method, const void *in, size_t in_size, void *out, size_t out_size);
++/* dada: how long each kind of call into the kernel takes (all but fence waits), on the console every 10 s: g2k7's render server took
++ * 5.3 ms a texture on the phone, 0.002 to 0.06 ms on the Mac */
++static void
++rw_time(uint32_t method, uint64_t ns)
++{
++   static struct {uint64_t count, ns, max, slow;} t[32];
++   static uint64_t last;
++   static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++   if (method >= 32)
++      return;
++   pthread_mutex_lock(&lock);
++   t[method].count++;
++   t[method].ns += ns;
++   if (ns > t[method].max)
++      t[method].max = ns;
++   if (ns > 1000000)
++      t[method].slow++;
++   uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++   if (!last)
++      last = now;
++   if (now - last >= 10000000000ull) {
++      last = now;
++      char line[600];
++      int at = snprintf(line, sizeof(line), "gpu2-rwtime[%s %d]:", getprogname(), getpid());
++      for (unsigned m = 0; m < 32 && at < (int)sizeof(line) - 80; m++)
++         if (t[m].count)
++            at += snprintf(line + at, sizeof(line) - at, " m%u %llu/%llums max %lluus slow %llu;", m, (unsigned long long)t[m].count,
++                           (unsigned long long)(t[m].ns / 1000000), (unsigned long long)(t[m].max / 1000), (unsigned long long)t[m].slow);
++      memset(t, 0, sizeof(t));
++      line[at++] = '\n';
++      int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++      if (fd >= 0) {
++         (void)write(fd, line, at);
++         close(fd);
++      }
++   }
++   pthread_mutex_unlock(&lock);
++}
++
++static kern_return_t
++rw_call(uint32_t method, const void *in, size_t in_size, void *out, size_t out_size)
++{
++   uint64_t started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++   kern_return_t kr = rw_call_inner(method, in, in_size, out, out_size);
++   if (method != NativeAdrenoMethodWaitFence)
++      rw_time(method, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started);
++   if (method == NativeAdrenoMethodBoAlloc || method == NativeAdrenoMethodBoImport)
++      rw_census();
++   if (kr == KERN_SUCCESS || (method == NativeAdrenoMethodWaitFence && kr == kIOReturnTimeout))
++      return kr;
++   switch (method) {
++   case NativeAdrenoMethodBoAlloc:
++      rw_log("BoAlloc %llu bytes: 0x%x", (unsigned long long)((const NativeAdrenoAbiBoAlloc *)in)->bytes, kr);
++      break;
++   case NativeAdrenoMethodBoImport:
++      rw_log("BoImport %#llx %llu bytes: 0x%x", (unsigned long long)((const NativeAdrenoAbiBoImport *)in)->address,
++             (unsigned long long)((const NativeAdrenoAbiBoImport *)in)->bytes, kr);
++      break;
++   case NativeAdrenoMethodWaitFence:
++      rw_log("WaitFence %u: 0x%x", (unsigned)((const NativeAdrenoAbiWaitFence *)in)->fence, kr);
++      break;
++   default:
++      rw_log("method %u: 0x%x", method, kr);
++   }
++   return kr;
++}
++
++static kern_return_t
++rw_call_inner(uint32_t method, const void *in, size_t in_size, void *out, size_t out_size)
++{
++   switch (method) {
++   case NativeAdrenoMethodQuery: {
++      NativeAdrenoAbiParams *p = (NativeAdrenoAbiParams *)out;
++      if (out_size < sizeof(*p))
++         return kIOReturnBadArgument;
++      *p = (NativeAdrenoAbiParams){.abi_version = NativeAdrenoAbiVersion, .input_bits = 48, .output_bits = 48,
++                                   .flags = NativeAdrenoParamsHostImport, .max_bo_bytes = 1ull << 28 /* hakios: GPU_BUFFER_MAX (NativeAdrenoAbiMaxBoBytesShift) */};
++      return KERN_SUCCESS;
++   }
++   case NativeAdrenoMethodGetDeviceInfo: {
++      NativeAdrenoAbiDeviceInfo *d = (NativeAdrenoAbiDeviceInfo *)out;
++      if (out_size < sizeof(*d))
++         return kIOReturnBadArgument;
++      memset(d, 0, sizeof(*d));
++      d->chip_id = (uint32_t)rw_param(MSM_PARAM_CHIP_ID, 0);
++      if (!d->chip_id)
++         return kIOReturnNotReady;
++      d->gmem_bytes = (uint32_t)rw_param(MSM_PARAM_GMEM_SIZE, 0);
++      d->gmem_base = rw_param(MSM_PARAM_GMEM_BASE, 0x100000);
++      d->uche_trap_base = rw_param(MSM_PARAM_UCHE_TRAP_BASE, 0x1fffffffff000ull);
++      d->va_start = rw_param(MSM_PARAM_VA_START, 0x100000000ull);
++      d->va_size = rw_param(MSM_PARAM_VA_SIZE, 0xfff00000000ull);
++      d->highest_bank_bit = (uint32_t)rw_param(MSM_PARAM_HIGHEST_BANK_BIT, 16);
++      d->ubwc_swizzle = (uint32_t)rw_param(MSM_PARAM_UBWC_SWIZZLE, 0x6);
++      d->macrotile_mode = (uint32_t)rw_param(MSM_PARAM_MACROTILE_MODE, 1);
++      d->ubwc_version = 0;                  /* no UBWC until the kernel says what the display reads */
++      d->flags = 0;                         /* the kernel places buffers */
++      return KERN_SUCCESS;
++   }
++   case NativeAdrenoMethodBoAlloc: {
++      const NativeAdrenoAbiBoAlloc *a = (const NativeAdrenoAbiBoAlloc *)in;
++      NativeAdrenoAbiBoAllocReply *r = (NativeAdrenoAbiBoAllocReply *)out;
++      struct drm_msm_gem_new req = {.size = a->bytes, .flags = MSM_BO_WC};
++      kern_return_t kr = rw_raw(RW_SEL(DRM_MSM_GEM_NEW), &req, sizeof(req));
++      if (kr != KERN_SUCCESS)
++         return kr;
++      if ((kr = rw_note_bo(req.handle, a->bytes)) != KERN_SUCCESS) {
++         struct drm_gem_close c = {.handle = req.handle};
++         rw_raw(RW_GEM_CLOSE, &c, sizeof(c));
++         return kr;
++      }
++      r->handle = req.handle;
++      return KERN_SUCCESS;
++   }
++   case NativeAdrenoMethodBoImport: {
++      const NativeAdrenoAbiBoImport *a = (const NativeAdrenoAbiBoImport *)in;
++      NativeAdrenoAbiBoAllocReply *r = (NativeAdrenoAbiBoAllocReply *)out;
++      uint32_t id = 0;
++      pthread_mutex_lock(&rw.lock);
++      for (unsigned i = 0; i < ARRAY_SIZE(rw.surfaces); i++)
++         if (rw.surfaces[i].id && rw.surfaces[i].base == a->address && a->bytes <= rw.surfaces[i].bytes + 4095)
++            id = rw.surfaces[i].id;
++      pthread_mutex_unlock(&rw.lock);
++      if (!id) {
++         /* not an IOSurface the plugin named: the kernel imports surfaces only */
++         uint64_t near_base = 0, near_bytes = 0;
++         pthread_mutex_lock(&rw.lock);
++         for (unsigned i = 0; i < ARRAY_SIZE(rw.surfaces); i++)
++            if (rw.surfaces[i].id && rw.surfaces[i].base <= a->address && a->address < rw.surfaces[i].base + rw.surfaces[i].bytes)
++               near_base = rw.surfaces[i].base, near_bytes = rw.surfaces[i].bytes;
++         pthread_mutex_unlock(&rw.lock);
++         /* not a surface: the caller's own pages, which RedwoodGPU imports as they are (RW_HOST) */
++         struct rw_host_import host = {.address = a->address, .bytes = a->bytes};
++         /* off unless TU_DARWIN_HOST_IMPORT=1: g2k2, the first run with it, froze the phone a minute in (the plugin mirrors these) */
++         static int enabled = -1;
++         if (enabled < 0)
++            enabled = getenv("TU_DARWIN_HOST_IMPORT") && *getenv("TU_DARWIN_HOST_IMPORT") == '1';
++         kern_return_t hk = enabled ? rw_raw(RW_HOST, &host, sizeof(host)) : kIOReturnUnsupported;
++         if (hk == KERN_SUCCESS && (hk = rw_note_bo(host.handle, a->bytes)) == KERN_SUCCESS) {
++            pthread_mutex_lock(&rw.lock);
++            struct rw_bo *b = rw_bo_slot(host.handle, false);
++            if (b)
++               b->host = true;
++            if (rw.host_count < ARRAY_SIZE(rw.hosts))
++               rw.hosts[rw.host_count++] = host.handle;
++            pthread_mutex_unlock(&rw.lock);
++            r->handle = host.handle;
++            return KERN_SUCCESS;
++         }
++         rw_log("import %#llx %llu bytes is no named surface (inside one at %#llx of %llu bytes: %s); RW_HOST: 0x%x",
++                (unsigned long long)a->address, (unsigned long long)a->bytes, (unsigned long long)near_base,
++                (unsigned long long)near_bytes, near_base ? "yes" : "no", hk);
++         return kIOReturnUnsupported;
++      }
++      struct rw_surface_import req = {.surface = id};
++      kern_return_t kr = rw_raw(RW_SURFACE, &req, sizeof(req));
++      if (kr != KERN_SUCCESS) {
++         rw_log("surface %u (%llu bytes asked): the kernel refused it: 0x%x", id, (unsigned long long)a->bytes, kr);
++         return kr;
++      }
++      if ((kr = rw_note_bo(req.handle, a->bytes)) != KERN_SUCCESS)
++         return kr;
++      pthread_mutex_lock(&rw.lock);
++      if (struct rw_bo *b = rw_bo_slot(req.handle, false)) {
++         b->surface = true;
++         unsigned at = 0;
++         while (at < rw.surf_count && rw.surfs[at] != req.handle)
++            at++;
++         if (at == rw.surf_count && rw.surf_count < ARRAY_SIZE(rw.surfs))
++            rw.surfs[rw.surf_count++] = req.handle;
++      }
++      pthread_mutex_unlock(&rw.lock);
++      r->handle = req.handle;
++      return KERN_SUCCESS;
++   }
++   case NativeAdrenoMethodBoMap: {
++      const NativeAdrenoAbiBoMap *m = (const NativeAdrenoAbiBoMap *)in;
++      NativeAdrenoAbiBoMapReply *r = (NativeAdrenoAbiBoMapReply *)out;
++      uint64_t iova = rw_bo_iova(m->handle);
++      if (!iova || (m->iova && m->iova != iova))
++         return kIOReturnBadArgument;
++      if (r)
++         r->iova = iova;
++      return KERN_SUCCESS;
++   }
++   case NativeAdrenoMethodBoFree: {
++      const NativeAdrenoAbiBoFree *f = (const NativeAdrenoAbiBoFree *)in;
++      struct drm_gem_close c = {.handle = (uint32_t)f->handle};
++      pthread_mutex_lock(&rw.lock);
++      struct rw_bo *b = rw_bo_slot((uint32_t)f->handle, false);
++      if (b && b->refs > 1) {               /* another BO still has this kernel buffer (a surface imported twice) */
++         b->refs--;
++         pthread_mutex_unlock(&rw.lock);
++         return KERN_SUCCESS;
++      }
++      bool surface = b && b->surface;
++      uint64_t size = b ? b->size : 0;
++      if (b && b->surface) {
++         for (unsigned i = 0; i < rw.surf_count; i++)
++            if (rw.surfs[i] == (uint32_t)f->handle) {
++               rw.surfs[i] = rw.surfs[--rw.surf_count];
++               break;
++            }
++      }
++      if (b && b->host) {
++         for (unsigned i = 0; i < rw.host_count; i++)
++            if (rw.hosts[i] == (uint32_t)f->handle) {
++               rw.hosts[i] = rw.hosts[--rw.host_count];
++               break;
++            }
++      }
++      if (b)
++         memset(b, 0, sizeof(*b));
++      pthread_mutex_unlock(&rw.lock);
++      kern_return_t kr = rw_raw(RW_GEM_CLOSE, &c, sizeof(c));
++      /* A refused close leaves the kernel's buffer where it was; Turnip took it for a lost device (g2vk12: "deferred BoFree failed:
++       * 0xe00002c2" a minute into the run, then every frame's imports failed and the screen flickered). Logged, and the buffer
++       * forgotten here. */
++      if (kr != KERN_SUCCESS)
++         rw_log("BoFree %u (%s, %llu bytes): the kernel refused the close: 0x%x; left to it", (unsigned)f->handle,
++                surface ? "a surface's import" : "a buffer", (unsigned long long)size, kr);
++      return KERN_SUCCESS;
++   }
++   case NativeAdrenoMethodBoCpuMap: {
++      const NativeAdrenoAbiBoCpuMap *m = (const NativeAdrenoAbiBoCpuMap *)in;
++      NativeAdrenoAbiBoCpuMapReply *r = (NativeAdrenoAbiBoCpuMapReply *)out;
++      pthread_mutex_lock(&rw.lock);
++      struct rw_bo *b = rw_bo_slot((uint32_t)m->handle, false);
++      uint64_t size = b ? b->size : 0;
++      pthread_mutex_unlock(&rw.lock);
++      if (!size)
++         return kIOReturnBadArgument;
++      *r = (NativeAdrenoAbiBoCpuMapReply){.token = (uint32_t)m->handle, .bytes = size};
++      return KERN_SUCCESS;
++   }
++   case NativeAdrenoMethodBoCpuUnmap:
++      return KERN_SUCCESS;                  /* the backend's own IOConnectUnmapMemory64 undoes the mapping */
++   case NativeAdrenoMethodSubmit: {
++      const NativeAdrenoAbiSubmit *s = (const NativeAdrenoAbiSubmit *)in;
++      NativeAdrenoAbiSubmitReply *r = (NativeAdrenoAbiSubmitReply *)out;
++      if (!s->buffer_count || s->buffer_count > NativeAdrenoAbiMaxBuffers)
++         return kIOReturnBadArgument;
++      struct drm_msm_gem_submit_bo bos[NativeAdrenoAbiMaxBuffers + ARRAY_SIZE(rw.hosts) + ARRAY_SIZE(rw.surfs)];
++      struct drm_msm_gem_submit_cmd cmds[NativeAdrenoAbiMaxBuffers];
++      unsigned nbos = 0;
++      for (unsigned i = 0; i < s->buffer_count; i++) {
++         const NativeAdrenoAbiSubmitBuffer *b = &s->buffers[i];
++         uint64_t base = rw_bo_iova(b->handle);
++         if (!base || b->iova < base)
++            return kIOReturnBadArgument;
++         unsigned at = 0;
++         while (at < nbos && bos[at].handle != (uint32_t)b->handle)
++            at++;
++         if (at == nbos)
++            bos[nbos++] = (struct drm_msm_gem_submit_bo){.flags = MSM_SUBMIT_BO_READ, .handle = (uint32_t)b->handle, .presumed = base};
++         cmds[i] = (struct drm_msm_gem_submit_cmd){.type = MSM_SUBMIT_CMD_BUF, .submit_idx = at,
++                                                   .submit_offset = (uint32_t)(b->iova - base), .size = (uint32_t)b->bytes};
++      }
++      /* the caller's own pages (RW_HOST) in every submission: the kernel pushes them out of the cache for the GPU to read */
++      pthread_mutex_lock(&rw.lock);
++      for (unsigned h = 0; h < rw.host_count; h++) {
++         unsigned at = 0;
++         while (at < nbos && bos[at].handle != rw.hosts[h])
++            at++;
++         if (at == nbos) {
++            struct rw_bo *hb = rw_bo_slot(rw.hosts[h], false);
++            bos[nbos++] = (struct drm_msm_gem_submit_bo){.flags = MSM_SUBMIT_BO_READ, .handle = rw.hosts[h],
++                                                         .presumed = hb ? hb->iova : 0};
++         }
++      }
++      for (unsigned h = 0; h < rw.surf_count; h++) {
++         unsigned at = 0;
++         while (at < nbos && bos[at].handle != rw.surfs[h])
++            at++;
++         if (at == nbos) {
++            struct rw_bo *sb = rw_bo_slot(rw.surfs[h], false);
++            /* (0x8000, RedwoodGPU's GPU_SUBMIT_BO_TRACK: named for the "drawn" mark only, no cache push -- the plugin pushes
++             * the surfaces a command uses itself, and a push of every surface of the process at every submission would cost) */
++            bos[nbos++] = (struct drm_msm_gem_submit_bo){.flags = MSM_SUBMIT_BO_READ | MSM_SUBMIT_BO_WRITE | 0x8000, .handle = rw.surfs[h],
++                                                         .presumed = sb ? sb->iova : 0};
++         }
++      }
++      pthread_mutex_unlock(&rw.lock);
++      if (s->wait_fence) {
++         NativeAdrenoAbiWaitFence w = {.fence = s->wait_fence, .timeout_ns = s->wait_timeout_ns};
++         kern_return_t kr = rw_call(NativeAdrenoMethodWaitFence, &w, sizeof(w), NULL, 0);
++         if (kr != KERN_SUCCESS)
++            return kr;
++      }
++      struct drm_msm_gem_submit req = {.flags = MSM_PIPE_3D0, .nr_bos = nbos, .nr_cmds = s->buffer_count,
++                                       .bos = (uint64_t)(uintptr_t)bos, .cmds = (uint64_t)(uintptr_t)cmds,
++                                       .queueid = rw.queue};
++      kern_return_t kr = rw_raw(RW_SEL(DRM_MSM_GEM_SUBMIT), &req, sizeof(req));
++      if (kr == KERN_SUCCESS)
++         r->fence = req.fence;
++      return kr;
++   }
++   case NativeAdrenoMethodWaitFence: {
++      const NativeAdrenoAbiWaitFence *w = (const NativeAdrenoAbiWaitFence *)in;
++      /* The kernel's clock is mach_absolute_time's (CLOCK_UPTIME_RAW), not CLOCK_MONOTONIC: on dada the two are ~52 s apart, and a
++       * CLOCK_MONOTONIC deadline was always in the kernel's past (g2vk2: "until 28.278769 s, asked for at 80.051689 s: over before it
++       * began"), so every wait returned at once and Turnip spun. */
++      uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++      uint64_t deadline = w->timeout_ns > UINT64_MAX - now ? UINT64_MAX / 2 : now + w->timeout_ns;
++      struct drm_msm_wait_fence req = {.fence = (uint32_t)w->fence, .queueid = rw.queue};
++      req.timeout.tv_sec = (int64_t)(deadline / 1000000000ull);
++      req.timeout.tv_nsec = (int64_t)(deadline % 1000000000ull);
++      return rw_raw(RW_SEL(DRM_MSM_WAIT_FENCE), &req, sizeof(req));
++   }
++   case NativeAdrenoMethodGetTimestamp: {
++      NativeAdrenoAbiTimestamp *t = (NativeAdrenoAbiTimestamp *)out;
++      t->ticks = rw_param(MSM_PARAM_TIMESTAMP, 0);
++      return KERN_SUCCESS;
++   }
++   case NativeAdrenoMethodGetStatus: {
++      NativeAdrenoAbiStatus *st = (NativeAdrenoAbiStatus *)out;
++      /* RedwoodGPU's fault count is the GPU's, not this client's: another process's fault (a poster's shader) made every client's
++       * Turnip call its device lost (g2vk7..9: backboardd's surface imports then all failed with DeviceLost and the screen flickered).
++       * A fault is logged; this client's own hangs still end its waits. */
++      static uint64_t seen;
++      uint64_t faults = rw_param(MSM_PARAM_FAULTS, 0);
++      if (faults != seen) {
++         rw_log("the GPU's fault count is %llu (was %llu)", (unsigned long long)faults, (unsigned long long)seen);
++         seen = faults;
++      }
++      st->faults = 0;
++      st->suspends = rw_param(MSM_PARAM_SUSPENDS, 0);
++      return KERN_SUCCESS;
++   }
++   case NativeAdrenoMethodSetMetadata:
++   case NativeAdrenoMethodGetMetadata: {
++      const NativeAdrenoAbiMetadata *m = (const NativeAdrenoAbiMetadata *)in;
++      pthread_mutex_lock(&rw.lock);
++      struct rw_bo *b = rw_bo_slot((uint32_t)m->handle, false);
++      kern_return_t kr = b && b->handle ? KERN_SUCCESS : kIOReturnBadArgument;
++      if (kr == KERN_SUCCESS && method == NativeAdrenoMethodSetMetadata) {
++         b->metadata_bytes = MIN2(m->bytes, (uint32_t)NativeAdrenoAbiMetadataBytes);
++         memcpy(b->metadata, m->text, b->metadata_bytes);
++      } else if (kr == KERN_SUCCESS) {
++         NativeAdrenoAbiMetadata *r = (NativeAdrenoAbiMetadata *)out;
++         r->handle = m->handle;
++         r->bytes = MIN2(b->metadata_bytes, m->bytes);
++         memcpy(r->text, b->metadata, r->bytes);
++      }
++      pthread_mutex_unlock(&rw.lock);
++      return kr;
++   }
++   case NativeAdrenoMethodCreateQueue: {
++      NativeAdrenoAbiQueueReply *r = (NativeAdrenoAbiQueueReply *)out;
++      r->queue = 1;
++      return KERN_SUCCESS;
++   }
++   case NativeAdrenoMethodCloseQueue:
++      return KERN_SUCCESS;
++   default:
++      return kIOReturnUnsupported;
++   }
++}
++
++/* RedwoodGPU's connection, when the native service is not there. */
++static bool
++rw_open(void)
++{
++   io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(RW_SERVICE));
++   if (!service)
++      return false;
++   kern_return_t kr = IOServiceOpen(service, mach_task_self(), 0, &dw.conn);
++   IOObjectRelease(service);
++   if (kr != KERN_SUCCESS) {
++      dw.conn = 0;
++      return false;
++   }
++   rw.queue = 0;
++   return true;
++}

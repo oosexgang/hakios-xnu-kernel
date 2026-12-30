@@ -1484,6 +1484,65 @@ launchservices_for_this_image(void)
 	}
 }
 
+/* Keep MobileGestalt's cache when only epoch=, lowdma=, or ufs_shared_pa= changed across boots (from ios-hyper 2e5d45c6). */
+#define MG_LINE "/private/var/db/hakios.mg-cache-line"
+
+static void
+mg_cache_fresh(void)
+{
+	static char args[1600], line[1600], before[1600];
+	const char *keep = boot_arg("mg_keep");
+	size_t len = sizeof(args) - 1, used = 0;
+	ssize_t got = -1;
+	int fd;
+	struct stat st;
+
+	if (keep != NULL && strcmp(keep, "1") == 0) {
+		return;
+	}
+	if (sysctlbyname("kern.bootargs", args, &len, NULL, 0) != 0) {
+		len = 0;
+	}
+	args[len < sizeof(args) ? len : sizeof(args) - 1] = 0;
+	for (char *q = args; *q;) {
+		char *word;
+
+		while (*q == ' ') {
+			q++;
+		}
+		for (word = q; *q && *q != ' '; q++) {
+		}
+		if (q > word && strncmp(word, "epoch=", 6) != 0 && strncmp(word, "lowdma=", 7) != 0 &&
+		    strncmp(word, "ufs_shared_pa=", 14) != 0 && used + (size_t)(q - word) + 2 < sizeof(line)) {
+			memcpy(line + used, word, (size_t)(q - word));
+			used += (size_t)(q - word);
+			line[used++] = ' ';
+		}
+	}
+	line[used] = 0;
+	if ((fd = open(MG_LINE, O_RDONLY, 0)) >= 0) {
+		got = read(fd, before, sizeof(before) - 1);
+		close(fd);
+	}
+	before[got > 0 ? got : 0] = 0;
+	if (used > 0 && got > 0 && strcmp(before, line) == 0 && stat(MG_CACHE, &st) == 0) {
+		printf("  MobileGestalt's cache: kept (the boot line is unchanged)\n");
+		return;
+	}
+	if (unlink(MG_CACHE) == 0) {
+		printf("  MobileGestalt's cache: removed (%s; mg_keep=1 keeps it)\n",
+		    got > 0 ? "the boot line changed" : "no line kept from the boot that made it");
+	}
+	if (used > 0 && (fd = open(MG_LINE ".new", O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0) {
+		const int whole = write(fd, line, used) == (ssize_t)used;
+
+		close(fd);
+		if (!whole || rename(MG_LINE ".new", MG_LINE) != 0) {
+			unlink(MG_LINE ".new");
+		}
+	}
+}
+
 static void
 restore_var(void)
 {
@@ -1501,9 +1560,7 @@ restore_var(void)
 		 * after boots without it had "still-camera" false, SpringBoard no camera on the lock screen (29.11). A phone's
 		 * cache is made again when its system changes; this one's hardware changes from boot to boot.
 		 */
-		if (unlink(MG_CACHE) == 0) {
-			printf("  MobileGestalt's cache of answers dropped, to be made anew from this boot's device tree\n");
-		}
+		mg_cache_fresh();
 		launchservices_for_this_image();
 		return;
 	}

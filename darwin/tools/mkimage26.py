@@ -78,6 +78,8 @@ MIN_FILES = ['usr/lib/dyld', 'sbin/launchd', 'bin/ps', 'bin/df', 'usr/bin/uname'
 # Diagnostics (no cellular/field diagnostics), SequoiaTranslator (Translate), ContinuityCaptureShieldUI.
 PRUNED_APPS = ('Setup', 'Bridge', 'SOSBuddy', 'Diagnostics', 'DiagnosticsService', 'SequoiaTranslator',
                'ContinuityCaptureShieldUI')
+# User apps excluded on fastboot RAM --prune images (without --metal) so the image stays below fastboot's 4 GiB - 1 limit.
+PRUNED_RAM_APPS = ('Podcasts', 'Maps', 'Freeform', 'Music', 'Books', 'Journal', 'Fitness', 'Games', 'AppleTV', 'News')
 # What cannot work on this phone and is big (Darwin 27's image is 4.59 GB with the rules above, over the
 # 4 GiB - 1 that fastboot can send in one download): the RAW camera's neural networks, Metal portrait
 # filters, the A13 camera ISP's firmware, DriverKit
@@ -92,6 +94,9 @@ PRUNED_METALLIB_DIRS = ('System/Library/CoreImage/PortraitFilters.cifilter/',)
 PRUNED_FRAMEWORK_RESOURCES = ('System/Library/PrivateFrameworks/iWorkImport.framework/',
                               'System/Library/PrivateFrameworks/IntelligenceFlowPlannerSupport.framework/',
                               'System/Library/PrivateFrameworks/CameraEffectsKit.framework/')
+PRUNED_RAM_FRAMEWORK_RESOURCES = ('System/Library/PrivateFrameworks/AvatarKit.framework/',
+                                  'System/Library/PrivateFrameworks/FRC.framework/',
+                                  'System/Library/PrivateFrameworks/PhotoAnalysis.framework/')
 EMOJI = 'System/Library/Fonts/CoreAddition/AppleColorEmoji-160px.ttc'
 # What select-system.py (16.5's rules: framework resources up to SMALL) leaves out and Darwin 27 cannot
 # do without: linkd dies at its start without the App Intents schema database ("AppIntentSchemas/
@@ -153,15 +158,15 @@ def flash_resource(sel, rel):
         not rel.lower().endswith(FLASH_LEFT_OUT_EXT)
 
 
-def pruned(rel):
+def pruned(rel, extra_apps=(), extra_fw=()):
     if rel.startswith('Applications/'):
         app = rel.split('/')[1]
-        return app.endswith('PosterApp.app') or app[:-len('.app')] in PRUNED_APPS
+        return app.endswith('PosterApp.app') or app[:-len('.app')] in PRUNED_APPS or app[:-len('.app')] in extra_apps
     if rel.startswith(PRUNED_PATHS):
         return True
     if rel.startswith(PRUNED_METALLIB_DIRS) and rel.endswith('.metallib'):
         return True
-    if rel.startswith(PRUNED_FRAMEWORK_RESOURCES) and not rel.endswith('/Info.plist'):
+    if rel.startswith(PRUNED_FRAMEWORK_RESOURCES + extra_fw) and not rel.endswith('/Info.plist'):
         return True
     return rel.startswith('System/Library/Fonts/AppFonts/')
 
@@ -519,7 +524,9 @@ def main():
         os.symlink(IMAGE_ROOT, os.path.join(WORK, stage0_root()))
     chosen = list(dict(selection(minimal)).items())      # (one source for each path: the last)
     if PRUNE:
-        chosen = [(rel, src) for rel, src in chosen if not pruned(rel)]
+        extra = () if METAL else PRUNED_RAM_APPS
+        extra_fw = () if METAL else PRUNED_RAM_FRAMEWORK_RESOURCES
+        chosen = [(rel, src) for rel, src in chosen if not pruned(rel, extra, extra_fw)]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         stripped = sum(pool.map(place, chosen))
     lprojs = english_lprojs()

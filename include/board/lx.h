@@ -26,6 +26,14 @@ void	 lx_os_free(void *memory, unsigned long size);
  */
 void	*lx_os_radio_memory(unsigned long size, unsigned long long *address);
 void	*lx_os_map_registers(unsigned long long physical, unsigned long size);	/* never unmapped */
+/*
+ * Memory of the kernel's heap (the driver's kmalloc()) shown to the radio where it is, as Linux's
+ * dma_map_single() does: written out of the processor's cache, behind addresses of the radio's
+ * own, which this returns (0: it is not in one physical piece, or no addresses are left). For
+ * what the driver hands over once and leaves to the radio (ath12k's REO queue descriptors);
+ * never taken back.
+ */
+unsigned long long lx_os_radio_reach(const void *memory, unsigned long size);
 
 /* ---- saying things ---- */
 void	 lx_os_print(const char *text);				/* for whoever looks for a fault: may be kept back */

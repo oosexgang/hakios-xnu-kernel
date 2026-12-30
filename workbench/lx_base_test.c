@@ -153,6 +153,10 @@ struct idr {
 struct dmi_system_id {
 	int unused;
 };
+struct va_format {
+	const char *fmt;
+	va_list *va;
+};
 #include "../kernel/lx/include/linux/rhashtable.h"
 
 /*
@@ -198,6 +202,7 @@ void *lx_os_map_registers(unsigned long long physical __attribute__((unused)), u
 {
 	return NULL;
 }
+unsigned long long lx_os_radio_reach(const void *memory __attribute__((unused)), unsigned long size __attribute__((unused))) { return 0; }
 
 void lx_os_print(const char *text) { if (verbose) fputs(text, stderr); }
 void lx_os_tell(const char *text) { if (verbose) fputs(text, stderr); }

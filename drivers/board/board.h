@@ -68,6 +68,11 @@ enum {
 	HAKIOS_HAS_BLUETOOTH_WCN6750 = 1u << 22, /* a WCN6750's Bluetooth on serial engine 7 of the first QUP, BT_EN on pin 85,
 	                                         * as redwood has it (board/bt_wcn6750.c, board/bt_host.c) */
 	HAKIOS_HAS_CPUFREQ_SCMI = 1u << 16,     /* CPU performance queries via SCMI */
+	HAKIOS_HAS_TOUCH_SYNAPTICS = 1u << 23, /* Synaptics TouchComm v1 on SPI bit-bang, wired as touch-spi { } says (board/synaptics.c) */
+	HAKIOS_HAS_GPU_A750 = 1u << 24,        /* Adreno 750 (SM8650) behind its GMU (board/adreno_a750.c, gpu=1) */
+	HAKIOS_HAS_WIFI_WCN7850 = 1u << 25,     /* WCN7850 Wi-Fi 7 over PCIe0/MHI/ath12k (board/wifi_wcn7850.c, wifi=1) */
+	HAKIOS_HAS_HAPTIC_HAP525 = 1u << 26,    /* PM8550B HAP525_HV LRA over SPMI (board/haptic_hap525.c, haptic=N) */
+	HAKIOS_HAS_ADSP_SM8650 = 1u << 27,      /* SM8650 ADSP + adsp_dtb + GPR + battmgr (board/adsp_sm8650.c) */
 };
 
 /* how the panel's light is set (bsd/dev/board/backlight.c) */
@@ -114,8 +119,8 @@ struct hakios_board {
 		 * is fetched from), the control path whose flush makes a new address take at the next refresh (CTL_FLUSH, the
 		 * pipe's bit), and the length of the firmware's reservation the framebuffer begins (board: screen
 		 * flip-region): room for frames shown by address. 0: not known, frames are written into the one buffer */
-		uint32_t scanout_pipe, ctl0;
-		uint32_t scanout_flush_bit;
+		uint32_t scanout_pipe, scanout_pipe2, ctl0;
+		uint32_t scanout_flush_bit, scanout_flush_bit2;
 		uint32_t flip_region;
 	} display;
 
@@ -173,6 +178,14 @@ struct hakios_board {
 		/* the streams parts' DMA comes in on: ID and mask (the device tree's iommus); 0, 0: not said */
 		uint16_t audio_stream[2], wifi_stream[2], camera_stream[2];
 	} smmu;
+
+	/* PCIe root complex blocks (soc: pcie { }) for wifi-wcn7850 */
+	struct {
+		uint32_t tcsr_clkref;           /* TCSR_PCIE_0_CLKREF_EN register */
+		uint32_t parf, phy;             /* controller PARF wrapper and QMP PHY */
+		uint32_t dbi, atu;              /* DesignWare root port DBI and unrolled iATU */
+		uint32_t conf, mem;             /* outbound configuration space and MMIO BAR window */
+	} pcie;
 
 	/* the camera subsystem's blocks (soc: camera { }) */
 	struct {
@@ -291,6 +304,14 @@ struct hakios_board {
 		uint16_t analog_mv;             /* what the analog supply is asked for, in millivolts; 0 without one */
 		uint32_t max_x, max_y;          /* the largest coordinates the controller reports */
 	} touch_i2c;
+
+	/* Synaptics TouchComm over bit-bang SPI wiring (board: touch-spi { }); "touch-synaptics" (board/synaptics.c). */
+	struct {
+		uint8_t miso, mosi, clock, chip_select, interrupt, reset;
+		int16_t analog_enable;          /* a pin that switches the analog supply on (high), -1: none */
+		const char *io_supply, *analog_supply;  /* regulators by RPMh command DB name; NULL: none */
+		uint32_t max_x, max_y;          /* panel width and height (0: ask app info) */
+	} touch_spi;
 
 	/* Bluetooth H4 wiring (board: bluetooth { }); GCC offsets are explicit, including the RCG. */
 	struct {

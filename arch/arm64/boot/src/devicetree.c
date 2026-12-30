@@ -101,11 +101,58 @@ dt_prop_padded(struct dt_writer *w, const char *name, const char *value, uint32_
  * what the framebuffer is: sRGB.
  */
 static int gamut_p3;    /* boot-arg gamut=p3 (a test): the iPhone's own "P3" left in place */
+/* boot-arg island=2556|2796|2622|2868: Dynamic Island artwork-device-subtype (2622/2868 also set 3x screen/corners/name) */
+static uint32_t island_subtype;
+static char product_model[16];
+
+static int
+phone_screen(void)
+{
+	return island_subtype == 2622 || island_subtype == 2868;
+}
+
+static const char *
+phone_name(void)
+{
+	return island_subtype == 2868 ? "iPhone 18 Pro Max" : "iPhone 18 Pro";
+}
+
+static const char *
+phone_regulatory(void)
+{
+	return island_subtype == 2868 ? "A3717" : "A3713";
+}
 
 static void
 dt_identity(struct dt_writer *w, const struct identity_prop *props, uint32_t count, const unsigned char *data)
 {
 	for (uint32_t i = 0; i < count; i++) {
+		if (phone_screen() && str_eq(props[i].name, "artwork-scale-factor") && props[i].length == 4) {
+			dt_prop_u32(w, props[i].name, 3);
+			continue;
+		}
+		if (phone_screen() && (str_eq(props[i].name, "product-name") || str_eq(props[i].name, "product-description"))) {
+			dt_prop_str(w, props[i].name, phone_name());
+			continue;
+		}
+		if (phone_screen() && str_eq(props[i].name, "display-corner-radius") && props[i].length == 8) {
+			uint32_t v[2] = { 124, 2 }; /* 62 pt */
+
+			dt_prop(w, props[i].name, v, sizeof(v));
+			continue;
+		}
+		if (str_eq(props[i].name, "artwork-device-subtype") && island_subtype != 0 && props[i].length >= 4) {
+			unsigned char v[8] = { 0 };
+
+			v[0] = (unsigned char)island_subtype;
+			v[1] = (unsigned char)(island_subtype >> 8);
+			dt_prop(w, props[i].name, v, props[i].length <= 8 ? props[i].length : 4);
+			continue;
+		}
+		if ((product_model[0] != 0 || island_subtype == 2868) && w->depth == 1 && str_eq(props[i].name, "model")) {
+			dt_prop_str(w, props[i].name, product_model[0] != 0 ? product_model : "iPhone19,3");
+			continue;
+		}
 		if (str_eq(props[i].name, "artwork-display-gamut") && !gamut_p3) {
 			dt_prop(w, props[i].name, "sRGB", 5);
 			continue;

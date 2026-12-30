@@ -22,10 +22,11 @@
 	// interface's counters (fb_scan); needs intf1 in the SoC file's display { }
 	// virtio          an emulator's virtio devices (network, tablet, keyboard): for QEMU's board, not a phone
 	// gpu-a660        an Adreno of the A660 family (642, 642L, 643, 660 ...) behind a GMU (gpu=1); needs gpu { }
+	// gpu-a750        Adreno 750 on SM8650 behind its GMU (gpu=1 or sgpu=N); needs adreno { } in the SoC file
 	// and these, each a driver of one part wired the way one phone has it -- list one only if your phone
 	// has that part on the same pins and bus (drivers/board/board.h, Documentation/drivers.md):
-	// touch-goodix, touch-ft3658u, touch-ft5x06, speaker-aw88261, haptic-aw86927, imu-lsm6dso, imu-bmi160, torch-pm8350c,
-	// camera-sm7325, wifi-wcn6750, mic-wcd938x, modem-sm7325, bluetooth-wcn-uart, bluetooth-wcn6750
+	// touch-goodix, touch-ft3658u, touch-ft5x06, touch-synaptics, speaker-aw88261, haptic-aw86927, imu-lsm6dso, imu-bmi160, torch-pm8350c,
+	// camera-sm7325, wifi-wcn6750, wifi-wcn7850, mic-wcd938x, modem-sm7325, bluetooth-wcn-uart, bluetooth-wcn6750
 	// Documentation/features.md has what each needs written down first; tools/boards.py status NAME says it for
 	// this board.
 	features = <>;
@@ -125,6 +126,18 @@
 		// analog-supply = "ldoa17";    // optional: its analog supply (vdd-supply) the same way, with what it is asked for:
 		// analog-millivolts = <3008>;  // ... the regulator's voltage in the device tree, 2600 to 3600
 		// analog-enable = <78>;        // optional: a GPIO that switches its analog supply on, high
+	// };
+
+	// A Synaptics TouchComm v1 touch controller over SPI, for the feature "touch-synaptics": the SoC's pins
+	// driven by hand (mode 0, no serial engine or clocks). Try touchscreen=-1 first.
+	// touch-spi {
+		// bus-pins = <48 49 50 51>;   // MISO, MOSI, clock, chip select
+		// interrupt = <162>;           // attention GPIO (low = message waiting)
+		// reset = <161>;               // reset GPIO (low = in reset)
+		// io-supply = "ldob12";        // optional: its 1.8 V RPMh regulator name; needs rpmh { } in soc.dtsi
+		// analog-supply = "ldob1";     // optional: its analog RPMh regulator name; needs rpmh { } in soc.dtsi
+		// analog-enable = <164>;       // optional: a GPIO that switches its analog supply on, high
+		// coordinates = <1440 3200>;   // optional: panel width and height (omitted or 0 asks app info)
 	// };
 
 	// The microphones' codec, for the feature "mic-wcd938x": a WCD938x on the SoC's SoundWire.

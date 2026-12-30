@@ -179,6 +179,7 @@
 #include "cache.h"
 #include "board.h"
 #include "time.h"
+#include "wifi_wcn7850.h"
 
 static LCK_GRP_DECLARE(wifi_lock_group, "hakios-wifi");
 
@@ -359,6 +360,25 @@ hakios_wifi_option(const char *name)
 		}
 	}
 	return 0;
+}
+
+void
+hakios_wifi_set_whole(bool is_whole, bool is_quiet)
+{
+	whole = is_whole;
+	quiet = is_quiet;
+}
+
+void
+hakios_wifi_set_leaving(bool is_leaving)
+{
+	leaving = is_leaving;
+}
+
+void
+hakios_wifi_say_kept_lines(void)
+{
+	say_kept();
 }
 
 /* ---- register access ------------------------------------------------------------------------------- */
@@ -3154,6 +3174,9 @@ step_exchange(void)
 bool
 hakios_wifi_radio_window(uint64_t *physical, uint64_t *size)
 {
+	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN7850)) {
+		return hakios_wcn7850_radio_window(physical, size);
+	}
 	if (!hakios_board_has(HAKIOS_HAS_WIFI_WCN6750)) {
 		return false;
 	}
@@ -3711,6 +3734,9 @@ radio_map(uint64_t physical, uint64_t size, uint64_t attributes, unsigned long l
 bool
 hakios_wifi_radio_map(uint64_t physical, uint64_t size, unsigned long long *address)
 {
+	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN7850)) {
+		return hakios_wcn7850_radio_map(physical, size, address);
+	}
 	return radio_map(physical, size, RADIO_PTE, address);
 }
 
@@ -3723,6 +3749,10 @@ bool
 hakios_wifi_radio_msi(unsigned long long *address, uint32_t *data, uint32_t *first_spi)
 {
 	static unsigned long long page;
+
+	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN7850)) {
+		return false;
+	}
 
 	if (page == 0) {
 		tell("wifi: wifi_irq: THE RADIO'S SMMU CONTEXT GETS AN ENTRY for the GIC's register that raises an interrupt (%#llx), "
@@ -3764,6 +3794,9 @@ radio_space_try(void)
 bool
 hakios_wifi_dsp_is_up(void)
 {
+	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN7850)) {
+		return hakios_wcn7850_link_up();
+	}
 	printf("wifi: %u: the driver asks for the firmware's processor: it %s\n", step, dsp_started && glink.open ? "has been up "
 	    "since step 11, with the link of step 13" : "IS NOT UP");
 	return dsp_started && glink.open;
@@ -3778,6 +3811,9 @@ hakios_wifi_dsp_is_up(void)
 const uint8_t *
 hakios_wifi_driver_file(const char *name, uint64_t *size)
 {
+	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN7850)) {
+		return hakios_wcn7850_driver_file(name, size);
+	}
 	const char *const files[][2] = { { "board.bin", hakios_board()->wifi.board_data }, { "regdb.bin", hakios_board()->wifi.regdb } };
 	const char *last = strrchr(name, '/');
 
@@ -3806,6 +3842,9 @@ hakios_wifi_radio_address(uint8_t *address)
 	bool good;
 
 	if (!PE_parse_boot_arg_str("wifi_mac", text, sizeof(text)) || text[0] == 0) {
+		if (hakios_board_has(HAKIOS_HAS_WIFI_WCN7850)) {
+			return hakios_wcn7850_radio_address(address);
+		}
 		printf("wifi: %u: the driver asks for the radio's address: none was given (wifi_mac)\n", step);
 		return false;
 	}
@@ -3895,6 +3934,12 @@ static bool(*const steps[])(void) = {
 void
 hakios_wifi_stop(void)
 {
+	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN7850)) {
+		ending = true;
+		hakios_wcn7850_stop();
+		hakios_apple80211_summary();
+		return;
+	}
 	/*
 	 * (a radio that is still on its way up is told to go no further, and the step it is in is let end first: within
 	 * seconds -- the driver's start, which waits up to a minute for a calibration, looks at `ending` while it waits.
@@ -3940,6 +3985,10 @@ void
 hakios_wifi_quiesce(void)
 {
 	hakios_apple80211_summary();           /* (also when the run is ended from the phone: five fingers) */
+	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN7850)) {
+		hakios_wcn7850_quiesce();
+		return;
+	}
 	if (!dsp_started && !dirty) {
 		/* (with wifi=1 the radio is shown its memory before the DSP is started: a run that ends before that, or whose
 		 * bring-up gave up before it, leaves the mapping -- and the next kernel would find a match for the radio's stream
@@ -3978,8 +4027,8 @@ steps_over(uint32_t done)
  * The network of the file, joined the way anybody joins one: by asking the station. Darwin's Wi-Fi
  * side may ask for another later, or for none.
  */
-static void
-join_given(uint64_t began)
+void
+hakios_wifi_join_given(uint64_t began)
 {
 	static struct hakios_sta_join what;
 	struct hakios_sta_state *state;
@@ -4061,7 +4110,7 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	if (failed == 0) {
 		tell("wifi: THE RADIO IS UP, %llu.%llu s after the kernel began on it\n", (now_us() - began) / 1000000,
 		    (now_us() - began) / 100000 % 10);
-		join_given(began);
+		hakios_wifi_join_given(began);
 	} else if (ending) {
 		tell("wifi: the run ends before the radio is up (step %u not done, %llu s in): it is not brought up further\n", failed,
 		    (now_us() - began) / 1000000);
@@ -4084,6 +4133,11 @@ void
 hakios_wifi_init(void)
 {
 	uint32_t on = 0, back = 0, done = 0;
+
+	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN7850)) {
+		hakios_wcn7850_init();
+		return;
+	}
 	uint64_t size = 0;
 	thread_t thread;
 

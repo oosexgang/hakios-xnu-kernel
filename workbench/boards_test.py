@@ -1020,6 +1020,47 @@ class Generate(Sandbox):
         path.write_text(path.read_text().replace('"touch-ft5x06"', '"touch-ft5x06", "touch-ft3658u"'))
         self.assertIn('features "touch-ft3658u", "touch-ft5x06" are drivers of different touch controllers: a board has one', self.problems())
 
+    def test_a_touch_controller_for_synaptics_needs_its_spi_wiring_and_rpmh_only_for_supplies(self):
+        self.board('"cpufreq-epss"', '"cpufreq-epss", "touch-synaptics"')
+        said = self.problems()
+        self.assertIn('feature "touch-synaptics" needs pins { } in soc.dtsi', said)
+        self.assertIn('feature "touch-synaptics" needs touch-spi { } in the board file', said)
+        self.assertNotIn('feature "touch-synaptics" needs rpmh { }', said)
+        self.soc('\tthermal {', '\tpins {\n\t\ttlmm = <0xf100000>;\n\t};\n\tthermal {')
+        path = self.dir / 'devices/phone/board.dts'
+        plain = path.read_text()
+        good = {'bus_pins': '<48 49 50 51>', 'interrupt': '<162>', 'reset': '<161>'}
+
+        def wired(**changed):
+            keys = {**good, **{key.replace('_', '-'): value for key, value in changed.items()}}
+            path.write_text(plain + '/ {\n\ttouch-spi {\n' +
+                            ''.join(f'\t\t{key} = {value};\n' for key, value in keys.items() if value) + '\t};\n};\n')
+            return self.problems()
+
+        self.assertEqual(wired(), '')
+        table = boards.table_text(*boards.load())
+        self.assertIn('HAKIOS_HAS_TOUCH_SYNAPTICS', table)
+        for line in ('.miso = 48, .mosi = 49, .clock = 50, .chip_select = 51,',
+                     '.interrupt = 162, .reset = 161, .analog_enable = -1,',
+                     '.max_x = 0, .max_y = 0,'):
+            self.assertIn(line, table)
+        self.assertIn('different pins of the SoC', wired(reset='<49>'))
+        self.assertIn('different pins of the SoC', wired(analog_enable='<162>'))
+        self.assertIn('coordinates are the display width and height', wired(coordinates='<1440>'))
+        self.assertIn('coordinates are the display width and height', wired(coordinates='<1440 0>'))
+        self.assertEqual(wired(coordinates='<1440 3200>', analog_enable='<164>'), '')
+        self.assertIn('.analog_enable = 164,', boards.table_text(*boards.load()))
+        self.assertIn('.max_x = 1440, .max_y = 3200,', boards.table_text(*boards.load()))
+        said = wired(io_supply='"ldob12"')
+        self.assertIn('feature "touch-synaptics" needs rpmh { } in soc.dtsi', said)
+        self.soc('\tthermal {',
+                 '\trpmh {\n\t\tcmd-db = <0x80860000>;\n\t\tcmd-db-size = <0x20000>;\n\t\trsc = <0x18220000>;\n\t\ttcs-offset = <0xd00>;\n\t};\n\tthermal {')
+        self.assertEqual(wired(io_supply='"ldob12"', analog_supply='"ldob1"'), '')
+        self.assertIn('two different names of RPMh regulators', wired(io_supply='"ldob12"', analog_supply='"ldob12"'))
+        path.write_text(path.read_text().replace('"touch-synaptics"', '"touch-synaptics", "touch-ft5x06"'))
+        self.assertIn('features "touch-ft5x06", "touch-synaptics" are drivers of different touch controllers: a board has one',
+                      self.problems())
+
     def test_the_motion_sensor_needs_its_wiring_and_a_real_turn_of_the_chip(self):
         self.board('"cpufreq-epss"', '"cpufreq-epss", "imu-lsm6dso"')
         said = self.problems()

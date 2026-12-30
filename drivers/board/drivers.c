@@ -33,6 +33,9 @@ extern void hakios_backlight_init(void);        /* bsd/dev/board/backlight.c */
 extern void hakios_thermal_init(void);          /* bsd/dev/board/thermal.c */
 extern void hakios_imu_init(void);              /* bsd/dev/board/imu.c */
 extern void hakios_rtc_init(void);              /* bsd/dev/board/rtc.c */
+extern void hakios_haptic_hap525_init(void);    /* bsd/dev/board/haptic_hap525.c */
+extern void hakios_adsp_sm8650_init(void);      /* bsd/dev/board/adsp_sm8650.c */
+extern void hakios_speaker_cs35l43_init(void);  /* bsd/dev/board/speaker_cs35l43.c */
 
 /* The touch screen: the driver of the controller this board has, if it lists one. */
 static void
@@ -57,6 +60,12 @@ touch_controller_init(void)
 			hakios_goodix_init();
 		} else {
 			hakios_say("touch: this board's Goodix touch screen has no driver in this kernel (CONFIG_TOUCH_GOODIX)\n");
+		}
+	} else if (hakios_board_has(HAKIOS_HAS_TOUCH_SYNAPTICS)) {
+		if (CONFIG_TOUCH_SYNAPTICS) {
+			hakios_synaptics_init();
+		} else {
+			hakios_say("touch: this board's Synaptics touch screen has no driver in this kernel (CONFIG_TOUCH_SYNAPTICS)\n");
 		}
 	} else if (PE_parse_boot_argn("touchscreen", &asked, sizeof(asked)) && asked != 0) {
 		/* boot-arg touchscreen=1 asks for the touch screen; read here only to say that this board has none */
@@ -107,8 +116,8 @@ hakios_drivers_init(void)
 		hakios_ufs_init();  /* the phone's storage, read only */
 	}
 	hakios_net_init();             /* en0, if something carries its frames */
-	if (CONFIG_ADRENO_A6XX) {
-		hakios_adreno_init();  /* boot-arg adreno=N: the GPU */
+	if (hakios_board_has(HAKIOS_HAS_GPU_A750) ? CONFIG_ADRENO_A750 : CONFIG_ADRENO_A6XX) {
+		hakios_adreno_init();  /* boot-arg adreno=N / sgpu=N / gpu=1: the GPU */
 	}
 	if (CONFIG_BACKLIGHT) {
 		hakios_backlight_init();  /* boot-arg backlight=N: the panel's light, hw.backlight.* */
@@ -118,10 +127,14 @@ hakios_drivers_init(void)
 	}
 
 	/* what talks to the other processors */
-	if (CONFIG_WIFI_WCN6750) {
+	if (hakios_board_has(HAKIOS_HAS_WIFI_WCN7850) ? CONFIG_WIFI_WCN7850 : CONFIG_WIFI_WCN6750) {
 		hakios_wifi_init();  /* boot-arg wifi=1 */
 	}
-	if (CONFIG_AUDIO_DSP) {
+	if (hakios_board_has(HAKIOS_HAS_ADSP_SM8650)) {
+		if (CONFIG_ADSP_SM8650) {
+			hakios_adsp_sm8650_init();  /* boot-arg battmgr=1 / adsp=1: SM8650 ADSP */
+		}
+	} else if (CONFIG_AUDIO_DSP) {
 		hakios_adsp_init();  /* boot-arg adsp=1: the audio DSP; sound, the microphones and the battery's details follow it */
 	}
 	if (CONFIG_MODEM_SM7325) {
@@ -133,10 +146,18 @@ hakios_drivers_init(void)
 	if (CONFIG_VIRTIO_SOUND) {
 		hakios_virtio_sound_init();  /* boot-arg virtio_sound=1: QEMU's sound device */
 	}
-	if (CONFIG_SPEAKER_AMPS) {
+	if (hakios_board_has(HAKIOS_HAS_ADSP_SM8650)) {
+		if (CONFIG_ADSP_SM8650) {
+			hakios_speaker_cs35l43_init();  /* boot-arg spk_probe=N: CS35L43 speaker amps */
+		}
+	} else if (CONFIG_SPEAKER_AMPS) {
 		hakios_speaker_init();  /* boot-arg speaker_probe=N: a look at the speaker amplifiers */
 	}
-	if (CONFIG_HAPTIC) {
+	if (hakios_board_has(HAKIOS_HAS_HAPTIC_HAP525)) {
+		if (CONFIG_HAPTIC_HAP525) {
+			hakios_haptic_hap525_init();  /* boot-arg haptic=N: PM8550B HAP525_HV over SPMI */
+		}
+	} else if (CONFIG_HAPTIC) {
 		hakios_haptic_init();  /* boot-arg haptic=N: the vibration motor */
 	}
 	if (CONFIG_IMU_LSM6DSO) {

@@ -241,7 +241,8 @@ table(void)
 		    b->spmi.channels != 0), "%s: a driver that writes to a PMIC without the arbiter's channels", b->name);
 		CHECK(!(b->features & (HAKIOS_HAS_TOUCH_GOODIX | HAKIOS_HAS_TOUCH_FT3658U | HAKIOS_HAS_SPEAKER_AW88261 |
 		    HAKIOS_HAS_HAPTIC_AW86927 | HAKIOS_HAS_CAMERA_SM7325 | HAKIOS_HAS_MIC_WCD938X | HAKIOS_HAS_WIFI_WCN6750 |
-		    HAKIOS_HAS_IMU_LSM6DSO | HAKIOS_HAS_IMU_BMI160 | HAKIOS_HAS_TOUCH_FT5X06)) || b->pins.tlmm != 0,
+		    HAKIOS_HAS_IMU_LSM6DSO | HAKIOS_HAS_IMU_BMI160 | HAKIOS_HAS_TOUCH_FT5X06 | HAKIOS_HAS_TOUCH_SYNAPTICS)) ||
+		    b->pins.tlmm != 0,
 		    "%s: a driver that drives the SoC's pins without pins { }", b->name);
 		CHECK(!(b->features & (HAKIOS_HAS_TOUCH_GOODIX | HAKIOS_HAS_TOUCH_FT3658U | HAKIOS_HAS_SPEAKER_AW88261 |
 		    HAKIOS_HAS_CAMERA_SM7325)) || b->clocks.gcc != 0, "%s: a driver that switches a bus's clocks on without clocks { }",
@@ -286,6 +287,22 @@ table(void)
 		    (b->rpmh.cmd_db != 0 && b->rpmh.rsc != 0), "%s: a touch controller's supplies named without rpmh { }", b->name);
 		CHECK((b->touch_i2c.analog_supply != NULL) == (b->touch_i2c.analog_mv != 0), "%s: touch-i2c { }: an analog supply and its "
 		    "voltage go together", b->name);
+		if (b->features & HAKIOS_HAS_TOUCH_SYNAPTICS) {
+			int pins[7] = { b->touch_spi.miso, b->touch_spi.mosi, b->touch_spi.clock, b->touch_spi.chip_select,
+				b->touch_spi.interrupt, b->touch_spi.reset, b->touch_spi.analog_enable };
+			unsigned n = b->touch_spi.analog_enable >= 0 ? 7 : 6;
+			bool same = false;
+			for (unsigned p = 0; p < n; p++) {
+				for (unsigned q = p + 1; q < n; q++) {
+					if (pins[p] == pins[q]) same = true;
+				}
+			}
+			CHECK(!same, "%s: Synaptics touch-spi { } pins are distinct", b->name);
+			CHECK((b->touch_spi.io_supply == NULL && b->touch_spi.analog_supply == NULL) ||
+			    (b->rpmh.cmd_db != 0 && b->rpmh.rsc != 0), "%s: touch-spi { } supplies named without rpmh { }", b->name);
+			CHECK((b->touch_spi.max_x == 0 && b->touch_spi.max_y == 0) || (b->touch_spi.max_x != 0 && b->touch_spi.max_y != 0),
+			    "%s: touch-spi { } coordinates have both width and height or neither", b->name);
+		}
 		CHECK(b->storage.blocks == 0 || (b->storage.first_lba != 0 && b->storage.write_first != 0 &&
 		    b->storage.write_first < b->storage.blocks), "%s: a partition to write into that begins at 0, or from a block outside it", b->name);
 		CHECK(!(b->features & HAKIOS_HAS_SPEAKER_AW88261) || (b->speaker.sda != b->speaker.scl &&
@@ -312,7 +329,8 @@ table(void)
 		}
 		CHECK(!(b->features & HAKIOS_HAS_VIRTIO) || !(b->features & ~HAKIOS_HAS_VIRTIO), "%s: virtio beside a phone's parts",
 		    b->name);
-		CHECK(__builtin_popcount(b->features & (HAKIOS_HAS_TOUCH_GOODIX | HAKIOS_HAS_TOUCH_FT3658U | HAKIOS_HAS_TOUCH_FT5X06)) <= 1,
+		CHECK(__builtin_popcount(b->features & (HAKIOS_HAS_TOUCH_GOODIX | HAKIOS_HAS_TOUCH_FT3658U | HAKIOS_HAS_TOUCH_FT5X06 |
+		    HAKIOS_HAS_TOUCH_SYNAPTICS)) <= 1,
 		    "%s lists two touch controllers", b->name);
 		for (unsigned j = 0; j < i; j++) {
 			CHECK(strcmp(b->name, hakios_boards[j].name) != 0, "%s is there twice", b->name);

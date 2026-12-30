@@ -34,6 +34,7 @@
 #define SMMU_CB_FSR             0x58
 #define SMMU_CB_FAR             0x60
 #define SMMU_CB_FSYNR0          0x68
+#define SMMU_CB_FSYNR1          0x6c
 #define SMMU_CB_TLBIASID        0x610
 #define SMMU_CB_TLBSYNC         0x7f0
 #define SMMU_CB_TLBSTATUS       0x7f4

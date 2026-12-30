@@ -92,7 +92,7 @@ SOC_SCHEMA = {
                'dispcc_mdss_gdscr': (int, False), 'dispcc_mdss_ahb_cbcr': (int, False),
                'dispcc_mdss_pclk0_cbcr': (int, False), 'dispcc_mdss_mdp_cbcr': (int, False)},
     'display': {'dsi0': (int, True), 'intf1': (int, False), 'scanout_pipe': (int, False), 'scanout_flush_bit': (int, False),
-                'ctl0': (int, False)},
+                'scanout_pipe2': (int, False), 'scanout_flush_bit2': (int, False), 'ctl0': (int, False)},
     'thermal': {'tsens': ([int], True)},
     'spmi': {'core': (int, True), 'cnfg': (int, True), 'observer': (int, True), 'channels': (int, False),
              'ee': (int, False), 'channel_map': (int, False), 'bus': (int, False)},
@@ -101,6 +101,8 @@ SOC_SCHEMA = {
     'pins': {'tlmm': (int, True)},
     'smmu': {'apps': (int, True), 'audio_stream': ([int], False), 'wifi_stream': ([int], False),
              'camera_stream': ([int], False)},
+    'pcie': {'tcsr_clkref': (int, True), 'parf': (int, True), 'phy': (int, True), 'dbi': (int, True),
+             'atu': (int, True), 'conf': (int, True), 'mem': (int, True)},
     'camera': {'camcc': (int, True), 'ife': (int, True), 'csid': (int, True), 'csiphy': (int, True),
                **{key: (int, True) for key in CAMCC_OFFSETS + CAMCC_SOURCES},
                **{key: ([int], True) for key in CAMCC_LISTS + tuple(CAMCC_PLLS)}},
@@ -146,6 +148,10 @@ BOARD_SCHEMA = {
                   'address': (int, True), 'contacts': (int, True), 'coordinates': ([int], True),
                   'io_supply': (str, False), 'analog_supply': (str, False), 'analog_millivolts': (int, False),
                   'analog_enable': (int, False)},
+    # a Synaptics TouchComm controller over bit-bang SPI (board/synaptics.c): no serial engine
+    'touch_spi': {'bus_pins': ([int], True), 'interrupt': (int, True), 'reset': (int, True),
+                  'io_supply': (str, False), 'analog_supply': (str, False), 'analog_enable': (int, False),
+                  'coordinates': ([int], False)},
     'bluetooth': {'serial_engine': (int, True), 'wrapper': (int, True), 'clocks': ([int], True),
                   'clock_source': (int, True), 'vote_register': (int, True), 'votes': ([int], True),
                   'uart_pins': ([int], True), 'uart_function': (int, True), 'enable_ppid': (int, True),
@@ -186,17 +192,20 @@ FEATURE_NEEDS = {'bluetooth-wcn-uart': ('pins', 'clocks', 'rpmh', 'spmi'), 'virt
                  'torch-pm8350c': ('spmi',), 'ddr-rpmh': ('rpmh',),
                  'camera-sm7325': ('spmi', 'pins', 'clocks', 'rpmh', 'smmu', 'camera'),
                  'gpu-a660': ('adreno', 'clocks', 'rpmh'),
+                 'gpu-a750': ('adreno', 'clocks', 'rpmh'),
                  # the part drivers that drive the SoC's pins, switch a bus's clocks on in the GCC, ask RPMh
                  # for a part's supply, and give a device its addresses in the SMMU
                  'touch-goodix': ('pins', 'clocks', 'rpmh'), 'touch-ft3658u': ('pins', 'clocks', 'rpmh'),
                  'touch-ft5x06': ('pins',),      # (and rpmh, if its touch_i2c names a supply: feature_needs())
-                 'speaker-aw88261': ('pins', 'clocks', 'rpmh', 'smmu'), 'haptic-aw86927': ('pins',),
+                 'touch-synaptics': ('pins',),   # (and rpmh, if its touch_spi names a supply: feature_needs())
+                 'speaker-aw88261': ('pins', 'clocks', 'rpmh', 'smmu'), 'haptic-aw86927': ('pins',), 'haptic-hap525': ('spmi',), 'adsp-sm8650': ('rpmh',),
                  'imu-lsm6dso': ('pins',), 'imu-bmi160': ('pins',),
-                 'adsp': ('rpmh', 'ipc'), 'wifi-wcn6750': ('rpmh', 'pins', 'spmi', 'ipc', 'smmu'), 'mic-wcd938x': ('pins', 'lpass'),
+                 'adsp': ('rpmh', 'ipc'), 'wifi-wcn6750': ('rpmh', 'pins', 'spmi', 'ipc', 'smmu'),
+                 'wifi-wcn7850': ('rpmh', 'pins', 'clocks', 'smmu', 'pcie'), 'mic-wcd938x': ('pins', 'lpass'),
                  'bluetooth-wcn6750': ('pins', 'clocks', 'rpmh')}
 # ... and the stream of the SMMU that a part's DMA comes in on: [stream ID, mask], from the device tree's iommus
 STREAM_OF = {'speaker-aw88261': 'audio_stream', 'wifi-wcn6750': 'wifi_stream', 'camera-sm7325': 'camera_stream'}
-WRITES_TO_PMIC = ('bluetooth-wcn-uart', 'torch-pm8350c', 'camera-sm7325')    # ... these through the arbiter's channels as well
+WRITES_TO_PMIC = ('bluetooth-wcn-uart', 'torch-pm8350c', 'camera-sm7325', 'haptic-hap525')    # ... these through the arbiter's channels as well
 # The boot arguments that start a feature's driver, as a porter is to try them: the level that only looks
 # first where there is one. (Documentation/boot-args.md has every argument; a test holds these names to it.)
 FEATURE_BOOTARGS = {
@@ -209,17 +218,22 @@ FEATURE_BOOTARGS = {
     'adsp': 'adsp=1',
     'display-scan': 'fb_scan=1, the default',
     'gpu-a660': 'gpu=1',
+    'gpu-a750': 'gpu=1 (or sgpu=N)',
     'virtio': 'virtio_net=1, virtio_input=1',
     'touch-goodix': 'touchscreen=1',
     'touch-ft3658u': 'touchscreen=1',
     'touch-ft5x06': 'touchscreen=-1 looks; touchscreen=1',
+    'touch-synaptics': 'touchscreen=-1 looks; touchscreen=1',
     'speaker-aw88261': 'speaker_probe=N looks; sound=N with adsp=1',
     'haptic-aw86927': 'haptic=N',
+    'haptic-hap525': 'haptic=1 looks; haptic=4 is the motor for Darwin',
+    'adsp-sm8650': 'battmgr=1 (or adsp=1 adsp_step=11)',
     'imu-lsm6dso': 'sensors=1 looks; sensors=2 follows the orientation',
     'imu-bmi160': 'sensors=1 looks; sensors=2 follows the orientation',
     'torch-pm8350c': 'torch=1 looks; torch=3 is the light for Darwin',
     'camera-sm7325': 'cam=N',
     'wifi-wcn6750': 'wifi=1',
+    'wifi-wcn7850': 'wifi=1',
     'mic-wcd938x': 'mic=N with adsp=1',
     'modem-sm7325': 'modem=1',
     'bluetooth-wcn6750': 'bt=-1 looks; bt=1 identifies the controller; bt=2 is Bluetooth for Darwin',
@@ -229,12 +243,12 @@ PART_DRIVERS = ('bluetooth', 'touch', 'speaker', 'haptic', 'imu', 'torch', 'came
 # ... and of the board's own file
 FEATURE_NEEDS_OF_BOARD = {'bluetooth-wcn-uart': 'bluetooth', 'gpu-a660': 'gpu', 'adsp': 'adsp', 'buttons-pmic': 'buttons', 'torch-pm8350c': 'torch',
                           'haptic-aw86927': 'haptic', 'speaker-aw88261': 'speaker', 'mic-wcd938x': 'mic', 'touch-goodix': 'touch',
-                          'touch-ft3658u': 'touch', 'touch-ft5x06': 'touch_i2c', 'camera-sm7325': 'camera', 'imu-lsm6dso': 'imu',
-                          'imu-bmi160': 'imu', 'bluetooth-wcn6750': 'bt_wcn6750'}
+                          'touch-ft3658u': 'touch', 'touch-ft5x06': 'touch_i2c', 'touch-synaptics': 'touch_spi', 'camera-sm7325': 'camera', 'imu-lsm6dso': 'imu',
+                          'imu-bmi160': 'imu', 'bluetooth-wcn6750': 'bt_wcn6750', 'wifi-wcn7850': 'wifi'}
 # ... and what a controller's driver uses of [touch] beyond what every one needs
 TOUCH_NEEDS = {'touch-goodix': ('analog_enable', 'vendor_pins', 'coordinates'), 'touch-ft3658u': ('analog_supply',)}
 # the touch controllers' drivers, each a feature: a board has one controller (board/drivers.c starts one)
-TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-ft5x06')
+TOUCH_CHIPS = ('touch-goodix', 'touch-ft3658u', 'touch-ft5x06', 'touch-synaptics')
 # what a chip of the FT5x06 family can say (board/ft5x06_report.h): so many fingers, coordinates of 12 bits; and the
 # analog supply its data sheets allow, 2.6 to 3.6 V
 FT5X06_CONTACTS, FT5X06_COORDINATE_MAX, FT5X06_ANALOG_MV = 10, 0xfff, (2600, 3600)
@@ -328,6 +342,10 @@ def feature_needs(feature, board, soc):
     if feature == 'touch-ft5x06' and isinstance(wired, dict) and ('io_supply' in wired or 'analog_supply' in wired) and \
             'rpmh' not in soc:
         needs.append(f'[rpmh] in {soc_file} (its [touch_i2c] names a supply, which is asked of RPMh)')
+    wired_spi = board.get('touch_spi')
+    if feature == 'touch-synaptics' and isinstance(wired_spi, dict) and ('io_supply' in wired_spi or 'analog_supply' in wired_spi) and \
+            'rpmh' not in soc:
+        needs.append(f'[rpmh] in {soc_file} (its [touch_spi] names a supply, which is asked of RPMh)')
     spmi, display = soc.get('spmi'), soc.get('display')
     if feature in WRITES_TO_PMIC and isinstance(spmi, dict) and 'channels' not in spmi:
         needs.append(f'channels in [spmi] of {soc_file}')
@@ -394,7 +412,8 @@ def features_text():
             'needs `[spmi]` in the SoC file) and the partition that may be written (`[storage]`) are not',
             'features: a board has them by giving the section. `display-scan` follows a video panel\'s readout as well.',
             '`touch-ft5x06` needs `[rpmh]` in the SoC file as well when its `[touch_i2c]` names a regulator',
-            '(`io_supply`, `analog_supply` with `analog_millivolts`): a supply that is always on is not named.',
+            '(`io_supply`, `analog_supply` with `analog_millivolts`), and `touch-synaptics` when its `[touch_spi]` names one:',
+            'a supply that is always on is not named.',
             '',
             '"nothing" is what the checker asks for, not what the driver needs of the phone. `modem-sm7325` has',
             'where an SM7325 keeps its shared memory, its command database and the modem\'s memory in its code',
@@ -755,6 +774,18 @@ def load(problems=None):
             if len(set(names)) != len(names) or any(not re.fullmatch(r'[a-z0-9.]{1,7}', name) for name in names):
                 problems.add(f'{rel} [touch_i2c]', 'io_supply and analog_supply are two different names of RPMh regulators, as the '
                              'command database has them ("ldoc2": up to 7 lower-case letters, digits and dots)')
+        wired_spi = data.get('touch_spi')
+        if wired_spi is not None:
+            wires = list(wired_spi['bus_pins']) + [wired_spi['interrupt'], wired_spi['reset']] + \
+                ([wired_spi['analog_enable']] if 'analog_enable' in wired_spi else [])
+            if len(wired_spi['bus_pins']) != 4 or any(not 0 <= pin <= 255 for pin in wires) or len(set(wires)) != len(wires):
+                problems.add(f'{rel} [touch_spi]', 'bus_pins are four and interrupt, reset, analog_enable are different pins of the SoC, 0 to 255')
+            if 'coordinates' in wired_spi and (len(wired_spi['coordinates']) != 2 or 0 in wired_spi['coordinates']):
+                problems.add(f'{rel} [touch_spi]', 'coordinates are the display width and height: two numbers, not 0')
+            names = [wired_spi[key] for key in ('io_supply', 'analog_supply') if key in wired_spi]
+            if len(set(names)) != len(names) or any(not re.fullmatch(r'[a-z0-9.]{1,7}', name) for name in names):
+                problems.add(f'{rel} [touch_spi]', 'io_supply and analog_supply are two different names of RPMh regulators, as the '
+                             'command database has them ("ldob12": up to 7 lower-case letters, digits and dots)')
         amps = data.get('speaker')
         if amps is not None:
             wires = [amps['sda'], amps['scl']] + list(amps['interrupts']) + list(amps['sound_pins'])
@@ -981,7 +1012,8 @@ def table_text(socs, boards):
             d = soc['display']
             flip = board.get('screen', {}).get('flip_region', 0) if 'scanout_pipe' in d and 'ctl0' in d else 0
             out.append(f'\t\t.display = {{ .intf = {d["intf1"]:#010x}, .scanout_pipe = {d.get("scanout_pipe", 0):#010x}, '
-                       f'.ctl0 = {d.get("ctl0", 0):#010x}, .scanout_flush_bit = {d.get("scanout_flush_bit", 0)}, .flip_region = {flip:#x} }},')
+                       f'.scanout_pipe2 = {d.get("scanout_pipe2", 0):#010x}, .ctl0 = {d.get("ctl0", 0):#010x}, '
+                       f'.scanout_flush_bit = {d.get("scanout_flush_bit", 0)}, .scanout_flush_bit2 = {d.get("scanout_flush_bit2", 0)}, .flip_region = {flip:#x} }},')
         kind = {'dcs': 'HAKIOS_BACKLIGHT_DCS', 'soft': 'HAKIOS_BACKLIGHT_SOFT'}.get(light.get('type'), 'HAKIOS_BACKLIGHT_NONE')
         if dcs:
             out += [
@@ -1051,6 +1083,12 @@ def table_text(socs, boards):
             streams = ''.join(f', .{key} = {{ {soc["smmu"][key][0]:#x}, {soc["smmu"][key][1]:#x} }}'
                               for key in ('audio_stream', 'wifi_stream', 'camera_stream') if key in soc['smmu'])
             out.append(f'\t\t.smmu = {{ .apps = {soc["smmu"]["apps"]:#010x}{streams} }},')
+        pcie = soc.get('pcie')
+        if pcie:
+            out += ['\t\t.pcie = {',
+                    f'\t\t\t.tcsr_clkref = {pcie["tcsr_clkref"]:#010x}, .parf = {pcie["parf"]:#010x}, .phy = {pcie["phy"]:#010x},',
+                    f'\t\t\t.dbi = {pcie["dbi"]:#010x}, .atu = {pcie["atu"]:#010x}, .conf = {pcie["conf"]:#010x}, .mem = {pcie["mem"]:#010x},',
+                    '\t\t},']
         ipc = soc.get('ipc')
         if ipc:
             out.append(f'\t\t.ipc = {{ .aoss = {ipc["aoss"]:#010x}, .ipcc = {ipc["ipcc"]:#010x}, .smem = {ipc["smem"]:#010x}, '
@@ -1125,6 +1163,18 @@ def table_text(socs, boards):
                 f'.analog_enable = {wired.get("analog_enable", -1)},',
                 f'\t\t\t{supplies.strip() + " " if supplies else ""}.analog_mv = {wired.get("analog_millivolts", 0)},',
                 f'\t\t\t.max_x = {wired["coordinates"][0]}, .max_y = {wired["coordinates"][1]},',
+                '\t\t},',
+            ]
+        wired_spi = board.get('touch_spi')
+        if wired_spi:
+            pins = wired_spi['bus_pins']
+            supplies = ''.join(f' .{key} = {c_string(wired_spi[key])},' for key in ('io_supply', 'analog_supply') if key in wired_spi)
+            coords = wired_spi.get('coordinates', [0, 0])
+            out += [
+                '\t\t.touch_spi = {',
+                f'\t\t\t.miso = {pins[0]}, .mosi = {pins[1]}, .clock = {pins[2]}, .chip_select = {pins[3]},',
+                f'\t\t\t.interrupt = {wired_spi["interrupt"]}, .reset = {wired_spi["reset"]}, .analog_enable = {wired_spi.get("analog_enable", -1)},',
+                f'\t\t\t{supplies.strip() + " " if supplies else ""}.max_x = {coords[0]}, .max_y = {coords[1]},',
                 '\t\t},',
             ]
         amps = board.get('speaker')

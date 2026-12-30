@@ -55,6 +55,29 @@ lx_os_free(void *memory, unsigned long size)
 	kfree_data(memory, size);
 }
 
+unsigned long long
+lx_os_radio_reach(const void *memory, unsigned long size)
+{
+	vm_offset_t start = (vm_offset_t)memory, first = start & ~(vm_offset_t)4095, end = start + size;
+	uint64_t physical = kvtophys(first);
+	unsigned long long address = 0;
+
+	if (size == 0 || physical == 0) {
+		return 0;
+	}
+	for (vm_offset_t page = first + 4096; page < end; page += 4096) {
+		if (kvtophys(page) != physical + (page - first)) {
+			say("lx: %lu bytes of the heap the radio is to reach are not in one physical piece\n", size);
+			return 0;
+		}
+	}
+	hakios_cache_flush(start, end);
+	if (!hakios_wifi_radio_map(physical, end - first, &address)) {
+		return 0;
+	}
+	return address + (start - first);
+}
+
 /* A radio whose driver wants a large pool in one piece (ath11k on PCIe: 80 MiB, kernel/lx/src/lx_base.c)
  * has it kept from before userland fragments RAM: the board's wifi { } early_pool_mb says how much.
  * Only lx_os_radio_memory may map it to the radio, after PCIe and the SMMU have been initialized.
@@ -410,8 +433,8 @@ hakios_lx_net_early(void)
 {
 	uint8_t address[6];
 
+	lx_reserve_radio_pool();
 	if (hakios_wifi_radio_address(address)) {
-        lx_reserve_radio_pool();
 		lx_os_net_attach(address);
 	}
 }

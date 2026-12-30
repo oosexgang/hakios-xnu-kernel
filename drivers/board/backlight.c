@@ -107,6 +107,7 @@ static bool chosen;
 /* (the display driver asks, from its own thread, while the drivers are started: the second to ask waits for the first's answer) */
 static LCK_GRP_DECLARE(bl_lock_group, "backlight");
 static LCK_MTX_DECLARE(bl_choose_lock, &bl_lock_group);
+static LCK_MTX_DECLARE(bl_dcs_lock, &bl_lock_group);
 
 static void
 bl_choose(void)
@@ -302,9 +303,11 @@ dcs_start(void)
 {
 	uint32_t version, control;
 
-	gcc = ml_io_map(profile.gcc, 0x80000);
-	dispcc = ml_io_map(profile.dispcc, 0x4000);
-	dsi = ml_io_map(profile.dsi, DSI_SIZE);
+	lck_mtx_lock(&bl_dcs_lock);
+	if (gcc == 0) gcc = ml_io_map(profile.gcc, 0x80000);
+	if (dispcc == 0) dispcc = ml_io_map(profile.dispcc, 0x10000);
+	if (dsi == 0) dsi = ml_io_map(profile.dsi, DSI_SIZE);
+	lck_mtx_unlock(&bl_dcs_lock);
 	if (!dsi_reachable(mode >= 2)) {
 		say("backlight: dcs: the display block is off or its registers have no clock%s: nothing done\n",
 		    mode >= 2 ? "" : " (backlight=1 turns none on)");
@@ -365,33 +368,33 @@ static bool found_known, found_cmd_mode;
 static uint32_t found_dma_control;
 
 static bool
-dcs_send(uint32_t raw)
+dcs_send_words_raw(const uint32_t *words, unsigned n, uint32_t length, bool wait_busy, const char *what, uint32_t arg,
+    bool track_broken)
 {
-	uint32_t words[4], length = 0, control, dma_control;
-	unsigned n = bl_dcs_brightness_words(raw, profile.bytes, profile.little_endian, 0, words, &length);
+	uint32_t control, dma_control;
 	bool sent, error;
-	uint64_t began = now_us();
 
-	/* (`broken' is the caller's to look at: the run's end tries once more even so) */
 	if (n == 0 || !dsi_reachable(true)) {
 		return false;
 	}
 	control = rd(dsi + DSI_CTRL);
 	if (!(control & DSI_CTRL_ENABLE)) {
 		say("backlight: dcs: the controller has been switched off: no more commands this run\n");
-		broken = true;
+		if (track_broken) {
+			broken = true;
+		}
 		return false;
 	}
-	if (profile.video_mode) {
-		/* between two frames: the end of one, then the command in the blanking after it */
-		int_clear(INT_VIDEO_DONE);
-		(void)int_wait(INT_VIDEO_DONE, 40000);
-	} else {
-		/* not while a frame is on its way to a command-mode panel (about half of every frame) */
-		uint64_t until = now_us() + 20000;
+	if (wait_busy) {
+		if (profile.video_mode) {
+			int_clear(INT_VIDEO_DONE);
+			(void)int_wait(INT_VIDEO_DONE, 40000);
+		} else {
+			uint64_t until = now_us() + 20000;
 
-		while ((rd(dsi + DSI_STATUS) & DSI_STATUS_CMD_MDP_BUSY) && now_us() < until) {
-			delay(50);
+			while ((rd(dsi + DSI_STATUS) & DSI_STATUS_CMD_MDP_BUSY) && now_us() < until) {
+				delay(50);
+			}
 		}
 	}
 	if (!found_known) {
@@ -400,19 +403,13 @@ dcs_send(uint32_t raw)
 		found_known = true;
 	}
 	if (!found_cmd_mode) {
-		wr(dsi + DSI_CTRL, control | DSI_CTRL_CMD_MODE);       /* (Linux's driver does the same for a video panel) */
+		wr(dsi + DSI_CTRL, control | DSI_CTRL_CMD_MODE);
 	}
-	/*
-	 * The error bit too: it stays set until it is cleared, and one the firmware left (or a command of
-	 * long ago) would otherwise be taken for this command's.
-	 */
 	int_clear(INT_CMD_DMA_DONE | INT_ERROR);
-	/* (an empty FIFO to begin with: a send cut off half way may have left words of its own in it) */
 	wr(dsi + DSI_TEST_PATTERN_GEN_CTRL, 0);
 	wr(dsi + DSI_TPG_DMA_FIFO_RESET, 1);
 	delay(1);
 	wr(dsi + DSI_TPG_DMA_FIFO_RESET, 0);
-	/* the command into the FIFO, then the length, embedded mode, high speed, this controller alone, and go */
 	wr(dsi + DSI_TEST_PATTERN_GEN_CTRL, TPG_CMD_DMA_FIFO);
 	for (unsigned i = 0; i < n; i++) {
 		wr(dsi + DSI_TEST_PATTERN_GEN_CMD_DMA_INIT_VAL, words[i]);
@@ -422,7 +419,6 @@ dcs_send(uint32_t raw)
 	wr(dsi + DSI_DMA_CMD_LENGTH, length);
 	wr(dsi + DSI_CMD_MODE_DMA_SW_TRIGGER, 1);
 	sent = int_wait(INT_CMD_DMA_DONE, 20000);
-	/* the FIFO emptied and the pattern generator off, as after every command of Linux's */
 	wr(dsi + DSI_TEST_PATTERN_GEN_CTRL, 0);
 	wr(dsi + DSI_TPG_DMA_FIFO_RESET, 1);
 	delay(1);
@@ -433,21 +429,112 @@ dcs_send(uint32_t raw)
 	}
 	int_clear(INT_CMD_DMA_DONE);
 	if (!sent) {
-		/* (one may be lost to a moment's trouble; more in a row and the controller is not listening) */
-		broken = broken || ++unsent >= DCS_UNSENT_MAX;
-		say("backlight: dcs: brightness %u NOT SENT in 20 ms (int %#x, status %#x)%s\n", raw, rd(dsi + DSI_INT_CTRL),
-		    rd(dsi + DSI_STATUS), broken ? ": no more commands this run" : "");
+		if (track_broken) {
+			broken = broken || ++unsent >= DCS_UNSENT_MAX;
+		}
+		say("backlight: dcs: %s %#x NOT SENT in 20 ms (int %#x, status %#x)%s\n", what, arg, rd(dsi + DSI_INT_CTRL),
+		    rd(dsi + DSI_STATUS), (track_broken && broken) ? ": no more commands this run" : "");
 		return false;
 	}
-	unsent = 0;
-	/* said once, not again for every command after it while the controller keeps saying it */
-	error = (rd(dsi + DSI_INT_CTRL) & INT_ERROR) != 0;
-	if (error && !error_said) {
-		say("backlight: dcs: the controller reports an error after brightness %u (int %#x)\n", raw, rd(dsi + DSI_INT_CTRL));
+	if (track_broken) {
+		unsent = 0;
+		error = (rd(dsi + DSI_INT_CTRL) & INT_ERROR) != 0;
+		if (error && !error_said) {
+			say("backlight: dcs: the controller reports an error after %s %#x (int %#x)\n", what, arg, rd(dsi + DSI_INT_CTRL));
+		}
+		error_said = error;
 	}
-	error_said = error;
-	(void)began;
 	return true;
+}
+
+static bool
+dcs_send_locked(uint32_t raw, bool use_lock)
+{
+	uint32_t words[4], length = 0;
+	unsigned n = bl_dcs_brightness_words(raw, profile.bytes, profile.little_endian, 0, words, &length);
+	bool ok;
+
+	if (use_lock) {
+		lck_mtx_lock(&bl_dcs_lock);
+	}
+	ok = dcs_send_words_raw(words, n, length, true, "brightness", raw, true);
+	if (use_lock) {
+		lck_mtx_unlock(&bl_dcs_lock);
+	}
+	return ok;
+}
+
+static bool
+dcs_send(uint32_t raw)
+{
+	return dcs_send_locked(raw, true);
+}
+
+/* Send a sequence of { data_type, len, payload..., 0 } DCS commands via the TPG FIFO (serialized with backlight). */
+int
+hakios_dsi_send_seq(const uint8_t *commands)
+{
+	int sent = 0;
+
+	bl_choose();
+	if (commands == NULL || profile.backend != BL_DCS) {
+		say("backlight: dcs seq refused: backend=%d commands=%p\n", (int)profile.backend, commands);
+		return -1;
+	}
+	lck_mtx_lock(&bl_dcs_lock);
+	if (gcc == 0) gcc = ml_io_map(profile.gcc, 0x80000);
+	if (dispcc == 0) dispcc = ml_io_map(profile.dispcc, 0x10000);
+	if (dsi == 0) dsi = ml_io_map(profile.dsi, DSI_SIZE);
+	if (dsi == 0 || gcc == 0 || dispcc == 0) {
+		say("backlight: dcs seq refused: map failed gcc=%#lx dispcc=%#lx dsi=%#lx\n",
+		    (unsigned long)gcc, (unsigned long)dispcc, (unsigned long)dsi);
+		lck_mtx_unlock(&bl_dcs_lock);
+		return -1;
+	}
+	for (const uint8_t *c = commands; *c != 0; c += 2 + c[1]) {
+		uint8_t type = c[0], len = c[1], b[32];
+		uint32_t words[8], length, n;
+
+		for (unsigned i = 0; i < sizeof(b); i++) {
+			b[i] = 0xff;
+		}
+		if (type == DSI_DT_DCS_LONG_WRITE) {
+			if (len == 0 || len > 24) {
+				sent = -1;
+				break;
+			}
+			b[0] = len;
+			b[1] = 0;
+			b[2] = type;
+			b[3] = DSI_CMD_LAST | DSI_CMD_LONG;
+			for (unsigned i = 0; i < len; i++) {
+				b[4 + i] = c[2 + i];
+			}
+			length = 4u + len;
+		} else {
+			b[0] = len > 0 ? c[2] : 0;
+			b[1] = len > 1 ? c[3] : 0;
+			b[2] = type;
+			b[3] = DSI_CMD_LAST;
+			length = 4u;
+		}
+		n = (length + 3u) / 4u;
+		length = n * 4u;
+		for (unsigned i = 0; i < n; i++) {
+			words[i] = (uint32_t)b[4 * i] | (uint32_t)b[4 * i + 1] << 8 |
+			    (uint32_t)b[4 * i + 2] << 16 | (uint32_t)b[4 * i + 3] << 24;
+		}
+		if (n & 1u) {
+			words[n++] = 0;
+		}
+		if (!dcs_send_words_raw(words, n, length, sent == 0, "panel", len > 0 ? c[2] : 0, false)) {
+			sent = -1;
+			break;
+		}
+		sent++;
+	}
+	lck_mtx_unlock(&bl_dcs_lock);
+	return sent;
 }
 
 /* ---- the light, followed ------------------------------------------------------------------------- */
@@ -763,7 +850,7 @@ hakios_backlight_quiesce(void)
 	if (profile.backend != BL_DCS || profile.raw_restore == 0) {
 		return;
 	}
-	if (dcs_send(profile.raw_restore)) {
+	if (dcs_send_locked(profile.raw_restore, false)) {
 		say("backlight: at the run's end: the panel back at %u\n", profile.raw_restore);
 	}
 }

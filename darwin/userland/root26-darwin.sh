@@ -130,6 +130,12 @@ if [ -d "$SEED" ] && [ -n "$(ls "$SEED"/*.stage 2> /dev/null)" ]; then
 	echo "  Metal: $(ls "$SEED"/*.stage | wc -l) compiled stages from an earlier boot ($(du -sh "$SEED" | cut -f1))"
 fi
 cp "$OBJ"/*.dylib "$T/lib/"
+[ -f "$T/lib/libvulkan_freedreno.dylib" ] && echo "  Turnip Vulkan: lib/libvulkan_freedreno.dylib"
+# Mesa's AIR compiler / Freedreno driver (components/metal/tools/mk-mesa26-linux.sh): opened by HakiosMetal via dlopen()
+if [ ! -f "$T/lib/libhakios-air.dylib" ] && [ -f "$IOS_REPO/components/metal/build/mesa26-linux/out/libhakios-air.dylib" ]; then
+	cp "$IOS_REPO/components/metal/build/mesa26-linux/out/libhakios-air.dylib" "$T/lib/libhakios-air.dylib"
+	echo "  Metal compiler: lib/libhakios-air.dylib"
+fi
 # (the test tweak's filter beside it: a scenario copies both into /var/jb/usr/lib/TweakInject, components/tweaks/tweak_test.c)
 cp "$RN/../components/tweaks/tweak_test.plist" "$T/lib/hakios-tweaktest.plist"
 cp "$US/rc.launchd" "$T/etc/rc"
@@ -183,6 +189,7 @@ d.update(SetupDone=True, SetupFinishedAllSteps=True, SetupVersion=99, ForceNoBud
 plistlib.dump(d, open(p, 'wb'), fmt=plistlib.FMT_BINARY)
 PY
 printf 'd\t755\t0\t0\t/private/var/root/Library/Preferences/ByHost\nd\t755\t501\t501\t/private/var/mobile/Library/Preferences/ByHost\n' >> "$T/etc/var.skel"
+printf 'd\t700\t501\t501\t/private/var/db/m2v\n' >> "$T/etc/var.skel"
 (cd "$T/var" && find . -type f | sed 's|^\./||' | sort) | while read -r f; do
 	case $f in mobile/*) owner=501 ;; *) owner=0 ;; esac
 	printf 'f\t644\t%s\t%s\t/private/var/%s\t/var/%s\n' $owner $owner "$f" "$f"
@@ -237,13 +244,21 @@ fi
 mkdir -p "$T/lib/HakiosAudio.driver"
 cp "$OBJ/HakiosAudio" "$T/lib/HakiosAudio.driver/HakiosAudio"
 cp "$RN/../components/audio/audio_plugin.plist" "$T/lib/HakiosAudio.driver/Info.plist"
-# the Metal plug-in (darwin/userland/metal.sh), when it has been built: Metal opens it with boot-arg metal=1 through the
-# system image's /System/Library/Extensions/HakiosMetal.bundle (mkimage26.py)
+# the Metal plug-in (darwin/userland/metal.sh or components/metal/tools/mk-metal-linux.sh), when built: Metal opens
+# it with boot-arg metal=1 through the system image's /System/Library/Extensions/HakiosMetal.bundle (mkimage26.py)
 if [ -f "$OBJ/HakiosMetal" ]; then
 	mkdir -p "$T/lib/HakiosMetal.bundle"
 	cp "$OBJ/HakiosMetal" "$T/lib/HakiosMetal.bundle/HakiosMetal"
 	cp "$IOS_REPO/components/metal/plugin/plugin/HakiosMetal.plist" "$T/lib/HakiosMetal.bundle/Info.plist"
 	echo "  the Metal plug-in: lib/HakiosMetal.bundle"
+elif [ -f "$IOS_REPO/components/metal/build/metal-linux/HakiosMetal.bundle/HakiosMetal" ]; then
+	mkdir -p "$T/lib/HakiosMetal.bundle"
+	cp "$IOS_REPO/components/metal/build/metal-linux/HakiosMetal.bundle/HakiosMetal" "$T/lib/HakiosMetal.bundle/HakiosMetal"
+	cp "$IOS_REPO/components/metal/src/metal_plugin.plist" "$T/lib/HakiosMetal.bundle/Info.plist"
+	for helper in metal_props metal_drv_test; do
+		[ -f "$IOS_REPO/components/metal/build/metal-linux/$helper" ] && cp "$IOS_REPO/components/metal/build/metal-linux/$helper" "$T/bin/$helper"
+	done
+	echo "  the Metal plug-in: lib/HakiosMetal.bundle (metal-linux)"
 fi
 
 # mkjobs.py looks for the cryptexes beside the root filesystem, as ios165/ has them

@@ -70,6 +70,8 @@ void hakios_ft5x06_init(void);          /* touchscreen=1: a FocalTech FT5x06-fam
 void hakios_ft5x06_quiesce(void);       /* its polling stopped, the chip powered off: at the run's end and on a panic's way out */
 void hakios_goodix_init(void);         /* boot-arg touchscreen=1: the phone's Goodix or FocalTech touch screen */
 void hakios_goodix_quiesce(void);      /* its polling stopped, the chip powered down: at the run's end and on a panic's way out */
+void hakios_synaptics_init(void);      /* touchscreen=1: Synaptics TouchComm over bit-bang SPI (feature touch-synaptics) */
+void hakios_synaptics_quiesce(void);   /* its polling stopped, the chip held in reset and powered down */
 void hakios_buttons_init(void);        /* boot-arg buttons=1: the phone's power and volume keys */
 void hakios_ufs_init(void);           /* ufs=2 to xnuloader: the phone's storage, read only, through the loader (ufs_shared_pa=) */
 void hakios_ufs_report(const char *when); /* where reading the storage has spent its time so far */
@@ -166,6 +168,9 @@ void hakios_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t b
 void hakios_gpu_report(const char *why);
 bool hakios_gpu_recover(void);
 void hakios_gpu_stop(void);
+void hakios_gpu_addresses(uint64_t start, uint64_t size);
+void hakios_gpu_dcvs(void);
+extern bool hakios_gpu_plain;
 #endif
 
 #endif /* _SYS_HAKIOS_INPUT_H_ */

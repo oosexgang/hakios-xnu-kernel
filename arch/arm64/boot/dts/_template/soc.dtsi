@@ -73,6 +73,17 @@
 		camera-stream = <0x800 0x4e0>;  // for "camera-sm7325": the IFEs' (the iommus of msm_cam_smmu_ife)
 	};
 
+	// PCIe root complex (qcom,pcie@...), for "wifi-wcn7850".
+	pcie {
+		tcsr-clkref = <0x01ff1100>;     // TCSR_PCIE_0_CLKREF_EN register
+		parf = <0x01c00000>;            // controller PARF registers ("parf")
+		phy = <0x01c06000>;             // QMP PCIe PHY registers
+		dbi = <0x60000000>;             // root port DesignWare DBI ("dbi")
+		atu = <0x60001000>;             // unrolled iATU window ("iatu")
+		conf = <0x60100000>;            // outbound config space ("config")
+		mem = <0x60300000>;             // MMIO BAR window ("ranges")
+	};
+
 	// The camera subsystem's blocks, for the feature "camera-sm7325". From the SoC's -camera.dtsi (the
 	// vendor's; tools/boards.py new does not read these yet).
 	camera {

@@ -226,10 +226,10 @@ v7_not_taken(void)
 	spmi.bus_channels[1] = 0;
 	CHECK(!hakios_spmi_map(&arb) && arb.version == 0x70000000, "a second bus without channels: not taken");
 	spmi.bus_channels[1] = 40;
-	spmi.bus_channels[0] = 473;
-	CHECK(!hakios_spmi_map(&arb), "473 + 40 channels, more than 512: not taken");
-	spmi.bus_channels[0] = 472;
-	CHECK(hakios_spmi_map(&arb) && arb.first == 472, "472 + 40: taken");
+	spmi.bus_channels[0] = ARB_MAX_CHANNELS - 40 + 1;
+	CHECK(!hakios_spmi_map(&arb), "%u + 40 channels, more than %u: not taken", ARB_MAX_CHANNELS - 40 + 1, ARB_MAX_CHANNELS);
+	spmi.bus_channels[0] = ARB_MAX_CHANNELS - 40;
+	CHECK(hakios_spmi_map(&arb) && arb.first == ARB_MAX_CHANNELS - 40, "%u + 40: taken", ARB_MAX_CHANNELS - 40);
 	spmi.bus_channels[0] = 24;
 	v7_board.spmi.bus = 2;
 	CHECK(!hakios_spmi_map(&arb), "a third bus: not taken");
@@ -267,9 +267,9 @@ channels_not_said(void)
 {
 	phone("phone-video");
 	spmi.says_channels = 0 + 1;             /* none */
-	CHECK(hakios_spmi_map(&arb) && arb.channels == 512, "no channels said: %u", arb.channels);
+	CHECK(hakios_spmi_map(&arb) && arb.channels == ARB_MAX_CHANNELS, "no channels said: %u", arb.channels);
 	spmi.says_channels = 0x7ff + 1;         /* more than an arbiter has */
-	CHECK(hakios_spmi_map(&arb) && arb.channels == 512, "2047 said: %u", arb.channels);
+	CHECK(hakios_spmi_map(&arb) && arb.channels == ARB_MAX_CHANNELS, "2047 said: %u", arb.channels);
 	spmi.says_channels = 512 + 1;
 	CHECK(hakios_spmi_map(&arb) && arb.channels == 512, "512 said: %u", arb.channels);
 	spmi.says_channels = 40 + 1;

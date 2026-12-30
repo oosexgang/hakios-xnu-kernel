@@ -201,6 +201,15 @@ config TOUCH_FT5X06
 	  A FocalTech controller of the FT5x06 register family (FT5x06, FT5x46, FT6x36 ...) on two of the SoC's pins as
 	  I2C, driven by hand (board/ft5x06.c, the board's "touch-ft5x06" and touch-i2c { }). No firmware is uploaded.
 
+config TOUCH_SYNAPTICS
+	bool "Synaptics TouchComm v1 touch screens on SPI"
+	default y
+	select QCOM_TLMM
+	select QCOM_RPMH
+	help
+	  A Synaptics controller speaking TouchComm v1 (such as S3910P) driven by hand on the board's SPI pins
+	  (board/synaptics.c, the board's "touch-synaptics" and touch-spi { }).
+
 config ADRENO_A6XX
 	bool "Adreno 6xx GPU (A660 family): started, and Metal's device for Darwin"
 	default y
@@ -211,6 +220,28 @@ config ADRENO_A6XX
 	help
 	  The GPU's clocks, GMU, zap shader and rings, and the service Darwin's Metal stand-in draws through
 	  (board/adreno.c, the board's "gpu-a660", gpu=1).
+
+config ADRENO_A750
+	bool "Adreno 750 GPU (SM8650): started, and Metal's device for Darwin"
+	default y
+	select QCOM_GCC
+	select QCOM_RPMH
+	select QCOM_SMMU
+	select QCOM_SCM
+	help
+	  The Adreno 750 clocks, GMU, TrustZone zap shader, rings, DVFS and hang recovery
+	  (board/adreno_a750.c, the board's "gpu-a750", gpu=1 or sgpu=N).
+
+config WIFI_WCN7850
+	bool "WCN7850 Wi-Fi 7 over PCIe0 and MHI"
+	default y
+	select QCOM_SMMU
+	select QCOM_QRTR
+	select QCOM_RPMH
+	select QCOM_TLMM
+	help
+	  WCN7850 power rails, PCIe0 link and QMP PHY, SMMU context, MHI/BHI/BHIe firmware load, QRTR
+	  transport and Linux ath12k (board/wifi_wcn7850.c, the board's "wifi-wcn7850", wifi=1).
 
 config WIFI_WCN6750
 	bool "WCN6750 Wi-Fi on the SoC's Wi-Fi DSP"
@@ -261,6 +292,20 @@ config HAPTIC
 	select QCOM_TLMM
 	help
 	  The haptic driver chip on I2C and the motor Darwin plays (board/haptic.c, haptic=).
+
+config HAPTIC_HAP525
+	bool "The PM8550B HAP525_HV vibration motor driver over SPMI"
+	default y
+	select QCOM_SPMI
+	help
+	  The PM8550B HV haptics module over SPMI and the motor Darwin plays (board/haptic_hap525.c, haptic=).
+
+config ADSP_SM8650
+	bool "SM8650 audio DSP (adsp_dtb, GPR, battmgr)"
+	default y
+	select QCOM_RPMH
+	help
+	  SM8650 ADSP bring-up with adsp_dtb, GPR audio transport, and battmgr battery reporting (board/adsp_sm8650.c).
 
 config IMU_LSM6DSO
 	bool "An LSM6DSO or BMI160 accelerometer on I2C: the phone's orientation"
