@@ -815,6 +815,11 @@ dt_push_u32s(uint8_t *p, const uint32_t *vals, size_t n)
 	return p;
 }
 
+/* what the touch screen's node of the phone below says it is (scenario_touch_makers) */
+static const char *touch_compatible = "focaltech,ft3658u";
+static int touch_compatible_only;
+static uint32_t touch_features;
+
 static int
 scenario_universal_subsystems(void)
 {
@@ -1024,7 +1029,7 @@ scenario_universal_subsystems(void)
 		dtb_prop(&db, "reg", dt_push_u32s(buf16, r, 4), sizeof(buf16));
 	}
 	dtb_begin(&db, "touch@0");
-	dtb_prop_str(&db, "compatible", "focaltech,ft3658u");
+	dtb_prop_str(&db, "compatible", touch_compatible);
 	dtb_prop_u32(&db, "spi-max-frequency", 9600000);
 	{
 		uint32_t r[3] = { 10, 30, 1 };
@@ -1120,6 +1125,11 @@ scenario_universal_subsystems(void)
 		fprintf(stderr, "scenario_universal_subsystems: import failed\n");
 		return 1;
 	}
+	if (touch_compatible_only) {
+		touch_features = imported.features & (DARWIN_HAS_TOUCH_FT3658U | DARWIN_HAS_TOUCH_GOODIX | DARWIN_HAS_TOUCH_SPI |
+		    DARWIN_HAS_TOUCH_SYNAPTICS);
+		return 0;
+	}
 	if (!(imported.features & DARWIN_HAS_TOUCH_FT3658U) ||
 	    !(imported.features & DARWIN_HAS_GPU_A660) ||
 	    !(imported.features & DARWIN_HAS_CPUFREQ_SCMI) ||
@@ -1150,6 +1160,35 @@ scenario_universal_subsystems(void)
 		return 1;
 	}
 	return 0;
+}
+
+/* Which driver begins with the touch screen, by what its node says: the one that knows that maker's chip. */
+static int
+scenario_touch_makers(void)
+{
+	static const struct {
+		const char *compatible;
+		uint32_t feature;
+	} makers[] = {
+		{ "goodix,gt9916S", DARWIN_HAS_TOUCH_GOODIX },
+		{ "focaltech,ft3658u", DARWIN_HAS_TOUCH_FT3658U },
+		{ "xiaomi,m20-spi", DARWIN_HAS_TOUCH_GOODIX },          /* either of two makers, both of that one driver */
+		{ "novatek,NVT-ts-spi", DARWIN_HAS_TOUCH_SPI },
+		{ "synaptics,tcm-spi", DARWIN_HAS_TOUCH_SYNAPTICS },
+	};
+	int failed = 0;
+
+	touch_compatible_only = 1;
+	for (unsigned i = 0; i < sizeof(makers) / sizeof(makers[0]); i++) {
+		touch_compatible = makers[i].compatible;
+		touch_features = 0;
+		if (scenario_universal_subsystems() != 0 || touch_features != makers[i].feature) {
+			fprintf(stderr, "scenario_touch_makers: %s: features %#x, not %#x\n", makers[i].compatible, touch_features,
+			    makers[i].feature);
+			failed = 1;
+		}
+	}
+	return failed;
 }
 
 static int
@@ -1195,6 +1234,7 @@ main(int argc, char **argv)
 		{ "partial_dt_safe", scenario_partial_dt_safe },
 		{ "board_given_choose", scenario_board_given_choose },
 		{ "universal_subsystems", scenario_universal_subsystems },
+		{ "touch_makers", scenario_touch_makers },
 		{ "generic_uefi_no_fdt", scenario_generic_uefi_no_fdt },
 	};
 	if (argc < 2) {

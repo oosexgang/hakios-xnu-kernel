@@ -529,6 +529,10 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		}
 		if (uefi_fdt.gpu_auto && !cmd_has_arg(pi.cmdline, "adreno=") && !cmd_has_arg(pi.cmdline, "gpu=")) {
 			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "adreno=23 gpu=1 ");
+			/* (and iOS is told of its Metal: a GPU started and named to nobody draws nothing) */
+			if (!cmd_has_arg(pi.cmdline, "metal=")) {
+				n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "metal=1 ");
+			}
 		}
 		if (uefi_fdt.has_wifi && !cmd_has_arg(pi.cmdline, "wifi=")) {
 			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "wifi=1 ");

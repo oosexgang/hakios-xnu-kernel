@@ -362,7 +362,7 @@ configured(void)
 	CHECK(device.reg[0x5b] == 0 && analog_while_closed == 0, "their lock was open for them and is closed again (%u written while closed)",
 	    analog_while_closed);
 	CHECK(only_androids_registers(), "nothing but the registers Android's driver sets was written");
-	CHECK(logged("no aw8697_haptic.bin in fw/"), "without the waveforms' file nothing is loaded, and that is said");
+	CHECK(logged("no aw8697_haptic.bin on the phone"), "without the waveforms' file nothing is loaded, and that is said");
 	CHECK(!logged("PUT INTO RESET") && !in_reset(), "nothing was wrong: the chip stays out of reset for the run");
 	CHECK(device.driven_high == 0 && model.elsewhere == 0, "the bus was used as a bus");
 	darwin_haptic_quiesce();
@@ -504,7 +504,7 @@ waveforms_too_short(void)
 	boot_args = "haptic=3";
 	darwin_haptic_init();
 	WAIT_FOR(logged("haptic: done"), 20000);
-	CHECK(logged("no aw8697_haptic.bin in fw/") && !logged("does not add up"), "said: %s", log_text);
+	CHECK(logged("no aw8697_haptic.bin on the phone") && !logged("does not add up"), "said: %s", log_text);
 	CHECK(!register_written[0x42] && !register_written[0x2d] && !in_reset(), "nothing of it written, nothing wrong");
 }
 
@@ -844,7 +844,7 @@ nothing_to_play(bool corrupt)
 	usleep(100000);
 	CHECK(waveforms_started == 0 && !logged("haptic: tap") && !logged("haptic: vibration"), "no waveform started (%u): %s",
 	    waveforms_started, log_text);
-	CHECK(logged(corrupt ? "aw8697_haptic.bin does not add up" : "no aw8697_haptic.bin in fw/") &&
+	CHECK(logged(corrupt ? "aw8697_haptic.bin does not add up" : "no aw8697_haptic.bin on the phone") &&
 	    logged("Android's waveforms are not in the chip's RAM: nothing is played"), "and why is said: %s", log_text);
 	CHECK(!logged("THE MOTOR PLAYS WHAT DARWIN PLAYS") && logged("haptic: done"), "the motor is not offered to Darwin");
 	CHECK(!register_written[0x42] && !in_reset(), "nothing of the file written, nothing wrong");

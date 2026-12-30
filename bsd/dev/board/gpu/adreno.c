@@ -283,8 +283,8 @@ start_by_itself(void)
 		}
 	}
 	if (missing != NULL) {
-		printf("adreno: THE GPU IS NOT STARTED: the small image has no %s/%s (the phone's /vendor/firmware/%s goes into "
-		    "fw-gpu/); the system draws with its software renderer\n", directory, missing, missing);
+		printf("adreno: THE GPU IS NOT STARTED: there is no %s: not on the phone's partitions, as the loader read them, and "
+		    "not in %s/ of the small image; the system draws with its software renderer\n", missing, directory);
 		return false;
 	}
 	return true;

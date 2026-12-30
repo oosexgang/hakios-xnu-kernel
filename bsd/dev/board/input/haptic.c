@@ -536,7 +536,7 @@ load_waveforms(void)
 	uint8_t address[2], back[64];
 
 	if (file == NULL || size < 8) {
-		say("haptic: no aw8697_haptic.bin in fw/ of the small image (fw-haptic/ when it is built)\n");
+		say("haptic: no aw8697_haptic.bin on the phone's partitions nor in fw/ of the small image\n");
 		return false;
 	}
 	for (uint64_t i = 2; i < size; i++) {

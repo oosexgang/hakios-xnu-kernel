@@ -87,10 +87,10 @@ adreno_step_trustzone(void)
 /* ---- step 12: the zap shader's signature ----------------------------------------------------------------- */
 
 /*
- * A file of the small image that travels with the kernel -- the image's build puts what is in
- * fw-gpu/ into its directory fw/ -- found in the memory of the RAM disk itself: at this point of
- * the start that image is the root if there is no system image, and not mounted at all if there
- * is one (it is /dev/md1 then; see stage0.c).
+ * A file of the phone's own firmware: what the loader read from the phone's partitions, unless the small image that
+ * travels with the kernel has one of that name in its fw/. That one is found in the memory of the RAM disk itself: at
+ * this point of the start the image is the root if there is no system image, and not mounted at all if there is one
+ * (it is /dev/md1 then; see stage0.c).
  */
 const uint8_t *
 adreno_image_file(const char *directory, const char *name, uint64_t *size)
@@ -99,11 +99,15 @@ adreno_image_file(const char *directory, const char *name, uint64_t *size)
 	const uint8_t *data = darwin_image_file(directory, name, size, &disk);  /* (bsd/dev/board/storage/image.c) */
 
 	if (data == NULL) {
-		step_say("no %s/%s in the small image: put the phone's /vendor/firmware/%s into fw-gpu/ and run "
-		    "the image's build\n", directory, name, name);
+		step_say("no %s/%s: the loader found no %s on the phone's partitions, and the small image has none\n", directory, name,
+		    name);
 		return NULL;
 	}
-	step_say("%s/%s: %llu bytes in the image of /dev/md%d\n", directory, name, *size, disk);
+	if (disk < 0) {
+		step_say("%s: %llu bytes, from the phone's partitions\n", name, *size);
+	} else {
+		step_say("%s/%s: %llu bytes in the image of /dev/md%d\n", directory, name, *size, disk);
+	}
 	return data;
 }
 

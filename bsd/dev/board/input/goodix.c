@@ -1163,6 +1163,25 @@ chip_probe(bool verbose)
 	return goodix_probe(verbose);
 }
 
+/*
+ * The chip asked for over the bus as it is set up now. Where the board has straps they have said whose it is; where
+ * nothing says (a phone known by its device tree alone, whose panel is one maker's or the other's), a Goodix is asked
+ * first, since asking it only reads, and then a FocalTech.
+ */
+static bool
+chip_find(void)
+{
+	touch_chip = HAS_VENDOR_PINS ? touch_chip : TOUCH_GOODIX;
+	if (chip_probe(true)) {
+		return true;
+	}
+	if (!HAS_VENDOR_PINS) {
+		touch_chip = TOUCH_FOCALTECH;
+		return chip_probe(true);
+	}
+	return false;
+}
+
 static void
 chip_poll(void)
 {
@@ -1299,7 +1318,7 @@ bring_up(void)
 		printf("goodix: ID gpio%u=%u gpio%u=%u: selected %s\n", PIN_GOODIX_ID, gpio_get(PIN_GOODIX_ID),
 		    PIN_FOCALTECH_ID, gpio_get(PIN_FOCALTECH_ID), chip_name());
 	} else {
-		printf("goodix: no strap pins: selected %s\n", chip_name());
+		printf("goodix: no strap pins: a Goodix is asked first, then a FocalTech\n");
 	}
 	if (!power_on()) {
 		printf("goodix: the chip's I/O supply is not on: nothing more powered or driven\n");
@@ -1323,7 +1342,7 @@ bring_up(void)
 		use_engine_pins();
 		spi_transfer = geni_transfer;
 		show_state("powered, on the serial engine");
-		if (chip_probe(true)) {
+		if (chip_find()) {
 			return true;
 		}
 		printf("goodix: %s did not answer through the serial engine; trying the pins by hand\n", chip_name());
@@ -1337,7 +1356,7 @@ bring_up(void)
 		bitbang_in = attempt == 0 ? PIN_MISO : PIN_MOSI;
 		bitbang_out = attempt == 0 ? PIN_MOSI : PIN_MISO;
 		bitbang_init();
-		if (chip_probe(true)) {
+		if (chip_find()) {
 			printf("goodix: %s answers on pins driven by hand (data in on gpio%u)\n", chip_name(), bitbang_in);
 			return true;
 		}

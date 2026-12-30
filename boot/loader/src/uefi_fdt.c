@@ -1765,8 +1765,14 @@ fdt_commit_node(struct uefi_fdt_info *info, int depth, struct fdt_node_state *st
 					fdt_resolve_supply_name(b, struct_end, off_strings, size_strings, st->supply_ph[1],
 					    info->touch_analog_supply, sizeof(info->touch_analog_supply));
 				}
-				/* Maker priority: multi-maker or novatek -> touch-spi (4), else single maker */
-				if ((st->touch_maker_mask & (st->touch_maker_mask - 1)) != 0 || (st->touch_maker_mask & (1 << 2))) {
+				/*
+				 * Which driver begins: each goes on to the others when its own chip is not there (bsd/dev/board/core/
+				 * drivers.c, darwin_touch_absent()). A Goodix or a FocalTech is one driver's, touch-goodix; a Synaptics
+				 * or a Novatek the other's, touch-spi. One maker named alone gets the driver of that one.
+				 */
+				if (st->touch_maker_mask == (1 << 0 | 1 << 1)) {
+					info->touch_kind = 1; /* touch-goodix */
+				} else if ((st->touch_maker_mask & (st->touch_maker_mask - 1)) != 0 || (st->touch_maker_mask & (1 << 2))) {
 					info->touch_kind = 4; /* touch-spi */
 				} else if (st->touch_maker_mask & (1 << 0)) {
 					info->touch_kind = 1; /* touch-goodix */
@@ -1973,6 +1979,9 @@ fdt_match_compatible(struct fdt_node_state *st, const uint8_t *pval, uint32_t pl
 	}
 	if (fdt_compat_has(pval, plen, "focaltech,ft", 0) && !fdt_compat_has(pval, plen, "ft5x06", 0)) {
 		st->touch_maker_mask |= 1 << 1;
+	}
+	if (fdt_compat_has(pval, plen, "xiaomi,m20-spi", 1)) {
+		st->touch_maker_mask |= 1 << 0 | 1 << 1;        /* (Xiaomi's: a Goodix or a FocalTech, which the phone's straps say) */
 	}
 	if (fdt_compat_has(pval, plen, "novatek,", 0)) {
 		st->touch_maker_mask |= 1 << 2;
