@@ -3749,6 +3749,7 @@ adreno_a750_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t b
 /* ---- DCVS, temperatures and counters ------------------------------------------------------------------- */
 
 static uint32_t dcvs_on, dcvs_max, dcvs_low;
+static uint32_t dcvs_touch_max, dcvs_th_trip = 800;
 static uint64_t dcvs_window_start;
 static uint64_t dcvs_time_at[GPU_SPEEDS];
 static uint64_t dcvs_last_report, dcvs_since;
@@ -3926,6 +3927,11 @@ adreno_a750_gpu_dcvs(void)
 	if (dcvs_window_start == 0) {
 		dcvs_window_start = dcvs_last_report = dcvs_since = now;
 		dcvs_max = speed_index;
+		PE_parse_boot_argn("sgpu_touch_max", &dcvs_touch_max, sizeof(dcvs_touch_max));
+		PE_parse_boot_argn("sgpu_th_trip", &dcvs_th_trip, sizeof(dcvs_th_trip));
+		if (dcvs_th_trip < 500 || dcvs_th_trip > 950) {
+			dcvs_th_trip = 800;
+		}
 		{
 			uint32_t on = 0;
 
@@ -3954,7 +3960,8 @@ adreno_a750_gpu_dcvs(void)
 		top = dcvs_thermal_cap;
 	}
 	if (gpu_touch_boosted(now)) {
-		want = top;
+		uint32_t tw = dcvs_touch_max != 0 && dcvs_touch_max < top ? dcvs_touch_max : top;
+		want = tw > speed_index ? tw : speed_index;
 		dcvs_low = 0;
 	} else if (busy > 80) {
 		want = speed_index + 2 > top ? top : speed_index + 2;
@@ -3992,12 +3999,13 @@ adreno_a750_gpu_dcvs(void)
 		tc = tsens_hottest(&tsens0, 5, 10);
 		if (tg >= 950) {
 			dcvs_thermal_cap = 1;
-		} else if (tg >= 800) {
-			uint32_t ceiling = dcvs_max > 2 ? dcvs_max - 2 : 1;
+		} else if (tg >= (int32_t)dcvs_th_trip) {
+			uint32_t drop = tg >= (int32_t)dcvs_th_trip + 80 ? 4u : 2u;
+			uint32_t ceiling = dcvs_max > drop ? dcvs_max - drop : 1u;
 			if (dcvs_thermal_cap == 0 || ceiling < dcvs_thermal_cap) {
 				dcvs_thermal_cap = ceiling;
 			}
-		} else if (tg > -2730 && tg <= 720) {
+		} else if (tg > -2730 && tg <= (int32_t)dcvs_th_trip - 80) {
 			dcvs_thermal_cap = 0;
 		}
 		printf("sgpu: dcvs: the last 5 s by MHz:%s; now %u MHz, %u changes, %u refused; gpu %d.%d C, cpu %d.%d C\n", line,

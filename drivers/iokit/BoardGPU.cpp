@@ -253,6 +253,8 @@ gpuRefusalSaid(void)
 #define GPU_ASK_AGAIN_US        200             /* while waiting for the core: how long between two looks at how far it is */
 #define GPU_PUSH_AGAIN_MS       8               /* default 8 ms (one 120 Hz frame); overridable via boot-arg gpu_push_ms (0 = push every submit) */
 static uint32_t gGPUPushMs = GPU_PUSH_AGAIN_MS;
+/* boot-arg gpu_track_flush: 0 = skip GPU_SUBMIT_BO_TRACK (default), 1 = flush when seed changes, 2 = also every gpu_push_ms */
+static uint32_t gGPUTrackFlush;
 
 static IOLock * gGPULock;                       /* around everything that is the GPU's (hakios_gpu_...) */
 static bool gGPUReported;
@@ -597,8 +599,10 @@ HakiosGPUStart(void)
 	gGPUCached = PE_parse_boot_argn("gpu_cached", &cached, sizeof(cached)) && cached != 0;
 	(void)PE_parse_boot_argn("gpu_fair_ms", &gGPUFairMs, sizeof(gGPUFairMs));
 	(void)PE_parse_boot_argn("gpu_push_ms", &gGPUPushMs, sizeof(gGPUPushMs));
+	(void)PE_parse_boot_argn("gpu_track_flush", &gGPUTrackFlush, sizeof(gGPUTrackFlush));
 	gGPUPushMs = MIN(gGPUPushMs, 100u);
-	IOLog("HakiosGPU: cache tuning: gpu_push_ms=%u, gpu_cached=%u, gpu_fair_ms=%u\n", gGPUPushMs, gGPUCached ? 1u : 0u, gGPUFairMs);
+	IOLog("HakiosGPU: cache tuning: gpu_push_ms=%u, gpu_track_flush=%u, gpu_cached=%u, gpu_fair_ms=%u\n",
+	    gGPUPushMs, gGPUTrackFlush, gGPUCached ? 1u : 0u, gGPUFairMs);
 	hakios_cputop_start();                         /* (boot-arg cputop=S: who the CPUs work for; bsd/dev/board/cputop.c) */
 	gGPUFairMs = MIN(gGPUFairMs, 500u);             /* (a wait of a second is taken for a GPU that has stopped: gpuWait) */
 	gGPULock = IOLockAlloc();
@@ -2182,7 +2186,9 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 		 * (a buffer named again in the same submission is not pushed out again: one 256 MB buffer of the program's own named
 		 * 8192 times would be 2 TB pushed out of the cache, with the lock every program's GPU work waits for held all along)
 		 */
-		if (b == NULL || (bos[i].flags & GPU_SUBMIT_BO_TRACK) || b->flushed == fFlushes) {
+		const bool tracked = (bos[i].flags & GPU_SUBMIT_BO_TRACK) != 0;
+
+		if (b == NULL || b->flushed == fFlushes || (tracked && (gGPUTrackFlush == 0 || b->surface == NULL))) {
 			continue;
 		}
 		b->flushed = fFlushes;
@@ -2199,7 +2205,8 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 				}
 				b->seed = s->snapshotSeed;
 				b->pushed = began;
-			} else if (seed == b->seed && !b->seen && began - b->pushed < again) {
+			} else if (seed == b->seed &&
+			    (tracked ? (gGPUTrackFlush < 2 || began - b->pushed < again) : (!b->seen && began - b->pushed < again))) {
 				continue;
 			} else {
 				b->seed = seed;
@@ -2349,7 +2356,7 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 		absolutetime_to_nanoseconds(gGPUStat.making, &making);
 		IOLog("HakiosGPU: buffers: %u made in %llu us each, %u kept ones given again (%llu MB kept)\n", gGPUStat.made,
 		    gGPUStat.made ? making / NSEC_PER_USEC / gGPUStat.made : 0, gGPUStat.given_again, fKeptBytes >> 20);
-		IOLog("HakiosGPU: %u submissions in %llu ms: %u command buffers and %u buffers named, %llu KB out of the cache "
+		printf("HakiosGPU: %u submissions in %llu ms: %u command buffers and %u buffers named, %llu KB out of the cache "
 		    "in %llu us a submission; the GPU worked %llu us on each of %u (%u under 0.1 ms, %u under 0.25, %u under 0.5, "
 		    "%u under 1, %u under 2, %u under 4, %u longer; %llu ms in all); %u waits of %llu us, %u over before they "
 		    "began; %u IOSurfaces taken as buffers in %llu us each; %u buffers, %llu MB; %u submissions waited for the display's "
@@ -2364,7 +2371,7 @@ HakiosGPUUserClient::submit(struct msm_gem_submit * request)
 			uint64_t waited;
 
 			absolutetime_to_nanoseconds(gGPUFairWaited, &waited);
-			IOLog("HakiosGPU: %llu submissions waited for their program's last first (gpu_fair_ms=%u), %llu us each\n",
+			printf("HakiosGPU: %llu submissions waited for their program's last first (gpu_fair_ms=%u), %llu us each\n",
 			    gGPUFairWaits, gGPUFairMs, gGPUFairWaits ? waited / 1000 / gGPUFairWaits : 0);
 			gGPUFairWaits = gGPUFairWaited = 0;
 		}

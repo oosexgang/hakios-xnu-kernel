@@ -338,6 +338,16 @@ config BT_WCN_UART
 	  bluetoothd through the registry, nodes, a Skywalk channel and a kernel control (board/bt_uart.c,
 	  board/bt_host.c, the board's "bluetooth-wcn-uart", bt=).
 
+config BT_WCN7850
+	bool "WCN7850 Bluetooth on SM8650 (QUP2 SE6 UART), and Darwin's side of it"
+	default y
+	select QCOM_TLMM
+	select QCOM_RPMH
+	help
+	  The WCN7850 Bluetooth half on serial engine 6 of QUP2 (0x898000), BT_EN on GPIO 17: waits for the
+	  Wi-Fi driver's shared supplies, uploads patch and NVM from fw_tar_off in RAM, then hands H4 to
+	  bluetoothd (board/bt_wcn7850.c, board/bt_host.c, feature "bluetooth-wcn7850", bt=1..4).
+
 config BT_WCN6750
 	bool "A WCN6750's Bluetooth wired as redwood has it, and Darwin's side of it"
 	default y

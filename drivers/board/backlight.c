@@ -547,11 +547,18 @@ apply(uint32_t level)
 	switch (profile.backend) {
 	case BL_DCS: {
 		uint32_t raw = bl_level_to_raw(level, profile.raw_min, profile.raw_max);
+		static uint32_t logged_sends;
+		bool ok;
 
 		if (raw == shown_raw) {
 			break;
 		}
-		if (broken || !dcs_send(raw)) {
+		ok = !broken && dcs_send(raw);
+		if (logged_sends < 24) {
+			logged_sends++;
+			say("backlight: dcs: level %u -> raw %u (ok=%d, broken=%d)\n", level, raw, (int)ok, (int)broken);
+		}
+		if (!ok) {
 			return false;
 		}
 		shown_raw = raw;
@@ -584,15 +591,24 @@ apply_dark(void)
 {
 	shown_level = 0;
 	switch (profile.backend) {
-	case BL_DCS:
+	case BL_DCS: {
+		static uint32_t logged_dark;
+		bool ok;
+
 		if (shown_raw == 0) {
 			break;
 		}
-		if (broken || !dcs_send(0)) {
+		ok = !broken && dcs_send(0);
+		if (logged_dark < 8) {
+			logged_dark++;
+			say("backlight: dcs: dark -> raw 0 (ok=%d, broken=%d)\n", (int)ok, (int)broken);
+		}
+		if (!ok) {
 			return false;
 		}
 		shown_raw = 0;
 		break;
+	}
 	case BL_SOFT:
 		if (soft_dim != 0) {
 			soft_dim = 0;

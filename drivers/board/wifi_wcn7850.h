@@ -15,6 +15,8 @@ static inline void hakios_wcn7850_stop(void) { }
 static inline void hakios_wcn7850_quiesce(void) { }
 static inline bool hakios_wcn7850_radio_window(uint64_t *physical, uint64_t *size) { (void)physical; (void)size; return false; }
 static inline bool hakios_wcn7850_radio_map(uint64_t physical, uint64_t size, unsigned long long *address) { (void)physical; (void)size; (void)address; return false; }
+static inline bool hakios_wcn7850_powered(void) { return false; }
+static inline bool hakios_wcn7850_rpmh_bcm(const char *name, uint32_t value) { (void)name; (void)value; return false; }
 static inline bool hakios_wcn7850_link_up(void) { return false; }
 static inline bool hakios_wcn7850_radio_address(uint8_t *address) { (void)address; return false; }
 static inline const uint8_t *hakios_wcn7850_driver_file(const char *name, uint64_t *size) { (void)name; (void)size; return NULL; }
@@ -26,6 +28,8 @@ void hakios_wcn7850_stop(void);
 void hakios_wcn7850_quiesce(void);
 bool hakios_wcn7850_radio_window(uint64_t *physical, uint64_t *size);
 bool hakios_wcn7850_radio_map(uint64_t physical, uint64_t size, unsigned long long *address);
+bool hakios_wcn7850_powered(void);
+bool hakios_wcn7850_rpmh_bcm(const char *name, uint32_t value);
 bool hakios_wcn7850_link_up(void);
 bool hakios_wcn7850_radio_address(uint8_t *address);
 const uint8_t *hakios_wcn7850_driver_file(const char *name, uint64_t *size);

@@ -487,7 +487,13 @@ static bool park_wanted;
 #define GOV_HINT_PCT            100
 /* (boot-arg gov_hint_pct=N and sysctl kern.hakios.gov_hint_pct: another floor while the interface moves, 0 to 100 -- for
  * an A/B in one boot, the governor taking a change at its next look) */
+extern int32_t hakios_thermal_hottest(void);
 static uint32_t gov_hint_pct = GOV_HINT_PCT;
+static uint32_t gov_no_turbo;
+static uint32_t gov_th_trip;                    /* tenths C (0: off), e.g. 750 = 75.0 C */
+static uint32_t gov_th_floor_mhz = 1400;        /* never cap a governed group below this when throttling */
+static uint32_t gov_th_drop;
+static uint64_t gov_th_last, gov_th_span;
 SYSCTL_DECL(_kern_hakios);
 SYSCTL_UINT(_kern_hakios, OID_AUTO, gov_hint_pct, CTLFLAG_RW | CTLFLAG_LOCKED, &gov_hint_pct, 0,
     "the governed groups' floor while the interface moves, in % of their top speed");
@@ -557,10 +563,17 @@ gov_start(void)
 		if (g->base == 0) {
 			continue;               /* (not the hardware's: raise_domain() has said so) */
 		}
+		PE_parse_boot_argn("gov_no_turbo", &gov_no_turbo, sizeof(gov_no_turbo));
+		PE_parse_boot_argn("gov_th_trip", &gov_th_trip, sizeof(gov_th_trip));
+		PE_parse_boot_argn("gov_th_floor_mhz", &gov_th_floor_mhz, sizeof(gov_th_floor_mhz));
+		if (gov_th_span == 0) {
+			nanoseconds_to_absolutetime(250ull * NSEC_PER_MSEC, &gov_th_span);
+		}
 		for (uint32_t row = 0; row < GOV_ROWS && row < CPUFREQ_HW_ROWS; row++) {
-			uint32_t khz = cpufreq_hw_khz(rd(g->base + cpufreq_hw_row(layout, row)));
+			uint32_t entry = rd(g->base + cpufreq_hw_row(layout, row));
+			uint32_t khz = cpufreq_hw_khz(entry);
 
-			if (row > 0 && khz <= top_khz) {
+			if (row > 0 && (khz <= top_khz || (gov_no_turbo && CPUFREQ_HW_CORE_COUNT(entry) == CPUFREQ_HW_TURBO))) {
 				break;
 			}
 			g->khz[row] = top_khz = khz;
@@ -588,16 +601,35 @@ hakios_cpufreq_hint(void)
 static void
 gov_look(const uint32_t *busy)
 {
+	const uint64_t now = mach_absolute_time();
 	const uint64_t hint = os_atomic_load(&gov_hint_at, relaxed);
-	const bool moving = hint != 0 && mach_absolute_time() - hint < gov_hint_span;
+	const bool moving = hint != 0 && now - hint < gov_hint_span;
 
+	if (gov_th_trip != 0 && now - gov_th_last >= gov_th_span) {
+		const int32_t t = hakios_thermal_hottest();
+		gov_th_last = now;
+		if (t >= (int32_t)gov_th_trip && t < 1500) {
+			uint32_t step = t >= (int32_t)gov_th_trip + 100 ? 3u : 1u;
+			gov_th_drop = MIN(gov_th_drop + step, GOV_ROWS);
+		} else if (t > -400 && t <= (int32_t)gov_th_trip - 60 && gov_th_drop != 0) {
+			gov_th_drop--;
+		}
+	}
 	gov_hinted += moving;
 	for (uint32_t d = 0; d < CPUFREQ_GROUPS; d++) {
 		struct gov_group *g = &gov[d];
-		uint32_t most = 0, want, need;
+		uint32_t most = 0, want, need, cap = g->top;
 
 		if (g->base == 0) {
 			continue;
+		}
+		if (gov_th_trip != 0 && gov_th_drop != 0) {
+			uint32_t floor_r = 0;
+			while (floor_r < g->top && g->khz[floor_r] < gov_th_floor_mhz * 1000u) {
+				floor_r++;
+			}
+			uint32_t max_drop = g->top > floor_r ? g->top - floor_r : 0u;
+			cap = g->top - MIN(gov_th_drop, max_drop);
 		}
 		for (unsigned int i = 0; i < 32; i++) {
 			if ((g->cores >> i) & 1) {
@@ -606,16 +638,19 @@ gov_look(const uint32_t *busy)
 		}
 		/* what the busiest core did, at the speed it had, with room to spare */
 		need = (uint32_t)((uint64_t)g->khz[g->row] * most * GOV_HEADROOM_PCT / 10000);
-		for (want = 0; want < g->top && g->khz[want] < need; want++) {
+		for (want = 0; want < cap && g->khz[want] < need; want++) {
 		}
 		if (most >= GOV_UP_BUSY) {
-			want = g->top;
+			want = cap;
 		}
 		if (g->hint_pct != MIN(gov_hint_pct, 100u)) {
 			gov_hint_row(g);
 		}
 		if (moving && want < g->hint_row) {
 			want = g->hint_row;
+		}
+		if (want > cap) {
+			want = cap;
 		}
 		if (want >= g->row) {
 			gov_set(g, want);

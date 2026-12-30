@@ -249,8 +249,8 @@ radio_off(void)
 }
 
 /* For shennong_bt.c, the same chip's other half */
-static bool __unused
-wcn7850_powered(void)
+bool
+hakios_wcn7850_powered(void)
 {
 	return radio_powered;
 }
@@ -404,8 +404,8 @@ static const struct supply {
 	{ "ldoi3",  "PCIe0 PHY 1.2 V",   1200, 1200 },
 };
 /* Once the supplies are on nothing else here writes through our command set: one vote, for shennong_bt.c. */
-static bool __unused
-wcn7850_rpmh_bcm(const char *name, uint32_t value)
+bool
+hakios_wcn7850_rpmh_bcm(const char *name, uint32_t value)
 {
 	uint32_t address = rpmh_address(name);
 

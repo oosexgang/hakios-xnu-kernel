@@ -27,6 +27,7 @@
 
 extern void hakios_bt_uart_init(void);
 extern void hakios_bt_wcn6750_init(void);
+extern void hakios_bt_wcn7850_init(void);
 extern void hakios_scmi_perf_init(void);
 extern void hakios_prof_start(void);            /* osfmk/arm64/prof.c */
 extern void hakios_backlight_init(void);        /* bsd/dev/board/backlight.c */
@@ -169,11 +170,17 @@ hakios_drivers_init(void)
 	if (CONFIG_CAMERA_SM7325) {
 		hakios_camera_init();  /* boot-arg cam=N: the cameras */
 	}
-	if (CONFIG_BT_WCN_UART) {
-		hakios_bt_uart_init();  /* boot-arg bt=1: Bluetooth UART identification, after RPMh/SPMI users */
-	}
-	if (CONFIG_BT_WCN6750) {
-		hakios_bt_wcn6750_init();  /* boot-arg bt=N: a WCN6750 wired as redwood's, for bluetoothd */
+	if (hakios_board_has(HAKIOS_HAS_BLUETOOTH_WCN7850)) {
+		if (CONFIG_BT_WCN7850) {
+			hakios_bt_wcn7850_init();  /* boot-arg bt=1..4: WCN7850 on SM8650, for bluetoothd */
+		}
+	} else {
+		if (CONFIG_BT_WCN_UART) {
+			hakios_bt_uart_init();  /* boot-arg bt=1: Bluetooth UART identification, after RPMh/SPMI users */
+		}
+		if (CONFIG_BT_WCN6750) {
+			hakios_bt_wcn6750_init();  /* boot-arg bt=N: a WCN6750 wired as redwood's, for bluetoothd */
+		}
 	}
 
 	/* storage that is not the phone's own */

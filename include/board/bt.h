@@ -25,6 +25,9 @@ struct board_bt_controller {
 /* The Darwin side made, and a thread carrying packets for good: 0, or an errno (nothing is made then) */
 int board_bt_start(const struct board_bt_controller *controller);
 
+/* kern.hakios.bt_state: 0 none, 1 coming up, 2 Darwin's, 3 identified only, -1 failed */
+void board_bt_set_state(int state);
+
 /* The service bluetoothd finds the controller by (iokit/Kernel/BoardBluetooth.cpp): 0, or an errno; and taken away */
 int board_bt_publish(void);
 void board_bt_unpublish(void);
@@ -33,5 +36,9 @@ void board_bt_unpublish(void);
  * end, the controller powered down */
 void hakios_bt_wcn6750_init(void);
 void hakios_bt_wcn6750_quiesce(void);
+
+/* boot-arg bt=N: WCN7850 Bluetooth on SM8650 (board/bt_wcn7850.c) */
+void hakios_bt_wcn7850_init(void);
+void hakios_bt_wcn7850_quiesce(void);
 
 #endif /* _SYS_BOARD_BT_H */

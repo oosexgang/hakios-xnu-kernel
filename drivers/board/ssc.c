@@ -669,7 +669,36 @@ sample_event(unsigned s, uint64_t hub_time, const uint8_t *data, size_t length)
 	if (s == HAKIOS_MOTION_LIGHT) {
 		long long millilux = milli(v[0]);
 
-		hakios_als_report(millilux < 0 ? 0 : millilux > 0xffffffffll ? 0xffffffffu : (uint32_t)millilux, "stk3a5x");
+		if (count <= 32) {
+			struct pr lr = { data, data + length };
+			unsigned lfield, lwire;
+			uint32_t lf[16] = { 0 };
+			uint64_t lval;
+			const uint8_t *lbytes;
+			size_t ln, lk = 0;
+
+			while (pr_field(&lr, &lfield, &lwire, &lval, &lbytes, &ln)) {
+				if (lfield == 1 && lwire == 5 && lk < 16) {
+					lf[lk++] = (uint32_t)lval;
+				} else if (lfield == 1 && lwire == 2) {
+					for (size_t i = 0; i + 4 <= ln && lk < 16; i += 4) {
+						lf[lk++] = (uint32_t)lbytes[i] | (uint32_t)lbytes[i + 1] << 8 |
+						    (uint32_t)lbytes[i + 2] << 16 | (uint32_t)lbytes[i + 3] << 24;
+					}
+				}
+			}
+			tell("ssc: light #%u (%zuB, k=%zu, acc=%d) [0..7]: %s%lld.%03d %s%lld.%03d %s%lld.%03d %s%lld.%03d %s%lld.%03d %s%lld.%03d %s%lld.%03d %s%lld.%03d\n",
+			    count, length, lk, accuracy,
+			    MILLI(lf[0]), MILLI(lf[1]), MILLI(lf[2]), MILLI(lf[3]),
+			    MILLI(lf[4]), MILLI(lf[5]), MILLI(lf[6]), MILLI(lf[7]));
+			if (lk > 8) {
+				tell("ssc: light #%u [8..15]: %s%lld.%03d %s%lld.%03d %s%lld.%03d %s%lld.%03d %s%lld.%03d %s%lld.%03d %s%lld.%03d %s%lld.%03d\n",
+				    count,
+				    MILLI(lf[8]), MILLI(lf[9]), MILLI(lf[10]), MILLI(lf[11]),
+				    MILLI(lf[12]), MILLI(lf[13]), MILLI(lf[14]), MILLI(lf[15]));
+			}
+		}
+		hakios_als_report(millilux < 0 ? 0 : millilux > 0xffffffffll ? 0xffffffffu : (uint32_t)millilux, "tcs3720");
 	}
 	if (count <= 2 && s == HAKIOS_MOTION_PROXIMITY) {
 		tell("ssc: proximity %u: %s (reading %u)\n", count, v[0] ? "near" : "far", v[1]);

@@ -103,7 +103,8 @@ BIG_PROGRAM = 10 << 20           # daemons bigger than this (locationd, lskdd, .
 # crashed as it started, every 5 s -- its job was dropped then, and audiomxd asked launchd for its service in a loop
 # instead: a core and a half of the two kept busy for nothing, the phone at 85 C (logs of 25.11).
 AUDIO = ('Library/Audio/Plug-Ins/', 'Library/Audio/Tunings/',
-         'System/Library/Audio/UISounds/', 'System/Library/Audio/Plug-Ins/HAL/AirPlayHalogen.driver/')
+         'System/Library/Audio/UISounds/', 'System/Library/Audio/Plug-Ins/HAL/AirPlayHalogen.driver/',
+         'System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver/')
 SKIP_AUDIO = ('System/Library/Audio/UISounds/nano/',)
 KEEP_LANG = ('en', 'Base', 'English', 'en_US', 'en_GB')
 

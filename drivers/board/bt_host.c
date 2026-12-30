@@ -75,7 +75,17 @@ trace_sysctl SYSCTL_HANDLER_ARGS
 	}
 	return error;
 }
+static int bt_state;
 SYSCTL_DECL(_kern_hakios);
+SYSCTL_INT(_kern_hakios, OID_AUTO, bt_state, CTLFLAG_RD | CTLFLAG_LOCKED, &bt_state, 0,
+    "the Bluetooth controller: 0 none, 1 coming up, 2 Darwin's, 3 identified only, -1 failed");
+
+void
+board_bt_set_state(int state)
+{
+	bt_state = state;
+}
+
 SYSCTL_PROC(_kern_hakios, OID_AUTO, bt_trace, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, trace_sysctl, "I",
     "Bluetooth: the next N packets between bluetoothd and the controller said in the log (advertising reports left out)");
 
@@ -873,6 +883,7 @@ board_bt_start(const struct board_bt_controller *given)
 		return ENOMEM;
 	}
 	thread_deallocate(thread);
+	bt_state = 2;
 	say("bt: %s is Darwin's: service \"bluetooth\", /dev/btwake, the Skywalk pipe and com.apple.uart.sk.bluetooth made "
 	    "(bt_quirks=%#x)\n", controller->name, quirks);
 	return 0;

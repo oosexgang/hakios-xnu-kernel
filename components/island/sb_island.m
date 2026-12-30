@@ -72,10 +72,10 @@ replace(Class cls, SEL sel, IMP mine, IMP *orig)
 
 /* ---- settings (as the tweak's) ----------------------------------------------------------------------------------- */
 
-static CGFloat island_x = 0, island_y = -2.0, island_scale = 1.0; /* 2026-12-26: -2.0 pt (moved down 1.0 pt from -3.0) */
+static CGFloat island_x = 0, island_y = -4.5, island_scale = 1.0; /* 2026-12-31: -4.5 pt (raised 2.5 pt for shennong) */
 static CGFloat island_red = 0, island_green = 0, island_blue = 0, island_alpha = 1;
 static BOOL island_line_hidden = YES, island_curtain_hidden = NO;
-static CGFloat pill_width = 125.5, pill_height = 37.5, pill_y = 8.5; /* 2026-12-26: 8.5 pt (moved down 1.0 pt from 7.5) */
+static CGFloat pill_width = 125.5, pill_height = 37.5, pill_y = 6.0; /* 2026-12-31: 6.0 pt (raised 2.5 pt for shennong) */
 static BOOL pill_hidden = NO, pill_fixed = NO;
 static BOOL island_in_captures = NO;
 static UIView *pill_view;

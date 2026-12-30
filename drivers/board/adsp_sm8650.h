@@ -23,6 +23,7 @@ void hakios_adsp_sm8650_init(void);
 void hakios_adsp_sm8650_stop(void);
 void hakios_adsp_sm8650_quiesce(void);
 
+const uint8_t *hakios_tar_image_file(const char *name, uint64_t *size);
 const uint8_t *hakios_adsp_sm8650_fw_file(const char *name, uint64_t *size);
 void hakios_adsp_sm8650_fw_free(const uint8_t *data, uint64_t size);
 
@@ -35,6 +36,7 @@ bool hakios_adsp_sm8650_gpr(uint32_t to_port, uint32_t token, uint32_t opcode,
 void hakios_adsp_sm8650_gpr_events(sm8650_gpr_events_t handler);
 void hakios_adsp_sm8650_gpr_port(uint32_t port);
 
+bool hakios_adsp_sm8650_fastrpc_open(void);
 bool hakios_adsp_sm8650_fastrpc(uint32_t domain, uint32_t handle, uint32_t scalars,
     uint64_t address, uint64_t size, uint32_t ms, int32_t *retval);
 int hakios_adsp_sm8650_fastrpc_send(int32_t pid, int32_t tid, uint64_t context, uint32_t handle,

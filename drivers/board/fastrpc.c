@@ -44,6 +44,8 @@
 #include <sys/systm.h>
 #include <sys/board/audio.h>
 #include <sys/board/motion.h>
+#include "board.h"
+#include "adsp_sm8650.h"
 #include <vm/vm_kern.h>
 #include <vm/vm_kern_xnu.h>
 
@@ -152,6 +154,51 @@ put(struct block *b, uint32_t offset, uint32_t value)
 #define SMMU_FSR_ALL            0xc00001fe
 #define PTE                     (3ull | 1ull << 6 | 2ull << 8 | 1ull << 10 | 1ull << 11)       /* as board/sound.c's */
 
+
+static bool
+frpc_is_sm8650(void)
+{
+	return hakios_board_has(HAKIOS_HAS_ADSP_SM8650);
+}
+
+static uint32_t
+frpc_stream(void)
+{
+	return frpc_is_sm8650() ? 0x1004u : 0x1803u;
+}
+
+static uint32_t
+frpc_stream_mask(void)
+{
+	return frpc_is_sm8650() ? 0x80u : 0u;
+}
+
+static uint64_t
+frpc_stream_bits(void)
+{
+	return (uint64_t)(frpc_stream() & 0xfu) << 32;
+}
+
+static bool
+frpc_open(void)
+{
+	return frpc_is_sm8650() ? hakios_adsp_sm8650_fastrpc_open() : hakios_adsp_fastrpc_open();
+}
+
+static const uint8_t *
+frpc_fw_file(const char *name, uint64_t *size)
+{
+	return frpc_is_sm8650() ? hakios_tar_image_file(name, size) : hakios_adsp_fw_file(name, size);
+}
+
+static void
+frpc_fw_free(const uint8_t *data, uint64_t size)
+{
+	if (!frpc_is_sm8650()) {
+		frpc_fw_free(data, size);
+	}
+}
+
 #define FRPC_STREAM             0x1803
 #define FRPC_STREAM_BITS        (3ull << 32)    /* the stream's low bits (0x1803 & 0xf), where the DSP takes them from */
 #define FRPC_ADDRESSES          0x40000000ull   /* where our memory is in the stream's space */
@@ -190,9 +237,9 @@ space_find(void)
 
 		if (smr >> 31) {
 			used[s2cr & 0xff] = true;
-			if (((stream ^ FRPC_STREAM) & ~mask) == 0) {
+			if (((stream ^ frpc_stream()) & ~mask & ~frpc_stream_mask()) == 0) {
 				tell("fastrpc: match register %u covers stream %#x already (stream %#x mask %#x, s2cr %#x): it is "
-				    "somebody's, and is left alone\n", n, FRPC_STREAM, stream, mask, s2cr);
+				    "somebody's, and is left alone\n", n, frpc_stream(), stream, mask, s2cr);
 				return false;
 			}
 		} else if (space.match == ~0u) {
@@ -269,15 +316,15 @@ space_on(void)
 	put(&apps_smmu_context, SMMU_CB_SCTLR, SMMU_SCTLR_ON);
 	space.on = true;
 	put(&apps_smmu, s2cr, space.context);
-	put(&apps_smmu, smr, 1u << 31 | FRPC_STREAM);
-	if (get(&apps_smmu, smr) != (1u << 31 | FRPC_STREAM) || (get(&apps_smmu, s2cr) & 0x300ff) != space.context ||
+	put(&apps_smmu, smr, 1u << 31 | (frpc_stream_mask() << 16) | frpc_stream());
+	if (get(&apps_smmu, smr) != (1u << 31 | (frpc_stream_mask() << 16) | frpc_stream()) || (get(&apps_smmu, s2cr) & 0x300ff) != space.context ||
 	    !(get(&apps_smmu_context, SMMU_CB_SCTLR) & 1)) {
-		tell("fastrpc: THE SMMU DID NOT TAKE WHAT WAS WRITTEN: stream %#x is not going through context %u\n", FRPC_STREAM,
+		tell("fastrpc: THE SMMU DID NOT TAKE WHAT WAS WRITTEN: stream %#x is not going through context %u\n", frpc_stream(),
 		    space.context);
 		return false;
 	}
 	tell("fastrpc: stream %#x goes through context %u of the SMMU (match register %u): %u KB of ours at %#llx for the DSP\n",
-	    FRPC_STREAM, space.context, space.match, POOL_PAGES * 4, FRPC_ADDRESSES);
+	    frpc_stream(), space.context, space.match, POOL_PAGES * 4, FRPC_ADDRESSES);
 	return true;
 }
 
@@ -316,7 +363,7 @@ space_off(void)
 static uint64_t
 dsp_address(vm_offset_t at)
 {
-	return FRPC_STREAM_BITS | (FRPC_ADDRESSES + (at - pool));
+	return frpc_stream_bits() | (FRPC_ADDRESSES + (at - pool));
 }
 
 static void
@@ -448,12 +495,12 @@ frpc_call(uint32_t handle, uint32_t scalars, struct frpc_arg *args, bool kernel,
 		.scalars = scalars, .address = dsp_address(pool), .size = (at + 4095) & ~(size_t)4095,
 	};
 	frpc.calls++;
-	error = hakios_adsp_fastrpc_send(&message, sizeof(message));
+	error = frpc_is_sm8650() ? hakios_adsp_sm8650_fastrpc_send(message.process, message.thread, message.context, message.handle, message.scalars, message.address, message.size) : hakios_adsp_fastrpc_send(&message, sizeof(message));
 	if (error != 0) {
 		return error;
 	}
 	while (!frpc.answered) {
-		if (!frpc.wanted || !hakios_adsp_fastrpc_open()) {
+		if (!frpc.wanted || !frpc_open()) {
 			return ECANCELED;
 		}
 		sleep_ms(1);
@@ -476,12 +523,87 @@ frpc_call(uint32_t handle, uint32_t scalars, struct frpc_arg *args, bool kernel,
 static char *manifest;                  /* /fw/sensors/manifest: a path a line, relative to /fw/sensors/ */
 static uint64_t manifest_size;
 
+#define RAM_FILES               256
+#define RAM_MAX_BYTES           65536u
+struct frpc_ram_file {
+	bool used;
+	char path[160];
+	uint8_t *data;
+	uint64_t size, cap;
+};
+static struct frpc_ram_file ram_files[RAM_FILES];
+static uint32_t ram_opens, ram_writes;
+
 static struct {
 	bool used, dir;
+	uint32_t ram_idx;               /* 0: read-only image file; 1..RAM_FILES: ram_files[ram_idx - 1] */
+	uint32_t ram_at;                /* a directory's cursor into ram_files[] after manifest */
 	const uint8_t *data;            /* a file's bytes, whole */
 	uint64_t size, at;              /* its size and our place in it; a directory's: the place in the manifest */
 	char path[160];                 /* a directory's, with its slash */
 } files[FILES];
+
+static int
+ram_find(const char *path)
+{
+	for (int i = 0; i < RAM_FILES; i++) {
+		if (ram_files[i].used && strcmp(ram_files[i].path, path) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+static int
+ram_create(const char *path, bool truncate)
+{
+	int i = ram_find(path);
+
+	if (i >= 0) {
+		if (truncate) {
+			ram_files[i].size = 0;
+		}
+		return i;
+	}
+	for (i = 0; i < RAM_FILES; i++) {
+		if (!ram_files[i].used) {
+			ram_files[i].used = true;
+			strlcpy(ram_files[i].path, path, sizeof(ram_files[i].path));
+			ram_files[i].data = NULL;
+			ram_files[i].size = 0;
+			ram_files[i].cap = 0;
+			return i;
+		}
+	}
+	return -1;
+}
+
+static bool
+ram_is_dir(const char *dir)
+{
+	size_t n = strlen(dir);
+
+	if (strncmp(dir, "mnt/vendor/persist/sensors/", MIN(n, 27u)) == 0 && n <= 44u) {
+		return true;
+	}
+	for (int i = 0; i < RAM_FILES; i++) {
+		if (ram_files[i].used && strncmp(ram_files[i].path, dir, n) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void
+ram_free_all(void)
+{
+	for (int i = 0; i < RAM_FILES; i++) {
+		if (ram_files[i].data != NULL) {
+			kfree_data(ram_files[i].data, ram_files[i].cap);
+		}
+		bzero(&ram_files[i], sizeof(ram_files[i]));
+	}
+}
 
 /* The DSP's path as ours: relative to /fw/sensors/, Android's names for the same places taken to one. */
 static bool
@@ -496,6 +618,8 @@ our_path(const char *theirs, char *ours, size_t room)
 		snprintf(ours, room, "mnt/vendor/%s", p);
 	} else if (strncmp(p, "system/vendor/", 14) == 0) {
 		snprintf(ours, room, "%s", p + 7);
+	} else if (strncmp(p, "odm/", 4) == 0) {
+		snprintf(ours, room, "vendor/%s", p + 4);
 	} else {
 		snprintf(ours, room, "%s", p);
 	}
@@ -519,7 +643,7 @@ file_bytes(const char *path, uint64_t *size)
 	char name[200];
 
 	snprintf(name, sizeof(name), "sensors/%s", path);
-	return hakios_adsp_fw_file(name, size);
+	return frpc_fw_file(name, size);
 }
 
 /* Whether a directory of that name (with its slash) has anything in the manifest. */
@@ -544,8 +668,8 @@ file_close(uint32_t fd)
 	if (fd >= FILES || !files[fd].used) {
 		return;
 	}
-	if (files[fd].data != NULL) {
-		hakios_adsp_fw_free(files[fd].data, files[fd].size);
+	if (files[fd].data != NULL && files[fd].ram_idx == 0) {
+		frpc_fw_free(files[fd].data, files[fd].size);
 	}
 	bzero(&files[fd], sizeof(files[fd]));
 }
@@ -634,13 +758,73 @@ apps_std(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 		if (fd >= FILES || !files[fd].used || files[fd].dir || out_length[0] < 8 || out_length[1] < size) {
 			return AEE_EBADPARM;
 		}
-		n = files[fd].at >= files[fd].size ? 0 : (uint32_t)MIN((uint64_t)size, files[fd].size - files[fd].at);
-		memcpy(out[1], files[fd].data + files[fd].at, n);
+		const uint8_t *src = files[fd].ram_idx != 0 ? ram_files[files[fd].ram_idx - 1].data : files[fd].data;
+		uint64_t fsz = files[fd].ram_idx != 0 ? ram_files[files[fd].ram_idx - 1].size : files[fd].size;
+		n = (src == NULL || files[fd].at >= fsz) ? 0 : (uint32_t)MIN((uint64_t)size, fsz - files[fd].at);
+		if (n != 0) {
+			memcpy(out[1], src + files[fd].at, n);
+		}
 		files[fd].at += n;
 		memcpy(out[0], &n, 4);
 		n = n < size;
 		memcpy(out[0] + 4, &n, 4);
 		reads++;
+		return 0;
+	}
+	case 5: {       /* fwrite: {fd, len} + bytes -> {written, eof} (SM8650 RAM-only persist registry) */
+		uint32_t len = in->n > 1 ? in->b[1].length : 0;
+		uint32_t written = 0, eof = 0;
+
+		fd = word(in, 0);
+		if (ram_writes < 8) {
+			tell("fastrpc: fwrite fd=%u in_n=%u b0=%u b1=%u out0=%u\n", fd, in->n,
+			    in->n > 0 ? in->b[0].length : 0, len, out_length[0]);
+		}
+		if (!frpc_is_sm8650() || fd >= FILES || !files[fd].used || files[fd].dir || files[fd].ram_idx == 0) {
+			return AEE_EUNSUPPORTED;
+		}
+		if (out_length[0] < 8) {
+			return AEE_EBADPARM;
+		}
+		struct frpc_ram_file *rf = &ram_files[files[fd].ram_idx - 1];
+		if (len != 0) {
+			uint64_t end = files[fd].at + len;
+			if (end > RAM_MAX_BYTES) {
+				eof = 1;
+				len = files[fd].at < RAM_MAX_BYTES ? (uint32_t)(RAM_MAX_BYTES - files[fd].at) : 0;
+				end = files[fd].at + len;
+			}
+			if (end > rf->cap) {
+				uint64_t ncap = MAX(4096u, rf->cap * 2u);
+				while (ncap < end) {
+					ncap *= 2u;
+				}
+				ncap = MIN(ncap, (uint64_t)RAM_MAX_BYTES);
+				uint8_t *nb = kalloc_data((size_t)ncap, Z_WAITOK | Z_ZERO);
+				if (nb == NULL) {
+					return AEE_ENOMEMORY;
+				}
+				if (rf->data != NULL) {
+					if (rf->size != 0) {
+						memcpy(nb, rf->data, (size_t)rf->size);
+					}
+					kfree_data(rf->data, (size_t)rf->cap);
+				}
+				rf->data = nb;
+				rf->cap = ncap;
+			}
+			if (len != 0) {
+				memcpy(rf->data + files[fd].at, in->b[1].data, len);
+				files[fd].at += len;
+				if (files[fd].at > rf->size) {
+					rf->size = files[fd].at;
+				}
+				written = len;
+			}
+		}
+		ram_writes++;
+		memcpy(out[0], &written, 4);
+		memcpy(out[0] + 4, &eof, 4);
 		return 0;
 	}
 	case 9: {       /* fseek: {fd, offset, whence} */
@@ -652,7 +836,8 @@ apps_std(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 		if (fd >= FILES || !files[fd].used || files[fd].dir) {
 			return AEE_EBADPARM;
 		}
-		to = (whence == 0 ? 0 : whence == 1 ? (int64_t)files[fd].at : (int64_t)files[fd].size) + offset;
+		uint64_t fsz = files[fd].ram_idx != 0 ? ram_files[files[fd].ram_idx - 1].size : files[fd].size;
+		to = (whence == 0 ? 0 : whence == 1 ? (int64_t)files[fd].at : (int64_t)fsz) + offset;
 		if (to < 0 || whence > 2) {
 			return AEE_EBADPARM;
 		}
@@ -668,6 +853,23 @@ apps_std(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 		}
 		opens++;
 		if (mode[0] == 'w' || mode[0] == 'a' || strchr(mode, '+') != NULL) {
+			if (frpc_is_sm8650() && our_path(theirs, ours, sizeof(ours)) &&
+			    strncmp(ours, "mnt/vendor/persist/sensors/", 27) == 0 && (slot = file_slot()) >= 0) {
+				int ri = ram_create(ours, mode[0] == 'w');
+				if (ri < 0) {
+					return AEE_ENOMEMORY;
+				}
+				bzero(&files[slot], sizeof(files[slot]));
+				files[slot].used = true;
+				files[slot].ram_idx = (uint32_t)(ri + 1);
+				files[slot].at = mode[0] == 'a' ? ram_files[ri].size : 0;
+				if (strnstr(ours, "fstempfile", sizeof(ours)) == NULL && ram_opens++ < 16) {
+					tell("fastrpc: RAM open \"%s\" (\"%s\") -> fd %d (slot %d)\n", theirs, mode, slot, ri);
+				}
+				fd = (uint32_t)slot;
+				memcpy(out[0], &fd, 4);
+				return 0;
+			}
 			refusals++;
 			tell("fastrpc: the DSP opens \"%s\" to write (\"%s\"): refused, files are read only here\n", theirs, mode);
 			return AEE_EUNSUPPORTED;
@@ -682,6 +884,18 @@ apps_std(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 		}
 		if (!our_path(theirs, ours, sizeof(ours)) || (slot = file_slot()) < 0) {
 			return AEE_EFAILED;
+		}
+		{
+			int ri = frpc_is_sm8650() ? ram_find(ours) : -1;
+			if (ri >= 0) {
+				bzero(&files[slot], sizeof(files[slot]));
+				files[slot].used = true;
+				files[slot].ram_idx = (uint32_t)(ri + 1);
+				files[slot].at = 0;
+				fd = (uint32_t)slot;
+				memcpy(out[0], &fd, 4);
+				return 0;
+			}
 		}
 		files[slot].data = file_bytes(ours, &files[slot].size);
 		if (files[slot].data == NULL) {
@@ -705,7 +919,7 @@ apps_std(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 		if (ours[0] != 0 && ours[strlen(ours) - 1] != '/') {
 			strlcat(ours, "/", sizeof(ours));
 		}
-		if (!is_dir(ours) || (slot = file_slot()) < 0) {
+		if ((!is_dir(ours) && !(frpc_is_sm8650() && ram_is_dir(ours))) || (slot = file_slot()) < 0) {
 			if (missing++ < 24) {
 				tell("fastrpc: the DSP opens the directory \"%s\": not here\n", theirs);
 			}
@@ -750,7 +964,26 @@ apps_std(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 			size_t k;
 
 			if (files[dir].at >= manifest_size) {
-				eof = 1;
+				bool got = false;
+				while (frpc_is_sm8650() && files[dir].ram_at < RAM_FILES) {
+					struct frpc_ram_file *rf = &ram_files[files[dir].ram_at++];
+					if (!rf->used || strlen(rf->path) <= n || strncmp(rf->path, files[dir].path, n) != 0) {
+						continue;
+					}
+					const char *sl = strchr(rf->path + n, '/');
+					size_t rk = sl != NULL ? (size_t)(sl - (rf->path + n)) : strlen(rf->path + n);
+					if (rk == 0 || rk >= sizeof(name)) {
+						continue;
+					}
+					memcpy(name, rf->path + n, rk);
+					name[rk] = 0;
+					memcpy(out[0] + 4, name, rk + 1);
+					got = true;
+					break;
+				}
+				if (!got) {
+					eof = 1;
+				}
 				break;
 			}
 			end = memchr(line, '\n', (size_t)(manifest_size - files[dir].at));
@@ -801,12 +1034,16 @@ apps_std(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 			return AEE_EFAILED;
 		}
 		bzero(out[0], 96);
-		if ((data = file_bytes(ours, &size)) != NULL) {
-			hakios_adsp_fw_free(data, size);
+		int ri = frpc_is_sm8650() ? ram_find(ours) : -1;
+		if (ri >= 0) {
+			size = ram_files[ri].size;
+			mode_bits = 0100644;
+		} else if ((data = file_bytes(ours, &size)) != NULL) {
+			frpc_fw_free(data, size);
 			mode_bits = 0100444;
 		} else {
 			strlcat(ours, "/", sizeof(ours));
-			if (!is_dir(ours)) {
+			if (!is_dir(ours) && !(frpc_is_sm8650() && ram_is_dir(ours))) {
 				if (missing++ < 24) {
 					tell("fastrpc: the DSP asks after \"%s\": not here\n", theirs);
 				}
@@ -822,7 +1059,8 @@ apps_std(uint32_t method, const struct buffers *in, uint8_t **out, const uint32_
 	}
 	default:
 		if (refusals++ < 16) {
-			tell("fastrpc: the DSP asks apps_std for method %u: not served\n", method);
+			tell("fastrpc: the DSP asks apps_std for method %u (in_n=%u b0=%u b1=%u out0=%u): not served\n", method, in->n,
+			    in->n > 0 ? in->b[0].length : 0, in->n > 1 ? in->b[1].length : 0, out_length[0]);
 		}
 		return AEE_EUNSUPPORTED;
 	}
@@ -958,6 +1196,8 @@ out_sizes(uint32_t handle, uint32_t method, const struct buffers *in, uint32_t c
 	} else if (handle == 1 && method == 4 && count == 2) {  /* fread: {read, eof}, the bytes */
 		sizes[0] = 8;
 		sizes[1] = word(in, 4);
+	} else if (handle == 1 && method == 5 && count == 1) {  /* fwrite: {written, eof} */
+		sizes[0] = 8;
 	} else if (handle == 1 && (method == 19) && count == 1) {
 		sizes[0] = 4;
 	} else if (handle == 1 && method == 26 && count == 1) {
@@ -989,14 +1229,14 @@ frpc_thread(__unused void *parameter, __unused wait_result_t result)
 	int error;
 	unsigned waited;
 
-	for (waited = 0; waited < 15000 && frpc.wanted && !hakios_adsp_fastrpc_open(); waited += 10) {
+	for (waited = 0; waited < 15000 && frpc.wanted && !frpc_open(); waited += 10) {
 		sleep_ms(10);
 	}
-	if (!hakios_adsp_fastrpc_open()) {
+	if (!frpc_open()) {
 		tell("fastrpc: the DSP's channel \"fastrpcglink-apps-dsp\" is not open: the sensors' domain is not served\n");
 		goto out;
 	}
-	manifest = (char *)(uintptr_t)hakios_adsp_fw_file("sensors/manifest", &manifest_size);
+	manifest = (char *)(uintptr_t)frpc_fw_file("sensors/manifest", &manifest_size);
 	if (manifest == NULL) {
 		tell("fastrpc: no /fw/sensors/manifest in the image: the sensors' domain has no files to read\n");
 	}
@@ -1120,6 +1360,7 @@ out:
 	for (unsigned i = 0; i < FILES; i++) {
 		file_close(i);
 	}
+	ram_free_all();
 	for (unsigned i = 0; i < MAX_ARGS; i++) {
 		if (out[i] != NULL) {
 			kfree_data(out[i], 64 * 1024 + 264);

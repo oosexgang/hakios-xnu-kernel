@@ -355,6 +355,12 @@ SYSCTL_PROC(_hw_thermal, OID_AUTO, clear, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOC
 SYSCTL_PROC(_hw_thermal, OID_AUTO, critical, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &policy.critical, 0,
     sysctl_threshold, "I", "all the way at once, tenths of a degree");
 
+int32_t
+hakios_thermal_hottest(void)
+{
+	return hottest;
+}
+
 /* ---- start and end ------------------------------------------------------------------------------- */
 
 void

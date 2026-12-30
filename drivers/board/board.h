@@ -73,6 +73,7 @@ enum {
 	HAKIOS_HAS_WIFI_WCN7850 = 1u << 25,     /* WCN7850 Wi-Fi 7 over PCIe0/MHI/ath12k (board/wifi_wcn7850.c, wifi=1) */
 	HAKIOS_HAS_HAPTIC_HAP525 = 1u << 26,    /* PM8550B HAP525_HV LRA over SPMI (board/haptic_hap525.c, haptic=N) */
 	HAKIOS_HAS_ADSP_SM8650 = 1u << 27,      /* SM8650 ADSP + adsp_dtb + GPR + battmgr (board/adsp_sm8650.c) */
+	HAKIOS_HAS_BLUETOOTH_WCN7850 = 1u << 28, /* WCN7850 Bluetooth over QUP2 SE6 UART (board/bt_wcn7850.c, bt=1..4) */
 };
 
 /* how the panel's light is set (bsd/dev/board/backlight.c) */

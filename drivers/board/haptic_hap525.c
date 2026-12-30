@@ -83,6 +83,7 @@
 #include "kernel.h"
 #include "board.h"
 #include "log.h"
+#include "adsp_sm8650.h"
 
 extern void HakiosHapticsReady(void);             /* iokit/Kernel/BoardHaptics.cpp */
 extern void HakiosHapticsGone(void);
@@ -709,7 +710,7 @@ click_start(uint8_t amplitude)
 	uint8_t clear = 0x07;
 	uint32_t mv = click_mv * amplitude / 255 / 50 * 50;
 
-	mv = mv < 1000 ? 1000 : mv;
+	mv = mv < 650 ? 650 : mv;
 	if (!click_load() || !set_vmax(mv) || !put_n(&cfg, CFG_FAULT_CLR, &clear, 1) || !put_bits(&cfg, CFG_VSET_CFG, 0x03, 0) ||
 	    !put(&cfg, CFG_SPMI_PLAY, SPMI_PLAY_EN | SRC_PATTERN1)) {
 		return false;
@@ -758,6 +759,9 @@ fx_look(void)
 		snprintf(name, sizeof(name), "rtp%u.bin", fx_number[i]);
 		data = hakios_image_file("fw", name, &size, NULL);
 		if (data == NULL || size == 0) {
+			data = hakios_tar_image_file(name, &size);
+		}
+		if (data == NULL || size == 0) {
 			say("haptic: HyperOS's %s tap: no fw/%s (get-haptic.sh, then build-ios.sh): Android's click instead\n", fx_tier[i],
 			    name);
 		} else if (size > fifo_bytes) {
@@ -786,14 +790,40 @@ fx_for(uint32_t peak)
 }
 
 /* HyperOS's tap `i' into the FIFO and played, as richtap_load_prebake() and richtap_playback() do */
+static uint32_t
+fx_mv_for(int i, uint32_t peak)
+{
+	/* Quiet crisp ticks for light iOS waveforms (1200..2200 mV), firmer medium/heavy up to fx_mv. */
+	uint32_t lo = i == 0 ? 1200u : (i == 1 ? 2000u : 2800u);
+	uint32_t hi = i == 0 ? 2200u : (i == 1 ? 3200u : fx_mv);
+	uint32_t span_lo = i == 0 ? 256u : (i == 1 ? 2500u : 9000u);
+	uint32_t span_hi = i == 0 ? 2500u : (i == 1 ? 9000u : 24000u);
+	uint32_t mv;
+
+	if (hi > fx_mv) {
+		hi = fx_mv;
+	}
+	if (lo > hi) {
+		lo = hi;
+	}
+	if (peak <= span_lo) {
+		mv = lo;
+	} else if (peak >= span_hi) {
+		mv = hi;
+	} else {
+		mv = lo + (hi - lo) * (peak - span_lo) / (span_hi - span_lo);
+	}
+	return (mv / 50u) * 50u;
+}
+
 static bool
-fx_start(int i)
+fx_start(int i, uint32_t mv)
 {
 	uint8_t clear = 0x07, flush = 1, done = 0;
 	const uint8_t *d = fx_data[i];
 	uint32_t n = fx_size[i], at = 0;
 
-	if (!put_bits(&cfg, CFG_CAL_EN, 0x0c, 0) || !set_vmax(fx_mv)) {          /* the RC clock's calibration off */
+	if (!put_bits(&cfg, CFG_CAL_EN, 0x0c, 0) || !set_vmax(mv)) {             /* the RC clock's calibration off */
 		return false;
 	}
 	spin_us(100);
@@ -836,7 +866,7 @@ fx_once(int i, unsigned n)
 {
 	uint64_t began;
 
-	if (!healthy("before HyperOS's tap") || !fx_start(i)) {
+	if (!healthy("before HyperOS's tap") || !fx_start(i, fx_mv)) {
 		return false;
 	}
 	began = now_us();
@@ -960,7 +990,7 @@ static const struct cdevsw haptic_cdevsw = {
 static uint8_t
 amplitude_for(uint32_t peak, uint8_t top)
 {
-	uint32_t low = top * 5u / 8, third = 32767 / 3;
+	uint32_t low = top / 5u, third = 32767 / 2;
 
 	return (uint8_t)(peak >= third ? top : low + (top - low) * peak / third);
 }
@@ -996,7 +1026,8 @@ serve(uint8_t top)
 			tap_fx = fx_for(peak);
 			plays++;
 			if (tap_fx >= 0 || click) {
-				if (tap_fx >= 0 ? !fx_start(tap_fx) : !click_start(amp ? amp : 1)) {
+				uint32_t play_mv = tap_fx >= 0 ? fx_mv_for(tap_fx, peak) : 0;
+				if (tap_fx >= 0 ? !fx_start(tap_fx, play_mv) : !click_start(amp ? amp : 1)) {
 					break;
 				}
 				tap_us = tap_fx >= 0 ? fx_size[tap_fx] * 1000ull / 24 + 1000 : CLICK_US;
@@ -1004,7 +1035,7 @@ serve(uint8_t top)
 				since = now;
 				if (plays <= TOLD_EVENTS && tap_fx >= 0) {
 					say("haptic: play %u: iOS's waveform peaks at %u of 32768: HyperOS's %s tap (rtp%u, %u ms) at %u mV\n", plays,
-					    peak, fx_tier[tap_fx], fx_number[tap_fx], fx_size[tap_fx] / 24, fx_mv);
+					    peak, fx_tier[tap_fx], fx_number[tap_fx], fx_size[tap_fx] / 24, play_mv);
 				} else if (plays <= TOLD_EVENTS) {
 					say("haptic: play %u: iOS's waveform peaks at %u of 32768: Android's click at %u mV\n", plays, peak,
 					    click_mv * amp / 255 / 50 * 50);
@@ -1176,6 +1207,9 @@ haptic_thread(__unused void *parameter, __unused wait_result_t result)
 		}
 		show_registers();
 	} else if (level == 4) {
+		if (fx) {
+			fx_look();
+		}
 		serve((uint8_t)amp);
 	}
 out:

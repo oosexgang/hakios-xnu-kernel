@@ -98,6 +98,8 @@
 #include <sys/board/input.h>
 #include "kernel.h"
 #include "board.h"
+#include <sys/board/motion.h>
+#include <sys/board/qrtr.h>
 #include "adsp_sm8650.h"
 
 /* Stage 3C-1 stubs; sound/mic hooks are wired in Stage 3C-2. */
@@ -110,11 +112,17 @@ extern void hakios_speaker_cs35l43_quiesce(void);
 #define shennong_sound_dsp_gone hakios_sound_sm8650_dsp_gone
 static inline void shennong_mic_dsp_up(void) {}
 static inline void shennong_mic_dsp_down(void) {}
-static inline void shennong_sensors_dsp_up(void) {}
-static inline void shennong_sensors_dsp_down(void) {}
-static inline void shennong_snsrpc_dsp_up(void) {}
-static inline void shennong_snsrpc_dsp_down(void) {}
-static inline void shennong_snsrpc_wait(void) {}
+static void sm8650_ssc_up(void);
+static void sm8650_qport_notify(bool arrived, uint32_t service, uint32_t instance, uint32_t node, uint32_t port);
+static void sm8650_ssc_down(void);
+static inline void shennong_sensors_dsp_up(void) { sm8650_ssc_up(); }
+static inline void shennong_sensors_dsp_down(void) { sm8650_ssc_down(); }
+static void sm8650_snsrpc_up(void);
+static void sm8650_snsrpc_down(void);
+static void sm8650_snsrpc_wait(void);
+static inline void shennong_snsrpc_dsp_up(void) { sm8650_snsrpc_up(); }
+static inline void shennong_snsrpc_dsp_down(void) { sm8650_snsrpc_down(); }
+static inline void shennong_snsrpc_wait(void) { sm8650_snsrpc_wait(); }
 static inline void shennong_audiorpc_dsp_down(void) {}
 static inline void redwood_sound_dsp_up(void) {}
 static inline void redwood_sound_dsp_down(void) {}
@@ -1159,6 +1167,12 @@ tar_image_file(const char *name, uint64_t *size)
 		cur += step_bytes;
 	}
 	return NULL;
+}
+
+const uint8_t *
+hakios_tar_image_file(const char *name, uint64_t *size)
+{
+	return tar_image_file(name, size);
 }
 
 static const uint8_t *
@@ -2631,9 +2645,11 @@ qrtr_control(const struct qrtr_header *header, const struct qrtr_control *contro
 		}
 		printf("adsp: qrtr: a service: %u (%#x), version %u, instance %u, at node %u port %u\n", control->words[0],
 		    control->words[0], control->words[1] & 0xff, control->words[1] >> 8, control->words[2], control->words[3]);
+		sm8650_qport_notify(true, control->words[0], control->words[1], control->words[2], control->words[3]);
 		break;
 	case QRTR_DEL_SERVER:
 		printf("adsp: qrtr: service %u at node %u port %u has gone\n", control->words[0], control->words[2], control->words[3]);
+		sm8650_qport_notify(false, control->words[0], control->words[1], control->words[2], control->words[3]);
 		for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
 			if (qrtr_servers[i].there && qrtr_servers[i].node == control->words[2] && qrtr_servers[i].port == control->words[3]) {
 				qrtr_servers[i].there = false;
@@ -2763,6 +2779,158 @@ hakios_adsp_sm8650_qrtr_send(uint32_t from_port, uint32_t to_node, uint32_t to_p
 		return ENOTCONN;
 	}
 	return qrtr_out_packet(QRTR_DATA, from_port, to_node, to_port, data, length);
+}
+
+/* Thin hakios_qrtr_ops adapter over SM8650's QRTR ports so board/ssc.c (QMI 400) runs directly on ADSP. */
+struct hakios_qrtr_port {
+	uint32_t port;
+	hakios_qrtr_receive_t receive;
+	hakios_qrtr_server_t server;
+	void *context;
+	uint32_t want_service, want_version, want_instance;
+	bool used, looking;
+};
+static struct hakios_qrtr_port sm8650_qports[4];
+static uint32_t sm8650_qnext = 0x4100;
+
+static void
+sm8650_qport_rx(uint32_t to_port, uint32_t from_node, uint32_t from_port, const uint8_t *data, uint32_t length)
+{
+	for (unsigned i = 0; i < 4; i++) {
+		if (sm8650_qports[i].used && sm8650_qports[i].port == to_port && sm8650_qports[i].receive != NULL) {
+			sm8650_qports[i].receive(sm8650_qports[i].context, from_node, from_port, data, length);
+			return;
+		}
+	}
+}
+
+static void
+sm8650_qport_notify(bool arrived, uint32_t service, uint32_t instance, uint32_t node, uint32_t port)
+{
+	for (unsigned i = 0; i < 4; i++) {
+		struct hakios_qrtr_port *qp = &sm8650_qports[i];
+		if (qp->used && qp->looking && qp->server != NULL && qp->want_service == service &&
+		    (qp->want_version == 0 || (instance & 0xff) == qp->want_version) &&
+		    (qp->want_instance == 0 || (instance >> 8) == qp->want_instance)) {
+			qp->server(qp->context, arrived, service, instance & 0xff, instance >> 8, node, port);
+		}
+	}
+}
+
+static struct hakios_qrtr_port *
+sm8650_qrtr_open_op(hakios_qrtr_receive_t receive, hakios_qrtr_server_t server, void *context)
+{
+	for (unsigned i = 0; i < 4; i++) {
+		if (!sm8650_qports[i].used) {
+			uint32_t p = sm8650_qnext++;
+			if (!hakios_adsp_sm8650_qrtr_port(p, sm8650_qport_rx)) {
+				return NULL;
+			}
+			bzero(&sm8650_qports[i], sizeof(sm8650_qports[i]));
+			sm8650_qports[i].used = true;
+			sm8650_qports[i].port = p;
+			sm8650_qports[i].receive = receive;
+			sm8650_qports[i].server = server;
+			sm8650_qports[i].context = context;
+			return &sm8650_qports[i];
+		}
+	}
+	return NULL;
+}
+
+static int
+sm8650_qrtr_send_op(struct hakios_qrtr_port *port, uint32_t node, uint32_t to_port, const void *data, size_t length)
+{
+	if (port == NULL || !port->used || length > 8192) {
+		return EINVAL;
+	}
+	return hakios_adsp_sm8650_qrtr_send(port->port, node, to_port, data, (uint32_t)length);
+}
+
+static int
+sm8650_qrtr_lookup_op(struct hakios_qrtr_port *port, uint32_t service, uint32_t version, uint32_t instance)
+{
+	if (port == NULL || !port->used) {
+		return EINVAL;
+	}
+	port->want_service = service;
+	port->want_version = version;
+	port->want_instance = instance;
+	port->looking = true;
+	for (unsigned i = 0; i < sizeof(qrtr_servers) / sizeof(qrtr_servers[0]); i++) {
+		if (qrtr_servers[i].there && qrtr_servers[i].service == service &&
+		    (version == 0 || (qrtr_servers[i].instance & 0xff) == version) &&
+		    (instance == 0 || (qrtr_servers[i].instance >> 8) == instance) && port->server != NULL) {
+			port->server(port->context, true, service, qrtr_servers[i].instance & 0xff,
+			    qrtr_servers[i].instance >> 8, qrtr_servers[i].node, qrtr_servers[i].port);
+		}
+	}
+	return 0;
+}
+
+static void
+sm8650_qrtr_close_op(struct hakios_qrtr_port *port)
+{
+	if (port == NULL || !port->used) {
+		return;
+	}
+	port->looking = false;
+	port->receive = NULL;
+	port->server = NULL;
+	(void)hakios_adsp_sm8650_qrtr_port(port->port, NULL);
+	port->used = false;
+}
+
+static const struct hakios_qrtr_ops sm8650_qrtr_ops = {
+	.open = sm8650_qrtr_open_op,
+	.send = sm8650_qrtr_send_op,
+	.lookup = sm8650_qrtr_lookup_op,
+	.close = sm8650_qrtr_close_op,
+};
+
+
+static void
+sm8650_snsrpc_answer(uint64_t context, int32_t retval)
+{
+	uint8_t msg[16];
+
+	bzero(msg, sizeof(msg));
+	memcpy(msg, &context, 8);
+	memcpy(msg + 8, &retval, 4);
+	hakios_fastrpc_input(msg, sizeof(msg));
+}
+
+static void
+sm8650_snsrpc_up(void)
+{
+	hakios_adsp_sm8650_fastrpc_answers(2, sm8650_snsrpc_answer);
+	hakios_fastrpc_dsp_up();
+}
+
+static void
+sm8650_snsrpc_down(void)
+{
+	hakios_fastrpc_dsp_down();
+}
+
+static void
+sm8650_snsrpc_wait(void)
+{
+	for (unsigned waited = 0; waited < 4000; waited += 100) {
+		sleep_ms(100);
+	}
+}
+
+static void
+sm8650_ssc_up(void)
+{
+	hakios_ssc_dsp_up(&sm8650_qrtr_ops);
+}
+
+static void
+sm8650_ssc_down(void)
+{
+	hakios_ssc_dsp_down();
 }
 
 /* ---- APR: the audio services' protocol, on the channel apr_audio_svc ------------------------------------- */
@@ -3001,6 +3169,12 @@ void
 hakios_adsp_sm8650_fastrpc_answers(uint32_t domain, sm8650_fastrpc_answer_t handler)
 {
 	fastrpc_answers[domain & 0xf] = handler;
+}
+
+bool
+hakios_adsp_sm8650_fastrpc_open(void)
+{
+	return glink.up && glink.channel[CHANNEL_FASTRPC].open;
 }
 
 int
@@ -4373,7 +4547,7 @@ hakios_adsp_sm8650_init(void)
 			printf("adsp: shennong: battmgr without adsp=1: steps 1..%u (up to GLINK) for the battery\n", last_step);
 		}
 	}
-	if (hakios_board_has(HAKIOS_HAS_ADSP_SM8650) && option("gyro")) {
+	if (hakios_board_has(HAKIOS_HAS_ADSP_SM8650) && (option("gyro") || option("sensors"))) {
 		shennong_sensors = true;
 		if (new_from == 0 && last_step == 0 && (!PE_parse_boot_argn("adsp", &on, sizeof(on)) || on != 1)) {
 			new_from = SHENNONG_STEPS + 1;

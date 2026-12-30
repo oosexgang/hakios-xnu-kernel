@@ -194,6 +194,8 @@ static thread_call_t    gSurfaceClearing;
 static uint32_t         gSurfacesGivenAgain;    /* for MiniIOSurfaceCost() */
 /* boot-arg surf_clear=0: kept memory is given out as it is (to see what the clearing costs; a surface is then not all zeroes) */
 static TUNABLE(uint32_t, gSurfaceClear, "surf_clear", 1);
+/* boot-arg surf_unlock_flush=1: clean and invalidate non-scanout pixels on write-unlock (userspace sys_dcache_flush is only a DSB on iOS 27) */
+static TUNABLE(uint32_t, gSurfaceUnlockFlush, "surf_unlock_flush", 0);
 
 /*
  * Zeroes the processor wrote are in its cache, dirty, until they are written back: the GPU then draws into the memory
@@ -3042,6 +3044,7 @@ IOReturn
 IOSurfaceRootUserClient::lockCommon(uint32_t sid, uint32_t options, user_addr_t seedOut, bool locking)
 {
 	struct minisurf_client_ref * ref;
+	MiniIOSurface * flushSurface = NULL;
 	uint32_t seed = 0;
 
 	IOLockLock(gSurfaceLock);
@@ -3065,10 +3068,23 @@ IOSurfaceRootUserClient::lockCommon(uint32_t sid, uint32_t options, user_addr_t 
 			if (s->snapshotLock != NULL) {
 				IOLockUnlock(s->snapshotLock);
 			}
+			if (!locking && gSurfaceUnlockFlush != 0 && s->client == NULL && !s->scanoutLowdma &&
+			    s->kpixels != NULL && s->info.allocSize != 0) {
+				flushSurface = s;
+				flushSurface->retain();
+			}
 		}
 		seed = sh->seed;
 	}
 	IOLockUnlock(gSurfaceLock);
+	if (flushSurface != NULL) {
+		static uint32_t saidUnlockFlush;
+		if (saidUnlockFlush == 0 && OSIncrementAtomic((volatile SInt32 *) &saidUnlockFlush) == 0) {
+			IOLog("MiniIOSurface: surf_unlock_flush=1 active (cleaning non-scanout surfaces on write-unlock)\n");
+		}
+		surfaceMemoryWriteBack(flushSurface->kpixels, (vm_size_t) flushSurface->info.allocSize);
+		flushSurface->release();
+	}
 	if (ref == NULL) {
 		return kIOReturnNotFound;
 	}
