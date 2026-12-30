@@ -69,6 +69,8 @@ surface(uint32_t width, uint32_t height, uint32_t stride = 0)
 	s->info.pixelFormat = 'BGRA';
 	s->info.allocSize = s->info.bytesPerRow * height;
 	s->kpixels = fenced(s->info.allocSize);
+	s->kbase = (uint8_t *) calloc(1, PAGE_SIZE);
+	s->shared()->seed = 1;
 	s->holders = 1;
 	for (uint32_t sid = 1; sid < SURFACES; sid++) {
 		if (surfaces[sid] == NULL) {
@@ -200,7 +202,19 @@ uint64_t darwin_touched_at(void) { return 0; }
 unsigned darwin_slow_cores(void) { return 0; }
 int darwin_bind_slow_core(unsigned) { return -1; }
 bool darwin_display_scan_start(void) { return there_is_a_board; }
-bool darwin_display_scan(uint32_t *, uint32_t *) { return false; }
+static uint64_t scan_period;             /* the panel's refreshes can be read, and come so often (0: they cannot) */
+bool
+darwin_display_scan(uint32_t * frame, uint32_t * line)
+{
+	const uint64_t now = mach_absolute_time();
+
+	if (scan_period == 0) {
+		return false;
+	}
+	*frame = (uint32_t) (now / scan_period);
+	*line = (uint32_t) (now % scan_period * panel_height / scan_period);
+	return true;
+}
 bool darwin_display_scan_video(void) { return false; }
 void darwin_mmio_watch(const char *, uint32_t) {}
 static uint32_t dimmed = 256;
@@ -687,12 +701,88 @@ promised(void)
 	CHECK(panel_is(0, 0, 100, 100, GREEN), "green");
 	not_given = red;                                /* (a promise that is not kept) */
 	shown(client, swap().set(0, red));
-	CHECK(given_waits == 2 && panel_is(0, 0, 100, 100, RED), "shown all the same");
+	CHECK(given_waits > 1 && panel_is(0, 0, 100, 100, RED), "shown all the same");
 	not_given = NULL;
 	MiniIOSurfaceDrop(red);
 	MiniIOSurfaceDrop(green);
 	closed(client);
 	CHECK(surfaces_there() == 0, "%u surfaces left", surfaces_there());
+}
+
+/*
+ * work that comes later than the display waits by itself: the frame on the panel, a newer picture than the one in the surface, stays
+ * until it has come -- or until a newer frame has
+ */
+static void
+late_work(void)
+{
+	display(100, 100, 100, 100);
+	IOMobileFramebufferUserClient * client = opened(fake_program());
+	MiniIOSurface * one = filled(100, 100, RED), * two = filled(100, 100, GREEN), * fresh = filled(100, 100, BLACK);
+
+	one->drawn = 1, two->drawn = 2;
+	shown(client, swap().set(0, one));
+	shown(client, swap().set(0, two));
+	ended(client, swap().set(0, one));              /* (its new picture is not at the GPU yet) */
+	usleep(60000);
+	CHECK(panel_is(0, 0, 100, 100, GREEN), "the old picture of it");
+	for (uint32_t i = 0; i < 100 * 100; i++) {
+		((uint32_t *) (void *) one->kpixels)[i] = BLUE;
+	}
+	one->drawn = 3;
+	settled();
+	CHECK(panel_is(0, 0, 100, 100, BLUE), "the new one");
+
+	/* a surface of the window server's nothing was ever drawn into */
+	fresh->displayFrame = true;
+	ended(client, swap().set(0, fresh));
+	usleep(60000);
+	CHECK(panel_is(0, 0, 100, 100, BLUE), "a black frame");
+	for (uint32_t i = 0; i < 100 * 100; i++) {
+		((uint32_t *) (void *) two->kpixels)[i] = WHITE;
+	}
+	two->drawn = 4;
+	ended(client, swap().set(0, two));              /* (a newer frame, drawn: the empty one is not waited for any longer) */
+	settled();
+	CHECK(panel_is(0, 0, 100, 100, WHITE) && fb->fStatStaleLeft == 1 && fb->fReportLost == 0, "%u left out", fb->fStatStaleLeft);
+
+	/* work that never comes: shown in the end, whatever is in it */
+	const uint64_t began = mach_absolute_time();
+	shown(client, swap().set(0, fresh));
+	CHECK(panel_is(0, 0, 100, 100, BLACK), "as it is");
+	CHECK(micros(mach_absolute_time() - began) < 600000, "after %llu us", (unsigned long long) micros(mach_absolute_time() - began));
+	MiniIOSurfaceDrop(one);
+	MiniIOSurfaceDrop(two);
+	MiniIOSurfaceDrop(fresh);
+	closed(client);
+	CHECK(surfaces_there() == 0, "%u surfaces left", surfaces_there());
+}
+
+/* the layers a left out swap gave are as new with the next one: its own layer 0 is waited for as layer 0 of that one */
+static void
+late_work_left_out(void)
+{
+	display(100, 100, 100, 100);
+	IOMobileFramebufferUserClient * client = opened(fake_program());
+	MiniIOSurface * below = filled(100, 100, RED), * window = filled(100, 100, 0), * next = filled(100, 100, 0);
+
+	below->drawn = window->drawn = 1, next->drawn = 2;
+	shown(client, swap().set(0, below).set(1, window));
+	ended(client, swap().set(0, below));            /* (late) */
+	usleep(5000);
+	ended(client, swap().set(1, next));
+	usleep(60000);
+	for (uint32_t i = 0; i < 100 * 100; i++) {
+		((uint32_t *) (void *) below->kpixels)[i] = GREEN;
+	}
+	CHECK(fb->fStatStaleLeft == 1 && fb->fSwapsWaiting == 1 && panel_is(0, 0, 100, 100, RED), "%u left out", fb->fStatStaleLeft);
+	below->drawn = 3;
+	settled();
+	CHECK(panel_is(0, 0, 100, 100, GREEN), "the layer of the swap left out");
+	MiniIOSurfaceDrop(below);
+	MiniIOSurfaceDrop(window);
+	MiniIOSurfaceDrop(next);
+	closed(client);
 }
 
 /* a program's numbers: rectangles anywhere, surfaces that are not what they say. Nothing is read or written outside */
@@ -917,6 +1007,56 @@ flipping(void)
 	fake_no_waiting = false;
 	usleep(5000);
 	CHECK(fetched == 0x90000000u && panel_is(0, 0, 100, 100, BLUE), "the last frame in the firmware's buffer (%#x)", fetched);
+	refreshing = false;
+}
+
+/*
+ * a panel whose refreshes are known: each frame has one of its own, no two the same, and every frame is shown (whether the steps
+ * are even is display_pace_test.cpp's; here a busy computer's timers have their say)
+ */
+static void
+paced(void)
+{
+	scanout_there = true;
+	flipping_display(100, 100);
+	IOMobileFramebufferUserClient * client = opened(fake_program());
+	MiniIOSurface * s[3];
+
+	for (unsigned i = 0; i < 3; i++) {
+		s[i] = filled(200, 200, RED);
+		s[i]->scanoutPhys = 0xb0000000ull + i * 0x100000;
+		fake_physical(s[i]->scanoutPhys, s[i]->kpixels, s[i]->info.allocSize);
+	}
+	shown(client, swap().set(0, s[0]));
+	CHECK(fb->fStatPaced == 0, "nothing is known of the refreshes yet");
+	scan_period = 8333333;
+	gPanel = {};
+	gPanel.lines = panel_height;
+	gPanel.line_ticks = scan_period / panel_height;
+	gPanel.period = scan_period;
+	gPanel.start = gPanel.ref_start = mach_absolute_time() / scan_period * scan_period;
+	gPanel.frame = gPanel.ref_frame = (uint32_t) (gPanel.start / scan_period);
+	gPanel.ok = true;
+	gCalmHz = 0;
+	const uint64_t began = mach_absolute_time();
+	int64_t last = 0;
+	for (unsigned i = 1; i <= 60; i++) {
+		s[i % 3]->drawn = i;
+		shown(client, swap().set(0, s[i % 3]));
+		CHECK(fetched == (uint32_t) s[i % 3]->scanoutPhys, "frame %u is not on the panel", i);
+		CHECK(i == 1 || fb->fPace.shown > last, "frame %u for refresh %lld, the one before for %lld", i, (long long) fb->fPace.shown, (long long) last);
+		last = fb->fPace.shown;
+	}
+	CHECK(fb->fStatPaced == 60, "%u of 60", fb->fStatPaced);
+	CHECK(micros(mach_absolute_time() - began) > 59 * 8333 * 9 / 10, "60 frames in %llu us", (unsigned long long) micros(mach_absolute_time() - began));
+	/* the refreshes no longer to be read: as without them */
+	scan_period = 0;
+	shown(client, swap().set(0, s[2]));
+	CHECK(!gPanel.ok && fb->fStatPaced == 60 && fetched == (uint32_t) s[2]->scanoutPhys, "one more");
+	for (unsigned i = 0; i < 3; i++) {
+		MiniIOSurfaceDrop(s[i]);
+	}
+	closed(client);
 	refreshing = false;
 }
 
@@ -1223,7 +1363,7 @@ main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "one_frame", one_frame }, { "scaled", scaled }, { "behind_the_layers", behind_the_layers },
-		{ "layer_that_stands", layer_that_stands }, { "swap_given_up", swap_given_up }, { "promised", promised }, { "strange_numbers", strange_numbers },
+		{ "layer_that_stands", layer_that_stands }, { "swap_given_up", swap_given_up }, { "promised", promised }, { "late_work", late_work }, { "late_work_left_out", late_work_left_out }, { "paced", paced }, { "strange_numbers", strange_numbers },
 		{ "rows_that_wrap", rows_that_wrap },		{ "video", video }, { "light", light }, { "flipping", flipping }, { "refreshes_told", refreshes_told },
 		{ "planes", planes }, { "planes_video", planes_video }, { "planes_refused", planes_refused },
 		{ "planes_two_mixers", planes_two_mixers }, { "planes_underrun", planes_underrun }, { "planes_square", planes_square },

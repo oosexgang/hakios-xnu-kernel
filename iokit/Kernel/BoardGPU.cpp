@@ -297,6 +297,7 @@ DarwinGPUUserClient::kept(unsigned place)
  * committed its frame, and the frame's commands are recorded by a thread of the engine's beside it: it waited for that thread
  * at each commit, 2 ms of a frame of 14 (POCO X5 Pro, Control Center opening), so that the swap would find the frame's
  * submission here. Now the swap waits, which has the frame before on the panel meanwhile, and the window server goes on.
+ * Also of a frame's surface that has not been shown yet: there is nothing in it, and shown before its work it was a black one.
  */
 IOReturn
 DarwinGPUUserClient::promise(struct darwin_promise * request)
@@ -321,7 +322,7 @@ DarwinGPUUserClient::promise(struct darwin_promise * request)
 	while (place < GPU_PROMISES && fPromised[place] != NULL) {
 		place++;
 	}
-	if (place < GPU_PROMISES && s->everShown && !fClosed) {
+	if (place < GPU_PROMISES && (s->everShown || s->displayFrame) && !fClosed) {
 		fPromised[place] = s;
 		s->promised++;
 		s = NULL;

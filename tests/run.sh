@@ -234,6 +234,9 @@ iokit_test() {
 for test in iosurface_test hid_resource_test ioreport_test framebuffer_test board_gpu_test; do
 	job "$test (host${CXX_SANITIZE[0]:+, sanitizers})" iokit_test $test
 done
+# ... which refresh each frame is for, numbers alone (iokit/Kernel/DisplayPace.h)
+job "display_pace_test (host${CXX_SANITIZE[0]:+, sanitizers})" scenario_test "" display_pace_test "$CXX" -std=gnu++17 -Wall -Wextra \
+	-I"$WORK/kernel/iokit/Kernel" "${CXX_SANITIZE[@]}" "$HERE/display_pace_test.cpp"
 # ... and the GPU's clients of the GSI, with the kernel's side of the Mali under them (bsd/dev/gsi/gsi_mali.c)
 gsi_gpu_test() {
 	local flags=(-DDARWIN_GSI=1 -DKERNEL "${DRIVER_FLAGS[@]}")

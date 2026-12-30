@@ -764,6 +764,13 @@ void gpu_cb_commit(gpu_cb *cb, void (*callback)(gpu_cb *cb, void *context), void
  */
 int gpu_cb_commit_ahead(gpu_cb *cb, void (*callback)(gpu_cb *cb, void *context), void *context,
 				    const uint32_t *surfaces, unsigned count);
+/*
+ * ... and for a buffer whose commit is held back, for an event of another program's, and comes later: the display is told now that
+ * drawing into the COUNT surfaces is on its way (how many of them it was told of, the first ones), and gpu_cb_work_given once the
+ * commit has reached the kernel or never will.
+ */
+unsigned gpu_cb_work_promised(gpu_cb *cb, const uint32_t *surfaces, unsigned count);
+void gpu_cb_work_given(gpu_cb *cb, const uint32_t *surfaces, unsigned count);
 void gpu_cb_wait(gpu_cb *cb);
 /* until the commit has reached the kernel (Metal's waitUntilScheduled): with deferred recording gpu_cb_commit
  * only posts it to the queue's recording thread, and the GPU has nothing of it when that call returns */

@@ -384,6 +384,31 @@ TEST(c_api_a_frame_for_the_display_is_promised_and_kept) {
     gpu_close(d);
 }
 
+// ... and of one that is held back before its commit: promised from then on, four at a time, and given once it is committed.
+TEST(c_api_a_held_frame_is_promised_until_it_is_given) {
+    gpu_device* d = gpu_open_fake();
+    gpu_queue* q = gpu_queue_new(d);
+    gpu_texture* t = gpu_texture_new_iosurface(d, GPU_FAKE_SURFACE, 0, 80, 16, 16, GPU_TEXTURE_USAGE_RENDER_TARGET);
+    CHECK(t != nullptr);
+    const uint32_t shown[2] = {GPU_FAKE_SURFACE, 1234};
+    for (int round = 0; round < 12; round++) {
+        gpu_cb* cb = gpu_cb_new(q);
+        struct gpu_render_pass green = passInto(t, 2, 1, {0.0, 1.0, 0.0, 1.0}, {0, 0, 0, 0});
+        CHECK_EQ(gpu_cb_clear(cb, &green), 0);
+        const unsigned promised = gpu_cb_work_promised(cb, shown, 2);
+        CHECK_EQ(promised, 1u);
+        gpu_cb_commit(cb, nullptr, nullptr);
+        gpu_cb_wait_scheduled(cb);
+        gpu_cb_work_given(cb, shown, promised);
+        gpu_cb_wait(cb);
+        CHECK(gpu_cb_status(cb) == GPU_COMPLETED);
+        gpu_cb_free(cb);
+    }
+    gpu_texture_free(t);
+    gpu_queue_free(q);
+    gpu_close(d);
+}
+
 // Each queue that records deferred has a thread of its own. A handler run on one of them, that records into another queue's
 // command buffer, is a caller like any: its work is posted there, behind what was posted before it.
 TEST(c_api_one_queues_thread_records_nothing_for_another) {

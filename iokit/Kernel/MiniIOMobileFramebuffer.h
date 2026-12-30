@@ -42,6 +42,7 @@ extern struct vc_info vinfo;            /* the boot framebuffer, as the text con
 #include "MiniDrivers.h"
 #include "MiniIOSurface.h"
 #include "DisplayPlanes.h"
+#include "DisplayPace.h"
 
 /* IOConnectCallMethod selectors of the framebuffer user client (Darwin 16.5) */
 enum {
@@ -89,6 +90,7 @@ enum {
 #define SWAP_GPU_MS             500                     /* a frame the GPU has not drawn by then is shown as it is */
 #define SWAP_GPU_LATEST_MS      10000                   /* the GSI: ... unless it is the latest: then by this (show()) */
 #define SWAP_NEW_MS             33                      /* ... and one not yet given to the GPU at all is waited for this long (show()) */
+#define SWAP_STALE_MS           250                     /* ... or this long, where nothing newer waits behind it: the frame on the panel is a newer one */
 #define SHOWN_SLOTS             8                       /* the surfaces whose last shown submission is kept (fShown) */
 #define SWAP_HELD_MS            700                     /* a swap that cannot be taken by then is not shown at all */
 
@@ -174,6 +176,7 @@ public:
 	IOLock *        fSwapLock;              /* around the next five */
 	uint8_t         fSwap[SWAP_QUEUE][SWAP_SIZE];   /* the swaps on their way to the panel (fb_queue), from fSwapFirst on */
 	MiniIOSurface * fSwapSurfaces[SWAP_QUEUE][SWAP_LAYERS]; /* ... their surfaces, held from SwapEnd on: their maker may let go of them */
+	uint64_t        fSwapAt[SWAP_QUEUE];            /* ... and when each was handed over */
 	uint32_t        fSwapFresh[SWAP_QUEUE];         /* ... and the layers each one gave anew (its own SWAP_LAYERS_SET) */
 	/*
 	 * The layers as they stand. A swap gives the layers it sets and takes away those it clears; the others stay as the
@@ -185,6 +188,7 @@ public:
 	MiniIOSurface * fLayerSurfaces[SWAP_LAYERS];    /* ... their surfaces, each held while its layer stands */
 	const void *    fLayerFrom[SWAP_LAYERS];        /* ... and the connection whose swap gave it */
 	uint32_t        fShowFresh;                     /* show(): the layers the swap being shown gave anew */
+	uint64_t        fShowAt;                        /* ... and when that was handed over */
 	unsigned        fSwapFirst, fSwapsWaiting;
 	/*
 	 * ... and not whenever the GPU happens to be done, but on a beat of the refresh rate
@@ -201,6 +205,10 @@ public:
 	 */
 	uint64_t        fBeat;                  /* the beat the last frame was shown on */
 	uint64_t        fReady;                 /* when the last frame was ready to be shown */
+	struct display_pace fPace;              /* which refresh each frame is for (fb_pace) */
+	uint64_t        fPaceReady;             /* when the GPU was done with the frame before */
+	uint32_t        fStatPaced;
+	uint64_t        fStatPaceWait;
 	uint64_t        fCalmShown;             /* when the last frame was let through with no finger on the screen (fb_calm_hz) */
 	uint32_t        fStatOnBeat;            /* frames that waited for a refresh, and for how long together */
 	uint64_t        fStatBeatWait;
@@ -220,6 +228,7 @@ public:
 		uint32_t sid, drawn;
 	}               fShown[SHOWN_SLOTS];    /* show(): the GPU submission each surface was last shown after */
 	unsigned        fShownNext;
+	uint32_t        fStatStaleLeft;         /* ... and left out, a newer one behind them */
 	uint32_t        fStatStale, fStatStaleShown; /* swaps of a surface not drawn again since shown; still not after SWAP_NEW_MS */
 	/* how the display is doing: frames and time spent drawing them here since fStatSince */
 	uint32_t        fStatFrames;
@@ -315,6 +324,10 @@ public:
 	static void dropLayers(MiniIOSurface ** before);
 	void layersOver(const void * from);
 	void show(const uint8_t * swap, MiniIOSurface ** surfaces);
+	bool newerWaits(void);
+	void leaveOut(void);
+	bool workGiven(MiniIOSurface * s, unsigned slot);
+	bool paceWait(uint32_t spacing, bool waited, uint64_t ready);
 	void presenter(void);
 	static void presenterMain(void * self, wait_result_t result);
 	void reportFrameTimes(void);

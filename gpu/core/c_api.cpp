@@ -2627,6 +2627,16 @@ int gpu_cb_commit_ahead(gpu_cb* cb, void (*callback)(gpu_cb*, void*), void* cont
     return 1;
 }
 
+unsigned gpu_cb_work_promised(gpu_cb* cb, const uint32_t* surfaces, unsigned count) {
+    unsigned n = 0;
+    while (n < count && cb->cb->gpu().promise(surfaces[n])) n++;
+    return n;
+}
+
+void gpu_cb_work_given(gpu_cb* cb, const uint32_t* surfaces, unsigned count) {
+    for (unsigned n = 0; n < count; n++) cb->cb->gpu().promiseKept(surfaces[n]);
+}
+
 void gpu_cb_wait(gpu_cb* cb) {
     syncOne(cb);
     cb->cb->waitUntilCompleted();
