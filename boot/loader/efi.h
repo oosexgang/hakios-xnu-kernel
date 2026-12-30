@@ -273,4 +273,29 @@ typedef struct efi_rng {
 } efi_rng;
 #define EFI_RNG_PROTOCOL_GUID    { 0x3152bca5, 0xeade, 0x433d, { 0x86, 0x2e, 0xc0, 0x1c, 0xdc, 0x29, 0x1f, 0x44 } }
 
+typedef struct {
+	uint64_t abs_min_x;
+	uint64_t abs_min_y;
+	uint64_t abs_min_z;
+	uint64_t abs_max_x;
+	uint64_t abs_max_y;
+	uint64_t abs_max_z;
+	uint32_t attributes;
+} efi_absolute_pointer_mode;
+
+typedef struct {
+	uint64_t current_x;
+	uint64_t current_y;
+	uint64_t current_z;
+	uint32_t active_buttons;
+} efi_absolute_pointer_state;
+
+typedef struct efi_absolute_pointer {
+	efi_status (EFIAPI *reset)(struct efi_absolute_pointer *self, uint8_t extended_verification);
+	efi_status (EFIAPI *get_state)(struct efi_absolute_pointer *self, efi_absolute_pointer_state *state);
+	void *wait_for_input;
+	efi_absolute_pointer_mode *mode;
+} efi_absolute_pointer;
+#define EFI_ABSOLUTE_POINTER_GUID { 0x8d59d32b, 0xc655, 0x4ae9, { 0x9b, 0x15, 0xf2, 0x59, 0x04, 0x99, 0x2a, 0x43 } }
+
 #endif /* XNULOADER_EFI_H */

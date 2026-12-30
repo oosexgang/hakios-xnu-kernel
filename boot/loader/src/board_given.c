@@ -167,11 +167,23 @@ platform_choose_early(uint64_t fb)
 			return;
 		}
 	}
-	if (uefi_fdt.found && (uefi_fdt.ufs != 0 ||
-	    (uefi_fdt.gic_dist != 0 && fb != platform_qemu_virt.fb_base))) {
+	if (uefi_fdt.found && (uefi_fdt.ufs != 0 || uefi_fdt.spmi_core != 0 || uefi_fdt.has_scmi ||
+	    uefi_fdt.cpufreq_epss != 0 ||
+	    (uefi_fdt.gic_dist != 0 && (uefi_fdt.gic_dist != 0x08000000ULL || fb != platform_qemu_virt.fb_base)))) {
 		uefi_fill_platform(&platform_uefi, &uefi_fdt, fb, uefi_fdt.has_charger);
 		uefi_board_text_len = uefi_synthesize_board_text(uefi_board_text, sizeof(uefi_board_text),
 		    &uefi_fdt, &platform_uefi);
+		PLAT = &platform_uefi;
+	} else if (!uefi_fdt.found && fb != 0 && fb != platform_qemu_virt.fb_base) {
+		memset(&platform_uefi, 0, sizeof(platform_uefi));
+		platform_uefi.name = "uefi-generic";
+		platform_uefi.cores = 1;
+		platform_uefi.fb_base = fb;
+		platform_uefi.io_base = 0x01000000ULL;
+		platform_uefi.io_size = 0x3f000000ULL;
+		platform_uefi.uefi_charger = uefi_fdt.has_charger;
+		uefi_board_text_len = uefi_synthesize_generic_text(uefi_board_text, sizeof(uefi_board_text),
+		    &platform_uefi, uefi_fdt.has_charger);
 		PLAT = &platform_uefi;
 	}
 }

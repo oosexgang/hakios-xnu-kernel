@@ -42,6 +42,7 @@ as when it was one file.
 | `src/return.c` | The reset, the way back from the kernel, the jump into it. |
 | `src/othercore.c` | The kernel on another core: the stub it starts in, its log read while it runs. |
 | `src/charger.c` | The battery, read through the firmware's charger protocols. |
+| `src/touch_uefi.c` | Universal UEFI pointer (`EFI_ABSOLUTE_POINTER_PROTOCOL`) fallback when no native DT touch driver answers. |
 | `src/ufs_survey.c` | `ufs=1`: what the phone's storage holds, read only. |
 | `src/block_page.h` | The page through which the kernel asks for the storage's blocks, as both sides lay it out. |
 | `src/ufs_block.c` | `ufs=2`: the kernel reads the phone's storage through the loader: the page's place, the controller, the firmware's tables. |

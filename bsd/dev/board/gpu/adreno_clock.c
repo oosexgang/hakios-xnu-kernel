@@ -98,14 +98,22 @@ get8(struct block *b, const char *name, uint32_t offset)
 bool
 adreno_step_fuses(void)
 {
-	uint32_t bin, gaming;
+	uint32_t bin, gaming = 0;
 
+	if (adreno_profile != NULL && adreno_profile->speed_fuse == 0) {
+		adreno_speed_bin = 0;
+		step_say("no GPU speed-bin fuse in board profile; assuming speed bin 0 (%s)\n",
+		    adreno_profile->model != NULL ? adreno_profile->model : "adreno");
+		return true;
+	}
 	announce("read the GPU's fuses in the error-corrected copy (0x784000), which Linux reads");
 	bin = get8(&adreno_qfprom, "speed bin, low", QFPROM_CORRECTED + QFPROM_GPU_SPEED_BIN);
 	bin |= get8(&adreno_qfprom, "speed bin, high", QFPROM_CORRECTED + QFPROM_GPU_SPEED_BIN + 1) << 8;
 	bin = bin >> 5 & 0xff;
 	adreno_speed_bin = bin;
-	gaming = get8(&adreno_qfprom, "gaming bin", QFPROM_CORRECTED + QFPROM_GPU_GAMING_BIN) >> 5 & 1;
+	if (adreno_profile == NULL || adreno_profile->gaming_fuse != 0) {
+		gaming = get8(&adreno_qfprom, "gaming bin", QFPROM_CORRECTED + QFPROM_GPU_GAMING_BIN) >> 5 & 1;
+	}
 	/* dt: qcom,gpu-models: some speed bins are sold under another name (gpu { } alt-model, alt-bins: on the first phone 0xac and 0xbe as the 643) */
 	step_say("speed bin %u: %s; gaming bin %u\n", bin,
 	    adreno_profile == NULL ? "unknown" :
@@ -391,11 +399,20 @@ adreno_measure(uint32_t select)
 static uint32_t
 measure_locked(uint32_t select)
 {
-	uint32_t gpu_mux = get(&adreno_gpucc, "debug mux", GPUCC_DEBUG_MUX), gpu_div = get(&adreno_gpucc, "debug divider", GPUCC_DEBUG_DIV);
-	uint32_t gpu_cbcr = get(&adreno_gpucc, "debug output", GPUCC_DEBUG_CBCR), mux = get(&adreno_gcc, "debug mux", GCC_DEBUG_MUX);
-	uint32_t div = get(&adreno_gcc, "debug divider", GCC_DEBUG_DIV), cbcr = get(&adreno_gcc, "debug input", GCC_DEBUG_CBCR);
-	uint32_t base = get(&adreno_gcc, "crystal/4", GCC_XO_DIV4_CBCR), control = get(&adreno_gcc, "measure control", GCC_MEASURE_CTL);
+	uint32_t gpu_mux, gpu_div, gpu_cbcr, mux, div, cbcr, base, control;
 	uint32_t brief, full;
+
+	if (adreno_profile != NULL && adreno_profile->gcc_debug_gpucc == 0) {
+		return MEASURE_FAILED;
+	}
+	gpu_mux = get(&adreno_gpucc, "debug mux", GPUCC_DEBUG_MUX);
+	gpu_div = get(&adreno_gpucc, "debug divider", GPUCC_DEBUG_DIV);
+	gpu_cbcr = get(&adreno_gpucc, "debug output", GPUCC_DEBUG_CBCR);
+	mux = get(&adreno_gcc, "debug mux", GCC_DEBUG_MUX);
+	div = get(&adreno_gcc, "debug divider", GCC_DEBUG_DIV);
+	cbcr = get(&adreno_gcc, "debug input", GCC_DEBUG_CBCR);
+	base = get(&adreno_gcc, "crystal/4", GCC_XO_DIV4_CBCR);
+	control = get(&adreno_gcc, "measure control", GCC_MEASURE_CTL);
 
 	put(&adreno_gpucc, "debug mux", GPUCC_DEBUG_MUX, (gpu_mux & ~0xffu) | select);
 	put(&adreno_gpucc, "debug divider", GPUCC_DEBUG_DIV, (gpu_div & ~0xfu) | 1);
@@ -437,6 +454,8 @@ adreno_measure_quietly(uint32_t select)
 	return hz;
 }
 
+static bool gpucc_running(uint32_t cbcr);
+
 /*
  * Measure the clocks step 5 has turned on. The crystal's comes first and aloud: its rate is known,
  * so it shows whether the counter can be believed; one that is off (the 3D core's) comes last.
@@ -454,6 +473,16 @@ measure_clocks(void)
 	};
 	uint32_t hz, ahb_hz = MEASURE_FAILED;
 
+	if (adreno_profile != NULL && adreno_profile->gcc_debug_gpucc == 0) {
+		sleep_us(10);
+		if (gpucc_running(GPUCC_CX_GMU_CBCR) && gpucc_running(GPUCC_HUB_AON_CBCR) &&
+		    gpucc_running(GPUCC_HUB_CX_INT_CBCR) && (rd(adreno_gpucc.base + GPUCC_AHB_CBCR) & CBCR_ENABLE)) {
+			step_say("no GCC GPUCC debug mux in board profile; CX GMU and hub clocks verified via CBCR\n");
+			return true;
+		}
+		step_say("GPU clocks did not settle without debug mux\n");
+		return false;
+	}
 	announce("measure the GPU block's clocks with the SoC's frequency counter (the debug registers of gcc and of "
 	    "gpucc)");
 	hz = adreno_measure(GPUCC_DEBUG_CXO);
@@ -512,6 +541,9 @@ adreno_cx_ready(void)
 		    cx_is_on() ? "on" : "off", gmu_clock);
 		return false;
 	}
+	if (adreno_profile != NULL && adreno_profile->gcc_debug_gpucc == 0) {
+		return (rd(adreno_gpucc.base + GPUCC_AHB_CBCR) & CBCR_ENABLE) != 0;
+	}
 	ahb_hz = adreno_measure_quietly(GPUCC_DEBUG_AHB);
 	if (ahb_hz == MEASURE_FAILED) {
 		step_say("the frequency counter did not finish (step 5 shows whether it works)\n");
@@ -569,6 +601,9 @@ gpucc_running(uint32_t cbcr)
 static bool
 ahb_running(void)
 {
+	if (adreno_profile != NULL && adreno_profile->gcc_debug_gpucc == 0) {
+		return (rd(adreno_gpucc.base + GPUCC_AHB_CBCR) & CBCR_ENABLE) != 0;
+	}
 	uint32_t hz = adreno_measure_quietly(GPUCC_DEBUG_AHB);
 
 	return hz != MEASURE_FAILED && hz >= 1000000;

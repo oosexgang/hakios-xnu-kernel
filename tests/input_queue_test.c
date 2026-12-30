@@ -24,6 +24,8 @@ void darwin_drivers_stop(void) { others_stopped++; }
  * PSCI reset -- neither of which is under test here) */
 void darwin_cpufreq_hint(void) { }
 void psci_system_reset(void) { }
+static uint8_t uefi_touch_page[0x1000] __attribute__((aligned(0x1000)));
+vm_offset_t ml_io_map(vm_offset_t phys __unused, vm_size_t size __unused) { return (vm_offset_t)uefi_touch_page; }
 void darwin_touch_post(uint32_t type, uint32_t finger, uint32_t x, uint32_t y);
 void darwin_input_init(void);
 
@@ -328,6 +330,53 @@ one_reader(void)
 	CHECK(fake_dev_open(NODE, FREAD) == 0, "after it, whoever opens it first");
 }
 
+static void
+uefi_touch_queue(void)
+{
+	struct darwin_touch got[4];
+	char args[96];
+	volatile struct loader_touch *lt = (volatile struct loader_touch *)(uefi_touch_page + 0x80);
+
+	memset(uefi_touch_page, 0, sizeof(uefi_touch_page));
+	lt->magic = LOADER_TOUCH_MAGIC;
+	lt->version = LOADER_TOUCH_VERSION;
+	lt->size = (uint32_t)sizeof(struct loader_touch);
+	lt->sequence = 2;
+	lt->active = 1;
+	snprintf(args, sizeof(args), "uefi_touch_shared_pa=%#llx", (unsigned long long)(uintptr_t)lt);
+	boot_args = args;
+
+	darwin_input_init();
+	CHECK(fake_dev_open(NODE, FREAD) == 0, "open /dev/darwin-touch");
+	WAIT_FOR(logged("UEFI AbsolutePointer cache"), 500);
+
+	lt->sequence = 3;
+	lt->down = 1;
+	lt->x = 12345;
+	lt->y = 54321;
+	lt->sequence = 4;
+	WAIT_FOR(take(got, 1) == 1, 500);
+	CHECK(got[0].type == DARWIN_TOUCH_DOWN && got[0].x == 12345 && got[0].y == 54321,
+	    "down event: type=%u x=%u y=%u", got[0].type, got[0].x, got[0].y);
+
+	lt->sequence = 5;
+	lt->x = 22222;
+	lt->y = 33333;
+	lt->sequence = 6;
+	WAIT_FOR(take(got, 1) == 1, 500);
+	CHECK(got[0].type == DARWIN_TOUCH_MOVE && got[0].x == 22222 && got[0].y == 33333,
+	    "move event: type=%u x=%u y=%u", got[0].type, got[0].x, got[0].y);
+
+	lt->sequence = 7;
+	lt->down = 0;
+	lt->sequence = 8;
+	WAIT_FOR(take(got, 1) == 1, 500);
+	CHECK(got[0].type == DARWIN_TOUCH_UP && got[0].x == 22222 && got[0].y == 33333,
+	    "up event: type=%u x=%u y=%u", got[0].type, got[0].x, got[0].y);
+
+	uefi_touch = NULL;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -339,6 +388,7 @@ main(int argc, char **argv)
 		{ "six_and_one_lifted", six_and_one_lifted }, { "finger_32_is_none", finger_32_is_none },
 		{ "fingers_before_the_start", fingers_before_the_start }, { "latency_lines_not_asked", latency_lines_not_asked },
 		{ "latency_lines_zero", latency_lines_zero }, { "only_root_writes", only_root_writes }, { "one_reader", one_reader },
+		{ "uefi_touch_queue", uefi_touch_queue },
 	};
 
 	if (argc < 2) {

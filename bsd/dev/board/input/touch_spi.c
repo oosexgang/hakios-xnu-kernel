@@ -733,7 +733,8 @@ darwin_touch_spi_init(void)
 		printf("touch: disabled: the SoC file does not say where the pins, the clock controller and RPMh are (pins { }, clocks { }, rpmh { })\n");
 		return;
 	}
-	if (WIRED->serial_engine == 0) {
+	if (WIRED->serial_engine == 0 || WIRED->data_in < 0 || WIRED->data_out < 0 || WIRED->clock < 0 ||
+	    WIRED->chip_select < 0 || WIRED->interrupt < 0) {
 		printf("touch: disabled: the board file does not say how the controller is wired (touch { })\n");
 		return;
 	}

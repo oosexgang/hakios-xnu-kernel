@@ -99,9 +99,10 @@ class Payload(unittest.TestCase):
             subprocess.run(['python3', str(ROOT / 'boot/loader/mkpayload.py'), '-o', 'p.bin', 'loader.efi=l', 'kernel=k',
                             '--cmdline', 'a=1 b'], cwd=work, check=True, capture_output=True)
             made = Path(work, 'p.bin').read_bytes()
-        mine = image.payload_pack([('loader.efi', LOADER), ('kernel', KERNEL), ('cmdline', b'a=1 b\0')])
+        mine = image.payload_pack([('loader.efi', LOADER), ('kernel', KERNEL), ('firmware', image.FIRMWARE), ('cmdline', b'a=1 b\0')])
         self.assertEqual(mine, made)
-        self.assertEqual(image.payload_entries(made), [('loader.efi', LOADER), ('kernel', KERNEL), ('cmdline', b'a=1 b\0')])
+        self.assertEqual(image.payload_entries(made), [('loader.efi', LOADER), ('kernel', KERNEL), ('firmware', image.FIRMWARE),
+                                                       ('cmdline', b'a=1 b\0')])
 
     def test_what_is_not_a_payload_is_said_to_be(self):
         with self.assertRaisesRegex(SystemExit, 'not a payload'):
@@ -118,7 +119,7 @@ class Build(Sandbox):
         said = self.build()
         payload = (self.out / 'zeta.payload').read_bytes()
         entries = image.payload_entries(payload)
-        self.assertEqual([name for name, _ in entries], ['loader.efi', 'kernel', 'cmdline'])
+        self.assertEqual([name for name, _ in entries], ['loader.efi', 'kernel', 'firmware', 'cmdline'])
         self.assertEqual(dict(entries)['kernel'], KERNEL)
         # the board's arguments and cpus=, then the defconfig's, each replacing one of the same name, as tools/bench
         self.assertEqual(dict(entries)['cmdline'], b'backlight=1 wifi=1 cpus=8 cam=0\0')
@@ -436,7 +437,7 @@ class Personalize(Sandbox):
         code, said = self.tool('personalize', str(self.out / 'zeta.payload'), '--identity', str(tree))
         self.assertEqual(code, 0, said)
         mine = image.payload_entries((self.out / 'zeta-mine.payload').read_bytes())
-        self.assertEqual([name for name, _ in mine], ['loader.efi', 'kernel', 'cmdline', 'identity'])
+        self.assertEqual([name for name, _ in mine], ['loader.efi', 'kernel', 'firmware', 'cmdline', 'identity'])
         blob = dict(mine)['identity']
         self.assertEqual((blob[:4], struct.unpack_from('<II', blob, 4)[1], blob[12:17]), (b'IDNT', len(blob), b't8030'))
         # once more: one identity, the newer

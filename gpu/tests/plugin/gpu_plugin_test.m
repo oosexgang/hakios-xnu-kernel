@@ -625,6 +625,22 @@ samplers(id<MTLDevice> device)
 	[sampler release];
 }
 
+unsigned hm_gmem_off(void);
+
+/*
+ * No refinement of tiled rendering is off unless it is asked for, in the window server as in any program: 128 was, there, and
+ * with it the barrier before a tile's framebuffer fetch (render_pass.m, hm_gmem_off). Read once a process: called first.
+ */
+static void
+tiles_as_they_should_be(void)
+{
+	char *own = strdup(getprogname());
+
+	setprogname("backboardd");
+	check("the window server draws in tiles with the barrier before a fetch", hm_gmem_off() == 0);
+	setprogname(own);                       /* (kept: getprogname() answers this pointer from here on) */
+}
+
 const char *hm_boot_arg_in(const char *args, const char *what);
 
 /* the kernel's line of arguments: an argument is a word of it, by either of its names */
@@ -1201,6 +1217,7 @@ stencil_resolves(id<MTLDevice> device, id<MTLCommandQueue> queue)
 int
 main(void)
 {
+	tiles_as_they_should_be();
 	@autoreleasepool {
 		const Class cls = objc_getClass("GpuDevice");
 

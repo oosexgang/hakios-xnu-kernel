@@ -6,9 +6,17 @@ Build the "XNUP" payload consumed by the boot shim and the XNU loader.
   entries: char name[16], u32 size, u32 reserved, data padded to 16 bytes
   end    : an entry whose name is empty
 
+A payload with a kernel also has an entry "firmware": which of the phone's own files the loader is to read from its
+partitions beside those the phone's device tree names, a pattern a line (FIRMWARE below; firmware=FILE replaces it).
+The files themselves are never in a payload.
+
 usage: mkpayload.py -o payload.bin name=file [name=file ...] [--cmdline "..."]
 """
 import argparse, struct
+
+# (the zap shader's name is in Android's GPU driver alone, by the GPU's model: no device tree says it, and without the file no
+# Adreno of these generations starts)
+FIRMWARE = b'a*_zap.*\n'
 
 ap = argparse.ArgumentParser()
 ap.add_argument('-o', '--output', required=True)
@@ -28,6 +36,9 @@ def add(name, data):
 for item in args.items:
     name, path = item.split('=', 1)
     add(name, open(path, 'rb').read())
+names = [item.split('=', 1)[0] for item in args.items]
+if 'kernel' in names and 'firmware' not in names:
+    add('firmware', FIRMWARE)
 if args.cmdline:
     add('cmdline', args.cmdline.encode() + b'\0')
 if args.physbase:

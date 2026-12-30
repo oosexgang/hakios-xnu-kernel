@@ -543,6 +543,33 @@ focaltech_phone(bool running)
 	gpio_set(PIN_RESET, false);             /* as power_on() leaves it: the chip held in reset */
 }
 
+/*
+ * A board without straps (a phone known by its device tree alone): whose chip it is, is asked: first a Goodix, which only
+ * reads, then a FocalTech. With straps they have said it, and nobody else is asked.
+ */
+static void
+no_straps_both_asked(void)
+{
+	static struct darwin_board plain;
+
+	focaltech_phone(true);
+	plain = *darwin_board();
+	plain.touch.vendor_pin[0] = plain.touch.vendor_pin[1] = -1;
+	found = &plain;
+	touch_chip = touch_chip_detect();
+	CHECK(touch_chip == TOUCH_GOODIX, "a Goodix first");
+	CHECK(chip_find() && touch_chip == TOUCH_FOCALTECH, "the FocalTech found after it: %s", log_text);
+	CHECK(ft.pram_writes == 0, "nothing written into a chip that runs: %u", ft.pram_writes);
+}
+
+static void
+straps_believed(void)
+{
+	focaltech_phone(true);
+	touch_chip = TOUCH_GOODIX;                      /* (what the straps are taken to have said) */
+	CHECK(!chip_find() && touch_chip == TOUCH_GOODIX, "no FocalTech asked for: %s", log_text);
+}
+
 /* a warm start: the application the last run sent still runs, and is found -- once the chip is out of reset */
 static void
 focaltech_already_running(void)
@@ -1080,7 +1107,8 @@ main(int argc, char **argv)
 		{ "lifted", lifted }, { "reset_lifts", reset_lifts }, { "reads_failing_lift", reads_failing_lift }, { "asks_to_be_reset_with_more_bits", asks_to_be_reset_with_more_bits },
 		{ "the_chips_description", the_chips_description }, { "coordinates_not_described", coordinates_not_described },
 		{ "descriptions_not_believed", descriptions_not_believed }, { "a_command", a_command },
-		{ "focaltech_already_running", focaltech_already_running }, { "focaltech_without_firmware", focaltech_without_firmware },
+		{ "focaltech_already_running", focaltech_already_running },
+		{ "no_straps_both_asked", no_straps_both_asked }, { "straps_believed", straps_believed }, { "focaltech_without_firmware", focaltech_without_firmware },
 		{ "silent_bus_high", silent_bus_high }, { "silent_bus_low", silent_bus_low }, { "rest_never_read", rest_never_read },
 		{ "focaltech_no_event", focaltech_no_event }, { "focaltech_count_zero", focaltech_count_zero }, { "focaltech_fallen_silent", focaltech_fallen_silent },
 		{ "int_pull_up_waits_for_supply", int_pull_up_waits_for_supply }, { "not_found_powered_down", not_found_powered_down },

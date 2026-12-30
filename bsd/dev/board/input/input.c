@@ -311,13 +311,127 @@ static const struct cdevsw touch_cdevsw = {
 	.d_mmap = eno_mmap, .d_strategy = eno_strat, .d_type = 0
 };
 
+#define LOADER_TOUCH_MAGIC   0x4843554f54574452ULL
+#define LOADER_TOUCH_VERSION 1u
+#define LOADER_TOUCH_PAGE    0x1000ULL
+
+struct loader_touch {
+	uint64_t magic;
+	uint32_t version;
+	uint32_t size;
+	volatile uint32_t sequence;
+	volatile uint32_t active;
+	volatile uint32_t down;
+	volatile uint32_t x;
+	volatile uint32_t y;
+	volatile uint32_t max_x;
+	volatile uint32_t max_y;
+	volatile uint64_t polls;
+};
+
+static volatile struct loader_touch *uefi_touch;
+static uint32_t uefi_touch_seq;
+static uint32_t uefi_touch_down, uefi_touch_x, uefi_touch_y;
+
+static void
+uefi_touch_poll(void)
+{
+	uint32_t before, after, active, down, x, y;
+
+	for (unsigned retry = 0; retry < 4; retry++) {
+		before = uefi_touch->sequence;
+		if (before & 1u) {
+			continue;
+		}
+#if defined(__arm64__) || defined(__aarch64__)
+		__asm__ volatile ("dmb ishld" ::: "memory");
+#else
+		__asm__ volatile ("" ::: "memory");
+#endif
+		active = uefi_touch->active;
+		down = uefi_touch->down;
+		x = uefi_touch->x;
+		y = uefi_touch->y;
+#if defined(__arm64__) || defined(__aarch64__)
+		__asm__ volatile ("dmb ishld" ::: "memory");
+#else
+		__asm__ volatile ("" ::: "memory");
+#endif
+		after = uefi_touch->sequence;
+		if (before == after && !(after & 1u)) {
+			goto snapshot_ok;
+		}
+	}
+	return;
+
+snapshot_ok:
+	if (!active) {
+		if (uefi_touch_down) {
+			uefi_touch_down = 0;
+			darwin_touch_post(DARWIN_TOUCH_UP, 0, uefi_touch_x, uefi_touch_y);
+		}
+		return;
+	}
+	if (before == uefi_touch_seq) {
+		return;
+	}
+	uefi_touch_seq = before;
+	if (down && !uefi_touch_down) {
+		uefi_touch_down = 1;
+		uefi_touch_x = x;
+		uefi_touch_y = y;
+		darwin_touch_post(DARWIN_TOUCH_DOWN, 0, x, y);
+	} else if (down && uefi_touch_down) {
+		if (x != uefi_touch_x || y != uefi_touch_y) {
+			uefi_touch_x = x;
+			uefi_touch_y = y;
+			darwin_touch_post(DARWIN_TOUCH_MOVE, 0, x, y);
+		}
+	} else if (!down && uefi_touch_down) {
+		uefi_touch_down = 0;
+		uefi_touch_x = x;
+		uefi_touch_y = y;
+		darwin_touch_post(DARWIN_TOUCH_UP, 0, x, y);
+	}
+}
+
+static void
+uefi_touch_thread(__unused void *parameter, __unused wait_result_t result)
+{
+	while (uefi_touch != NULL) {
+		uefi_touch_poll();
+		delay_for_interval(8, NSEC_PER_MSEC);
+	}
+	thread_terminate(current_thread());
+}
+
 void
 darwin_input_init(void)
 {
 	int major = cdevsw_add(-1, &touch_cdevsw);
+	uint64_t shared_pa = 0;
 
 	if (major < 0 || devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "darwin-touch") == NULL) {
 		printf("darwin-touch: cannot create the device\n");
 	}
 	exit_call = thread_call_allocate(exit_hold_elapsed, NULL);
+	/* uefi_touch_shared_pa=ADDRESS: the page the loader shares UEFI AbsolutePointer touches in (the loader gives it) */
+	if (PE_parse_boot_argn("uefi_touch_shared_pa", &shared_pa, sizeof(shared_pa)) && shared_pa != 0) {
+		vm_offset_t page = ml_io_map((vm_offset_t)(shared_pa & ~(LOADER_TOUCH_PAGE - 1)), LOADER_TOUCH_PAGE);
+
+		if (page != 0) {
+			volatile struct loader_touch *lt =
+			    (volatile struct loader_touch *)(page + (shared_pa & (LOADER_TOUCH_PAGE - 1)));
+			if (lt->magic == LOADER_TOUCH_MAGIC && lt->version == LOADER_TOUCH_VERSION &&
+			    lt->size >= sizeof(struct loader_touch)) {
+				thread_t thread;
+
+				uefi_touch = lt;
+				printf("touch: UEFI AbsolutePointer cache at pa %#llx; polling every 8 ms\n", shared_pa);
+				if (kernel_thread_start(uefi_touch_thread, NULL, &thread) == KERN_SUCCESS) {
+					thread_deallocate(thread);
+				}
+			}
+		}
+	}
 }

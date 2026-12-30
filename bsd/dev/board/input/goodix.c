@@ -76,16 +76,19 @@ static bool busy;               /* the poll thread is reading the chip: the run'
 #define PIN_CS                  ((unsigned)WIRED->chip_select)
 #define PIN_INT                 ((unsigned)WIRED->interrupt)    /* low = the chip has a report */
 #define PIN_RESET               ((unsigned)WIRED->reset)        /* low = in reset */
+#define HAS_RESET               (WIRED->reset >= 0)
 #define PIN_AVDD                ((unsigned)WIRED->analog_enable)        /* high = analog supply on */
+#define HAS_AVDD_PIN            (WIRED->analog_enable >= 0)
 #define PIN_FOCALTECH_ID        ((unsigned)WIRED->vendor_pin[0])        /* FocalTech if this reads 0 ... */
 #define PIN_GOODIX_ID           ((unsigned)WIRED->vendor_pin[1])        /* ... and this reads 1 (sm8350-kernel-OKX convention) */
+#define HAS_VENDOR_PINS         (WIRED->vendor_pin[0] >= 0 && WIRED->vendor_pin[1] >= 0)
 #define PIN_FUNCTION_SPI        1       /* the serial engine's function on its pins */
 
 /* ---- the I/O supply (RPMh) ----------------------------------------------------------------------- */
 
 #include "soc.h"                     /* RPMh, and a regulator of its on and off */
 
-static uint32_t io_voted;       /* its RPMh address while a vote of ours for it may be in force: withdrawn when the chip is powered down */
+static uint32_t io_voted, analog_voted; /* its RPMh address while a vote of ours for it may be in force */
 
 /*
  * The chip's I/O supply: 1.8 V from the regulator the board names (touch { } io-supply: for example "ldoc2", LDO2 of a PM8350C).
@@ -94,13 +97,24 @@ static uint32_t io_voted;       /* its RPMh address while a vote of ours for it 
 static bool
 io_supply_on(void)
 {
-	const char *const problem = darwin_soc_regulator_on(WIRED->io_supply, 1800, &io_voted);
+	if (WIRED->io_supply != NULL) {
+		const char *const problem = darwin_soc_regulator_on(WIRED->io_supply, 1800, &io_voted);
 
-	if (problem != NULL) {
-		printf("goodix: regulator %s: %s\n", WIRED->io_supply, problem);
-		return false;
+		if (problem != NULL) {
+			printf("goodix: regulator %s: %s\n", WIRED->io_supply, problem);
+			return false;
+		}
+		printf("goodix: I/O supply on (1.8 V from %s, %#x)\n", WIRED->io_supply, io_voted);
 	}
-	printf("goodix: I/O supply on (1.8 V from %s, %#x)\n", WIRED->io_supply, io_voted);
+	if (WIRED->analog_supply != NULL) {
+		const char *const problem = darwin_soc_regulator_on(WIRED->analog_supply, 3300, &analog_voted);
+
+		if (problem != NULL) {
+			printf("goodix: analog regulator %s: %s\n", WIRED->analog_supply, problem);
+			return false;
+		}
+		printf("goodix: analog supply on (3.3 V from %s, %#x)\n", WIRED->analog_supply, analog_voted);
+	}
 	return true;
 }
 
@@ -108,9 +122,16 @@ io_supply_on(void)
 static void
 io_supply_off(void)
 {
-	const char *const problem = darwin_soc_regulator_off(&io_voted, __atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
+	if (io_voted != 0) {
+		const char *const problem = darwin_soc_regulator_off(&io_voted, __atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
 
-	printf("goodix: I/O supply %s\n", problem == NULL ? "off" : problem);
+		printf("goodix: I/O supply %s\n", problem == NULL ? "off" : problem);
+	}
+	if (analog_voted != 0) {
+		const char *const problem = darwin_soc_regulator_off(&analog_voted, __atomic_load_n(&leaving, __ATOMIC_SEQ_CST));
+
+		printf("goodix: analog supply %s\n", problem == NULL ? "off" : problem);
+	}
 }
 
 /* ---- clocks (GCC) -------------------------------------------------------------------------------- */
@@ -156,6 +177,9 @@ clocks_on(void)
 	static const struct darwin_cc_rcg xo = { .source = 0, .halves = 2 };     /* the crystal, undivided */
 	const uint32_t group = VOTE_QUP_CORE_2X | VOTE_QUP_CORE | VOTE_QUP_M_AHB | VOTE_QUP_S_AHB;
 
+	if (WIRED->vote_register == 0 || WIRED->m_ahb_clock == 0 || WIRED->s_ahb_clock == 0 || WIRED->se_clock == 0) {
+		return false;
+	}
 	gcc_cc.base = gcc;
 	(void)darwin_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, group, "qup wrapper");
 	if (rd(GCC_SE_DFSR) & 1) {
@@ -321,6 +345,9 @@ le32(const uint8_t *p)
 static void
 touch_reset(void)
 {
+	if (!HAS_RESET) {
+		return;
+	}
 	gpio_set(PIN_RESET, false);
 	sleep_ms(2);
 	gpio_set(PIN_RESET, true);
@@ -1115,6 +1142,9 @@ static enum touch_chip touch_chip;
 static enum touch_chip
 touch_chip_detect(void)
 {
+	if (!HAS_VENDOR_PINS) {
+		return TOUCH_GOODIX;
+	}
 	gpio_configure(PIN_FOCALTECH_ID, 0, PULL_NONE, 2, false);
 	gpio_configure(PIN_GOODIX_ID, 0, PULL_NONE, 2, false);
 	if (gpio_get(PIN_GOODIX_ID) && !gpio_get(PIN_FOCALTECH_ID)) {
@@ -1131,6 +1161,25 @@ chip_probe(bool verbose)
 	}
 	touch_reset();
 	return goodix_probe(verbose);
+}
+
+/*
+ * The chip asked for over the bus as it is set up now. Where the board has straps they have said whose it is; where
+ * nothing says (a phone known by its device tree alone, whose panel is one maker's or the other's), a Goodix is asked
+ * first, since asking it only reads, and then a FocalTech.
+ */
+static bool
+chip_find(void)
+{
+	touch_chip = HAS_VENDOR_PINS ? touch_chip : TOUCH_GOODIX;
+	if (chip_probe(true)) {
+		return true;
+	}
+	if (!HAS_VENDOR_PINS) {
+		touch_chip = TOUCH_FOCALTECH;
+		return chip_probe(true);
+	}
+	return false;
 }
 
 static void
@@ -1162,12 +1211,18 @@ chip_look(void)
 static void
 show_state(const char *when)
 {
+	const bool has_gcc = WIRED->vote_register != 0 && WIRED->se_clock != 0;
+
 	printf("goodix: %s: votes %#x, clocks %#x %#x %#x, rate cfg %#x dfs %#x; pins cs/clk/mosi/miso cfg %#x %#x %#x %#x,"
-	    " reset %#x/%u, int %#x/%u, avdd %#x/%u, straps %u %u\n", when, rd(GCC_VOTE), rd(GCC_QUP_M_AHB_CBCR),
-	    rd(GCC_QUP_S_AHB_CBCR), rd(GCC_SE_CBCR), rd(GCC_SE_CFG), rd(GCC_SE_DFSR), rd(GPIO_CFG(PIN_CS)),
-	    rd(GPIO_CFG(PIN_CLK)), rd(GPIO_CFG(PIN_MOSI)), rd(GPIO_CFG(PIN_MISO)), rd(GPIO_CFG(PIN_RESET)),
-	    rd(GPIO_IO(PIN_RESET)), rd(GPIO_CFG(PIN_INT)), rd(GPIO_IO(PIN_INT)), rd(GPIO_CFG(PIN_AVDD)), rd(GPIO_IO(PIN_AVDD)),
-	    gpio_get(PIN_FOCALTECH_ID), gpio_get(PIN_GOODIX_ID));
+	    " reset %#x/%u, int %#x/%u, avdd %#x/%u, straps %u %u\n", when,
+	    has_gcc ? rd(GCC_VOTE) : 0, has_gcc ? rd(GCC_QUP_M_AHB_CBCR) : 0,
+	    has_gcc ? rd(GCC_QUP_S_AHB_CBCR) : 0, has_gcc ? rd(GCC_SE_CBCR) : 0,
+	    has_gcc ? rd(GCC_SE_CFG) : 0, has_gcc ? rd(GCC_SE_DFSR) : 0, rd(GPIO_CFG(PIN_CS)),
+	    rd(GPIO_CFG(PIN_CLK)), rd(GPIO_CFG(PIN_MOSI)), rd(GPIO_CFG(PIN_MISO)),
+	    HAS_RESET ? rd(GPIO_CFG(PIN_RESET)) : 0, HAS_RESET ? rd(GPIO_IO(PIN_RESET)) : 0,
+	    rd(GPIO_CFG(PIN_INT)), rd(GPIO_IO(PIN_INT)),
+	    HAS_AVDD_PIN ? rd(GPIO_CFG(PIN_AVDD)) : 0, HAS_AVDD_PIN ? rd(GPIO_IO(PIN_AVDD)) : 0,
+	    HAS_VENDOR_PINS ? gpio_get(PIN_FOCALTECH_ID) : 0, HAS_VENDOR_PINS ? gpio_get(PIN_GOODIX_ID) : 0);
 }
 
 static bool reset_driven, int_pulled, avdd_on;    /* what power_on() did, for power_down() */
@@ -1180,16 +1235,20 @@ static bool reset_driven, int_pulled, avdd_on;    /* what power_on() did, for po
 static bool
 power_on(void)
 {
-	gpio_output(PIN_RESET, false, PULL_UP, 8);
-	reset_driven = true;
+	if (HAS_RESET) {
+		gpio_output(PIN_RESET, false, PULL_UP, 8);
+		reset_driven = true;
+	}
 	if (!io_supply_on()) {
 		return false;
 	}
 	gpio_configure(PIN_INT, 0, PULL_UP, 8, false);
 	int_pulled = true;
 	sleep_ms(3);
-	gpio_output(PIN_AVDD, true, PULL_NONE, 2);
-	avdd_on = true;
+	if (HAS_AVDD_PIN) {
+		gpio_output(PIN_AVDD, true, PULL_NONE, 2);
+		avdd_on = true;
+	}
 	sleep_ms(15);
 	return true;
 }
@@ -1205,13 +1264,13 @@ power_on(void)
 static void
 power_down(void)
 {
-	if (bus_taken && io_voted != 0) {
+	if (bus_taken && (io_voted != 0 || analog_voted != 0)) {
 		gpio_output(PIN_CS, true, PULL_NONE, 2);        /* (also the end of a transfer that was cut off) */
 	}
-	if (reset_driven) {
+	if (reset_driven && HAS_RESET) {
 		gpio_output(PIN_RESET, false, PULL_NONE, 2);
 	}
-	if (avdd_on) {
+	if (avdd_on && HAS_AVDD_PIN) {
 		gpio_output(PIN_AVDD, false, PULL_NONE, 2);
 		avdd_on = false;
 	}
@@ -1220,10 +1279,10 @@ power_down(void)
 		int_pulled = false;
 	}
 	(void)darwin_cc_undo(&gcc_journal);
-	if (io_voted != 0) {
+	if (io_voted != 0 || analog_voted != 0) {
 		io_supply_off();
 	}
-	if (bus_taken && io_voted == 0) {
+	if (bus_taken && io_voted == 0 && analog_voted == 0) {
 		gpio_configure(PIN_CS, 0, PULL_NONE, 2, false);
 		gpio_configure(PIN_CLK, 0, PULL_NONE, 2, false);
 		gpio_configure(PIN_MOSI, 0, PULL_NONE, 2, false);
@@ -1255,8 +1314,12 @@ bring_up(void)
 
 	show_state("as found");
 	touch_chip = touch_chip_detect();
-	printf("goodix: ID gpio%u=%u gpio%u=%u: selected %s\n", PIN_GOODIX_ID, gpio_get(PIN_GOODIX_ID), PIN_FOCALTECH_ID,
-	    gpio_get(PIN_FOCALTECH_ID), chip_name());
+	if (HAS_VENDOR_PINS) {
+		printf("goodix: ID gpio%u=%u gpio%u=%u: selected %s\n", PIN_GOODIX_ID, gpio_get(PIN_GOODIX_ID),
+		    PIN_FOCALTECH_ID, gpio_get(PIN_FOCALTECH_ID), chip_name());
+	} else {
+		printf("goodix: no strap pins: a Goodix is asked first, then a FocalTech\n");
+	}
 	if (!power_on()) {
 		printf("goodix: the chip's I/O supply is not on: nothing more powered or driven\n");
 		return false;
@@ -1279,7 +1342,7 @@ bring_up(void)
 		use_engine_pins();
 		spi_transfer = geni_transfer;
 		show_state("powered, on the serial engine");
-		if (chip_probe(true)) {
+		if (chip_find()) {
 			return true;
 		}
 		printf("goodix: %s did not answer through the serial engine; trying the pins by hand\n", chip_name());
@@ -1293,7 +1356,7 @@ bring_up(void)
 		bitbang_in = attempt == 0 ? PIN_MISO : PIN_MOSI;
 		bitbang_out = attempt == 0 ? PIN_MOSI : PIN_MISO;
 		bitbang_init();
-		if (chip_probe(true)) {
+		if (chip_find()) {
 			printf("goodix: %s answers on pins driven by hand (data in on gpio%u)\n", chip_name(), bitbang_in);
 			return true;
 		}
@@ -1362,9 +1425,13 @@ goodix_thread(__unused void *parameter, __unused wait_result_t result)
 	if (looking_only) {
 		/* (the clock controller and the pins are always reachable; the serial engine, behind its clocks, is not read) */
 		show_state("as found (touchscreen=-1: looking only)");
-		printf("goodix: touchscreen=-1: the straps read gpio%u=%u gpio%u=%u (%s); nothing powered, configured or sent\n",
-		    PIN_GOODIX_ID, gpio_get(PIN_GOODIX_ID), PIN_FOCALTECH_ID, gpio_get(PIN_FOCALTECH_ID),
-		    gpio_get(PIN_GOODIX_ID) && !gpio_get(PIN_FOCALTECH_ID) ? "FocalTech" : "Goodix");
+		if (HAS_VENDOR_PINS) {
+			printf("goodix: touchscreen=-1: the straps read gpio%u=%u gpio%u=%u (%s); nothing powered, configured or sent\n",
+			    PIN_GOODIX_ID, gpio_get(PIN_GOODIX_ID), PIN_FOCALTECH_ID, gpio_get(PIN_FOCALTECH_ID),
+			    gpio_get(PIN_GOODIX_ID) && !gpio_get(PIN_FOCALTECH_ID) ? "FocalTech" : "Goodix");
+		} else {
+			printf("goodix: touchscreen=-1: no strap pins (%s); nothing powered, configured or sent\n", chip_name());
+		}
 		thread_terminate(current_thread());
 		return;
 	}
@@ -1448,7 +1515,7 @@ darwin_goodix_quiesce(void)
 {
 	__atomic_store_n(&leaving, true, __ATOMIC_SEQ_CST);
 	/* (nothing switched on, or all of it off again already: a chip that was not found) */
-	if (tlmm == 0 || !(io_voted != 0 || avdd_on || int_pulled || bus_taken || gcc_journal.count != 0)) {
+	if (tlmm == 0 || !(io_voted != 0 || analog_voted != 0 || avdd_on || int_pulled || bus_taken || gcc_journal.count != 0)) {
 		return;
 	}
 	for (unsigned i = 0; i < 100 && __atomic_load_n(&busy, __ATOMIC_SEQ_CST); i++) {
@@ -1474,10 +1541,9 @@ darwin_goodix_init(void)
 		printf("touch: disabled: the SoC file does not say where the pins, the clock controller and RPMh are (pins { }, clocks { }, rpmh { })\n");
 		return;
 	}
-	if (WIRED->serial_engine == 0 || WIRED->io_supply == NULL || WIRED->analog_enable < 0 || WIRED->vendor_pin[0] < 0 ||
-	    WIRED->vendor_pin[1] < 0 || WIRED->reset < 0 || WIRED->max_x < 2 || WIRED->max_y < 2) {
-		printf("touch: disabled: the board file does not say how the controller is wired (touch { }, with analog-enable, "
-		    "vendor-pins and coordinates)\n");
+	if (WIRED->serial_engine == 0 || WIRED->data_in < 0 || WIRED->data_out < 0 || WIRED->clock < 0 ||
+	    WIRED->chip_select < 0 || WIRED->interrupt < 0 || WIRED->max_x < 2 || WIRED->max_y < 2) {
+		printf("touch: disabled: the board file does not say how the controller is wired (touch { }, with pins and coordinates)\n");
 		return;
 	}
 	max_x = focaltech_max_x = WIRED->max_x;

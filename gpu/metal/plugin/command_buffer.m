@@ -644,6 +644,12 @@ hm_ahead_on(void)
 		[self retain];
 		const double heldAt = hm_now();
 		const BOOL ownWait = !met;
+		/*
+		 * The display is told now: the program swaps right after this, and what the display knew of the surface was its last
+		 * frame's drawing, or none. It waited 33 ms for more and then put the old picture on the panel, or an empty surface, a
+		 * black one. (The device goes after its queues, and a queue after what it defers.)
+		 */
+		const unsigned promised = hm_ahead_on() && !_surfacesUnknown ? gpu_cb_work_promised(_cb, _surfaces, _surfaceCount) : 0;
 		[_queue darwinDefer:^{
 			for (unsigned k = 0; k < _partCount; k++) {
 				for (NSArray *w in _parts[k].waits) {
@@ -671,6 +677,7 @@ hm_ahead_on(void)
 			[waits release];
 			gpu_cb_commit(_cb, hm_completed, self);
 			gpu_cb_wait_scheduled(_cb);
+			gpu_cb_work_given(_cb, _surfaces, promised);
 			dispatch_semaphore_signal(_sent);
 			[self darwinDeliverScheduled];
 			[self release];

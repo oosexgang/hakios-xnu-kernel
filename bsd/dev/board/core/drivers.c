@@ -87,8 +87,9 @@ darwin_touch_absent(uint32_t feature)
 	};
 	static uint32_t tried;                  /* (one driver at a time is at it) */
 	const struct darwin_board *board = darwin_board();
-	bool goodix_wired = board->touch.reset >= 0 && board->touch.io_supply != NULL && board->touch.analog_enable >= 0 &&
-	    board->touch.vendor_pin[0] >= 0 && board->touch.vendor_pin[1] >= 0 && board->touch.max_x > 1 && board->touch.max_y > 1;
+	/* (its straps and its analog supply's switch are a board's own: a phone known by its device tree alone may have neither) */
+	bool goodix_wired = board->touch.reset >= 0 && board->touch.io_supply != NULL && board->touch.max_x > 1 &&
+	    board->touch.max_y > 1;
 	bool fts_wired = board->touch.reset >= 0 && board->touch.io_supply != NULL && board->touch.analog_supply != NULL;
 
 	tried |= feature;

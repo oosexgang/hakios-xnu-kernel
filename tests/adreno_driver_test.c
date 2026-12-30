@@ -598,6 +598,44 @@ static bool far_recover(void) { far_calls.recovers++; return true; }
 static void far_stop(void) { far_calls.stops++; }
 
 static void
+generic_zero_fuses_no_debug_mux(void)
+{
+	struct adreno_board_profile prof;
+
+	phone();
+	prof = *adreno_profile;
+	prof.speed_fuse = 0;
+	prof.gaming_fuse = 0;
+	prof.gcc_debug_gpucc = 0;
+	adreno_profile = &prof;
+
+	CHECK(adreno_step_fuses() && adreno_speed_bin == 0,
+	    "zero fuse offsets fall back safely to speed bin 0 (got %u)", adreno_speed_bin);
+	CHECK(logged("assuming speed bin 0"), "logged zero speed-fuse fallback");
+
+	*reg(GPUCC + GPUCC_CX_GDSCR) = 0;
+	CHECK(adreno_step_cx_power(), "CX powers on");
+
+	*reg(GPUCC + GPUCC_GMU_RCGR + 4) = RCG_GPLL0_DIV(3);
+	*reg(GPUCC + GPUCC_HUB_RCGR + 4) = RCG_GPLL0_DIV(4);
+	*reg(GPUCC + GPUCC_CB_CBCR) = CBCR_ENABLE;
+	*reg(GPUCC + GPUCC_CXO_CBCR) = CBCR_ENABLE;
+	*reg(GPUCC + GPUCC_AHB_CBCR) = CBCR_ENABLE;
+	*reg(GPUCC + GPUCC_HUB_AON_CBCR) = CBCR_ENABLE;
+	*reg(GPUCC + GPUCC_HUB_CX_INT_CBCR) = CBCR_ENABLE;
+	*reg(GPUCC + GPUCC_CX_GMU_CBCR) = CBCR_ENABLE;
+	*reg(GPUCC + GPUCC_SMMU_VOTE_CBCR) = CBCR_ENABLE;
+	*reg(GCC + GCC_GPU_MEMNOC_GFX_CBCR) = CBCR_ENABLE;
+	*reg(GCC + GCC_GPU_SNOC_DVM_GFX_CBCR) = CBCR_ENABLE;
+	*reg(GCC + GCC_DDRSS_GPU_AXI_CBCR) = CBCR_ENABLE;
+
+	/* clock_runs[] is all false: must still pass without debug mux counter */
+	CHECK(adreno_step_clocks(), "clocks succeed without debug mux when CBCR is running");
+	CHECK(adreno_cx_ready(), "cx_ready succeeds without debug mux");
+	CHECK(adreno_gmu_clocks_run(), "gmu clocks verified without debug mux");
+}
+
+static void
 far_gpu(void)
 {
 	static const struct darwin_gpu_far far = {
@@ -650,6 +688,7 @@ main(int argc, char **argv)
 		{ "stop_as_asked_keeps_cx", stop_as_asked_keeps_cx },
 		{ "stop_with_cx_not_ours", stop_with_cx_not_ours }, { "short_answer", short_answer }, { "error_text", error_text },
 		{ "zap_header_short", zap_header_short },
+		{ "generic_zero_fuses_no_debug_mux", generic_zero_fuses_no_debug_mux },
 		{ "far_gpu", far_gpu },
 	};
 

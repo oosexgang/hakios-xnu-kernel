@@ -16,8 +16,8 @@ set -euo pipefail
 VERSION=25.0.7
 SHA256=592272df3cf01e85e7db300c449df5061092574d099da275d19e97ef0510f8a6
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# shellcheck source=../../../tools/compat.sh
-source "$HERE/../../../tools/compat.sh"
+# shellcheck source=../../tools/compat.sh
+source "$HERE/../../tools/compat.sh"
 : "${XNUDEPS:?set XNUDEPS (source makedefs/env.sh)}"
 B=$XNUDEPS/build/mesa-host
 SRC=$B/mesa-$VERSION

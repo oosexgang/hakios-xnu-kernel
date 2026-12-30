@@ -1006,8 +1006,8 @@ firmware(const struct bt_qca_version *v)
 		data = darwin_image_file("fw", patch_name, &size, NULL);
 	}
 	if (data == NULL) {
-		say("bt: no fw/msbtfw%02x.mbn or .tlv in the small image: the phone's /vendor/bt_firmware/image/ into "
-		    "firmware/redwood/fw/\n", digits);
+		say("bt: no msbtfw%02x.mbn or .tlv: neither on the phone's partitions (/vendor/bt_firmware/image) nor in fw/ of the "
+		    "small image\n", digits);
 		return false;
 	}
 	n = bt_qca_command(command_bytes, sizeof(command_bytes), BT_QCA_OPCODE, config, sizeof(config));
@@ -1024,7 +1024,7 @@ firmware(const struct bt_qca_version *v)
 		goto logging;
 	}
 	if ((data = darwin_image_file("fw", nvm_name, &size, NULL)) == NULL || size > sizeof(nvm)) {
-		say("bt: no fw/%s in the small image (or more than %u bytes)\n", nvm_name, (unsigned)sizeof(nvm));
+		say("bt: no %s on the phone's partitions nor in fw/ of the small image (or more than %u bytes)\n", nvm_name, (unsigned)sizeof(nvm));
 		return false;
 	}
 	memcpy(nvm, data, (size_t)size);

@@ -9,6 +9,10 @@
 #   LDID                   ldid (procursus' or theos'), for the signature
 #   RUST=1                 with the parts of the core that are in Rust so far (rust/README.md). No phone has run one yet
 #   GPU_IMAGE_ROOT=DIR     where the plug-in finds its cache and QuartzCore's metallib, when that is not /darwin
+#   CACHE_BUILD=KEY        the compiled stages' key (24 hex digits, `strings Gpu` of the build that made them) in place of the
+#                          one made from the compiler's sources and archives. For a compiler that is the same but for its
+#                          comments or its archives' dates, so that a seed of its stages is found again; with any other
+#                          difference the GPU would run stages of another compiler, so compare the two first
 set -e
 M=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(dirname "$M")
@@ -56,7 +60,11 @@ if struct.unpack("<III", h) == (0xfeedfacf, 0x0100000c, 0):
 export IOS_ARCH=arm64e
 mkdir -p "$OBJ"
 "$M/tools/mk-mesa.sh" > "$OBJ/mk-mesa.log" 2>&1 || { tail -20 "$OBJ/mk-mesa.log" >&2; exit 1; }
-make -s -C "$M" ios MESA=1 RUST="${RUST:-}" IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" -j"${JOBS:-4}"
+case ${CACHE_BUILD:-} in
+*[!0-9a-f]*) echo "CACHE_BUILD=$CACHE_BUILD: hex digits are what a key is" >&2; exit 1 ;;
+esac
+make -s -C "$M" ios MESA=1 RUST="${RUST:-}" IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" -j"${JOBS:-4}" \
+	${CACHE_BUILD:+"IOS_CACHE_BUILD=$CACHE_BUILD"}
 TMPMK=$(mktemp /tmp/gpu-mesa-libs.XXXXXX.mk)
 trap 'rm -f "$TMPMK"' EXIT
 printf 'include tools/compiler.mk\nprint:\n\t@echo $(GPU_IOS_MESA_LIBS)\n' > "$TMPMK"

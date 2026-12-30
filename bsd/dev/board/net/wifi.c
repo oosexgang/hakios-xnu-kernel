@@ -671,8 +671,8 @@ image_file(const char *name, uint64_t *size)
 	if (data != NULL) {
 		return data;
 	}
-	step_say("no fw/%s in the small image: put the phone's /vendor/firmware_mnt/image/%s into fw-wifi/ and run "
-	    "the image's build\n", name, name);
+	step_say("no %s: the loader found none on the phone's partitions (/vendor/firmware_mnt/image), and fw/ of the small "
+	    "image has none\n", name);
 	return NULL;
 }
 
@@ -1498,7 +1498,7 @@ darwin_wifi_init(void)
 	darwin_qmi_set_transport(&qrtr.ops);
 	if (last_step == 0) {
 		if (image_file("wpss.mdt", &size) == NULL) {
-			printf("wifi: wifi=1, but the radio's firmware is not in the small image (fw-wifi/, see the README): no Wi-Fi\n");
+			printf("wifi: wifi=1, but the radio's firmware is neither on the phone's partitions, as the loader read them, nor in the small image: no Wi-Fi\n");
 			return;
 		}
 		whole = whole_runs = true;

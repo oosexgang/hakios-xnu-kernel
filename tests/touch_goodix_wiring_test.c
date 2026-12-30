@@ -25,6 +25,8 @@ static uint32_t regulator_at(const char *name __unused) { return 0; }
 static const char *regulator_asked(const uint32_t *a __unused, const uint32_t *v __unused, unsigned n __unused) { return NULL; }
 
 #pragma GCC diagnostic ignored "-Wformat"
+/* (no firmware among the phone's own files) */
+const uint8_t *darwin_image_file(const char *dir __unused, const char *name __unused, uint64_t *size __unused, int *disk __unused) { return NULL; }
 #define KERNEL 1
 #define DARWIN_MMIO_TEST 1
 #include "board/board.c"

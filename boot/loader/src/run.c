@@ -32,6 +32,39 @@ entropy(uint8_t *out, unsigned length)
  */
 static int starts_with(const char *s, const char *prefix);
 
+static int
+cmd_has_arg(const char *cmd, const char *key)
+{
+	size_t klen;
+
+	if (cmd == NULL || key == NULL) {
+		return 0;
+	}
+	klen = str_len(key);
+	for (const char *c = cmd; *c; c++) {
+		if ((c == cmd || c[-1] == ' ' || c[-1] == '\t') && memcmp(c, key, klen) == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static uint32_t
+cmd_append_str(char *dst, uint32_t n, uint32_t cap, const char *s)
+{
+	if (n >= cap - 1) {
+		return n;
+	}
+	if (n > 0 && dst[n - 1] != ' ' && *s != ' ' && *s != 0 && n < cap - 1) {
+		dst[n++] = ' ';
+	}
+	for (; *s && n < cap - 1; s++) {
+		dst[n++] = *s;
+	}
+	dst[n] = 0;
+	return n;
+}
+
 /*
  * A core of the last kernel the firmware still says is on (the check at the end of run_kernel()): it runs that kernel's
  * code in the window the next kernel would be copied into, and would run the new one's bytes as its own. No kernel is
@@ -236,8 +269,42 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		hc_requested |= starts_with(c, "ufs_native=") && (c == pi.cmdline || c[-1] == ' ') && c[11] >= '1' &&
 		    c[11] <= '9';
 	}
+	if (PLAT == &platform_uefi) {
+		if (!cmd_has_arg(pi.cmdline, "bootcpu=") && PLAT->cores > 1) {
+			for (int cand = (int)PLAT->cores - 1; cand >= 1; cand--) {
+				uint64_t cand_mpidr = (uint64_t)cand << PLAT->core_shift;
+
+				if (cand_mpidr != this_mpidr &&
+				    psci_call(PSCI_AFFINITY_INFO, cand_mpidr, 0, 0) == 1) {
+					kernel_mpidr = cand_mpidr;
+					break;
+				}
+			}
+		}
+		if (!more_cores && PLAT->cores > 1 && !cmd_has_arg(pi.cmdline, "more_cores=0")) {
+			more_cores = 1;
+		}
+		if (!cmd_has_arg(pi.cmdline, "ufs=") && ufs_requested == 0) {
+			ufs_requested = 2;
+		}
+		if (!cmd_has_arg(pi.cmdline, "battery=") && PLAT->uefi_charger) {
+			battery_requested = 1;
+		}
+		if (!cmd_has_arg(pi.cmdline, "torch=") && !torch_requested && uefi_fdt.torch_flash != 0) {
+			torch_requested = 1;
+		}
+		if (!modem_disabled && !modem_requested && uefi_fdt.has_modem) {
+			modem_requested = 1;
+		}
+	}
 	if (battery_requested) {
 		charger_start();
+	}
+	if (PLAT == &platform_uefi && kernel_mpidr != this_mpidr &&
+	    (cmd_has_arg(pi.cmdline, "touch_uefi=1") ||
+	     (!cmd_has_arg(pi.cmdline, "touch_uefi=0") &&
+	      ((uefi_fdt.touch_kind == 0 && !uefi_fdt.has_touch_i2c) || cmd_has_arg(pi.cmdline, "touchscreen=0"))))) {
+		(void)touch_uefi_start();
 	}
 	if (ufs_requested >= 2) {
 		hc_init();              /* (ufs_native=: UEFI's transfer list kept, before anything reads) */
@@ -424,6 +491,67 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 			ba->commandLine[n++] = hex[(address >> shift) & 0xf];
 		}
 		if (n < BOOT_LINE_LENGTH - 1) ba->commandLine[n++] = ' ';
+	}
+	if (PLAT == &platform_uefi) {
+		if (block_enabled && !cmd_has_arg(pi.cmdline, "ufs=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "ufs=2 ");
+		}
+		if (charger_enabled && !cmd_has_arg(pi.cmdline, "battery=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "battery=1 ");
+		}
+		if (touch_uefi_enabled) {
+			static const char prefix[] = "uefi_touch_shared_pa=0x";
+			static const char hex[] = "0123456789abcdef";
+			uint64_t address = (uint64_t)(uintptr_t)&touch_uefi_shared;
+
+			for (const char *c = prefix; *c && n < BOOT_LINE_LENGTH - 1; c++) {
+				ba->commandLine[n++] = *c;
+			}
+			for (int shift = 60; shift >= 0 && n < BOOT_LINE_LENGTH - 1; shift -= 4) {
+				ba->commandLine[n++] = hex[(address >> shift) & 0xf];
+			}
+			if (n < BOOT_LINE_LENGTH - 1) ba->commandLine[n++] = ' ';
+		} else if ((uefi_fdt.touch_kind != 0 || uefi_fdt.has_touch_i2c) && !cmd_has_arg(pi.cmdline, "touchscreen=") &&
+		    !cmd_has_arg(pi.cmdline, "touch_uefi=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "touchscreen=1 ");
+		}
+		if ((uefi_fdt.has_scmi || uefi_fdt.cpufreq_epss != 0) && !cmd_has_arg(pi.cmdline, "cpufreq=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "cpufreq=1 ");
+		}
+		if ((uefi_fdt.backlight_dsi != 0 || SCREEN.base != 0) && !cmd_has_arg(pi.cmdline, "backlight=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "backlight=1 ");
+		}
+		if ((uefi_fdt.buttons_pon != 0 || uefi_fdt.buttons_vol_up != 0) && !cmd_has_arg(pi.cmdline, "buttons=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "buttons=1 ");
+		}
+		if ((uefi_fdt.has_bt_uart || uefi_fdt.has_bt_wcn6750) && !cmd_has_arg(pi.cmdline, "bt=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "bt=1 ");
+		}
+		if (uefi_fdt.gpu_auto && !cmd_has_arg(pi.cmdline, "adreno=") && !cmd_has_arg(pi.cmdline, "gpu=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "adreno=23 gpu=1 ");
+			/* (and iOS is told of its Metal: a GPU started and named to nobody draws nothing) */
+			if (!cmd_has_arg(pi.cmdline, "metal=")) {
+				n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "metal=1 ");
+			}
+		}
+		if (uefi_fdt.has_wifi && !cmd_has_arg(pi.cmdline, "wifi=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "wifi=1 ");
+		}
+		if (uefi_fdt.has_adsp && !cmd_has_arg(pi.cmdline, "adsp=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "adsp=1 ");
+		}
+		if (uefi_fdt.has_modem && !cmd_has_arg(pi.cmdline, "modem=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "modem=1 ");
+		}
+		if (uefi_fdt.has_haptic && !cmd_has_arg(pi.cmdline, "haptic=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "haptic=1 ");
+		}
+		if (uefi_fdt.has_speaker_pins && !cmd_has_arg(pi.cmdline, "speaker_probe=")) {
+			n = cmd_append_str(ba->commandLine, n, BOOT_LINE_LENGTH, "speaker_probe=1 ");
+		}
+		if (n > 0 && ba->commandLine[n - 1] != ' ' && n < BOOT_LINE_LENGTH - 1) {
+			ba->commandLine[n++] = ' ';
+		}
 	}
 	{
 		const char *c = pi.cmdline;
@@ -886,6 +1014,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	}
 
 	/* --- the kernel came back ------------------------------------------- */
+	touch_uefi_stop();
 	wdt_set_ms(WDT_BITE_MS);
 	hc_take_back("the kernel came back");   /* before anything here touches the storage */
 	if (hc_known) {

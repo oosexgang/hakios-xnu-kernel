@@ -158,6 +158,9 @@ clocks_on(uint32_t target_hz)
 	static const struct darwin_cc_rcg xo = { .source = 0, .halves = 2 };     /* the crystal, undivided */
 	const uint32_t wrapper_votes = VOTE_QUP_CORE_2X | VOTE_QUP_CORE | VOTE_QUP_M_AHB | VOTE_QUP_S_AHB;
 
+	if (WIRED->vote_register == 0 || WIRED->m_ahb_clock == 0 || WIRED->s_ahb_clock == 0 || WIRED->se_clock == 0) {
+		return false;
+	}
 	/* (the wrapper's votes may be another engine's of the same wrapper already: those are left when this driver is done) */
 	gcc_cc.base = gcc;
 	(void)darwin_cc_votes_on(&gcc_journal, &gcc_cc, WIRED->vote_register, wrapper_votes, "qup wrapper");
@@ -358,9 +361,14 @@ static bool looking_only;              /* touchscreen=-1 */
 static void
 touch_look(void)
 {
+    const bool has_gcc = WIRED->vote_register != 0 && WIRED->se_clock != 0;
+
     printf(TOUCH_BUS_NAME ": as found (touchscreen=-1: looking only): votes %#x, clocks %#x %#x %#x, rate cfg %#x dfs %#x; pins"
-        " cs/clk/data0/data1 cfg %#x %#x %#x %#x, reset %#x/%u, int %#x/%u\n", rd(GCC_VOTE), rd(GCC_QUP_M_AHB_CBCR),
-        rd(GCC_QUP_S_AHB_CBCR), rd(GCC_SE_CBCR), rd(GCC_SE_CFG), rd(GCC_SE_DFSR), rd(GPIO_CFG(PIN_CS)), rd(GPIO_CFG(PIN_CLK)),
+        " cs/clk/data0/data1 cfg %#x %#x %#x %#x, reset %#x/%u, int %#x/%u\n",
+        has_gcc ? rd(GCC_VOTE) : 0, has_gcc ? rd(GCC_QUP_M_AHB_CBCR) : 0,
+        has_gcc ? rd(GCC_QUP_S_AHB_CBCR) : 0, has_gcc ? rd(GCC_SE_CBCR) : 0,
+        has_gcc ? rd(GCC_SE_CFG) : 0, has_gcc ? rd(GCC_SE_DFSR) : 0,
+        rd(GPIO_CFG(PIN_CS)), rd(GPIO_CFG(PIN_CLK)),
         rd(GPIO_CFG(PIN_DATA0)), rd(GPIO_CFG(PIN_DATA1)), HAS_RESET ? rd(GPIO_CFG(PIN_RESET)) : 0,
         HAS_RESET ? rd(GPIO_IO(PIN_RESET)) : 0,
         rd(GPIO_CFG(PIN_INT)), rd(GPIO_IO(PIN_INT)));
