@@ -580,7 +580,7 @@ hm_binning_on(void)
  * turns it on (hm_binning_on), gpu_cb_set_gmem_binning; 32: every fragment texture the null one, wrong pictures but each draw's time without
  * its texture reads, gpu_cb_set_null_fs_textures; 64: no barrier before a tile's fetch, the rasterizer's
  * ordering alone; 128: every draw of a GMEM pass in that ordering, no barrier (27.11: the Control Center 0.8 ms of GPU a
- * frame less, its pictures the same, but no frame more, and Maps' pan 62 -> 50); 256: CoreAnimation's path_blit and path_clear
+ * frame less, its pictures the same, but no frame more, and Maps' pan 62 -> 50; the App Library's, it seems, wrong); 256: CoreAnimation's path_blit and path_clear
  * as it asks for them, as metal_paths=0 does; 512: a pass's fetching draws counted as any other against metal_gmem_draws,
  * not weighted; 1024: a tile's fetch barrier with a wait for idle before its CACHE_INVALIDATE too, as before; 2048: the path
  * renderer's draws left out, a wrong picture, to time what they cost; 4096: a memoryless colour attachment stored when its
@@ -605,7 +605,12 @@ hm_gmem_off(void)
 		/* (fetching draws weighted, not 512 as it was for a while: one draw over the screen that reads what is under it --
 		 * the glass, a dimming -- took 23 ms of the GPU in sysmem on a POCO X5 Pro, a pass of 27 with 23 of them
 		 * 164, one of 512x224 with 8 of them 37; in tiles it reads the tile) */
-		bits = strcmp(getprogname(), "backboardd") == 0 ? 128 : 0;
+		/* (and with the barrier before a tile's fetch, in the window server as anywhere: it was left out there, 128, for
+		 * 0.8 ms of GPU a frame. The texture caches may then hold what an earlier tile or draw had at the same place in GMEM,
+		 * and CoreAnimation blends an icon over that. The App Library on a POCO X5 Pro had black strips and corners about its
+		 * icons, from one line of the screen on, and a black rectangle under a folder's glass (30.12); that they are
+		 * gone with the barrier has not been looked at on the phone yet) */
+		bits = 0;
 		if (hm_boot_arg_value("metal_gmem_off=", val, sizeof(val))) {
 			bits = atoi(val);
 		}
