@@ -271,6 +271,7 @@ job "gsi_drivers_test (host$SANITIZED)" gsi_drivers_test
 # drivers' tests are, with the maths library: the WPA2 handshake of the Wi-Fi driver's object (makedefs/lx/src/lx_wpa.c),
 # which needs nothing of the kernel's outside it
 PLAIN_FLAGS=(-std=gnu11 -Wall -Wextra -Werror -O2 -pthread)
+# shellcheck disable=SC2043  # (a list of one, so far)
 for test in lx_wpa_test; do
 	job "$test (host$SANITIZED)" scenario_test "" "$test" "$CC" "${PLAIN_FLAGS[@]}" "${SANITIZE[@]}" "$HERE/$test.c"
 	[ -z "$AARCH64" ] || job "$test (aarch64, qemu-aarch64)" scenario_test qemu-aarch64 "$test.a64" \

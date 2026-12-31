@@ -24,25 +24,25 @@ for s in "__HIB,__text,__TEXT_EXEC,__hib_text" "__HIB,__const,__DATA_CONST,__hib
 	"__HIB,__literal16,__DATA_CONST,__hib_const"; do
 	L+=("-Wl,-rename_section,$s")
 done
-L+=(-Wl,-rename_segment,__HIB,__HIBDATA)
+L+=("-Wl,-rename_segment,__HIB,__HIBDATA")
 for s in __const __percpu __data; do L+=("-Wl,-sectalign,__DATA,$s,0x4000"); done
 for s in "__DATA,__mod_init_func,__DATA_CONST,__mod_init_func" "__DATA,__mod_term_func,__DATA_CONST,__mod_term_func" \
 	"__DATA,__const,__DATA_CONST,__const" "__KLD,__const,__KLDDATA,__const" "__KLD,__cstring,__KLDDATA,__cstring" \
 	"__TEXT,__text,__TEXT_EXEC,__text" "__TEXT,__StaticInit,__TEXT_EXEC,__StaticInit" "__TEXT,__stubs,__TEXT_EXEC,__stubs"; do
 	L+=("-Wl,-rename_section,$s")
 done
-L+=(-Wl,-segment_order,__TEXT:__DATA_CONST:__LINKEDIT:__TEXT_EXEC:__KLD:__LASTDATA_CONST:__LAST:__KLDDATA:__DATA:__HIBDATA:__BOOTDATA)
-L+=(-Wl,-segprot,__TEXT,r--,r-- -Wl,-segprot,__TEXT_EXEC,r-x,r-x -Wl,-segprot,__DATA_CONST,r--,r--)
+L+=("-Wl,-segment_order,__TEXT:__DATA_CONST:__LINKEDIT:__TEXT_EXEC:__KLD:__LASTDATA_CONST:__LAST:__KLDDATA:__DATA:__HIBDATA:__BOOTDATA")
+L+=("-Wl,-segprot,__TEXT,r--,r--" "-Wl,-segprot,__TEXT_EXEC,r-x,r-x" "-Wl,-segprot,__DATA_CONST,r--,r--")
 for s in __PLK_LINKEDIT,__data __PLK_LLVM_COV,__llvm_covmap __PLK_DATA_CONST,__data __PRELINK_DATA,__data \
 	__PLK_TEXT_EXEC,__text; do
 	L+=("-Wl,-sectcreate,$s,/dev/null")
 done
-L+=(-Wl,-segprot,__KLD,r-x,r-x -Wl,-segprot,__KLDDATA,rw-,rw-)
-L+=(-Wl,-sectcreate,__PRELINK_INFO,__info,/dev/null -Wl,-segprot,__PRELINK_TEXT,r-x,r-x)
-L+=(-Wl,-sectcreate,__PRELINK_TEXT,__text,/dev/null)
+L+=("-Wl,-segprot,__KLD,r-x,r-x" "-Wl,-segprot,__KLDDATA,rw-,rw-")
+L+=("-Wl,-sectcreate,__PRELINK_INFO,__info,/dev/null" "-Wl,-segprot,__PRELINK_TEXT,r-x,r-x")
+L+=("-Wl,-sectcreate,__PRELINK_TEXT,__text,/dev/null")
 # (room for a53fix's trampolines, below: zeros, in the code's segment)
 head -c 65536 /dev/zero > "$OUT/a53fix.zero"
-L+=(-Wl,-sectcreate,__TEXT_EXEC,__a53fix,"$OUT/a53fix.zero" -Wl,-sectalign,__TEXT_EXEC,__a53fix,0x4000)
+L+=("-Wl,-sectcreate,__TEXT_EXEC,__a53fix,$OUT/a53fix.zero" "-Wl,-sectalign,__TEXT_EXEC,__a53fix,0x4000")
 "$XNUDEPS/host/bin/xnu-clang++" -arch arm64 -nostdlib -Wl,-pagezero_size,0x0 -Wl,-static -Wl,-no_pie \
 	-Wl,-image_base,0x2000004000 -Wl,-e,_gsi_start "${L[@]}" \
 	"-Wl,-force_load,$LIB" "-L$XNU_SDK_PATH/usr/local/lib/kernel" -lfirehose_kernel -lpthread_kext \

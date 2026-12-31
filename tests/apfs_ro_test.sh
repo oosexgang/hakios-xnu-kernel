@@ -58,7 +58,9 @@ scenario() {
 
 failed=0
 pids=()
-for name in ${*:-$("$WORK/apfs_ro_test")}; do
+# (the scenarios named, or all of them: the program lists its own, a word each)
+if [ $# -gt 0 ]; then names=("$@"); else read -r -d '' -a names < <("$WORK/apfs_ro_test") || true; fi
+for name in ${names[@]+"${names[@]}"}; do
 	scenario "$name" &
 	pids+=($!)
 done

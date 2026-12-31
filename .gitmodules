@@ -8,5 +8,5 @@
 	branch = main
 [submodule "gpu"]
 	path = gpu
-	url = https://github.com/oosexgang/hakios-metal.git
+	url = https://github.com/oosexgang/hxnu-metal-engine.git
 	branch = main
