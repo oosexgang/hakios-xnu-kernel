@@ -1,0 +1,101 @@
+diff --git a/bsd/dev/arm64/sysctl.c b/bsd/dev/arm64/sysctl.c
+--- a/bsd/dev/arm64/sysctl.c
++++ b/bsd/dev/arm64/sysctl.c
+@@ -347,12 +347,17 @@ SYSCTL_UINT(_machdep, OID_AUTO, wkdm_isa_2p_war_required,
+  * macro to generate a sysctl machdep.cpu.sysreg_* for a given system register
+  * using __builtin_arm_rsr64.
+  */
++#if DARWIN_GSI
++#define SYSCTL_SYSREG_READ(name) 0ULL   /* the GSI: EL1's registers are Linux's */
++#else
++#define SYSCTL_SYSREG_READ(name) __builtin_arm_rsr64(#name)
++#endif
+ #define SYSCTL_PROC_MACHDEP_CPU_SYSREG(name)                            \
+ static int                                                              \
+ sysctl_sysreg_##name SYSCTL_HANDLER_ARGS                                \
+ {                                                                       \
+ _Pragma("unused(arg1, arg2, oidp)")                                     \
+-	uint64_t return_value = __builtin_arm_rsr64(#name);                 \
++	uint64_t return_value = SYSCTL_SYSREG_READ(name);                   \
+ 	return SYSCTL_OUT(req, &return_value, sizeof(return_value));        \
+ }                                                                       \
+ SYSCTL_PROC(_machdep_cpu, OID_AUTO, sysreg_##name,                      \
+diff --git a/libkern/libkern/section_keywords.h b/libkern/libkern/section_keywords.h
+--- a/libkern/libkern/section_keywords.h
++++ b/libkern/libkern/section_keywords.h
+@@ -44,7 +44,8 @@
+ #define SECURITY_SECTION_NAME           "__const"
+ #define SECURITY_SEGMENT_SECTION_NAME   "__DATA,__const"
+ 
+-#ifndef __BUILDING_XNU_LIBRARY__
++/* (Darwin the GSI is a kernel, not user-mode code: its __DATA_CONST is made read-only as a phone's is) */
++#if !defined(__BUILDING_XNU_LIBRARY__) || defined(__BUILDING_XNU_LIB_GSI__)
+ #define __security_const_early const
+ #define __security_const_late __attribute__((section(SECURITY_SEGMENT_SECTION_NAME)))
+ #define __security_read_write
+diff --git a/osfmk/mach/arm/thread_status.h b/osfmk/mach/arm/thread_status.h
+--- a/osfmk/mach/arm/thread_status.h
++++ b/osfmk/mach/arm/thread_status.h
+@@ -1223,9 +1223,29 @@ struct arm_context {
+ };
+ typedef struct arm_context arm_context_t;
+ 
++#if defined(__BUILDING_XNU_LIB_GSI__)
++/*
++ * Darwin GSI: a kernel stack is a Linux thread's, which runs whatever thread of the kernel's has the stack
++ * (osfmk/gsi/gsi_thread.c). Here, at the stack's top, is how that thread is woken, and to do what.
++ */
++struct gsi_kstack {
++	uint32_t wake;          /* the futex it sleeps on: 1, woken */
++	uint32_t action;        /* what it wakes to do (GSI_KS_*) */
++	int32_t tid;            /* the Linux thread; 0: none yet, for a stack that has never run */
++	uint32_t fresh;         /* attached since it last ran: what runs on it starts at thread_continue() */
++	uint32_t gone;          /* the thread is done with the stack, which may be freed */
++	uint32_t reserved;
++	uint64_t from;          /* (thread_t) the thread the processor is handed over from */
++	uint64_t to;            /* (thread_t) the thread to run as */
++};
++#endif
++
+ struct arm_kernel_context {
+ 	struct arm_kernel_saved_state ss;
+ 	struct arm_kernel_neon_saved_state ns;
++#if defined(__BUILDING_XNU_LIB_GSI__)
++	struct gsi_kstack gsi;
++#endif
+ };
+ typedef struct arm_kernel_context arm_kernel_context_t;
+ 
+diff --git a/osfmk/mach/arm/vm_param.h b/osfmk/mach/arm/vm_param.h
+--- a/osfmk/mach/arm/vm_param.h
++++ b/osfmk/mach/arm/vm_param.h
+@@ -267,6 +267,15 @@ extern int PAGE_SHIFT_CONST;
+ #define VM_MIN_KERNEL_ADDRESS   ((vm_address_t) (0ULL - TiB(2)))
+ #define VM_MAX_KERNEL_ADDRESS   ((vm_address_t) 0xfffffffbffffffffULL)
+ #endif // XNU_KERNEL_PRIVATE
++#elif defined(__BUILDING_XNU_LIB_GSI__)
++/*
++ * Darwin GSI: the kernel runs in Linux processes, mapped into every one of them at the same place: above
++ * the largest address space a process of the system gets (MACH_VM_MAX_ADDRESS, 0xFC0000000) and below where
++ * Linux puts a process's stack and vDSO in the smallest address space an Android phone has (39 bits, 512 GB).
++ */
++#define VM_MIN_KERNEL_ADDRESS ((vm_address_t)0x1000000000ULL)
++#define VM_MAX_KERNEL_ADDRESS ((vm_address_t)0x5fffffffffULL)
++#define VM_KERNEL_POINTER_SIGNIFICANT_BITS  39
+ #else /* __BUILDING_XNU_LIBRARY__ */
+ /* When building in user-space unit-test, the address space is a normal
+  * user-space address that is usually used by the system */
+@@ -379,6 +388,13 @@ extern uint64_t                 gDramBase, gDramSize;
+  * kernel stack size. For example, adding "-DKERNEL_STACK_MULTIPLIER=2"
+  * helps avoid kernel stack overflows when compiling with "-O0".
+  */
++#if defined(__BUILDING_XNU_LIB_GSI__) && !defined(KERNEL_STACK_MULTIPLIER)
++/*
++ * Darwin GSI: a host signal's frame (some 4.7 KB) is pushed on the kernel stack, where a phone's exception
++ * pushes 0.8 KB, and an interrupt's handler runs on it too (osfmk/gsi/gsi_trap.c).
++ */
++#define KERNEL_STACK_MULTIPLIER (2)
++#endif
+ #ifndef KERNEL_STACK_MULTIPLIER
+ #define KERNEL_STACK_MULTIPLIER (1)
+ #endif /* KERNEL_STACK_MULTIPLIER */

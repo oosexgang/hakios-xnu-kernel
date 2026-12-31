@@ -1,0 +1,21 @@
+# shellcheck shell=bash
+# build.config.arm64.llvm -- the kernel of build.config.arm64, its Mach-O tools LLVM's (ld64.lld, llvm-ar and their
+# fellows, through makedefs/host/llvm) and not theos' cctools: what builds on a machine with no theos at all, and what
+# `make kernel-check` builds with. BUILD_CONFIG=build.config.arm64.llvm makedefs/build.sh.
+# shellcheck source=build.config.arm64
+. "$DARWIN_TREE/SETUP/build.config.arm64"
+
+export TOOLCHAIN=${TOOLCHAIN:-llvm}
+# the newest LLVM with ld64.lld (Homebrew's on macOS, /usr/lib/llvm-N/bin on Debian/Ubuntu), unless XNU_CLANG_DIR
+# says which; with none, /usr/bin, and makedefs/build.sh says what is missing there
+if [ -z "${XNU_CLANG_DIR:-}" ]; then
+	if [ "$(uname -s)" = Darwin ]; then
+		llvm=$(brew --prefix llvm 2> /dev/null)/bin
+		[ -x "$llvm/ld64.lld" ] && XNU_CLANG_DIR=$llvm
+	else
+		for llvm in $(ls -d /usr/lib/llvm-*/bin 2> /dev/null | sort -V); do
+			[ -x "$llvm/ld64.lld" ] && XNU_CLANG_DIR=$llvm
+		done
+	fi
+fi
+export XNU_CLANG_DIR=${XNU_CLANG_DIR:-/usr/bin}

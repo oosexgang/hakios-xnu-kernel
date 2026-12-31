@@ -1,0 +1,24 @@
+# The files makedefs/syntax-check.sh leaves out: they include what only the real build has -- headers the
+# build generates, internals that take the kernel's own compile flags, builtins of Apple's clang -- so
+# the machine's clang cannot say whether they compile. One path in the kernel's tree a line; makedefs/build.sh
+# is their check. A file here that does compile fails syntax-check.sh: keep the list to what needs it.
+
+# the platform layer under osfmk: the scheduler's and the pmap's internals (MACH_KERNEL_PRIVATE)
+osfmk/arm64/generic_arm64_support.c
+osfmk/arm64/gic_v3_irq.c
+osfmk/arm64/heartbeat.c
+osfmk/arm64/prof.c
+osfmk/arm64/loader_log.c
+osfmk/arm64/loader_return.c
+osfmk/arm64/psci_smp.c
+osfmk/arm64/vm_bsd.c
+osfmk/arm64/user_exception_trace.c
+osfmk/arm64/user_stacks.c
+
+# the network stack's and the MAC framework's private headers (Skywalk's take the network stack's with them)
+bsd/dev/board/net.c
+bsd/dev/board/bt_host.c
+bsd/kern/kern_minimac.c
+
+# Skywalk's kernel pipe and the mbuf KPI's private headers (the Bluetooth bridge bluetoothd opens)
+bsd/dev/darwin_bt_host.c

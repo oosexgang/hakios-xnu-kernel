@@ -1,0 +1,48 @@
+.DS_Store
+__pycache__/
+*.o
+*.dylib
+*.efi
+*.bin
+*.mbn
+*.dtb
+*.ipsw
+*.apfs
+*.metallib
+tools/export.local
+*.obj
+
+# what tools/boards.py gen writes (the tables the code is built with, for the boards that are there)
+/build/
+# Packaged device outputs (out/target/product/<codename>/)
+/out/
+# device packages brought in with tools/device.py: they are kept on the devices branch, not here
+/pexpert/boards/*/
+!/pexpert/boards/_template/
+!/pexpert/boards/qemu-virt/
+/devices/
+qemu-kernel.log
+
+# a phone's own files, taken from it or built from its firmware (boot/loader/mkboot.py, doc/porting/porting.md): never published
+/firmware/
+
+# the GPU driver's builds
+/gpu/out/
+/gpu/rust/target/
+/gpu/helper/target/
+
+# what bench makes and fetches: its logs, the images it sends
+/logs/
+/resident.img
+/usb-payload.bin
+/run-payload.bin
+/run-identity.bin
+
+# made by boot/loader/build.sh from the device tree of your own IPSW (boot/loader/mkidentity.py): Apple's data
+/boot/loader/identity.h
+
+# the board lock bench takes for a run (BOARD.lock at the top)
+/*.lock
+
+# ath11k text taken out at build time (tools/mk-wlfw.sh)
+/bsd/dev/board/net/wlfw_ath11k.h
