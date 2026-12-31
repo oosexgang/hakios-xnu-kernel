@@ -189,7 +189,7 @@ main(void)
 {
 	static char identity[] = "identity=0123456789abcdef", other[] = "wdt=0", *args[] = { other, identity };
 	static const char *const devices[] = { "/gsi-disks", "/gsi-input", "/gsi-gpu", "/gsi-haptic", "/gsi-audio", "/gsi-sensors",
-		"/gsi-bt", "/gsi-gnss", "/gsi-camera", "/gsi-wifi", "/arm-io/isp" };
+		"/gsi-bt", "/gsi-gnss", "/gsi-camera", "/gsi-wifi", "/gsi-modem", "/baseband", "/arm-io/isp" };
 	struct machine m = { .ram_size = 2048ULL << 20, .ncpus = 8, .timebase = 19200000 };
 	char first[33], unit[33];
 	uint32_t length = 0;
@@ -223,7 +223,7 @@ main(void)
 	m.gpu_kind = GSI_GPU_KIND_KGSL;
 	m.haptic_by = GSI_HAPTIC_BY_FF;
 	m.audio_can = GSI_AUDIO_CAN_PLAY;
-	m.camera_given = m.gnss_given = m.sensors_given = m.bt_given = m.wifi_given = true;
+	m.camera_given = m.gnss_given = m.sensors_given = m.bt_given = m.wifi_given = m.modem_given = true;
 	built(&m, 0, NULL);
 	for (size_t i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
 		CHECK(node(devices[i]) != NULL, "%s is not there", devices[i]);
@@ -236,6 +236,8 @@ main(void)
 	    number("/gsi-input/input1", "kind") == INPUT_KEYS, "the touch screen and the keys");
 	CHECK(number("/gsi-gpu", "region-size") == 16ULL << 20 && number("/gsi-gpu", "channel-fd") == GPU_CHANNEL_FD, "the GPU");
 	CHECK(number("/gsi-camera", "mem-fd") == CAMERA_MEM_FD && number("/gsi-wifi", "fd") == WIFI_FD &&
+	    number("/gsi-modem", "fd") == MODEM_FD && number("/chosen", "cellular-capable") == 1 &&
+	    strcmp(text("/baseband", "compatible"), "apple,baseband-gsi") == 0 &&
 	    number("/gsi-audio", "can") == GSI_AUDIO_CAN_PLAY, "the hosts");
 	const uint8_t *const rd = property(node("/chosen/memory-map"), "RAMDisk1", &length);
 	CHECK(rd != NULL && length == 16 && u64(rd) == m.rd1_pa && u64(rd + 8) == m.rd1_size, "the second RAM disk");

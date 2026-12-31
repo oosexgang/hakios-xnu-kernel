@@ -1,0 +1,40 @@
+--- a/src/compiler/nir/nir_opt_gcm.c
++++ b/src/compiler/nir/nir_opt_gcm.c
+@@ -350,6 +350,18 @@
+    }
+ }
+ 
++static bool
++block_in_divergent_always_taken_if(nir_block *block)
++{
++   for (nir_cf_node *node = block->cf_node.parent; node; node = node->parent) {
++      if (node->type == nir_cf_node_if &&
++          nir_cf_node_as_if(node)->control ==
++             nir_selection_control_divergent_always_taken)
++         return true;
++   }
++   return false;
++}
++
+ /* Walks the instruction list and marks immovable instructions as pinned or
+  * placed.
+  *
+@@ -363,6 +375,8 @@
+    state->num_instrs = 0;
+ 
+    nir_foreach_block(block, impl) {
++      const bool pin_all = block_in_divergent_always_taken_if(block);
++
+       nir_foreach_instr_safe(instr, block) {
+          /* Index the instructions for use in gcm_state::instrs */
+          instr->index = state->num_instrs++;
+@@ -438,6 +452,9 @@
+             UNREACHABLE("Invalid instruction type in GCM");
+          }
+ 
++         if (pin_all && !(instr->pass_flags & GCM_INSTR_PLACED))
++            instr->pass_flags = GCM_INSTR_PINNED;
++
+          if (!(instr->pass_flags & GCM_INSTR_PLACED)) {
+             /* If this is an unplaced instruction, go ahead and pull it out of
+              * the program and put it on the instrs list.  This has a couple

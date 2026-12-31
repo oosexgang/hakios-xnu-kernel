@@ -547,6 +547,110 @@ wifi(void)
 	dhcp("en0");
 }
 
+struct netctl_cellular_snap {
+	int32_t up, registered, sim_ready, bars, dbm, radio, data_active, mtu, airplane, mcc, mnc;
+	char operator_name[40], ip[24], gateway[24], dns[48];
+};
+
+#ifdef HAKIOS_RUST
+extern int hakios_netctl_query_cellular(struct netctl_cellular_snap *out);
+extern int hakios_netctl_wait_cellular(uint32_t timeout_s, struct netctl_cellular_snap *out);
+extern int hakios_netctl_send_ctrl(const char *cmd);
+extern void hakios_netctl_print_cellular(const struct netctl_cellular_snap *st);
+#else
+static int
+read_sys_i32(const char *name, int fallback)
+{
+	int32_t v = fallback;
+	size_t n = sizeof(v);
+	return sysctlbyname(name, &v, &n, NULL, 0) == 0 ? v : fallback;
+}
+static int
+hakios_netctl_query_cellular(struct netctl_cellular_snap *out)
+{
+	memset(out, 0, sizeof(*out));
+	out->up = read_sys_i32("kern.darwin.cellular_up", 0);
+	out->registered = read_sys_i32("kern.darwin.cellular_registered", 0);
+	out->sim_ready = read_sys_i32("kern.darwin.cellular_sim", out->registered);
+	out->bars = read_sys_i32("kern.darwin.cellular_bars", 0);
+	out->dbm = read_sys_i32("kern.darwin.cellular_dbm", 0);
+	out->radio = read_sys_i32("kern.darwin.cellular_radio", 0);
+	out->data_active = read_sys_i32("kern.darwin.cellular_data", 0);
+	out->mtu = read_sys_i32("kern.darwin.cellular_mtu", 0);
+	out->airplane = read_sys_i32("kern.darwin.cellular_airplane", 0);
+	out->mcc = read_sys_i32("kern.darwin.cellular_mcc", 0);
+	out->mnc = read_sys_i32("kern.darwin.cellular_mnc", 0);
+	size_t n = sizeof(out->operator_name) - 1;
+	(void)sysctlbyname("kern.darwin.cellular_operator", out->operator_name, &n, NULL, 0);
+	n = sizeof(out->ip) - 1;
+	(void)sysctlbyname("kern.darwin.cellular_ip", out->ip, &n, NULL, 0);
+	n = sizeof(out->gateway) - 1;
+	(void)sysctlbyname("kern.darwin.cellular_gateway", out->gateway, &n, NULL, 0);
+	n = sizeof(out->dns) - 1;
+	(void)sysctlbyname("kern.darwin.cellular_dns", out->dns, &n, NULL, 0);
+	return out->up != 0;
+}
+static int
+hakios_netctl_wait_cellular(uint32_t timeout_s, struct netctl_cellular_snap *out)
+{
+	double start = seconds();
+	for (;;) {
+		hakios_netctl_query_cellular(out);
+		if (out->up && out->data_active && out->ip[0] != 0)
+			return 1;
+		if (seconds() - start >= (double)timeout_s)
+			return 0;
+		usleep(200000);
+	}
+}
+static int
+hakios_netctl_send_ctrl(const char *cmd)
+{
+	return sysctlbyname("kern.darwin.cellular_ctrl", NULL, NULL, (void *)cmd, strlen(cmd) + 1);
+}
+static void
+hakios_netctl_print_cellular(const struct netctl_cellular_snap *st)
+{
+	printf("net_test: cellular: up=%d reg=%d sim=%d airplane=%d bars=%d/4 radio=%d dbm=%d op=\"%s\" data=%d mtu=%d ip=%s\n",
+	    st->up, st->registered, st->sim_ready, st->airplane, st->bars, st->radio, st->dbm,
+	    st->operator_name, st->data_active, st->mtu, st->ip[0] ? st->ip : "-");
+}
+#endif
+
+static void
+cellular_bringup(uint32_t wait_secs)
+{
+	struct netctl_cellular_snap st;
+	double start = seconds();
+	bool want = false;
+	char arguments[1024] = "";
+	size_t size = sizeof(arguments) - 1;
+
+	if (sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0) {
+		for (const char *word = strtok(arguments, " "); word != NULL; word = strtok(NULL, " ")) {
+			want |= strcmp(word, "modem=1") == 0;
+		}
+	}
+	want |= hakios_netctl_query_cellular(&st) != 0;
+	if (!want && if_nametoindex("en1") == 0) {
+		return;
+	}
+	while (if_nametoindex("en1") == 0 && seconds() - start < (double)wait_secs) {
+		usleep(250000);
+	}
+	if (if_nametoindex("en1") == 0) {
+		printf("net_test: cellular: no en1 after %.0f s\n", seconds() - start);
+		return;
+	}
+	hakios_netctl_wait_cellular(wait_secs > 15 ? 15 : wait_secs, &st);
+	hakios_netctl_print_cellular(&st);
+	if (!show("en1", true)) {
+		printf("net_test: cellular: asking configd for DHCP on en1\n");
+		dhcp("en1");
+	}
+	show("en1", false);
+}
+
 /* ---- watch ------------------------------------------------------------------------------------------ */
 
 static double watch_start;
@@ -815,6 +919,14 @@ main(int argc, char **argv)
 					_exit(0);
 				}
 				wifi();
+				cellular_bringup(20);
+			} else if (strcmp(step, "cellular") == 0) {
+				cellular_bringup(20);
+			} else if (strcmp(step, "waitcell") == 0 && i + 1 < argc) {
+				cellular_bringup((uint32_t)atoi(argv[++i]));
+			} else if (strcmp(step, "cellctl") == 0 && i + 1 < argc) {
+				printf("net_test: cellctl \"%s\" -> %d\n", argv[i + 1], hakios_netctl_send_ctrl(argv[i + 1]));
+				i++;
 			} else if (strcmp(step, "watch") == 0 && i + 1 < argc) {
 				watch(atof(argv[++i]));
 			} else if (strcmp(step, "announce") == 0 && i + 2 < argc) {

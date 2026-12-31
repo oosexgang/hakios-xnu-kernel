@@ -8,7 +8,7 @@ How to build an image: [doc/gsi/gsi.md](../doc/gsi/gsi.md). How it works, and wh
 
 | Here | Where it runs, or goes | What |
 | --- | --- | --- |
-| `build.sh`, `layers/`, `files.list`, `sdk.sh` | the computer that builds | The image, a layer at a time: `build.sh list`, `check`, or a layer's name. `../SETUP/build.config.gsi` is its configuration |
+| `build.sh`, `layers/`, `files.list`, `sdk.sh` | the computer that builds | The image, a layer at a time: `build.sh list`, `check`, or a layer's name. `../SETUP/build.config` is its configuration |
 | `install.sh` | that computer, over adb | The image onto a phone: `check`, `put`, `boot`, `logs`, `remove` |
 | `kernel/` | `osfmk/gsi/` in the kernel's tree | What takes the machine's place: processors, interrupts, memory, processes, over Linux's threads, signals and mappings |
 | `drivers/` | `bsd/dev/gsi/` | The devices: disks, touch, sound, cameras, sensors, positions, Wi-Fi, Bluetooth, the battery, the GPU's memory |
@@ -23,7 +23,7 @@ How to build an image: [doc/gsi/gsi.md](../doc/gsi/gsi.md). How it works, and wh
 | `setup/` | the phone, at its first boot, and the computer that builds | iOS downloaded from Apple and prepared by the phone itself, for an image without it ([doc/gsi/setup.md](../doc/gsi/setup.md)) |
 | `spike/` | a phone, by hand | The first look: what a trap costs on a phone |
 
-`kernel/`, `drivers/`, `iokit/`, `pexpert/` and `config/` are compiled into `kernel.gsi` on the kernel's branch: this
-branch has no XNU to build them with, and takes `kernel.gsi` ready. The tests are `../tests/gsi_*`.
+`kernel/`, `drivers/`, `iokit/`, `pexpert/` and `config/` are compiled into `kernel` on the kernel's branch: this
+branch has no XNU to build them with, and takes the built `kernel` ready. The tests are `../tests/gsi_*`.
 
 It comes from [hakios-gsi](https://github.com/oosexgang/hakios-gsi), by vcvkk ([NOTICE.md](../NOTICE.md)).

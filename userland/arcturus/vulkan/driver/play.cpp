@@ -448,7 +448,7 @@ bool Driver::bindSets(const Pipeline& p, const BoundRecord* bounds, uint32_t cou
         computes_ = p.kernel;
         for (auto& b : bound_) b.layout = VK_NULL_HANDLE;
     }
-    std::vector<BoundRecord> of;
+    std::vector<BoundRecord>& of = scratchBounds_;
     bool stays = true;
     for (uint32_t set = 0; set < (p.kernel ? 2u : p.state.fragment != 0 ? 4u : 2u); set++) {
         const SetLayout& l = p.sets[set];

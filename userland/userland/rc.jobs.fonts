@@ -1,0 +1,11 @@
+# Commands run by the launchd job com.darwin.demo (see launchd/demo.plist).
+# Text in scripts other than Latin: font_test says which font the system font falls back to for emoji, Chinese,
+# Japanese and Korean and how many pixels drawing them paints (and in colour); then, with wifi=1, Safari opens the
+# Chinese Wikipedia and a page of emoji as text, for screenshots.
+/darwin/bin/sound_test springboard
+/darwin/bin/rwtouch wait 10
+/darwin/bin/font_test
+/darwin/bin/battery_test open https://zh.m.wikipedia.org/
+/darwin/bin/rwtouch wait 25
+/darwin/bin/battery_test open https://getemoji.com/
+/darwin/bin/rwtouch wait 25

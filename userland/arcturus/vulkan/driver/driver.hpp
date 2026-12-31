@@ -283,6 +283,7 @@ private:
         VkDescriptorSetLayout layout = VK_NULL_HANDLE;
         std::vector<BoundRecord> bounds;
     } bound_[4];
+    std::vector<BoundRecord> scratchBounds_;                // reused across bindSets() calls to avoid per-draw heap churn
     bool computes_ = false;                                 // whose sets those are
     VkPipeline pipelineNow_ = VK_NULL_HANDLE;
     std::vector<VkQueryPool> queries_;

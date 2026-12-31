@@ -1,0 +1,411 @@
+panvk/bifrost: storage images and texel buffers read straight from the set
+
+On Bifrost (PAN_ARCH < 9) storage images, storage texel buffers and
+uniform texel buffers no longer go through the attribute table, whose
+9-bit index capped them at 32 storage images a stage and 256 a set
+(uniform texel buffers counted against 256 sampled images a stage).
+The shader loads the descriptor from the set and computes the texel
+address itself: linear or 16x16 u-interleaved, with the row and slice
+strides of the descriptor, or the element times the stride for texel
+buffers. The conversion descriptor is the descriptor's format with the
+register format of the access type. Out-of-bounds accesses are checked
+in the shader: loads give (0, 0, 0, 1), stores do nothing, atomics do
+nothing and return 0. A texel buffer's element count goes into the
+descriptor's padding, which also fixes the size query (it divided the
+size, which includes the view's offset, by the stride).
+
+The limits become 1 << 20 storage images a set and a stage, and the
+sampled image limit a stage becomes the set's.
+
+Two fixes the change needed:
+- bi_reads_t: ST_CVT, ST_TILE, TEXC and TEXC_DUAL read the staging
+  register as IR source 0, so their descriptor is source 3, not 2; a
+  conversion descriptor computed in the same tuple was read from the
+  passthrough and the GPU faulted with INSTR_INVALID_ENC.
+- nir_intrinsic_writes_external_memory: store_global_cvt_pan writes
+  memory; without it a fragment shader whose only effect is an image
+  store had no side effects and was skipped.
+
+Tested on a Mali-G72 MP3 (kbase r38p1): loads, stores, atomics and
+out-of-bounds accesses of storage images (linear and u-interleaved) and
+texel buffers against the driver's own copies, up to 200,000 storage
+images in a set and 49,152 updated after bind; a fragment shader whose
+only effect is an image store; no GPU faults.
+
+Generated-by: LLM
+---
+--- a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
++++ b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
+@@ -603,16 +603,218 @@
+ 
+ #if PAN_ARCH < 9
+ static nir_def *
++load_storage_desc(nir_builder *b, nir_deref_instr *deref, unsigned word,
++                  const struct lower_desc_ctx *ctx)
++{
++   return load_resource_deref_desc(b, deref, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
++                                   word * 4, 4, 32, ctx);
++}
++
++static nir_def *
++spread_4_bits(nir_builder *b, nir_def *v)
++{
++   nir_def *r = nir_iand_imm(b, v, 1);
++   r = nir_ior(b, r, nir_ishl_imm(b, nir_iand_imm(b, v, 2), 1));
++   r = nir_ior(b, r, nir_ishl_imm(b, nir_iand_imm(b, v, 4), 2));
++   return nir_ior(b, r, nir_ishl_imm(b, nir_iand_imm(b, v, 8), 3));
++}
++
++struct storage_texel {
++   nir_def *addr;
++   nir_def *fmt;
++   nir_def *in_bounds;
++};
++
++static struct storage_texel
++storage_texel(nir_builder *b, nir_deref_instr *deref, enum glsl_sampler_dim dim,
++              bool is_array, nir_def *coords, const struct lower_desc_ctx *ctx)
++{
++   nir_def *buf = load_storage_desc(b, deref, 0, ctx);
++   nir_def *ext = load_storage_desc(b, deref, 4, ctx);
++   nir_def *w0 = nir_channel(b, buf, 0);
++   nir_def *base = nir_pack_64_2x32_split(
++      b, nir_iand_imm(b, w0, ~BITFIELD_MASK(6)),
++      nir_iand_imm(b, nir_channel(b, buf, 1), BITFIELD_MASK(24)));
++   nir_def *x = nir_channel(b, coords, 0);
++
++   if (dim == GLSL_SAMPLER_DIM_BUF) {
++      nir_def *offset = nir_iadd(b, nir_channel(b, ext, 1),
++                                 nir_imul(b, x, nir_channel(b, buf, 2)));
++      return (struct storage_texel){
++         .addr = nir_iadd(b, base, nir_u2u64(b, offset)),
++         .fmt = nir_ushr_imm(b, nir_channel(b, ext, 0), 10),
++         .in_bounds = nir_ult(b, x, nir_channel(b, ext, 2)),
++      };
++   }
++
++   assert(dim != GLSL_SAMPLER_DIM_MS);
++
++   unsigned coord_comps = glsl_get_sampler_dim_coordinate_components(dim);
++   nir_def *zero = nir_imm_int(b, 0);
++   nir_def *y = dim == GLSL_SAMPLER_DIM_1D ? zero : nir_channel(b, coords, 1);
++   nir_def *z = zero;
++   if (dim == GLSL_SAMPLER_DIM_3D || dim == GLSL_SAMPLER_DIM_CUBE)
++      z = nir_channel(b, coords, 2);
++   else if (is_array)
++      z = nir_channel(b, coords, coord_comps);
++
++   nir_def *type = nir_iand_imm(b, w0, BITFIELD_MASK(6));
++   nir_def *width =
++      nir_iadd_imm(b, nir_ushr_imm(b, nir_channel(b, ext, 0), 16), 1);
++   nir_def *height = nir_iadd_imm(
++      b, nir_iand_imm(b, nir_channel(b, ext, 1), BITFIELD_MASK(16)), 1);
++   nir_def *depth =
++      nir_iadd_imm(b, nir_ushr_imm(b, nir_channel(b, ext, 1), 16), 1);
++   nir_def *in_bounds =
++      nir_iand(b, nir_ine_imm(b, type, 0),
++               nir_iand(b, nir_ult(b, x, width),
++                        nir_iand(b, nir_ult(b, y, height),
++                                 nir_ult(b, z, depth))));
++
++   nir_def *texel_size =
++      nir_iand_imm(b, nir_channel(b, buf, 2), BITFIELD_MASK(7));
++   nir_def *row_stride = nir_channel(b, ext, 2);
++   nir_def *linear = nir_iadd(b, nir_imul(b, y, row_stride),
++                              nir_imul(b, x, texel_size));
++   nir_def *in_tile =
++      nir_ixor(b, nir_imul_imm(b, spread_4_bits(b, nir_iand_imm(b, y, 15)), 3),
++               spread_4_bits(b, nir_iand_imm(b, x, 15)));
++   nir_def *texels =
++      nir_ior(b, nir_ishl_imm(b, nir_ushr_imm(b, x, 4), 8), in_tile);
++   nir_def *tiled = nir_iadd(b, nir_imul(b, nir_ushr_imm(b, y, 4), row_stride),
++                             nir_imul(b, texels, texel_size));
++   nir_def *offset = nir_bcsel(
++      b, nir_ieq_imm(b, type, MALI_ATTRIBUTE_TYPE_3D_LINEAR), linear, tiled);
++   offset = nir_iadd(b, offset, nir_imul(b, z, nir_channel(b, ext, 3)));
++
++   return (struct storage_texel){
++      .addr = nir_iadd(b, base, nir_u2u64(b, offset)),
++      .fmt = nir_ushr_imm(b, nir_channel(b, buf, 2), 10),
++      .in_bounds = in_bounds,
++   };
++}
++
++static nir_def *
++storage_icd(nir_builder *b, nir_def *fmt, nir_alu_type type)
++{
++   unsigned regfmt;
++
++   switch (nir_alu_type_get_base_type(type)) {
++   case nir_type_float:
++      regfmt = 1;
++      break;
++   case nir_type_int:
++      regfmt = 2;
++      break;
++   default:
++      regfmt = 3;
++      break;
++   }
++
++   return nir_ior_imm(b, fmt, regfmt << 24);
++}
++
++static nir_def *
++storage_load(nir_builder *b, struct storage_texel texel,
++             unsigned num_components, unsigned bit_size, nir_alu_type type,
++             enum gl_access_qualifier access)
++{
++   bool is_float = nir_alu_type_get_base_type(type) == nir_type_float;
++   nir_def *oob[4];
++
++   for (unsigned i = 0; i < num_components; i++) {
++      unsigned v = i == 3 ? 1 : 0;
++      oob[i] = is_float ? nir_imm_floatN_t(b, v, bit_size)
++                        : nir_imm_intN_t(b, v, bit_size);
++   }
++
++   nir_def *oob_value = nir_vec(b, oob, num_components);
++   nir_def *icd = storage_icd(b, texel.fmt, type);
++
++   nir_push_if(b, texel.in_bounds);
++   nir_def *loaded = nir_load_global_cvt_pan(
++      b, num_components, bit_size, texel.addr, icd, .dest_type = type,
++      .access = access);
++   nir_pop_if(b, NULL);
++
++   return nir_if_phi(b, loaded, oob_value);
++}
++
++static bool
++lower_storage_access(nir_builder *b, nir_intrinsic_instr *intr,
++                     nir_deref_instr *deref, const struct lower_desc_ctx *ctx)
++{
++   struct storage_texel texel =
++      storage_texel(b, deref, nir_intrinsic_image_dim(intr),
++                    nir_intrinsic_image_array(intr), intr->src[1].ssa, ctx);
++   enum gl_access_qualifier access = nir_intrinsic_access(intr);
++
++   switch (intr->intrinsic) {
++   case nir_intrinsic_image_deref_load:
++      nir_def_replace(&intr->def,
++                      storage_load(b, texel, intr->def.num_components,
++                                   intr->def.bit_size,
++                                   nir_intrinsic_dest_type(intr), access));
++      return true;
++
++   case nir_intrinsic_image_deref_store: {
++      nir_def *data = intr->src[3].ssa;
++      enum pipe_format format = nir_intrinsic_format(intr);
++
++      if (format != PIPE_FORMAT_NONE) {
++         unsigned components = util_format_get_nr_components(format);
++         if (components < data->num_components)
++            data = nir_trim_vector(b, data, components);
++      }
++
++      nir_alu_type src_type = nir_intrinsic_src_type(intr);
++      nir_def *icd = storage_icd(b, texel.fmt, src_type);
++
++      nir_push_if(b, texel.in_bounds);
++      nir_store_global_cvt_pan(b, data, texel.addr, icd,
++                               .src_type = data->bit_size == 32 ? 32 : src_type,
++                               .access = access);
++      nir_pop_if(b, NULL);
++      nir_instr_remove(&intr->instr);
++      return true;
++   }
++
++   case nir_intrinsic_image_deref_atomic:
++   case nir_intrinsic_image_deref_atomic_swap: {
++      unsigned bit_size = intr->def.bit_size;
++      nir_def *zero = nir_imm_zero(b, 1, bit_size);
++      nir_def *res;
++
++      nir_push_if(b, texel.in_bounds);
++      if (intr->intrinsic == nir_intrinsic_image_deref_atomic_swap) {
++         res = nir_global_atomic_swap(
++            b, bit_size, texel.addr, intr->src[3].ssa, intr->src[4].ssa,
++            .atomic_op = nir_intrinsic_atomic_op(intr), .access = access);
++      } else {
++         res = nir_global_atomic(b, bit_size, texel.addr, intr->src[3].ssa,
++                                 .atomic_op = nir_intrinsic_atomic_op(intr),
++                                 .access = access);
++      }
++      nir_pop_if(b, NULL);
++
++      nir_def_replace(&intr->def, nir_if_phi(b, res, zero));
++      return true;
++   }
++
++   default:
++      UNREACHABLE("Unsupported storage access");
++   }
++}
++#endif
++
++#if PAN_ARCH < 9
++static nir_def *
+ load_tex_size(nir_builder *b, nir_deref_instr *deref, enum glsl_sampler_dim dim,
+               bool is_array, const struct lower_desc_ctx *ctx)
+ {
+    nir_def *loaded_size;
+    if (dim == GLSL_SAMPLER_DIM_BUF) {
+-      assert(PAN_ARCH < 9);
+-      nir_def *stride_size = load_resource_deref_desc(
+-         b, deref, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 8, 2, 32, ctx);
+-      loaded_size = nir_idiv(b, nir_channel(b, stride_size, 1),
+-                             nir_channel(b, stride_size, 0));
++      loaded_size = nir_channel(b, load_storage_desc(b, deref, 4, ctx), 2);
+    } else {
+       nir_def *tex_w_h = load_resource_deref_desc(
+          b, deref, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4, 2, 16, ctx);
+@@ -645,10 +847,7 @@
+               bool is_array, const struct lower_desc_ctx *ctx)
+ {
+    if (dim == GLSL_SAMPLER_DIM_BUF) {
+-      nir_def *stride_size = load_resource_deref_desc(
+-         b, deref, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 8, 2, 32, ctx);
+-      return nir_idiv(b, nir_channel(b, stride_size, 1),
+-                      nir_channel(b, stride_size, 0));
++      return nir_channel(b, load_storage_desc(b, deref, 4, ctx), 2);
+    } else {
+       nir_def *tex_sz = load_resource_deref_desc(
+          b, deref, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 18, 3, 16, ctx);
+@@ -899,6 +1098,21 @@
+       nir_def_replace(&tex->def, res);
+       return true;
+    }
++
++   if (tex->sampler_dim == GLSL_SAMPLER_DIM_BUF) {
++      assert(tex->op == nir_texop_txf);
++      int tex_src_idx = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
++      int coord_src_idx = nir_tex_instr_src_index(tex, nir_tex_src_coord);
++      assert(tex_src_idx >= 0 && coord_src_idx >= 0);
++
++      struct storage_texel texel = storage_texel(
++         b, nir_src_as_deref(tex->src[tex_src_idx].src), GLSL_SAMPLER_DIM_BUF,
++         false, tex->src[coord_src_idx].src.ssa, ctx);
++      nir_def_replace(&tex->def,
++                      storage_load(b, texel, tex->def.num_components,
++                                   tex->def.bit_size, tex->dest_type, 0));
++      return true;
++   }
+ #endif
+ 
+    uint32_t plane = 0;
+@@ -1043,6 +1257,8 @@
+       nir_def_replace(&intr->def, res);
+       return true;
+    }
++
++   return lower_storage_access(b, intr, deref, ctx);
+ #endif
+ 
+    nir_rewrite_image_intrinsic(intr, get_img_index(b, deref, ctx),
+@@ -1405,6 +1621,12 @@
+       nir_def *index_ssa;
+       get_resource_deref_binding(deref, &set, &binding, &index_imm, &index_ssa,
+                                  &max_idx);
++
++      if (PAN_ARCH < 9 && tex->sampler_dim == GLSL_SAMPLER_DIM_BUF) {
++         ctx->desc_info.used_set_mask |= BITFIELD_BIT(set);
++         return true;
++      }
++
+       const struct panvk_descriptor_set_layout *set_layout =
+          ctx->set_layouts[set];
+       const struct panvk_descriptor_set_binding_layout *binding_layout =
+@@ -1448,7 +1670,10 @@
+ 
+       get_resource_deref_binding(deref, &set, &binding, &index_imm, &index_ssa,
+                                  &max_idx);
+-      record_binding(ctx, set, binding, NO_SUBDESC, max_idx);
++      if (PAN_ARCH < 9)
++         ctx->desc_info.used_set_mask |= BITFIELD_BIT(set);
++      else
++         record_binding(ctx, set, binding, NO_SUBDESC, max_idx);
+       return true;
+    }
+    default:
+@@ -1573,7 +1798,8 @@
+    upload_shader_desc_info(dev, desc_info, &ctx.desc_info);
+ 
+    NIR_PASS(progress, nir, nir_shader_instructions_pass,
+-            lower_descriptors_instr, nir_metadata_control_flow, &ctx);
++            lower_descriptors_instr,
++            PAN_ARCH < 9 ? nir_metadata_none : nir_metadata_control_flow, &ctx);
+ 
+ out:
+    _mesa_hash_table_u64_destroy(ctx.ht);
+--- a/src/panfrost/vulkan/panvk_vX_descriptor_set.c
++++ b/src/panfrost/vulkan/panvk_vX_descriptor_set.c
+@@ -256,10 +256,12 @@
+    struct {
+       struct mali_attribute_buffer_packed attr_buf_desc;
+       struct mali_attribute_packed attr_desc;
+-      uint32_t pad[2];
++      uint32_t elements;
++      uint32_t pad;
+    } padded_desc = {
+       .attr_buf_desc = view->descs.attrib_buf,
+       .attr_desc = view->descs.attrib,
++      .elements = view->vk.elements,
+    };
+ 
+    write_desc(set, binding, elem, &padded_desc, NO_SUBDESC);
+--- a/src/panfrost/vulkan/panvk_descriptor_set_layout.h
++++ b/src/panfrost/vulkan/panvk_descriptor_set_layout.h
+@@ -54,9 +54,7 @@
+  * 12-bit field, with a minus(1) modifier, which gives a maximum of 2^12 SSBO
+  * descriptors. */
+ #define MAX_PER_SET_STORAGE_BUFFERS (1 << 12)
+-/* MALI_ATTRIBUTE::buffer_index is 9-bit, and each image takes two
+- * MALI_ATTRIBUTE_BUFFER slots, which gives a maximum of (1 << 8) images. */
+-#define MAX_PER_SET_STORAGE_IMAGES (1 << 8)
++#define MAX_PER_SET_STORAGE_IMAGES (1 << 20)
+ 
+ #else
+ 
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -35,11 +35,11 @@
+  * where we're really limited to 256 on the shader side), but on Bifrost we
+  * have to copy some tables around, which comes at an extra memory/processing
+  * cost, so let's pick something smaller. */
+-#define MAX_PER_STAGE_SAMPLED_IMAGES 256
++#define MAX_PER_STAGE_SAMPLED_IMAGES MAX_PER_SET_SAMPLED_IMAGES
+ #define MAX_PER_STAGE_SAMPLERS MAX_PER_SET_SAMPLERS
+ #define MAX_PER_STAGE_UNIFORM_BUFFERS MAX_PER_SET_UNIFORM_BUFFERS
+ #define MAX_PER_STAGE_STORAGE_BUFFERS 64
+-#define MAX_PER_STAGE_STORAGE_IMAGES 32
++#define MAX_PER_STAGE_STORAGE_IMAGES MAX_PER_SET_STORAGE_IMAGES
+ #define MAX_PER_STAGE_INPUT_ATTACHMENTS MAX_PER_SET_INPUT_ATTACHMENTS
+ 
+ #else
+--- a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
++++ b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+@@ -776,11 +776,12 @@
+    switch (ins->op) {
+    case BI_OPCODE_LD_CVT:
+    case BI_OPCODE_LD_TILE:
++      return src != 2;
+    case BI_OPCODE_ST_CVT:
+    case BI_OPCODE_ST_TILE:
+    case BI_OPCODE_TEXC:
+    case BI_OPCODE_TEXC_DUAL:
+-      return src != 2;
++      return src != 3;
+    case BI_OPCODE_BLEND:
+       return src != 2 && src != 3;
+ 
+--- a/src/compiler/nir/nir_gather_info.c
++++ b/src/compiler/nir/nir_gather_info.c
+@@ -375,6 +375,7 @@
+    case nir_intrinsic_store_global_offset:
+    case nir_intrinsic_store_global_etna:
+    case nir_intrinsic_store_global_amd:
++   case nir_intrinsic_store_global_cvt_pan:
+    case nir_intrinsic_store_buffer_amd:
+    case nir_intrinsic_store_ssbo:
+    case nir_intrinsic_store_ssbo_ir3:

@@ -186,7 +186,7 @@ gsi_clock_test() {
 job "gsi_clock_test (host$SANITIZED)" gsi_clock_test
 gsi_setup_test() {
 	"$CC" -std=gnu11 -O2 -Wall -Wextra -Werror "${SANITIZE[@]}" -I"$HERE/../gsi/setup/screen" -o "$WORK/gsi_setup_test" "$HERE/gsi_setup_test.c" -lm &&
-		"$WORK/gsi_setup_test"
+		"$WORK/gsi_setup_test" "$WORK"
 }
 job "gsi_setup_test (host$SANITIZED)" gsi_setup_test
 # ... and the program that makes iOS's volume on a phone: its own tests, where there is Rust for this machine, an arm64 one
@@ -194,6 +194,15 @@ gsi_volume_test() {
 	"$HERE/../gsi/setup/build.sh" host "$WORK/darwin-setup" && "$WORK/darwin-setup.tests" -q
 }
 case $(uname -m) in arm64 | aarch64) command -v "${RUSTC:-rustc}" > /dev/null && job "gsi_volume_test (gsi/setup, Rust)" gsi_volume_test ;; esac
+hakios_rust_test() {
+	local rustc_bin="${RUSTC:-$(command -v rustc || true)}"
+	[ -n "$rustc_bin" ] || [ ! -x "$HERE/../../rust/bin/rustc" ] || rustc_bin="$HERE/../../rust/bin/rustc"
+	local cargo_bin="${CARGO:-$(dirname "$rustc_bin")/cargo}"
+	PATH="$(dirname "$rustc_bin"):$PATH" RUSTC="$rustc_bin" "$cargo_bin" test --offline --manifest-path "$HERE/../rust/Cargo.toml" -p darwin-modemd -p darwin-place -p hakios-cell-core -p hakios-cellular
+}
+if command -v "${RUSTC:-rustc}" > /dev/null || [ -x "$HERE/../../rust/bin/rustc" ]; then
+	job "hakios_rust_test (modem & place)" hakios_rust_test
+fi
 gsi_haptic_test() {
 	"${LAUNCHER[@]}" -I"$HERE/fakelinux" -o "$WORK/gsi_haptic_test" "$HERE/gsi_haptic_test.c" && "$WORK/gsi_haptic_test"
 }
@@ -292,6 +301,20 @@ for test in audio_plugin_test record_analysis_test brightness_slider_test; do
 	job "$test (host$SANITIZED)" scenario_test "" "$test" \
 		"$CC" "${HOST_FLAGS[@]}" "${PLAIN_FLAGS[@]}" -Wno-multichar "${SANITIZE[@]}" -I"$DARWIN_STUBS" "$HERE/$test.c"
 done
+cellular_inject_test() {
+	local rustc_bin="${RUSTC:-$(command -v rustc || true)}"
+	[ -n "$rustc_bin" ] || [ ! -x "$HERE/../../rust/bin/rustc" ] || rustc_bin="$HERE/../../rust/bin/rustc"
+	local cargo_bin="${CARGO:-$(dirname "$rustc_bin")/cargo}"
+	mkdir -p "$WORK/rust-target" &&
+		PATH="$(dirname "$cargo_bin"):$PATH" RUSTC="$rustc_bin" "$cargo_bin" build --offline --release \
+			--manifest-path "$HERE/../rust/Cargo.toml" --target-dir "$WORK/rust-target" -p hakios-cellular &&
+		"$CC" "${HOST_FLAGS[@]}" "${PLAIN_FLAGS[@]}" "${SANITIZE[@]}" -I"$HERE/../userland" \
+			"$HERE/cellular_inject_test.c" "$WORK/rust-target/release/libhakios_cellular.a" -o "$WORK/cellular_inject_test" &&
+		"$WORK/cellular_inject_test"
+}
+if command -v "${RUSTC:-rustc}" > /dev/null || [ -x "$HERE/../../rust/bin/rustc" ]; then
+	job "cellular_inject_test (host$SANITIZED)" cellular_inject_test
+fi
 
 # Darwin's capture device in cameracaptured (userland/components/camera/src/camera_device.c, with the picture processor it is built
 # with), the file itself included in a test that has what it needs of CoreFoundation, CoreMedia, CoreVideo and dlsym(), and a

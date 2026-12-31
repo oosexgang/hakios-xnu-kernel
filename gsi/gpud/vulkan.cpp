@@ -404,31 +404,37 @@ make_region()
 		{ "a file of memory", 0 },
 	};
 	const char *s = getenv("DARWIN_VULKAN_REGION_MB");
-	const uint64_t mb = s != nullptr ? strtoull(s, nullptr, 0) : REGION_DEFAULT_MB, bytes = mb << 20;
+	const uint64_t asked_mb = s != nullptr ? strtoull(s, nullptr, 0) : 0;
+	static const uint64_t auto_sizes[] = { REGION_DEFAULT_MB, 256, 192 };
+	const uint64_t *sizes = asked_mb != 0 ? &asked_mb : auto_sizes;
+	const size_t n_sizes = asked_mb != 0 ? 1 : sizeof(auto_sizes) / sizeof(auto_sizes[0]);
 
-	if (mb < 16 || mb >= GSI_GPU_REGION_MAX >> 20) {
-		say("a region of %" PRIu64 " MB is not to be had (16 MB to %llu MB)", mb, (GSI_GPU_REGION_MAX >> 20) - 1);
+	if (asked_mb != 0 && (asked_mb < 16 || asked_mb >= GSI_GPU_REGION_MAX >> 20)) {
+		say("a region of %" PRIu64 " MB is not to be had (16 MB to %llu MB)", asked_mb, (GSI_GPU_REGION_MAX >> 20) - 1);
 		return -1;
 	}
-	for (const auto &kind : kinds) {
-		Memory m;
-		std::string device, why;
+	for (size_t si = 0; si < n_sizes; si++) {
+		const uint64_t mb = sizes[si], bytes = mb << 20;
+		for (const auto &kind : kinds) {
+			Memory m;
+			std::string device, why;
 
-		if (!make(bytes, kind.usage, &m)) {
-			say("%" PRIu64 " MB of %s: %s", mb, kind.what, strerror(errno));
-			let_go(&m, bytes);
-			continue;
+			if (!make(bytes, kind.usage, &m)) {
+				say("%" PRIu64 " MB of %s: %s", mb, kind.what, strerror(errno));
+				let_go(&m, bytes);
+				continue;
+			}
+			vk::Given given = { m.at, bytes, m.buffer, nullptr };
+			if (!vk::regionWorks(nullptr, given, &device, &why)) {
+				say("%s: %s", kind.what, why.c_str());
+				let_go(&m, bytes);
+				continue;
+			}
+			given.compiled = &compiled;
+			region = std::make_unique<vk::Region>(given);
+			say("%s; the region: %" PRIu64 " MB, %s", device.c_str(), mb, kind.what);
+			return m.fd;
 		}
-		vk::Given given = { m.at, bytes, m.buffer, nullptr };
-		if (!vk::regionWorks(nullptr, given, &device, &why)) {
-			say("%s: %s", kind.what, why.c_str());
-			let_go(&m, bytes);
-			continue;
-		}
-		given.compiled = &compiled;
-		region = std::make_unique<vk::Region>(given);
-		say("%s; the region: %" PRIu64 " MB, %s", device.c_str(), mb, kind.what);
-		return m.fd;
 	}
 	return -1;
 }

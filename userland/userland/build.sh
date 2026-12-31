@@ -719,13 +719,18 @@ if [ -n "$ADSP" ] && [ -f ../fw-audio/adsp.mdt ]; then
 	mkdir -p root/fw
 	install -m 0644 ../fw-audio/adsp.mdt ../fw-audio/adsp.b0[2-9] ../fw-audio/adsp.b[1-9][0-9] root/fw/
 fi
+# ... and with MODEM=1 the modem firmware from ../fw-modem into fw/ (bsd/dev/board/modem/mpss.c):
+if [ -n "$MODEM" ] && [ -f ../fw-modem/modem.mdt ]; then
+	mkdir -p root/fw
+	install -m 0644 ../fw-modem/modem.mdt ../fw-modem/modem.b0[0-9] ../fw-modem/modem.b[1-9][0-9] root/fw/ 2>/dev/null || true
+fi
 # Firmware that is not there is otherwise silent at build time and speaks only much later, deep in a
 # device log -- "adreno: THE GPU IS NOT STARTED: the small image has no fw/a660_gmu.bin" cost a phone
 # slot on 19 October 2026. It is the vendor's and never in the repository, so a copy made with bare
 # git worktree add has none of it, and neither has one whose tools/new-workspace.sh predates the fw-*
 # loop there. Say what went in and what was not there to go in; what each one is for is above.
 fwhave='' fwnone=''
-for d in gpu wifi haptic camera audio bt; do
+for d in gpu wifi haptic camera audio bt modem; do
 	if [ -d ../fw-$d ]; then fwhave="$fwhave $d"; else fwnone="$fwnone $d"; fi
 done
 echo "build.sh: fw/: $(ls -1 root/fw 2>/dev/null | wc -l) files from ../fw-*:${fwhave:- none present}${fwnone:+, absent:$fwnone}"
@@ -914,6 +919,14 @@ if [ -f $DARWIN_FW/system.manifest ] && [ -f $CACHE/dyld_shared_cache_$ARCH ] &&
 	if [ -f ../fw-audio/aw882xx_acf.bin ]; then
 		mkdir -p sysroot/fw
 		cp ../fw-audio/aw882xx_acf.bin sysroot/fw/
+	fi
+	# ... and optional modem firmware from ../fw-modem into /fw for native MPSS bring-up (modem=1)
+	if [ -f ../fw-modem/modem.mdt ]; then
+		mkdir -p sysroot/fw
+		cp ../fw-modem/modem.* sysroot/fw/
+		for f in ../fw-modem/*.mbn ../fw-modem/*.jsn ../fw-modem/*.bin; do
+			[ -f "$f" ] && cp "$f" sysroot/fw/
+		done
 	fi
 	# the package manager's prefix, when userland/components/tweaks/tools/mk-jb.sh has fetched one: the Procursus bootstrap with
 	# Sileo in it, as /jb. It cannot live at /var/jb in the image -- /private/var is a memory

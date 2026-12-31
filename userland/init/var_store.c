@@ -303,6 +303,10 @@ static int skip_list_set;
 static int
 glob_n(const char *pattern, size_t n, const char *text)
 {
+#ifdef HAKIOS_RUST
+	extern int hakios_varstore_glob(const uint8_t *pat, size_t pat_len, const uint8_t *txt, size_t txt_len);
+	return hakios_varstore_glob((const uint8_t *)pattern, n, (const uint8_t *)text, strlen(text));
+#else
 	if (n == 0) {
 		return *text == 0;
 	}
@@ -320,6 +324,7 @@ glob_n(const char *pattern, size_t n, const char *text)
 		return *text >= pattern[1] && *text <= pattern[3] && glob_n(pattern + 5, n - 5, text + 1);
 	}
 	return *text == *pattern && *text != 0 && glob_n(pattern + 1, n - 1, text + 1);
+#endif
 }
 
 static int
@@ -430,6 +435,28 @@ release(void)
 
 /* ---- checksum (the same one the loader reads a write back with) ---- */
 
+#ifdef HAKIOS_RUST
+extern uint32_t hakios_crc32_fast(uint32_t crc, const uint8_t *ptr, size_t len);
+extern uint32_t hakios_varstore_head_crc(const uint8_t *head, size_t len);
+extern int hakios_blocks_differ(const uint8_t *a, const uint8_t *b, size_t len);
+
+static void
+crc_init(void)
+{
+}
+
+static uint32_t
+crc_add(uint32_t c, const void *p, uint64_t n)
+{
+	return hakios_crc32_fast(c, (const uint8_t *)p, (size_t)n);
+}
+
+static uint32_t
+head_checksum(const struct head *h)
+{
+	return hakios_varstore_head_crc((const uint8_t *)h, sizeof(*h));
+}
+#else
 static uint32_t crc_table[256];
 
 static void
@@ -464,6 +491,7 @@ head_checksum(const struct head *h)
 	copy.head_crc = 0;
 	return crc_add(0xffffffffu, &copy, sizeof(copy)) ^ 0xffffffffu;
 }
+#endif
 
 /* ---- the store, as a stream of bytes in one slot ---- */
 
@@ -553,7 +581,11 @@ out_flush(int last)
 	 * copies of it, so a save that changes nothing then costs reads and no writes at all. Reads
 	 * of this storage are several times cheaper than writes, and flash wears by writing.
 	 */
+#ifdef HAKIOS_RUST
+	if (already != NULL && device_read(at, already, n) && !hakios_blocks_differ(already, buffer, (size_t)n)) {
+#else
 	if (already != NULL && device_read(at, already, n) && memcmp(already, buffer, (size_t)n) == 0) {
+#endif
 		skipped_blocks += n / BLOCK;
 	} else if (!device_write(at, buffer, n)) {
 		return 0;

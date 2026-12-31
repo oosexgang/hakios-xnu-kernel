@@ -42,7 +42,7 @@ The image goes in through Android's DSU (Dynamic System Updates). Your own syste
 3. iOS starts when the bar is full. The first start takes some minutes.
 
 Without Wi-Fi, give it the IPSW from a computer instead (its address is in
-[`SETUP/build.config.gsi`](../../SETUP/build.config.gsi)), then tap "Try Again" or restart:
+[`SETUP/build.config`](../../SETUP/build.config)), then tap "Try Again" or restart:
 
 ```sh
 adb push iPhone12,1_27.2_24B119_Restore.ipsw /data/darwin/ios/restore.ipsw
@@ -61,10 +61,28 @@ There are no calls, SMS or mobile data, so **no emergency calls**. No App Store 
 
 ## If it does not work
 
+(In images built from these sources; the one of 26 December 2026 has no safe mode.)
+
+After two starts in a row that did not last a minute, HackiOS starts in safe mode: no graphics chip, sound, camera, Wi-Fi,
+Bluetooth, location, sensors or vibration. It is slow, but it shows whether iOS itself starts on your phone. To try
+everything again:
+
+```sh
+adb shell rm /data/local/tmp/darwin/boot-tries
+```
+
 Say what phone it is and send the log:
 
 ```sh
 adb pull /data/local/tmp/darwin/install.log
+```
+
+```sh
+adb pull /data/local/tmp/darwin/start.log
+```
+
+```sh
+adb pull /data/local/tmp/darwin/console.log
 ```
 
 The log has the names of the Wi-Fi networks around you. Remove them before you post it.

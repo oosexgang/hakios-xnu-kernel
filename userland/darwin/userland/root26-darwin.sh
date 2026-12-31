@@ -45,11 +45,57 @@ CC="xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding -fno-stack-protec
 LD="-Wl,-e,_start -Wl,-pagezero_size,0x100000000"
 $CC -I"$RN/../../userland/libmini" -c "$RN/../../userland/libmini/mini.c" -o "$OBJ/mini.o"
 $CC -c "$RN/../../userland/libmini/start.S" -o "$OBJ/start.o"
+RUSTC_BIN=${RUSTC:-$(command -v rustc || true)}
+CARGO_BIN=${CARGO:-$(command -v cargo || true)}
+if [ -z "$RUSTC_BIN" ] && [ -x "$RN/../../../../rust/bin/rustc" ]; then
+	RUSTC_BIN=$RN/../../../../rust/bin/rustc
+	CARGO_BIN=$RN/../../../../rust/bin/cargo
+elif [ -z "$RUSTC_BIN" ] && [ -x "$RN/../../../../../rust/bin/rustc" ]; then
+	RUSTC_BIN=$RN/../../../../../rust/bin/rustc
+	CARGO_BIN=$RN/../../../../../rust/bin/cargo
+fi
+RUST_VENDOR=""
+if [ -n "$RUSTC_BIN" ]; then
+	RUST_VENDOR=$("$RUSTC_BIN" --print sysroot)/lib/rustlib/src/rust/library/vendor
+fi
+VARSTORE_RUST_FLAGS="" VARSTORE_RUST_LIB=""
+TOBENCH_RUST_FLAGS="" TOBENCH_RUST_LIB=""
+NETCTL_RUST_FLAGS="" NETCTL_RUST_LIB=""
+if [ -n "$CARGO_BIN" ] && [ -d "$RUST_VENDOR" ] && [ -f "$RN/../../../rust/Cargo.toml" ]; then
+	IPHONEOS_DEPLOYMENT_TARGET=16.0 PATH="$(dirname "$CARGO_BIN"):$PATH" RUSTC="$RUSTC_BIN" \
+		"$CARGO_BIN" build --offline --release --no-default-features \
+		--manifest-path "$RN/../../../rust/Cargo.toml" --target-dir "$OBJ/rust" \
+		--target aarch64-apple-ios -Z build-std=core \
+		--config 'source.crates-io.replace-with="rust-src"' --config "source.rust-src.directory=\"$RUST_VENDOR\"" \
+		-p hakios-varstore -p hakios-tobench
+	VARSTORE_RUST_FLAGS="-DHAKIOS_RUST"
+	VARSTORE_RUST_LIB="$OBJ/rust/aarch64-apple-ios/release/libhakios_varstore.a"
+	TOBENCH_RUST_FLAGS="-DHAKIOS_RUST"
+	TOBENCH_RUST_LIB="$OBJ/rust/aarch64-apple-ios/release/libhakios_tobench.a"
+	RUST_NET_TARGET=arm64e-apple-ios
+	[ "${DARWIN_LLD:-0}" = 1 ] && RUST_NET_TARGET=aarch64-apple-ios
+	IPHONEOS_DEPLOYMENT_TARGET=16.0 PATH="$(dirname "$CARGO_BIN"):$PATH" RUSTC="$RUSTC_BIN" \
+		"$CARGO_BIN" build --offline --release \
+		--manifest-path "$RN/../../../rust/Cargo.toml" --target-dir "$OBJ/rust" \
+		--target "$RUST_NET_TARGET" -Z build-std=core,alloc,std,panic_abort \
+		--config 'source.crates-io.replace-with="rust-src"' --config "source.rust-src.directory=\"$RUST_VENDOR\"" \
+		-p hakios-netctl
+	NETCTL_RUST_FLAGS="-DHAKIOS_RUST"
+	NETCTL_RUST_LIB="$OBJ/rust/$RUST_NET_TARGET/release/libhakios_netctl.a"
+fi
 for prog in init stage0 child var_store to_bench; do
-	$CC -I"$RN/../../userland/libmini" $LD -o "$OBJ/$prog" "$RN/../../userland/init/$prog.c" "$OBJ/mini.o" "$OBJ/start.o"
+	EXTRA_FLAGS="" EXTRA_LIBS=""
+	if [ "$prog" = var_store ]; then
+		EXTRA_FLAGS="$VARSTORE_RUST_FLAGS"
+		EXTRA_LIBS="$VARSTORE_RUST_LIB"
+	elif [ "$prog" = to_bench ]; then
+		EXTRA_FLAGS="$TOBENCH_RUST_FLAGS"
+		EXTRA_LIBS="$TOBENCH_RUST_LIB"
+	fi
+	$CC -I"$RN/../../userland/libmini" $EXTRA_FLAGS $LD -o "$OBJ/$prog" "$RN/../../userland/init/$prog.c" $EXTRA_LIBS "$OBJ/mini.o" "$OBJ/start.o"
 done
 # what the default job list asks the network (net_test waitaddr), as the libraries are: arm64e, pacstrip
-$DYN -fobjc-arc -framework Foundation -framework SystemConfiguration -framework Network -o "$OBJ/net_test" "$US/src/net_test.m"
+$DYN $NETCTL_RUST_FLAGS -fobjc-arc -framework Foundation -framework SystemConfiguration -framework Network -o "$OBJ/net_test" "$US/src/net_test.m" $NETCTL_RUST_LIB
 pac_strip "$OBJ/net_test"
 # touches, buttons and notifications for job lists (RC_JOBS=...; usage in its source): a swipe up unlocks, as a finger does
 $DYN -o "$OBJ/rwtouch" "$US/src/rwtouch.c"
@@ -245,9 +291,12 @@ cat > "$T/etc/inject.conf" <<'CONF'
 /darwin/lib/libdarwin-statusbar.dylib @apps
 /darwin/lib/libdarwin-tweaks.dylib Preferences
 /darwin/lib/libdarwin-app.dylib Sileo
-/darwin/lib/libdarwin-mad.dylib mobileactivationd
 /darwin/lib/libdarwin-setup.dylib Setup
+/darwin/lib/libdarwin-mad.dylib mobileactivationd
 CONF
+if [ -f "$T/lib/libdarwin-cellular.dylib" ]; then
+	echo "/darwin/lib/libdarwin-cellular.dylib CommCenter SpringBoard Preferences AppStore Setup" >> "$T/etc/inject.conf"
+fi
 # (libdarwin-tweaks: the package manager's tweaks, in Settings, where a tweak's own pane belongs; SpringBoard's
 # library opens it by itself. libdarwin-app: what killed Sileo, the prefix's application. As on 16.5.)
 # INJECT_MORE="LIBRARY NAME ...": one more line of etc/inject.conf, as it is (a library of $OBJ under /darwin/lib, for a probe)
@@ -338,8 +387,10 @@ rm -f "$ENT"
 # locationd is allowed out of mkjobs.py's DENY: without its job Location Services never start (the toggle in
 # Settings does nothing, no app gets a position), and mkimage26 only puts /usr/libexec/locationd (40 MB) in the
 # image when a job names it. Its Mach services stay on demand (--rest), so it runs only when an app asks.
-(cd "$US" && ALLOW="audio bluetooth locationd ${ALLOW:-}" ./mkjobs.py --rest "$S/rootfs" "$J" $JOBS)
-for job in "$J"/*audiomxd* "$J"/*bluetoothd*; do
+MODEM_ALLOW=""
+[ "${MODEM:-1}" != 0 ] && MODEM_ALLOW="CommCenter"
+(cd "$US" && ALLOW="audio bluetooth locationd $MODEM_ALLOW ${ALLOW:-}" ./mkjobs.py --rest "$S/rootfs" "$J" $JOBS)
+for job in "$J"/*audiomxd* "$J"/*bluetoothd* "$J"/*CommCenter*; do
 	if [ -e "$job" ]; then echo "  job $(basename "$job")"; fi
 done
 # backboardd's job keeps com.apple.libEDR.Notification: libdarwin.dylib starts libEDR's server inside backboardd
@@ -583,8 +634,8 @@ for line in conf.read_text().splitlines():
         words = [word for word in words if word != '@apps'] + sorted(names)
     lines.append(' '.join(words))
 text = '\n'.join(lines) + '\n'
-if len(text.encode()) >= 4096:
-    raise SystemExit('inject.conf exceeds kern.exec_inject capacity')
+if len(text.encode()) >= 8192:
+    raise SystemExit('inject.conf exceeds kern.exec_inject capacity (8192)')
 conf.write_text(text)
 PY
 # SETTINGS_NUDE=1: Preferences gets none of our injected libraries, to tell a white Settings screen that is

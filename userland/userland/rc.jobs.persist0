@@ -1,0 +1,20 @@
+# Commands run by the launchd job com.darwin.demo (see launchd/demo.plist).
+# The boot before the series of rc.jobs.persist5: the store is forgotten first, so that what
+# follows starts from a volume as empty as every boot of this port used to be. Run this one
+# WITHOUT var_store=1 -- nothing is restored and nothing saved, and it doubles as the measure of
+# a return to the loader with no saver registered: not one var_store line should be in its log.
+/darwin/bin/var_store erase
+/darwin/bin/var_store show
+/darwin/bin/vol_ls fs /private/var
+/darwin/bin/vol_ls cat /private/var/darwin-stamp 4096
+/darwin/bin/keychain_test keep
+/darwin/bin/vol_ls ls /private/var/mobile/Library/SpringBoard
+/darwin/bin/vol_ls hash /private/var/mobile/Library/SpringBoard/IconState.plist
+/darwin/bin/vol_ls ls /private/var/mobile/Containers/Data/Application
+/darwin/bin/vol_ls ls /private/var/mobile/Containers/Shared/AppGroup
+/darwin/bin/var_store stamp /private/var/darwin-stamp
+sleep 120
+/bin/ps -A
+/darwin/bin/vol_ls ls /private/var/mobile/Library/SpringBoard
+/darwin/bin/vol_ls hash /private/var/mobile/Library/SpringBoard/IconState.plist
+/darwin/bin/keychain_test read

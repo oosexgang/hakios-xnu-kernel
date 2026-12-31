@@ -135,7 +135,9 @@ main(int argc, char **argv)
 		gpud_tell(GSI_GPU_FAIL, 0, 0, -1);
 		return 1;
 	}
-	/* where kgsl has the phone's Adreno and gpud's table the chip (kgsl.cpp) */
+	/* where kgsl has the phone's Adreno and gpud's table the chip (kgsl.cpp); otherwise cascade to Vulkan 1.1+
+	 * (Adreno 7xx/8xx/non-A635, Mali, PowerVR, Xclipse), and if neither is available, let MiniIOAccelerator fall
+	 * back to ArcturusEngine's multi-threaded CPU Metal instead of forcing OpenGL ES. (hacki-oss-distributions) */
 	if (wanted("arcturus")) {
 		const int fd = kgsl_start(ram_fd, ram, ram_phys, ram_bytes, channels, scan_fd);
 
@@ -146,7 +148,21 @@ main(int argc, char **argv)
 			fflush(nullptr);
 			_exit(0);
 		}
-		say("the phone's Adreno through kgsl is not to be had\n");
+		say("the phone's Adreno through kgsl is not to be had; trying Vulkan\n");
+		uint64_t region_size = 0;
+		const int vfd = vulkan_start(channels, &region_size);
+		if (vfd >= 0) {
+			gpud_tell(GSI_GPU_HELLO, region_size, GSI_GPU_VULKAN_VERSION, vfd, GSI_GPU_KIND_VULKAN);
+			wait_for_the_end();
+			fflush(nullptr);
+			_exit(0);
+		}
+		say("Vulkan unavailable under arcturus fallback; letting ArcturusEngine use CPU Metal\n");
+		if (!wanted("gles") && getenv("DARWIN_GPU_ALLOW_GLES") == nullptr) {
+			gpud_tell(GSI_GPU_FAIL, 0, 0, -1);
+			fflush(nullptr);
+			_exit(0);
+		}
 	}
 	/* the region the memory of the GPU's and every process's, the job chains the kernel's (kbase.cpp) */
 	if (wanted("mali")) {

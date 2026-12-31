@@ -9,7 +9,7 @@
 #   gsi/build.sh LAYER...             these again, whatever is there (kernel image: a new kernel in the image)
 #
 #   base      0  Google's Android GSI, given (GSI_BASE=system.img): init, the HALs' side, adb
-#   kernel    1  XNU as a Linux program: kernel.gsi
+#   kernel    1  XNU as a Linux program: kernel
 #   host      2  what runs it on Android and gives it the phone's hardware: darwin-launcher, darwin-stub, a daemon a device
 #   gpu       3  Metal on the phone's GPU: darwin-gpud (GSI_GPU=arcturus, or gpud; none: the processors draw)
 #   darwin    4  iOS's images, out of the IPSW you have: the RAM disk, the system, our small image, which iPhone it is
@@ -20,7 +20,7 @@
 #
 # A layer is a file of layers/, which says what it needs, what it is made of and how; it takes nothing from another but the
 # files that layer made, so any one can be replaced by files made elsewhere, put in its directory. What the image holds
-# and which layer it comes from is files.list. The configuration is build.config.gsi, each value of it the environment's
+# and which layer it comes from is files.list. The configuration is build.config, each value of it the environment's
 # where it is set there. Nothing is downloaded and nothing touches a phone.
 set -euo pipefail
 GSI=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -28,8 +28,8 @@ DARWIN_TREE=$(cd "$GSI/.." && pwd)
 export GSI DARWIN_TREE
 # shellcheck source=../tools/compat.sh
 source "$DARWIN_TREE/tools/compat.sh"
-# shellcheck source=../SETUP/build.config.gsi
-source "$DARWIN_TREE/SETUP/${GSI_BUILD_CONFIG:-build.config.gsi}"
+# shellcheck source=../SETUP/build.config
+source "$DARWIN_TREE/SETUP/${GSI_BUILD_CONFIG:-build.config}"
 # shellcheck source=sdk.sh
 source "$GSI/sdk.sh"
 

@@ -29,9 +29,12 @@
  *
  * The launcher gone (its end closed), the layer goes with this process.
  */
+#include <android/choreographer.h>
 #include <android/hardware_buffer.h>
+#include <android/looper.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
@@ -42,7 +45,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -60,6 +65,106 @@ static int
 send_hello(const struct sfshow_hello *h)
 {
 	return send(SFSHOW_FD, h, sizeof(*h), MSG_NOSIGNAL) == (ssize_t)sizeof(*h) ? 0 : -1;
+}
+
+static float panel_hz;                  /* the display's refresh, as the layer was made */
+
+/* --- the panel's timing ----------------------------------------------------------------------------------------------- */
+
+static _Atomic uint64_t timing_vsync_ns, timing_period_ns;
+
+static void
+timing_frame(int64_t ns, void *data)
+{
+	*(int64_t *)data = ns;
+}
+
+/*
+ * A thread's: a refresh of the panel's asked of Choreographer ten times a second, and the period fitted from the time
+ * between two of them (a whole number of periods apart).
+ */
+static void *
+timing_main(void *arg)
+{
+	double period = 1e12 / (double)(uintptr_t)arg;  /* ns, from the refresh in millihertz */
+	int64_t last = 0;
+
+	ALooper_prepare(0);
+	AChoreographer *c = AChoreographer_getInstance();
+	if (c == NULL) {
+		say("no Choreographer: the panel's timing is not known", 0);
+		return NULL;
+	}
+	for (;;) {
+		int64_t at = 0;
+
+		AChoreographer_postFrameCallback64(c, timing_frame, &at);
+		while (at == 0) {
+			if (ALooper_pollOnce(1000, NULL, NULL, NULL) == ALOOPER_POLL_ERROR) {
+				return NULL;
+			}
+		}
+		if (last != 0 && at > last) {
+			const int64_t n = (int64_t)((double)(at - last) / period + 0.5);
+
+			if (n >= 1 && n < 1000) {
+				const double one = (double)(at - last) / (double)n;
+
+				if (one > period * 0.98 && one < period * 1.02) {
+					period += (one - period) / 8;
+				}
+			}
+		}
+		last = at;
+		timing_period_ns = (uint64_t)(period + 0.5);
+		timing_vsync_ns = (uint64_t)at;
+		usleep(100000);
+	}
+}
+
+/* a word to the launcher, with the panel's timing where it is known: 0, or -1 */
+static int
+tell(uint32_t word)
+{
+	const struct sfshow_reply r = {
+		.word = word, .magic = SFSHOW_TIMING, .vsync_ns = timing_vsync_ns, .period_ns = timing_period_ns,
+	};
+	const size_t n = r.vsync_ns != 0 ? sizeof(r) : sizeof(r.word);
+
+	return send(SFSHOW_FD, &r, n, MSG_NOSIGNAL) == (ssize_t)n ? 0 : -1;
+}
+
+/*
+ * The layer's own vote for the panel's full rate (Android 11 on): without it SurfaceFlinger guesses the rate from the
+ * frames it has seen, and a picture that was still a moment starts to move at half of it.
+ */
+/* With `setprop debug.darwin.pace 1` (then iOS started again): SurfaceFlinger keeps a frame until the one before has
+ * been on the panel. Without, of two frames ready for one refresh the first is never seen and the next refresh has none.
+ * Off unless asked for: not yet compared on a phone. */
+static void
+keep_each(ASurfaceTransaction *t, ASurfaceControl *layer)
+{
+	void (*set)(ASurfaceTransaction *, ASurfaceControl *, bool) =
+	    (void (*)(ASurfaceTransaction *, ASurfaceControl *, bool))dlsym(RTLD_DEFAULT,
+	    "ASurfaceTransaction_setEnableBackPressure");
+	char pace[PROP_VALUE_MAX] = "";
+
+	if (set != NULL && __system_property_get("debug.darwin.pace", pace) > 0 && pace[0] == '1') {
+		set(t, layer, true);
+		fprintf(stderr, "darwin-sfshow: every frame kept for a refresh of its own\n");
+	}
+}
+
+static void
+full_rate(ASurfaceTransaction *t, ASurfaceControl *layer, float hz)
+{
+	void (*set)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t) =
+	    (void (*)(ASurfaceTransaction *, ASurfaceControl *, float, int8_t))dlsym(RTLD_DEFAULT,
+	    "ASurfaceTransaction_setFrameRate");
+
+	if (set != NULL && hz > 0) {
+		set(t, layer, hz, 1 /* ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE */);
+	}
 }
 
 JNIEXPORT jint JNICALL
@@ -239,7 +344,7 @@ gpu_complete(void *context, ASurfaceTransactionStats *stats)
 	gpu_owed = 0;
 	pthread_mutex_unlock(&gpu_mu);
 	if (m != 0) {
-		(void)send(SFSHOW_FD, &m, sizeof(m), MSG_NOSIGNAL);
+		(void)tell(m);
 	}
 }
 
@@ -265,7 +370,7 @@ gpu_show(ANativeWindow *win, uint32_t surface, int32_t width, int32_t height)
 			fprintf(stderr, "darwin-sfshow: the GPU's frame of surface %u: %s\n", surface,
 			    b == NULL ? "gpud gave no buffer of it" : "no layer to show it in");
 		}
-		(void)send(SFSHOW_FD, &word, sizeof(word), MSG_NOSIGNAL);
+		(void)tell(word);
 		return;
 	}
 	ASurfaceTransaction *t = ASurfaceTransaction_create();
@@ -283,6 +388,8 @@ gpu_show(ANativeWindow *win, uint32_t surface, int32_t width, int32_t height)
 		ASurfaceTransaction_setZOrder(t, gpu_layer, 1);
 		ASurfaceTransaction_setBufferTransparency(t, gpu_layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
 		ASurfaceTransaction_setVisibility(t, gpu_layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+		full_rate(t, gpu_layer, panel_hz);
+		keep_each(t, gpu_layer);
 		gpu_visible = 1;
 	}
 	ASurfaceTransaction_setOnComplete(t, (void *)(uintptr_t)word, gpu_complete);
@@ -291,7 +398,7 @@ gpu_show(ANativeWindow *win, uint32_t surface, int32_t width, int32_t height)
 	if (!now) {
 		/* (a frame owed still -- the one before was not shown in time: said now, the launcher waited long since) */
 		if (gpu_owed != 0) {
-			(void)send(SFSHOW_FD, &gpu_owed, sizeof(gpu_owed), MSG_NOSIGNAL);
+			(void)tell(gpu_owed);
 		}
 		gpu_owed = word;
 	}
@@ -300,7 +407,7 @@ gpu_show(ANativeWindow *win, uint32_t surface, int32_t width, int32_t height)
 	ASurfaceTransaction_apply(t);
 	ASurfaceTransaction_delete(t);
 	if (now) {
-		(void)send(SFSHOW_FD, &word, sizeof(word), MSG_NOSIGNAL);
+		(void)tell(word);
 	}
 	if (gpu_frames++ == 0) {
 		fprintf(stderr, "darwin-sfshow: the first frame the GPU holds (surface %u, %ux%u) shown as it is\n", surface,
@@ -349,6 +456,34 @@ scan_make(const struct sfshow_scan *ask)
 	    scan_rows, scan_px, ask->width, ask->height);
 }
 
+static pthread_mutex_t scan_mu = PTHREAD_MUTEX_INITIALIZER;
+static int scan_pipe = -1;
+static unsigned scan_in_flight;
+static uint32_t scan_owed;
+
+/*
+ * Pipelined display-memory presents (setprop debug.darwin.scan_pipe 1): reply immediately for the first frame so the
+ * window server does not stall waiting 11-16 ms on SurfaceFlinger's present fence before queueing the next frame. With
+ * one frame ahead in SurfaceFlinger, the fence of frame N still gates releasing frame N's surface (shownReading) after
+ * frame N+1 replaces it. Off by default until measured.
+ */
+static int
+scan_pipe_on(void)
+{
+	int v = __atomic_load_n(&scan_pipe, __ATOMIC_ACQUIRE);
+
+	if (v < 0) {
+		char prop[PROP_VALUE_MAX] = "";
+
+		v = __system_property_get("debug.darwin.scan_pipe", prop) > 0 && prop[0] == '1';
+		__atomic_store_n(&scan_pipe, v, __ATOMIC_RELEASE);
+		if (v) {
+			fprintf(stderr, "darwin-sfshow: display memory pipelined (debug.darwin.scan_pipe=1)\n");
+		}
+	}
+	return v;
+}
+
 /*
  * (SurfaceFlinger's thread) a frame of the display's memory on the panel: said to the launcher once its present fence
  * has signalled -- the kernel then lets the window server draw again into the surface shown before it, which until
@@ -368,7 +503,18 @@ shown_complete(void *context, ASurfaceTransactionStats *stats)
 		(void)poll(&p, 1, 100);
 		close(fence);
 	}
-	(void)send(SFSHOW_FD, &word, sizeof(word), MSG_NOSIGNAL);
+	if (__atomic_load_n(&scan_pipe, __ATOMIC_ACQUIRE) <= 0) {
+		(void)tell(word);
+		return;
+	}
+	pthread_mutex_lock(&scan_mu);
+	scan_in_flight -= scan_in_flight != 0;
+	const uint32_t m = scan_owed;
+	scan_owed = 0;
+	pthread_mutex_unlock(&scan_mu);
+	if (m != 0) {
+		(void)tell(m);
+	}
 }
 
 /* a frame of the display's memory shown as a part of its buffer, in the GPU's layer (the layer's width x height) */
@@ -385,7 +531,7 @@ scan_show(ANativeWindow *win, const struct sfshow_scan *f, int32_t width, int32_
 			fprintf(stderr, "darwin-sfshow: a %ux%u frame at %u, %u bytes a row, is not on the display's memory's rows "
 			    "(%u pixels): not shown\n", f->width, f->height, f->offset, f->stride, scan_px);
 		}
-		(void)send(SFSHOW_FD, &no, sizeof(no), MSG_NOSIGNAL);
+		(void)tell(no);
 		return;
 	}
 	if (gpu_layer == NULL) {
@@ -394,7 +540,7 @@ scan_show(ANativeWindow *win, const struct sfshow_scan *f, int32_t width, int32_
 			const uint32_t no = f->word | SFSHOW_SCAN_REFUSED;
 
 			say("no layer for the display's memory (ASurfaceControl_createFromWindow)", 0);
-			(void)send(SFSHOW_FD, &no, sizeof(no), MSG_NOSIGNAL);
+			(void)tell(no);
 			return;
 		}
 	}
@@ -409,11 +555,31 @@ scan_show(ANativeWindow *win, const struct sfshow_scan *f, int32_t width, int32_
 		ASurfaceTransaction_setZOrder(t, gpu_layer, 1);
 		ASurfaceTransaction_setBufferTransparency(t, gpu_layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
 		ASurfaceTransaction_setVisibility(t, gpu_layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+		full_rate(t, gpu_layer, panel_hz);
+		keep_each(t, gpu_layer);
 		gpu_visible = 1;
 	}
 	ASurfaceTransaction_setOnComplete(t, (void *)(uintptr_t)f->word, shown_complete);
+	int now = 0;
+	uint32_t drop = 0;
+	if (scan_pipe_on()) {
+		pthread_mutex_lock(&scan_mu);
+		now = scan_in_flight == 0;
+		if (!now) {
+			drop = scan_owed;
+			scan_owed = f->word;
+		}
+		scan_in_flight++;
+		pthread_mutex_unlock(&scan_mu);
+	}
+	if (drop != 0) {
+		(void)tell(drop);
+	}
 	ASurfaceTransaction_apply(t);
 	ASurfaceTransaction_delete(t);
+	if (now) {
+		(void)tell(f->word);
+	}
 	if (scan_frames++ == 0) {
 		fprintf(stderr, "darwin-sfshow: the first frame of the display's memory (%ux%u at row %u) shown as a part of its "
 		    "buffer\n", f->width, f->height, y0);
@@ -479,6 +645,15 @@ brightness(JNIEnv *env, jclass cls, uint32_t permille)
 JNIEXPORT jint JNICALL
 Java_darwin_SfShow_nativeRun(JNIEnv *env, jclass cls, jobject surface, jint width, jint height, jint millihertz)
 {
+	(void)setpriority(PRIO_PROCESS, 0, -10);
+	if (millihertz > 0) {
+		pthread_t timing;
+
+		panel_hz = (float)millihertz / 1000.0f;
+		if (pthread_create(&timing, NULL, timing_main, (void *)(uintptr_t)millihertz) == 0) {
+			(void)pthread_detach(timing);
+		}
+	}
 	ANativeWindow *win = ANativeWindow_fromSurface(env, surface);
 	if (win == NULL) {
 		struct sfshow_hello h = { .magic = SFSHOW_MAGIC };
@@ -590,7 +765,7 @@ Java_darwin_SfShow_nativeRun(JNIEnv *env, jclass cls, jobject surface, jint widt
 			    "%llu posting\n", frames, (unsigned long long)(waited_us / frames),
 			    (unsigned long long)(copied_us / frames), (unsigned long long)(posted_us / frames));
 		}
-		if (send(SFSHOW_FD, &i, sizeof(i), MSG_NOSIGNAL) != (ssize_t)sizeof(i)) {
+		if (tell(i) != 0) {
 			break;
 		}
 	}

@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hakios-cell-core",
+    "crates/hakios-varstore",
+    "crates/hakios-tobench",
+    "crates/hakios-netctl",
+    "crates/hakios-cellular",
+    "crates/darwin-place",
+    "crates/darwin-modemd",
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
+strip = "symbols"

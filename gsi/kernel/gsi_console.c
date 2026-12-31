@@ -183,6 +183,31 @@ gsi_display_hz(void)
 }
 
 /*
+ * One of the panel's refreshes and their period, in mach_absolute_time()'s units, as Android's Choreographer says
+ * them (struct gsi_display's vsync_at): false while not known.
+ */
+extern uint64_t mach_absolute_time(void);
+bool gsi_display_vsync(uint64_t *at, uint64_t *period);
+bool
+gsi_display_vsync(uint64_t *at, uint64_t *period)
+{
+	const struct gsi_display *d = (const struct gsi_display *)(uintptr_t)gsi_boot_info.fb_ctl;
+	uint64_t counter, a;
+
+	if (d == NULL || !d->panel) {
+		return false;
+	}
+	a = __atomic_load_n(&d->vsync_at, __ATOMIC_ACQUIRE);
+	if (a == 0 || d->vsync_ticks == 0) {
+		return false;
+	}
+	__asm__ volatile ("isb\n\tmrs %0, cntvct_el0" : "=r"(counter) :: "memory");
+	*at = a + (mach_absolute_time() - counter);
+	*period = d->vsync_ticks;
+	return true;
+}
+
+/*
  * The console's output goes out a line at a time. A write(2) for each character cost Linux a system call, and the
  * file under it (the GSI's console.log on /data) an update, for every character the system said: 5 % of the kernel's
  * own time on a phone at rest. A line goes at its newline or when the buffer is full, and what is held goes before

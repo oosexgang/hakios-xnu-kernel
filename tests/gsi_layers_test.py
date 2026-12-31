@@ -166,8 +166,8 @@ class Layers(unittest.TestCase):
         for column in (1, 2):
             names = [r[column] for r in rows]
             self.assertEqual(len(names), len(set(names)), 'named twice')
-        # only the layer an image can be without has files it can be without
-        self.assertEqual({r[0] for r in rows if r[7] == 'may'}, {'gpu'})
+        # only the GPU layer and optional host utilities (darwin-place) have files an image can be without
+        self.assertEqual({r[0] for r in rows if r[7] == 'may'}, {'gpu', 'host'})
         self.assertEqual({r[0] for r in rows if r[7] == 'must'}, {'kernel', 'host', 'darwin'})
         # iOS is in the one kind of image; what puts it on the phone in the other
         self.assertEqual({r[1] for r in rows if r[7] == 'image'}, {'system.apfs', 'identity.idnt'})
@@ -234,11 +234,13 @@ class Layers(unittest.TestCase):
         for i, l in enumerate(LAYERS):
             self.assertRegex(said, rf'(?m)^{i}  {l} ')
         self.assertNotIn('[x]', said)
-        self.assertIn('GSI_GPU=none', said)
+        self.assertIn('darwin-gpud', said)
+        self.assertIn('arcturus', said)
         said = self.build('check', ok=False)
         for what in ('GSI_BASE=system.img', "Android's NDK", "Android's SDK", 'GSI_KERNEL=FILE', 'the IPSW you have', 'avbtool'):
             self.assertIn(what, said)
-        self.assertIn('gpu: off', said)
+        self.assertIn('GSI_GPU=none', self.build('list', GSI_GPU='none'))
+        self.assertIn('gpu: off', self.build('check', ok=False, GSI_GPU='none'))
         self.assertFalse((self.tmp / 'out').exists(), 'list and check make nothing')
 
     def test_all_stops_before_the_first(self):
@@ -419,12 +421,12 @@ class Layers(unittest.TestCase):
         first, second = self.tmp / 'first.img', self.tmp / 'second.img'
         m = self.machine(('must', 'image', 'may'))
         self.run_(bash(), GSI / 'image/mkgsi.sh', self.google(), first, m)
-        (m / 'kernel.gsi').write_text('a newer kernel')
+        (m / 'kernel').write_text('a newer kernel')
         (m / 'darwin-gpud').unlink()
         said = self.run_(bash(), GSI / 'image/mkgsi.sh', first, second, m, UPDATE='1')
         was, now = self.image(first)[0], self.image(second)[0]
-        self.assertEqual({p for p in was if now.get(p) != was[p]}, {'/system/darwin/kernel.gsi', '/system/bin/darwin-gpud'}, said)
-        self.assertEqual(now['/system/darwin/kernel.gsi'], 'a newer kernel')
+        self.assertEqual({p for p in was if now.get(p) != was[p]}, {'/system/darwin/kernel', '/system/bin/darwin-gpud'}, said)
+        self.assertEqual(now['/system/darwin/kernel'], 'a newer kernel')
 
     def test_an_image_for_the_phone_to_fill(self):
         """GSI_IOS=phone: what installs iOS is in it and iOS is not, whatever lies in the machine's directory"""
@@ -464,10 +466,10 @@ class Layers(unittest.TestCase):
                 d = self.tmp / 'out' / f'{LAYERS.index(layer)}-{layer}'
                 d.mkdir(parents=True, exist_ok=True)
                 (d / f).write_text('bytes of ' + f)
-        self.assertEqual(self.build('list').count('[ ]'), 2, 'the base and the image alone are left')
+        self.assertEqual(self.build('list', GSI_GPU='none').count('[ ]'), 3, 'the base, optional darwin-place, and the image alone are left')
         self.build('image', GSI_BASE=str(base))
         out = self.tmp / 'out/5-image/darwin-gsi.img'
-        self.assertEqual(self.image(out)[0]['/system/darwin/kernel.gsi'], 'bytes of kernel.gsi')
+        self.assertEqual(self.image(out)[0]['/system/darwin/kernel'], 'bytes of kernel')
         self.assertRegex(Path(f'{out}.sha256').read_text(), r'^[0-9a-f]{64}  darwin-gsi.img\n$')
         key = self.tmp / 'out/avb.pem'
         self.assertEqual(key.stat().st_mode & 0o777, 0o600)

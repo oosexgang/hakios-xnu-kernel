@@ -34,7 +34,7 @@ such processors with an older Linux cannot run it.
 | `gsi/host/thermal.c` | The phone's heat, kept down as native Darwin keeps it, in place of the vendor's thermal daemon |
 | `gsi/image/` | The image, the last layer of `gsi/build.sh` ([gsi.md](gsi.md)): `mkgsi.sh` makes the image from Google's; `darwin.rc`, `start.sh`, `darwin.cil`, `secilc.c`, `klog.c` go into it; `dsuput.c` installs it where gsid will not |
 | `gsi/stub/stub.c` | `darwin-stub`, the stub every process of the system starts as (6 KB, freestanding) |
-| `gsi/host/link.sh` | Links `kernel.gsi` from the kernel's library |
+| `gsi/host/link.sh` | Links `kernel` from the kernel's library |
 | `gsi/host/build.sh` | Builds `darwin-launcher`, `darwin-stub` and the devices' daemons with Android's NDK and SDK (`gsi/sdk.sh` finds them) |
 | `gsi/config/MASTER.arm64.gsi` (`config/`) | The machine configuration GSI: arm64 without the machine's page tables (`nos_arm_pmap`), exception vectors, context switch and boot code (`nos_arm_asm`, `config_pmap_ppl`) |
 | `gsi/pexpert/GSI.h` (`pexpert/pexpert/arm64/`) | The board: no monitor, 4 KB pages for the kernel (the processes have 16 KB, as on the phones) |
@@ -60,12 +60,12 @@ gsi/host/build.sh OUT
 ```
 
 `makedefs/build.sh` makes the kernel as a static library (`$XNU_SRC/BUILD/obj/DEVELOPMENT_ARM64_GSI/libmach.development.gsi.a`),
-`link.sh` links it into `kernel.gsi`, and `build.sh` puts `darwin-launcher`, `darwin-stub` and the daemons beside it. On the phone (root, from one
+`link.sh` links it into `kernel`, and `build.sh` puts `darwin-launcher`, `darwin-stub` and the daemons beside it. On the phone (root, from one
 directory):
 
 ```
 ./darwin-launcher [-m MB] [-c CPUS] [-s STUB] [-r IMAGE] [-R IMAGE] [-d NAME=PATH]... [-D NAME=PATH]... [-F DRM | -F sf | -G] \
-    [-I IDENTITY] [-n] [-g GPUD | -N] [-v HAPTICD | -V] [-w WIFID | -W] kernel.gsi [BOOT-ARG...]
+    [-I IDENTITY] [-n] [-g GPUD | -N] [-v HAPTICD | -V] [-w WIFID | -W] kernel [BOOT-ARG...]
 ```
 
 | Option | What |
@@ -90,7 +90,7 @@ init and its files, the system image as a disk):
 
 ```
 stop; stop vendor.qti.hardware.display.composer      # (Android lets go of the panel)
-./darwin-launcher -m 2560 -c 4 -I iphone12-1.idnt -r flashboot.apfs -R root26-ios.apfs -d system=system27-metal.apfs kernel.gsi \
+./darwin-launcher -m 2560 -c 4 -I iphone12-1.idnt -r flashboot.apfs -R root26-ios.apfs -d system=system27-metal.apfs kernel \
     debug=0xa -v root_apfs=gsi_system launchd_unsecure_cache=1
 start vendor.qti.hardware.display.composer; start     # (Android back)
 ```
@@ -107,7 +107,7 @@ character was 4.9 % of darwin-launcher's cycles on redwood at rest after boot), 
 none when that is `/dev/null`, as for the GSI's `darwin-launcher`, which then has no serial keyboard to poll every 16 ms.
 The run ends with the machine: `darwin-launcher` exits 0 when the
 system powers off and `GSI_EXIT_RESET` (82) when it restarts. `SIGQUIT` prints where every thread of the kernel
-is (its pc, lr and frames, symbolized offline from `kernel.gsi`) and the machine runs on: end a run with
+is (its pc, lr and frames, symbolized offline from `kernel`) and the machine runs on: end a run with
 `timeout -k 20 -s QUIT`.
 
 ## The address space
@@ -146,10 +146,10 @@ futexes on them are shared ones.
   waits for it to come back.
 - The halves wait for each other awake for a while before they sleep on the futex (`gsi_spin_change()`): a system
   call's round trip is 3-5 µs so, 25-35 µs through the futex. Each wait is fitted to the thread. The kernel's, for
-  the next trap, is `gsi_kspin` (20 µs) after a run of the thread's code it would have caught, half as long after one
+  the next trap, is `gsi_kspin` (5 µs) after a run of the thread's code it would have caught, half as long after one
   it would not have, none below an eighth: the stub writes the counter at each trap (`trap_at`), so the kernel knows
   how long the code ran even when it slept (boot-arg `gsi_kspin_adapt=0`: always `gsi_kspin`). The stub's, for the
-  answer, is `gsi_spin` (50 µs), unless the thread's XNU half went off its processor in the trap (blocked, or
+  answer, is `gsi_spin` (15 µs), unless the thread's XNU half went off its processor in the trap (blocked, or
   preempted: `gsi_user_off_cpu()` from `machine_switch_cpu_data()`) and its last such wait was longer than
   `gsi_spin`: then the kernel sets the state `BLOCKED` and the stub sleeps at once. On redwood, idle, 13,000 a minute
   went off their processor and fewer than 1% were answered within `gsi_spin`; as the home screen was paged, about half

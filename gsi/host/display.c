@@ -35,6 +35,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <ctype.h>
@@ -359,11 +360,21 @@ drm_open(struct display *d, const char *path)
 			const int builtin = c.connector_type == DRM_MODE_CONNECTOR_DSI || c.connector_type == DRM_MODE_CONNECTOR_eDP ||
 			    c.connector_type == DRM_MODE_CONNECTOR_LVDS || c.connector_type == DRM_MODE_CONNECTOR_DPI;
 			if (c.connection == CONNECTED && c.count_modes != 0 && (builtin || pass == 1)) {
+				/* Prefer the highest refresh mode at the connector's native/preferred resolution for 120 Hz DRM scanout. (hacki-oss-distributions) */
 				uint32_t m = 0;
+				uint16_t pref_w = modes[0].hdisplay, pref_h = modes[0].vdisplay;
 				for (uint32_t k = 0; k < c.count_modes; k++) {
 					if (modes[k].type & DRM_MODE_TYPE_PREFERRED) {
 						m = k;
+						pref_w = modes[k].hdisplay;
+						pref_h = modes[k].vdisplay;
 						break;
+					}
+				}
+				for (uint32_t k = 0; k < c.count_modes; k++) {
+					if (modes[k].hdisplay == pref_w && modes[k].vdisplay == pref_h &&
+					    modes[k].vrefresh > modes[m].vrefresh) {
+						m = k;
 					}
 				}
 				d->mode = modes[m];
@@ -557,6 +568,37 @@ service_wait(const char *name, const char *want, int ms)
 	}
 }
 
+/* Shared CLOCK_MONOTONIC vsync timestamp -> CNTVCT converter for both SurfaceFlinger Choreographer and DRM vblanks. (hacki-oss-distributions) */
+static void
+set_vsync_timing(struct gsi_display *ctl, uint64_t vsync_ns, uint32_t period_ns)
+{
+	struct timespec ts;
+	uint64_t now, hz;
+
+	if (ctl == NULL || vsync_ns == 0 || period_ns == 0 || period_ns > 100000000u) {
+		return;
+	}
+	__asm__ volatile ("isb\n\tmrs %0, cntvct_el0" : "=r"(now) :: "memory");
+	__asm__ volatile ("mrs %0, cntfrq_el0" : "=r"(hz));
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	const uint64_t now_ns = (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+	const int64_t ago = (int64_t)(now_ns - vsync_ns);
+
+	if (ago > 1000000000 || ago < -1000000000) {
+		return;
+	}
+	const int64_t delta_ticks = ago * (int64_t)hz / 1000000000LL;
+	ctl->vsync_ticks = (uint32_t)(((uint64_t)period_ns * hz + 500000000ULL) / 1000000000ULL);
+	__atomic_store_n(&ctl->vsync_at, (uint64_t)((int64_t)now - delta_ticks), __ATOMIC_RELEASE);
+}
+
+/* the panel's timing, for the kernel's vsync: in the counter's ticks (struct gsi_display's vsync_at) */
+static void
+sf_timing(struct display *d, const struct sfshow_reply *r)
+{
+	set_vsync_timing(d->ctl, r->vsync_ns, r->period_ns);
+}
+
 /* (sf) the next message of darwin-sfshow's within ms: its length, 0 if it has ended, -1 if none came (errno) */
 static ssize_t
 sf_recv(struct display *d, void *buf, size_t n, int ms)
@@ -575,9 +617,18 @@ sf_recv(struct display *d, void *buf, size_t n, int ms)
 		if (r < 0) {
 			return -1;
 		}
-		const ssize_t got = recv(d->fd, buf, n, 0);
+		/* (a word may come with the panel's timing behind it, sfshow.h) */
+		struct sfshow_reply told;
+		const ssize_t got = n == sizeof(told.word) ? recv(d->fd, &told, sizeof(told), 0) : recv(d->fd, buf, n, 0);
 		if (got < 0 && errno == EINTR) {
 			continue;
+		}
+		if (n == sizeof(told.word) && got >= (ssize_t)sizeof(told.word)) {
+			memcpy(buf, &told.word, sizeof(told.word));
+			if (got == (ssize_t)sizeof(told) && told.magic == SFSHOW_TIMING) {
+				sf_timing(d, &told);
+			}
+			return sizeof(told.word);
 		}
 		return got;
 	}
@@ -1062,6 +1113,18 @@ flip_wait(struct display *d, int ms)
 			}
 			if (e.type == DRM_EVENT_FLIP_COMPLETE) {
 				d->flip_pending = 0;
+				struct gsi_drm_event_vblank {
+					struct drm_event base;
+					uint64_t user_data;
+					uint32_t tv_sec, tv_usec, sequence, crtc_id;
+				} vb;
+				_Static_assert(sizeof(vb) == 32, "drm_event_vblank ABI size");
+				if (!d->sf && d->ctl != NULL && d->mode.vrefresh > 0 &&
+				    at + (ssize_t)sizeof(vb) <= got) {
+					memcpy(&vb, buf + at, sizeof(vb));
+					const uint64_t vns = (uint64_t)vb.tv_sec * 1000000000ULL + (uint64_t)vb.tv_usec * 1000ULL;
+					set_vsync_timing(d->ctl, vns, (uint32_t)(1000000000ULL / d->mode.vrefresh));
+				}
 			}
 			at += e.length;
 		}
@@ -1381,6 +1444,32 @@ scan_show(struct display *d, uint32_t offset, uint32_t width, uint32_t height, u
 			say("darwin-launcher: display: %u frames of the window server's shown from the display's memory (%ux%u, stretched)\n",
 			    d->scanned, width, height);
 		}
+		if (!d->sf && getenv("DARWIN_DRM_STATS") != NULL) {
+			static uint64_t win_ns, last_ns, b_8, b_16, b_33, b_over, win_n;
+			struct timespec ts;
+			clock_gettime(CLOCK_MONOTONIC, &ts);
+			const uint64_t cur = (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+			if (win_ns == 0) {
+				win_ns = last_ns = cur;
+			} else {
+				const uint64_t dt = cur - last_ns;
+				last_ns = cur;
+				if (dt < 12000000ULL) b_8++;
+				else if (dt < 21000000ULL) b_16++;
+				else if (dt < 34000000ULL) b_33++;
+				else b_over++;
+				win_n++;
+				if (cur - win_ns >= 2000000000ULL && win_n >= 10) {
+					const double sec = (double)(cur - win_ns) / 1e9;
+					say("darwin-launcher: drm-stats: %.1f fps (%llu frames in %.2fs: 8ms %llu%%, 16ms %llu%%, 25-33ms %llu%%, >34ms %llu%%)\n",
+					    (double)win_n / sec, (unsigned long long)win_n, sec,
+					    (unsigned long long)(b_8 * 100 / win_n), (unsigned long long)(b_16 * 100 / win_n),
+					    (unsigned long long)(b_33 * 100 / win_n), (unsigned long long)(b_over * 100 / win_n));
+					win_ns = cur;
+					b_8 = b_16 = b_33 = b_over = win_n = 0;
+				}
+			}
+		}
 	}
 	pthread_mutex_unlock(&flip_lock);
 	return err;
@@ -1617,6 +1706,8 @@ display_main(void *arg)
 	struct display *d = arg;
 	struct gsi_display *ctl = d->ctl;
 	uint32_t seen = 0;
+
+	(void)setpriority(PRIO_PROCESS, 0, -10);
 
 	for (;;) {
 		/* (a new light of the panel: the kernel wakes the futex for it too, frames or none) */

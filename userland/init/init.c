@@ -2410,7 +2410,7 @@ configure_inject(void)
 	 * program name, which then matches nothing, so the insertion simply never happens and
 	 * nothing says why.
 	 */
-	char conf[4096];
+	char conf[8192];
 	long n = (long)read_whole(in_image("/etc/inject.conf"), conf, sizeof(conf));
 
 	if (n < 0) {

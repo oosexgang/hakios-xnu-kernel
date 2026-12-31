@@ -3,6 +3,7 @@
 # gsi/host/build):
 #   darwin-launcher the launcher (an Android executable)
 #   darwin-stub the stub every process of the system starts as (gsi/stub)
+#   darwin-place keeps the threads that make a frame on the fast cores (gsi/host/place.c); start.sh starts it
 #   secilc      the GSI's SELinux compiler, which leaves out what a vendor's policy names and the GSI lacks
 #               (gsi/image/secilc.c; gsi/image/mkgsi.sh puts it in the image)
 #   klog        the kernel's log into /metadata/darwin, the GSI's boot read after it (gsi/image/klog.c; in the image)
@@ -45,6 +46,19 @@ OUT=$(mkdir -p "${1:-$HERE/build}" && cd "${1:-$HERE/build}" && pwd)
 	"$HERE/"{launcher,hosts,tree,image,fault,display,screen,input,clock,thermal,say}.c
 
 "${CC[@]}" --target=aarch64-linux-android29 -static -O2 -Wall -Wextra -o "$OUT/secilc" "$HERE/../image/secilc.c"
+RUSTC_BIN=${RUSTC:-$(command -v rustc || true)}
+if [ -z "$RUSTC_BIN" ] && [ -x "$HERE/../../rust/bin/rustc" ]; then
+	RUSTC_BIN=$HERE/../../rust/bin/rustc
+elif [ -z "$RUSTC_BIN" ] && [ -x "$HERE/../../../rust/bin/rustc" ]; then
+	RUSTC_BIN=$HERE/../../../rust/bin/rustc
+fi
+if [ -n "$RUSTC_BIN" ] && "$RUSTC_BIN" --print target-libdir --target aarch64-linux-android > /dev/null 2>&1; then
+	"$RUSTC_BIN" --edition 2024 -O -D warnings --target aarch64-linux-android \
+		-C linker="$NDK_BIN/aarch64-linux-android29-clang" -C strip=symbols \
+		"$HERE/../../rust/crates/darwin-place/src/main.rs" -o "$OUT/darwin-place"
+else
+	"${CC[@]}" --target=aarch64-linux-android29 -static -O2 -Wall -Wextra -o "$OUT/darwin-place" "$HERE/place.c"
+fi
 "${CC[@]}" --target=aarch64-linux-android29 -static -O2 -Wall -Wextra -o "$OUT/dsuput" "$HERE/../image/dsuput.c"
 "${CC[@]}" --target=aarch64-linux-android29 -static -O2 -Wall -Wextra -I "$GSI" -I "$HERE" -o "$OUT/klog" \
 	"$HERE/../image/klog.c" "$HERE/display.c" "$HERE/screen.c" "$HERE/say.c"
@@ -53,6 +67,17 @@ OUT=$(mkdir -p "${1:-$HERE/build}" && cd "${1:-$HERE/build}" && pwd)
 	"$HERE/../daemons/hapticd/hapticd.c" -ldl
 "${CC[@]}" --target=aarch64-linux-android29 -O2 -g -Wall -Wextra -I "$GSI" -o "$OUT/darwin-wifid" \
 	"$HERE/../daemons/wifid/"{wifid,hal,station,country}.c -ldl
+if [ -n "$RUSTC_BIN" ] && "$RUSTC_BIN" --print target-libdir --target aarch64-linux-android > /dev/null 2>&1; then
+	MODEM_TARGET_DIR=${CARGO_TARGET_DIR:-"$HERE/../../rust/target"}
+	CARGO_BIN=$(dirname "$RUSTC_BIN")/cargo
+	"$CARGO_BIN" build --offline --manifest-path "$HERE/../../rust/Cargo.toml" -p darwin-modemd \
+		--target aarch64-linux-android --release --target-dir "$MODEM_TARGET_DIR" \
+		--config "target.aarch64-linux-android.linker=\"$NDK_BIN/aarch64-linux-android29-clang\""
+	cp "$MODEM_TARGET_DIR/aarch64-linux-android/release/darwin-modemd" "$OUT/darwin-modemd"
+else
+	echo "build.sh: rustc with aarch64-linux-android target is required for darwin-modemd" >&2
+	exit 1
+fi
 "${CC[@]}" --target=aarch64-linux-android29 -O2 -g -Wall -Wextra -I "$GSI" -o "$OUT/darwin-audiod" \
 	"$HERE/../daemons/audiod/audiod.c" -laaudio -lm
 "${CC[@]}" --target=aarch64-linux-android29 -O2 -g -Wall -Wextra -o "$OUT/darwin-standin" "$HERE/../daemons/standin/standin.c" -ldl
@@ -61,7 +86,7 @@ OUT=$(mkdir -p "${1:-$HERE/build}" && cd "${1:-$HERE/build}" && pwd)
 
 if [ "${GSI_IOS:-image}" = phone ]; then
 	"${CC[@]}" --target=aarch64-linux-android29 -static -O2 -g -Wall -Wextra -DBUILT="$(date +%s)" -I "$GSI" -I "$HERE" \
-		-o "$OUT/darwin-installer" "$HERE/../setup/screen/"{installer,net,dhcp,ui}.c "$HERE/"{display,input,say}.c -lm
+		-o "$OUT/darwin-installer" "$HERE/../setup/screen/"{installer,net,dhcp,phone,ui}.c "$HERE/"{display,input,say}.c -lm
 	"$HERE/../setup/build.sh" phone "$OUT/darwin-setup"
 	gsi_sdk
 	gsi_dex "$OUT/darwin-fetch.dex" "$HERE/../setup/fetch/Fetch.java"
@@ -70,5 +95,5 @@ fi
 for part in daemons/{sfshow,gnssd,sensord,btd} stub; do
 	OUT=$OUT "$HERE/../$part/build.sh"
 done
-echo "build.sh: $OUT: darwin-launcher darwin-stub secilc dsuput klog darwin-hapticd darwin-wifid darwin-audiod darwin-standin darwin-camerad darwin-gnssd.dex darwin-sensord.dex darwin-btd.dex darwin-sfshow.dex" \
+echo "build.sh: $OUT: darwin-launcher darwin-stub darwin-place secilc dsuput klog darwin-hapticd darwin-wifid darwin-modemd darwin-audiod darwin-standin darwin-camerad darwin-gnssd.dex darwin-sensord.dex darwin-btd.dex darwin-sfshow.dex" \
 	"libdarwin-sfshow.so"

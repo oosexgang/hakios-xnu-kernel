@@ -178,7 +178,11 @@ bool Driver::room(uint64_t bytes, Heap::Room* out) {
     bytes = roundUp(std::max<uint64_t>(bytes, 1), kPage);
     if ((*out = shared_.take(bytes, kPage))) return true;
     std::string why;
-    if (!addPiece(&shared_, std::max(bytes, pieceAfter(shared_.pieces().size())), ~0u, true, &why)) return failed(why);
+    const uint64_t want = pieceAfter(shared_.pieces().size());
+    if (!addPiece(&shared_, std::max(bytes, want), ~0u, true, &why) &&
+        !(want > bytes && addPiece(&shared_, bytes, ~0u, true, &why))) {
+        return failed(why);
+    }
     return bool(*out = shared_.take(bytes, kPage));
 }
 constexpr uint64_t kMostMemory = 1ull << 40;
@@ -280,7 +284,11 @@ bool Driver::addImage(const ImageRecord& r) {
     Heap& heap = images_[i.heap];
     const uint64_t align = std::max<uint64_t>(needs.alignment, 4096), bytes = roundUp(needs.size, 4096);
     std::string why;
-    if (!(i.room = heap.take(bytes, align)) && (!addPiece(&heap, std::max(bytes, pieceAfter(heap.pieces().size())), needs.memoryTypeBits, false, &why) || !(i.room = heap.take(bytes, align)))) {
+    const uint64_t want = pieceAfter(heap.pieces().size());
+    if (!(i.room = heap.take(bytes, align)) &&
+        ((!addPiece(&heap, std::max(bytes, want), needs.memoryTypeBits, false, &why) &&
+          !(want > bytes && addPiece(&heap, bytes, needs.memoryTypeBits, false, &why))) ||
+         !(i.room = heap.take(bytes, align)))) {
         f_.DestroyImage(device_, i.image, nullptr);
         return failed("an image's " + why);
     }
@@ -781,15 +789,28 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
     f_.EnumeratePhysicalDevices(instance_, &count, gpus);
     VkPhysicalDeviceSubgroupProperties group{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &group};
-    for (uint32_t i = 0; i < count && gpu_ == VK_NULL_HANDLE; i++) {
-        f_.GetPhysicalDeviceProperties2(gpus[i], &props);
-        if (props.properties.apiVersion < VK_API_VERSION_1_1 || props.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
+    int bestRank = -1;
+    for (uint32_t i = 0; i < count; i++) {
+        VkPhysicalDeviceSubgroupProperties g{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        VkPhysicalDeviceProperties2 p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &g};
+        f_.GetPhysicalDeviceProperties2(gpus[i], &p);
+        if (p.properties.apiVersion < VK_API_VERSION_1_1 || p.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
         VkQueueFamilyProperties families[16];
         uint32_t n = 16;
         f_.GetPhysicalDeviceQueueFamilyProperties(gpus[i], &n, families);
         constexpr VkQueueFlags kAll = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
-        for (family_ = 0; family_ < n && (families[family_].queueFlags & kAll) != kAll;) family_++;
-        if (family_ < n) gpu_ = gpus[i];
+        uint32_t fam = 0;
+        for (; fam < n && (families[fam].queueFlags & kAll) != kAll;) fam++;
+        if (fam >= n) continue;
+        const int rank = p.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 :
+                         p.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
+        if (rank > bestRank) {
+            bestRank = rank;
+            gpu_ = gpus[i];
+            family_ = fam;
+            props = p;
+            group = g;
+        }
     }
     if (gpu_ == VK_NULL_HANDLE) return bad("no GPU of Vulkan 1.1 that draws and computes in one queue");
     limits_ = props.properties.limits;
@@ -829,8 +850,9 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
     namesFormats_ = take("VK_KHR_image_format_list");
     mirrorsOnce_ = take("VK_KHR_sampler_mirror_clamp_to_edge");
     if (given_.hardwareBuffer != nullptr) {
-        // (the second is what the first asks for)
-        if (!take("VK_ANDROID_external_memory_android_hardware_buffer") || !take("VK_EXT_queue_family_foreign")) return bad(name_ + " takes no hardware buffer");
+        // VK_EXT_queue_family_foreign is enabled if advertised, but omitted on some mobile DDKs when single-queue IGNORED is used.
+        if (!take("VK_ANDROID_external_memory_android_hardware_buffer")) return bad(name_ + " takes no hardware buffer");
+        (void)take("VK_EXT_queue_family_foreign");
     } else if (given_.at != nullptr && !take("VK_EXT_external_memory_host")) {
         return bad(name_ + " takes no memory by its address");
     }
@@ -840,10 +862,14 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
     if (!core.robustBufferAccess) return bad(name_ + " reads outside its buffers: a driver without robustBufferAccess");
     auto need = [&](VkBool32 yes, uint32_t bit) { caps_.has |= yes ? bit : 0; };
     auto feature = [&](VkBool32 yes, uint32_t bit) { caps_.features |= yes ? bit : 0; };
-    // Metal does not say how wide a SIMD-group is, and every GPU it runs on has 32: that, or as near as this one comes
+    // Metal does not say how wide a SIMD-group is, and every GPU it runs on has 32: that, or as near as this one comes.
+    // Only override requiredSubgroupSize when native subgroupSize exceeds 32 and subgroupSizeControl can narrow it.
     caps_.lanes = group.subgroupSize;
     if (sizes.subgroupSizeControl && (sizeLimits.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0) {
-        caps_.lanes = lanesAsked_ = std::clamp(32u, sizeLimits.minSubgroupSize, sizeLimits.maxSubgroupSize);
+        const uint32_t clamped = std::clamp(32u, sizeLimits.minSubgroupSize, sizeLimits.maxSubgroupSize);
+        if (clamped != group.subgroupSize || group.subgroupSize > 32) {
+            caps_.lanes = lanesAsked_ = clamped;
+        }
     }
     // (a quad is of 4)
     if (caps_.lanes >= 4 && group.subgroupSize >= 4 && (group.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0) {
@@ -916,7 +942,7 @@ bool Driver::open(PFN_vkGetInstanceProcAddr get, void* library, std::string* why
 
 void Driver::shareCompiled(bool atOnce) {
     if (given_.compiled == nullptr || unshared_ == 0 || cache_ == VK_NULL_HANDLE) return;
-    if (!atOnce && std::chrono::steady_clock::now() - madeLast_ < std::chrono::seconds(3)) return;
+    if (!atOnce && std::chrono::steady_clock::now() - madeLast_ < std::chrono::seconds(1)) return;
     unshared_ = 0;
     // (others have added theirs since this device began)
     std::lock_guard<std::mutex> g(given_.compiled->adding);

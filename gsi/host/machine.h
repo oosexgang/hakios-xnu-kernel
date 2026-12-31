@@ -21,6 +21,7 @@
 #define GNSS_FD         122                     /* the kernel's end of the GNSS receiver's host's socket */
 #define SENSORS_FD      121                     /* the kernel's end of the sensors' host's socket */
 #define BT_FD           120                     /* the kernel's end of the Bluetooth controller's host's socket */
+#define MODEM_FD        119                     /* the kernel's end of the cellular modem host's socket */
 
 struct machine {
 	uint64_t ram_size;
@@ -45,6 +46,7 @@ struct machine {
 	bool sensors_given;             /* the sensors' host runs, and the kernel has SENSORS_FD */
 	bool bt_given;                  /* the Bluetooth controller's host runs, and the kernel has BT_FD */
 	bool wifi_given;                /* darwin-wifid was started, and the kernel has its socket on WIFI_FD */
+	bool modem_given;               /* darwin-modemd was started, and the kernel has its socket on MODEM_FD */
 };
 
 /*

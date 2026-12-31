@@ -227,7 +227,10 @@ def main():
     ap.add_argument('--allow', nargs='*', default=[], help='job labels/substrings to keep enabled in disabled.plist')
     ap.add_argument('output', help='output APFS image path (e.g. data27.apfs)')
     args = ap.parse_args()
-    build_image(args.output, ios_dir=args.ios, slack=args.slack, tz=args.tz, allow=args.allow)
+    allow = list(args.allow)
+    if os.environ.get('MODEM') == '1' and 'CommCenter' not in allow:
+        allow.append('CommCenter')
+    build_image(args.output, ios_dir=args.ios, slack=args.slack, tz=args.tz, allow=allow)
 
 
 if __name__ == '__main__':

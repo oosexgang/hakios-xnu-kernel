@@ -38,9 +38,11 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/system_properties.h>
 
 #include <vector>
 
@@ -219,6 +221,79 @@ clock_to(uint32_t *w, uint64_t address)
 	return w;
 }
 
+struct kgsl_sysfs_saved {
+	const char *path;
+	char was[32];
+	bool changed;
+};
+
+static kgsl_sysfs_saved kgsl_boost_knobs[] = {
+	{ "/sys/class/kgsl/kgsl-3d0/ifpc", "", false },
+	{ "/sys/class/kgsl/kgsl-3d0/min_pwrlevel", "", false },
+};
+
+static void
+write_sysfs_str(const char *path, const char *val)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+
+	if (fd < 0)
+		return;
+	(void)write(fd, val, strlen(val));
+	close(fd);
+}
+
+static bool
+kgsl_boost_enabled()
+{
+	const char *env = getenv("DARWIN_KGSL_BOOST");
+
+	if (env != nullptr)
+		return strcmp(env, "1") == 0;
+	char prop[PROP_VALUE_MAX] = "";
+
+	return __system_property_get("debug.darwin.kgsl_boost", prop) > 0 && prop[0] == '1';
+}
+
+static void
+boost_kgsl_clocks()
+{
+	static bool done;
+
+	if (done)
+		return;
+	done = true;
+	if (!kgsl_boost_enabled())
+		return;
+
+	/* Opt-in via DARWIN_KGSL_BOOST=1 or debug.darwin.kgsl_boost=1: pin Adreno min OPP and disable IFPC. */
+	for (auto &k : kgsl_boost_knobs) {
+		int fd = open(k.path, O_RDONLY | O_CLOEXEC);
+
+		if (fd >= 0) {
+			const ssize_t n = read(fd, k.was, sizeof(k.was) - 1);
+			close(fd);
+			if (n > 0) {
+				k.was[strcspn(k.was, "\r\n")] = 0;
+				write_sysfs_str(k.path, "0");
+				k.changed = true;
+			}
+		}
+	}
+	say("kgsl: boost enabled (ifpc=0, min_pwrlevel=0, MED priority)");
+}
+
+static void
+restore_kgsl_clocks()
+{
+	for (auto &k : kgsl_boost_knobs) {
+		if (k.changed && k.was[0] != 0) {
+			write_sysfs_str(k.path, k.was);
+			k.changed = false;
+		}
+	}
+}
+
 /* ---- kgsl ---------------------------------------------------------------------------------------------------- */
 
 int
@@ -305,6 +380,7 @@ make_context(unsigned int *context)
 	int r;
 
 	memset(&c, 0, sizeof(c));
+	boost_kgsl_clocks();
 	c.flags = KGSL_CONTEXT_PREAMBLE | KGSL_CONTEXT_NO_GMEM_ALLOC | KGSL_CONTEXT_SAVE_GMEM | KGSL_CONTEXT_PER_CONTEXT_TS |
 		  KGSL_CONTEXT_TYPE_GL << KGSL_CONTEXT_TYPE_SHIFT | KGSL_CONTEXT_PRIORITY_MED << KGSL_CONTEXT_PRIORITY_SHIFT;
 	r = kioctl(IOCTL_KGSL_DRAWCTXT_CREATE, &c);
@@ -574,6 +650,7 @@ kgsl_queue<queue_os, SLOTS> queue(the_queue_os);        /* (with the lock) */
 void *
 retirer(void *)
 {
+	(void)setpriority(PRIO_PROCESS, 0, -15);
 	pthread_mutex_lock(&lock);
 	while (!quit) {
 		struct kgsl_device_waittimestamp_ctxtid w;
@@ -663,12 +740,20 @@ struct channel_buffer {
 	uint8_t data[GSI_GPU_STRUCT_MAX];
 };
 
+/*
+ * The buffers' own lock: taking one in is a mapping for every run of its pages and then kgsl's import, milliseconds,
+ * and a submission -- a frame -- must not wait behind it. Nothing but these calls looks at the buffers.
+ */
+pthread_mutex_t buffers_lock = PTHREAD_MUTEX_INITIALIZER;
+
 int
 serve_call(const gsi_gpu_msg &m, const uint8_t *data)
 {
+	const bool of_buffers = m.selector == GSI_GPU_KGSL_MAP || m.selector == GSI_GPU_KGSL_UNMAP;
+	pthread_mutex_t *const its = of_buffers ? &buffers_lock : &lock;
 	int e;
 
-	pthread_mutex_lock(&lock);
+	pthread_mutex_lock(its);
 	switch (m.selector) {
 	case GSI_GPU_KGSL_MAP:
 		e = m.nscalars < 4 || m.bytes % sizeof(gsi_gpu_kgsl_run) ? -EINVAL :
@@ -685,7 +770,10 @@ serve_call(const gsi_gpu_msg &m, const uint8_t *data)
 	case GSI_GPU_KGSL_STOP:
 		if (drain(1000))
 			say("the kernel is going: %u submissions still pending", queue.pending());
+		pthread_mutex_lock(&buffers_lock);
 		buffers.release_all();
+		tell_page();
+		pthread_mutex_unlock(&buffers_lock);
 		__atomic_store_n(&page->state, (uint32_t)GSI_GPU_KGSL_STOPPED, __ATOMIC_RELEASE);
 		say("the kernel is going: everything of its let go");
 		e = 0;
@@ -695,8 +783,9 @@ serve_call(const gsi_gpu_msg &m, const uint8_t *data)
 	}
 	if (e && m.selector != GSI_GPU_KGSL_SUBMIT)
 		say("call %#x at %#llx: %s", m.selector, (unsigned long long)m.a[0], strerror(-e));
-	tell_page();
-	pthread_mutex_unlock(&lock);
+	if (of_buffers)
+		tell_page();
+	pthread_mutex_unlock(its);
 	return e;
 }
 
@@ -1053,9 +1142,12 @@ kgsl_end()
 {
 	pthread_mutex_lock(&lock);
 	drain(1000);
+	pthread_mutex_lock(&buffers_lock);
 	buffers.release_all();
+	pthread_mutex_unlock(&buffers_lock);
 	if (skip_save_restore_was == 1)
 		set_skip_save_restore("1");
+	restore_kgsl_clocks();
 	say("done: %u submissions timed, the GPU at work %" PRIu64 " ms; retired on average %" PRIu64 " us after they were "
 	    "given, at worst %" PRIu64 " us", timed_all, ticks_all / 19200, timed_all ? retire_us_all / timed_all : 0,
 	    retire_max_us);

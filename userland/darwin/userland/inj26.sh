@@ -118,6 +118,33 @@ ${DYN/xnu-clang/xnu-clang++} -std=c++17 -fvisibility=hidden -dynamiclib -install
 # (userland/components/location/inject_locationd_gnss.c; linked two-level to CoreGPS for the one Swift function it replaces)
 $DYN -dynamiclib -install_name /darwin/lib/libdarwin-locationd.dylib -framework CoreFoundation -o "$O/libdarwin-locationd.dylib" \
 	"$RN/../../userland/components/location/inject_locationd_gnss.c" "$RN/../../userland/components/location/tbd/CoreGPS.tbd"
+# cellular telemetry + CoreTelephony / MobileGestalt / SpringBoard status bar bridge (libhakios_cellular.a)
+RUSTC_BIN=${RUSTC:-$(command -v rustc || true)}
+CARGO_BIN=${CARGO:-$(command -v cargo || true)}
+if [ -z "$RUSTC_BIN" ] && [ -x "$RN/../../../rust/bin/rustc" ]; then
+	RUSTC_BIN=$RN/../../../rust/bin/rustc
+	CARGO_BIN=$RN/../../../rust/bin/cargo
+elif [ -z "$RUSTC_BIN" ] && [ -x "$RN/../../../../rust/bin/rustc" ]; then
+	RUSTC_BIN=$RN/../../../../rust/bin/rustc
+	CARGO_BIN=$RN/../../../../rust/bin/cargo
+fi
+RUST_VENDOR=""
+[ -n "$RUSTC_BIN" ] && RUST_VENDOR=$("$RUSTC_BIN" --print sysroot)/lib/rustlib/src/rust/library/vendor
+if [ -n "$CARGO_BIN" ] && [ -d "$RUST_VENDOR" ] && [ -f "$RN/../../rust/Cargo.toml" ]; then
+	RUST_CELL_TARGET=arm64e-apple-ios
+	[ "${DARWIN_LLD:-0}" = 1 ] && RUST_CELL_TARGET=aarch64-apple-ios
+	IPHONEOS_DEPLOYMENT_TARGET=16.0 PATH="$(dirname "$CARGO_BIN"):$PATH" RUSTC="$RUSTC_BIN" \
+		"$CARGO_BIN" build --offline --release \
+		--manifest-path "$RN/../../rust/Cargo.toml" --target-dir "$O/rust" \
+		--target "$RUST_CELL_TARGET" -Z build-std=core,alloc,std,panic_abort \
+		--config 'source.crates-io.replace-with="rust-src"' --config "source.rust-src.directory=\"$RUST_VENDOR\"" \
+		-p hakios-cellular
+	$DYN -fobjc-arc -fblocks -dynamiclib -install_name /darwin/lib/libdarwin-cellular.dylib \
+		-framework CoreFoundation -framework Foundation -framework IOKit -lobjc -Wl,-undefined,dynamic_lookup \
+		-o "$O/libdarwin-cellular.dylib" \
+		"$RN/../../userland/components/cellular/inject_cellular.m" \
+		"$O/rust/$RUST_CELL_TARGET/release/libhakios_cellular.a"
+fi
 for f in "$O"/*.dylib "$O/DarwinAudio"; do
 	pac_strip "$f"
 	"$LDID" -S "$f"

@@ -6,7 +6,7 @@
 # PATH     where it is in the image
 # MODE UID GID, and LABEL: system, lib (SELinux's system_file and system_lib_file)
 # NEED     must: no image without it; may: left out if it is not there, and start.sh goes without it; image, phone: must,
-#          in an image with that GSI_IOS (SETUP/build.config.gsi), and not in the other: iOS itself, made here of the IPSW
+#          in an image with that GSI_IOS (SETUP/build.config), and not in the other: iOS itself, made here of the IPSW
 #          you have, or what makes it on the phone out of Apple's own (gsi/setup), with nothing of Apple's in the image
 #
 # The disk images first, the big files that seldom change: what is put after them moves nothing of theirs (the small
@@ -22,6 +22,7 @@ darwin   system.apfs             /system/darwin/system.apfs                 0100
 darwin   root26-ios.apfs         /system/darwin/root26-ios.apfs             0100644 0   0    system must
 host     darwin-launcher         /system/darwin/darwin-launcher             0100755 0   2000 system must
 host     darwin-stub             /system/darwin/darwin-stub                 0100755 0   2000 system must
+host     darwin-place            /system/darwin/darwin-place                0100755 0   2000 system may
 # the GPU's host, and Turnip, which it loads from ../lib64/ where the phone's Adreno driver is below metal2vulkan's floor
 gpu      darwin-gpud             /system/bin/darwin-gpud                    0100755 0   2000 system may
 gpu      libvulkan_freedreno.so  /system/lib64/libvulkan_freedreno.so       0100644 0   0    lib    may
@@ -29,6 +30,7 @@ gpu      libvulkan_freedreno.so  /system/lib64/libvulkan_freedreno.so       0100
 gpu      arcturus                /system/darwin/arcturus                    0100644 0   0    system may
 host     darwin-hapticd          /system/bin/darwin-hapticd                 0100755 0   2000 system must
 host     darwin-wifid            /system/bin/darwin-wifid                   0100755 0   2000 system must
+host     darwin-modemd           /system/bin/darwin-modemd                  0100755 0   2000 system must
 host     darwin-audiod           /system/bin/darwin-audiod                  0100755 0   2000 system must
 host     darwin-standin          /system/bin/darwin-standin                 0100755 0   2000 system must
 host     darwin-camerad          /system/bin/darwin-camerad                 0100755 0   2000 system must
@@ -39,7 +41,7 @@ host     darwin-sensord.dex      /system/framework/darwin-sensord.dex       0100
 host     darwin-btd.dex          /system/framework/darwin-btd.dex           0100644 0   0    system must
 # (app_process's class loader loads it from where the linker lets it)
 host     libdarwin-sfshow.so     /system/lib64/libdarwin-sfshow.so          0100644 0   0    lib    must
-kernel   kernel.gsi              /system/darwin/kernel.gsi                  0100644 0   0    system must
+kernel   kernel              /system/darwin/kernel                  0100644 0   0    system must
 darwin   identity.idnt           /system/darwin/identity.idnt               0100644 0   0    system image
 darwin   recipe                  /system/darwin/recipe                      0100644 0   0    system phone
 darwin   sums                    /system/darwin/sums                        0100644 0   0    system phone

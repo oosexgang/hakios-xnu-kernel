@@ -27,9 +27,19 @@ static unsigned seen_n;
 static int watching;
 
 /* whether this file, as it is, has been handed over (or there is no room to remember it); remembered if not */
+#ifdef HAKIOS_RUST
+extern int hakios_rwf1_header(uint32_t name_len, uint64_t file_size, uint8_t *out16);
+extern uint64_t hakios_tobench_fingerprint(const uint8_t *path, size_t path_len, uint64_t size, int64_t mtime_sec, int64_t mtime_nsec);
+#endif
+
 static int
 seen_before(const char *path, const struct stat *st)
 {
+#ifdef HAKIOS_RUST
+	const unsigned places = sizeof(seen) / sizeof(seen[0]);
+	uint64_t h = hakios_tobench_fingerprint((const uint8_t *)path, strlen(path),
+	    (uint64_t)st->st_size, (int64_t)st->st_mtimespec.tv_sec, (int64_t)st->st_mtimespec.tv_nsec);
+#else
 	uint64_t h = 0xcbf29ce484222325ull, with[3] = { (uint64_t)st->st_size,
 		(uint64_t)st->st_mtimespec.tv_sec, (uint64_t)st->st_mtimespec.tv_nsec };
 	const unsigned places = sizeof(seen) / sizeof(seen[0]);
@@ -41,6 +51,7 @@ seen_before(const char *path, const struct stat *st)
 		h = (h ^ ((const uint8_t *)with)[i]) * 0x100000001b3ull;
 	}
 	h |= 1;
+#endif
 	for (unsigned at = (unsigned)(h >> 20) % places;; at = (at + 1) % places) {
 		if (seen[at] == h) {
 			return 1;
@@ -86,9 +97,14 @@ put_file(int out, const char *dir, const char *name, uint64_t *bytes)
 		return 0;
 	}
 	size = (uint64_t)st.st_size;
+#ifdef HAKIOS_RUST
+	(void)len;
+	hakios_rwf1_header((uint32_t)nl, size, (uint8_t *)head);
+#else
 	memcpy(head, "RWF1", 4);
 	memcpy(head + 4, &len, 4);
 	memcpy(head + 8, &size, 8);
+#endif
 	/* (a short write is the end: the device is full) */
 	if (write(out, head, 16) != 16 || write(out, name, nl) != (ssize_t)nl) {
 		close(fd);

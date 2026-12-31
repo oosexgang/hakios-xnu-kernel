@@ -395,6 +395,23 @@ wifi_start(struct machine *machine, const char *wifid)
 	}
 }
 
+/* --- the cellular modem's host (rust/crates/darwin-modemd; osfmk/gsi/gsi_modem.h) --------------------------------------- */
+
+void
+modem_start(struct machine *machine, const char *modemd)
+{
+	char *const argv[] = { "darwin-modemd", NULL };
+	int fd;
+	const pid_t pid = host_start("modem", modemd, argv, NULL, -1, 0, &fd);
+
+	if (pid > 0) {
+		host_given(fd, MODEM_FD);
+		close(fd);
+		machine->modem_given = true;
+		say("darwin-launcher: modem: darwin-modemd %d bridges cellular state\n", pid);
+	}
+}
+
 /* --- the hosts in Java (gsi/daemons/gnssd, sensord, btd) --------------------------------------------------------------- */
 
 #define APP_PROCESS     "/system/bin/app_process"

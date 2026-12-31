@@ -7,7 +7,8 @@ in the image, so it can be given to others; the one with iOS in it cannot.
 Where it stands, 2026-12-26: on a POCO X5 Pro, in its own Android, `darwin-setup` has read iOS 27.2 (24B119) from Apple's
 server for 25 seconds (625 MB), was killed, went on from the IPSW's file and made a volume whose every sum is right, 181 seconds
 in all. `darwin-installer` has shown its screens on that phone's panel, taken touches and found the networks around. **The
-image itself has not been started on a phone**, and nobody has downloaded all of iOS with it.
+image itself has not been started on a phone**, and nobody has downloaded all of iOS with it. The menus below are of
+2026-12-31: drawn and tested on a computer at six panels' sizes, not yet seen on a phone.
 
 ## For who installs it
 
@@ -19,12 +20,23 @@ same from a computer, with root.
 2. It downloads 10.4 GB. Leave it on its charger. Turned off, or out of the network's reach, it goes on where it was.
 3. iOS starts when the bar is full. The first start takes some minutes.
 
+The menus, in English, Russian and Ukrainian:
+
+| | |
+| --- | --- |
+| This Phone | The model, the chip, the GPU, the memory, the screen, the battery and Linux's version, as the phone itself says them. What it does not say has no row |
+| Language | Kept for the next start |
+| Power and Reset | Restart, turn off, and, where an installation was begun, start over: it asks once more, then deletes `system.part`, `scratch.part` and `state` and nothing else |
+| Pause | While it works. "Continue Installation" goes on from what is on the flash |
+
+The list of networks is moved with a finger. Below 30% without a charger, the first screen says to connect one.
+
 The next reboot is the phone's own system, unless DSU was told to stay.
 
 **adb is open in this image**: root, over USB, with no key asked for, so that a phone that does not start can be looked into. Whoever
 has the phone and a cable has all that is in the GSI's data. It is an image to try, not to keep one's own things in.
 
-Without Wi-Fi, over adb, the IPSW can be given instead (its address is in `SETUP/build.config.gsi`):
+Without Wi-Fi, over adb, the IPSW can be given instead (its address is in `SETUP/build.config`):
 
 ```sh
 adb push iPhone12,1_27.2_24B119_Restore.ipsw /data/darwin/ios/restore.ipsw
@@ -55,7 +67,7 @@ has neither the memory nor the tools for that. So a computer does it once and wr
 | `recipe`, `sums` | That list, 15 MB with our own bytes in it, and a SHA-256 for every 64 MB of the volume |
 | `darwin-setup` | Rust, no crates. Reads the IPSW front to back, once, from the network or a file; decrypts Apple's AEA segment by segment; writes each run where it belongs |
 | `darwin-fetch.dex` | HTTPS through Android's own Java, which has the certificates. Only Apple's hosts are asked |
-| `darwin-installer` | The screens, Wi-Fi through `darwin-wifid`, DHCP, the clock |
+| `darwin-installer` | The screens (`gsi/setup/screen/ui.c`), what the phone is (`phone.c`), Wi-Fi through `darwin-wifid`, DHCP, the clock |
 
 The volume grows in `system.part`; `scratch.part` holds 0.7 GB that is needed out of order. `state` says how far both are on
 the disk, and is written after them. At the end the whole is compared with `sums`, and only then is it called `system.apfs`.
@@ -64,5 +76,9 @@ A wrong sum starts the installation over.
 What is asked of whom: the IPSW's ranges and the images' keys of Apple; the time of `time.apple.com` if the phone's clock is
 older than the image. Nothing is sent to anyone else. The network's name and password are kept in the GSI's own data, readable by
 root alone, for iOS to join it too.
+
+`gsi/setup/screen/preview.c` draws every screen into picture files on a computer, and `tests/gsi_setup_test.c` checks that nothing on
+them is cut and everything can be touched. `darwin-installer` ends with 0 when iOS is there, 1 when it could not show itself, 2 to turn
+the phone off, 3 to restart it; `gsi/image/start.sh` does that.
 
 The log is `/data/local/tmp/darwin/install.log` in the GSI (`gsi/install.sh logs`).

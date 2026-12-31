@@ -261,10 +261,16 @@ if DARWIN_VERSION and int(DARWIN_VERSION.group(1)) >= 26:
 # Jobs left out by their whole label, where a word would take others with it: the cellular CommCenter
 # (com.apple.CommCenter.plist, for a device tree with a baseband node) has the same label as the one shipped,
 # com.apple.CommCenter-noncellular.plist, and --rest takes out the key that keeps it to a baseband.
-DENY_LABELS = ('com.apple.CommCenter',) if DARWIN_VERSION and int(DARWIN_VERSION.group(1)) >= 26 else ()
+ALLOW_WORDS = set(os.environ.get('ALLOW', '').split())
+if os.environ.get('MODEM') == '1':
+    ALLOW_WORDS.update(('CommCenter', 'com.apple.CommCenter'))
+DENY_LABELS = tuple(
+    l for l in (('com.apple.CommCenter',) if DARWIN_VERSION and int(DARWIN_VERSION.group(1)) >= 26 else ())
+    if l not in ALLOW_WORDS and 'CommCenter' not in ALLOW_WORDS
+)
 
 # ALLOW="word ..." in the environment lets jobs through that DENY would stop: for trying one out
-DENY = tuple(word for word in DENY if word not in os.environ.get('ALLOW', '').split())
+DENY = tuple(word for word in DENY if word not in ALLOW_WORDS)
 
 args = sys.argv[1:]
 rest = '--rest' in args

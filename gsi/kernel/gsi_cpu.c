@@ -240,6 +240,9 @@ gsi_irq_handler(__unused void *target, __unused void *refCon, __unused void *nub
 	if (bits & GSI_IRQ_BT) {
 		gsi_bt_irq();
 	}
+	if (bits & GSI_IRQ_MODEM) {
+		gsi_modem_irq();
+	}
 }
 
 /* --- idle -------------------------------------------------------------------------------- */
@@ -255,6 +258,75 @@ gsi_cpu_idle(void)
 		gsi_sys6(LNX_futex, &cdp->gsi_pending, LNX_FUTEX_WAIT, 0, 0, 0, 0);
 	}
 	os_atomic_store(&cdp->gsi_idle, 0, seq_cst);
+}
+
+/* --- delays ------------------------------------------------------------------------------ */
+
+/*
+ * A long enough delay_for_interval(), slept in Linux. The phones wait in wfe (machine_delay_until()), which takes nothing
+ * anyone wants. Here a processor is a Linux thread, and Linux leaves a thread in wfe on its core: each wait for the GPU or
+ * the display held a core of the phone's that gpud and the other processors wanted. An interrupt (a signal) ends the
+ * sleep early, and machine_delay_until() looks at the time again.
+ */
+void gsi_delay_sleep(uint64_t nanoseconds);
+void
+gsi_delay_sleep(uint64_t nanoseconds)
+{
+	struct lnx_timespec ts = {
+		.tv_sec = (int64_t)(nanoseconds / 1000000000ULL),
+		.tv_nsec = (int64_t)(nanoseconds % 1000000000ULL),
+	};
+
+	gsi_sys6(LNX_nanosleep, &ts, 0, 0, 0, 0, 0);
+}
+
+/* --- spin locks -------------------------------------------------------------------------- */
+
+#define GSI_LOCK_NAP_NS         20000
+
+/*
+ * osfmk/kern/locks.c: a waiter of a spin lock that has looked long enough. Its holder is off its core, often for this
+ * very waiter: the holder woke the waiter's processor with the lock still held, and Linux ran that one at once. First
+ * the core is given to whoever is ready on it; a lock still held after that, a short sleep.
+ */
+void gsi_lock_backoff(uint32_t round);
+void
+gsi_lock_backoff(uint32_t round)
+{
+	if (round == 0) {
+		gsi_sys0(LNX_sched_yield);
+	} else {
+		gsi_delay_sleep(GSI_LOCK_NAP_NS);
+	}
+}
+
+/* --- ticket locks ------------------------------------------------------------------------ */
+
+#define GSI_FUTEX_WAIT_BITSET   9
+#define GSI_FUTEX_WAKE_BITSET   10
+#define GSI_TICKET_SLEEP_NS     1000000 /* (a wake that went missing costs this much once) */
+
+/* osfmk/kern/lock_ticket.c: a waiter asleep while the lock's word stays VALUE, until the wake of BIT, its turn's. */
+void gsi_ticket_sleep(const uint32_t *word, uint32_t value, uint32_t bit);
+void
+gsi_ticket_sleep(const uint32_t *word, uint32_t value, uint32_t bit)
+{
+	struct lnx_timespec until;      /* (the time the sleep ends, not its length) */
+
+	gsi_sys2(LNX_clock_gettime, LNX_CLOCK_MONOTONIC, &until);
+	until.tv_nsec += GSI_TICKET_SLEEP_NS;
+	if (until.tv_nsec >= 1000000000) {
+		until.tv_nsec -= 1000000000;
+		until.tv_sec++;
+	}
+	gsi_sys6(LNX_futex, word, GSI_FUTEX_WAIT_BITSET | LNX_FUTEX_PRIVATE, value, &until, 0, bit);
+}
+
+void gsi_ticket_wake(const uint32_t *word, uint32_t bit);
+void
+gsi_ticket_wake(const uint32_t *word, uint32_t bit)
+{
+	gsi_sys6(LNX_futex, word, GSI_FUTEX_WAKE_BITSET | LNX_FUTEX_PRIVATE, INT32_MAX, 0, 0, bit);
 }
 
 /* --- the timer --------------------------------------------------------------------------- */

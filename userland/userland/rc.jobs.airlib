@@ -1,0 +1,143 @@
+# Commands run by the launchd job com.darwin.demo (RC_JOBS=rc.jobs.airlib).
+#
+# The 124 library functions of PortraitFilters that the generated wrapper can run, on the Adreno.
+#
+# These are air.visible functions: not entry points, and not dispatchable as themselves. Metal
+# stitches one into a caller at pipeline time through the ABI in its own metadata, which this
+# project does not implement. air_run --library runs the wrapper air_to_nir generates instead:
+# argument i from device buffer 0 at byte 16*i, the result into buffer 1 (../userland/components/metal/docs/air.md section 5,
+# ../userland/components/metal/tools/air/libcheck.py). The argument buffer holds floats, not the usual byte pattern, because
+# these modules promise no infinities and no NaNs -- with arbitrary bytes both sides of a
+# comparison are outside the contract and a disagreement means nothing.
+#
+# What this run can establish: that the wrapper's shader dispatches on the hardware and that the
+# words it writes are the words our own folder computes on the host. For 21 of these functions
+# LLVM on the host agrees with that folding too, so those three readings form a chain. For the
+# rest the folder and the Adreno are both ours, and the comparison catches the backend and the
+# hardware disagreeing with the folder -- which is how the ir3 u32-to-f32 rounding bug surfaced --
+# and nothing more. It is not evidence about Metal's stitching ABI, which is not implemented.
+
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_kickLightKernel_pos
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_kickLightKernel_neg
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_dualLightKernel
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_strobeKernel
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_contourExtractRed
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_contourLightKernel
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_portraitSpotKernel
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_neckContour
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_contourExtractRedStudio
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_studioLightKernel
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_cheapEdgePreserveStudio
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_strobeKernelV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_contourExtractRedV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_contourLightKernelV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_cheapEdgePreserveContourV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_faceContourMask
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_darkenContour
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_portraitConvertToGrayscale
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_portraitLocalContrast
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_drawTriangle
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_protectEyes
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_highKey
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_imToIPT
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_iptToHueChroma
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_softExposure
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_foodVignette
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyFoodVignette
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_disparityError
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_whitenteeth
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_enrich
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_eyeBrightenSoftlight
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_mixKernel1
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_textureDiff
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_textureAdd
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_prepareDepth
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_mixKernel2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_prepareDepth2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_mixKernel3
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_blendSingleChannelMask
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_faceVignetteContour
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyVignetteContour
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_prepareBlackDisparity
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_prepareBlackDepth
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyBlackDepth
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_refineBlackDepth
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_faceVignette1
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_faceProtect
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_faceAndBodyFill_1
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_faceAndBodyFill_6
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyVignette
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_adaptiveNormalization2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_adaptiveNormalizationGPU
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_adaptiveNormalizationAbsolute
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_invertRed
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_blendDepth
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_thresholdMatte
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_thresholdAndApplyMatte
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_invertImages
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_transitionDepths
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_renormalize01
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_featherBand
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_protectInterior
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_invertImage
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_normalizeToPhysicalDepth
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_foreground
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_filterCut
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_denormalize
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_confidenceConvertToHalfFloat
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_renormalizeThreshold
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_confidenceExtractRed
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_brightenSat
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_brightenFood
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_accumulateTileKernel
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_whitenteethV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_enrichV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_eyeBrightenV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_eyeBrightenSoftlightV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_textureDiffV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_textureAddV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_cheapEdgePreserveV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_protectEyesNose
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_eyeBlurV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_featherEdgeLight
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_prepareDepthV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_faceVignetteStudioV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyFaceProtectStudio
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_prepareDepthContourV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_blendSingleChannelMaskV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_faceVignetteContourV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyVignetteContourV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyFaceProtect
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_transparentBorder
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyTransparentBorder
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_redContour
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_prepareBlackDisparityV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_prepareBlackDepthV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyBlackDepthV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyStageNoFeather
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyStageNoFeatherSpill
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_getRefinedMatte
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyRefinedMatte
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_refineBlackDepthV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_faceVignetteStageV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_faceProtectV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_applyVignetteStageV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_invertRedV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_blendDepthV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_thresholdMatteV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_thresholdAndApplyMatteV2
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_red
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_thresholdAndApplyWhiteBG
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_thresholdWhiteMatte
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_prepareWhiteDepth
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _applyWhiteNoFeather
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _getRefinedWhiteMatte
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _applyRefinedWhiteMatte
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_srgbToIPT
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_rectToHueChroma
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_iptToSRGB
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_hueChromaToRect
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_scaleHue
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_scaleHuePi
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_shadowKernelDynamic
+/darwin/bin/air_run --library /System/Library/CoreImage/PortraitFilters.cifilter/portrait_filters.metallib _pf_polyKernelDynamic

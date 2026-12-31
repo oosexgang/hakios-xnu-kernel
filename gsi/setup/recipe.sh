@@ -5,7 +5,7 @@
 #
 # TREE: mkimage26.py --prune --metal --tree. IPSW: Apple's file, and IOS=DIR what unpack.sh unpacked of it, which TREE has
 # hard links into. WORK: a directory for 30 GB while this runs. OUT: gets recipe and sums. IPSW_URL=, IPSW_NAME=: where
-# Apple has it, and what it is called; GSI_FIPS: SETUP/build.config.gsi's.
+# Apple has it, and what it is called; GSI_FIPS: SETUP/build.config's.
 #
 # The keys of the IPSW's images are asked of Apple's server, as the phone will do. The volume is made here once, by the
 # phone's own program out of the recipe, for its sums.

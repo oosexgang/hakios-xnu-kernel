@@ -30,6 +30,9 @@ void camera_answer(struct machine *machine);
  * kernel itself when it has (GSI_WIFI_READY), or that there is none */
 void wifi_start(struct machine *machine, const char *wifid);
 
+/* the cellular modem's: the kernel is given the socket at once and receives GSI_MODEM_READY / GSI_MODEM_STATE */
+void modem_start(struct machine *machine, const char *modemd);
+
 /* a host in Java -- darwin-gnssd, darwin-sensord, darwin-btd -- run by app_process with CLASSPATH its dex, as root (the
  * HALs' callbacks come to it through binder and hwbinder). The kernel is given the socket at once too, on kernel_fd:
  * what the host found, it says later (its HELLO). false: it could not be started */

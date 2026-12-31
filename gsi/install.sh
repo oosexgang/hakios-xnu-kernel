@@ -16,8 +16,8 @@ set -euo pipefail
 GSI=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DARWIN_TREE=$(cd "$GSI/.." && pwd)
 export DARWIN_TREE
-# shellcheck source=../SETUP/build.config.gsi
-source "$DARWIN_TREE/SETUP/${GSI_BUILD_CONFIG:-build.config.gsi}"
+# shellcheck source=../SETUP/build.config
+source "$DARWIN_TREE/SETUP/${GSI_BUILD_CONFIG:-build.config}"
 if [ "$GSI_IOS" = phone ]; then
 	IMAGE=${IMAGE:-$GSI_OUT/5-image/system.img} USERDATA_MB=${USERDATA_MB:-24576}
 fi

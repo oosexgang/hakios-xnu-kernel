@@ -11,6 +11,8 @@ chmod 0755 $LOG
 # and camera servers, SurfaceFlinger and the composer), at least 4 and at most 8 -- as Darwin on a phone of its own runs
 # (cpus=7 on redwood). Only the big ones, as before (4 on redwood), were too few: the widgets' extensions went past their
 # watchdog's time and were killed, and the home screen's widgets stayed white or showed a picture of days before.
+trim_android=1
+[ -e $LOG/full-android ] && trim_android=0
 cpus=$(($(grep -c ^processor /proc/cpuinfo) - 1))
 [ $cpus -lt 4 ] && cpus=4
 [ $cpus -gt 8 ] && cpus=8
@@ -100,8 +102,13 @@ haptic="-v /system/bin/darwin-hapticd"
 # for its services (Qualcomm's CamX for vendor.display.config when a camera closes), and where the GPU is kgsl's the
 # frames are shown from Android's buffer with no copy, as fast as from DRM's plane (doc/gsi/gsi-internals.md, "The
 # display"). $LOG/display-drm: DRM's panel first, as before (darwin-launcher stops the composer then).
+# (where $LOG/display-drm asks for DRM direct scanout, skip SurfaceFlinger RenderEngine overhead cleanly. (hacki-oss-distributions))
 display="-F auto"
-[ -e $LOG/display-drm ] && display=
+if [ -e $LOG/display-drm ]; then
+	display=
+	export DARWIN_DRM_STATS=1
+fi
+[ -e $LOG/kgsl-boost ] && export DARWIN_KGSL_BOOST=1
 # The sound: darwin-audiod plays what Darwin plays and records what it listens to through Android's AAudio, which is the
 # audio server and the vendor's audio HAL under it (/system/bin/ too: the system's libaaudio).
 audio="-a /system/bin/darwin-audiod"
@@ -124,6 +131,51 @@ sensors_arg=sensors=1
 # into /data/local/tmp/darwin-wifi.txt is moved there, readable by root alone
 # (adb shell 'printf "%s\n%s\n" NAME PASSPHRASE > /data/local/tmp/darwin-wifi.txt').
 wifi="-w /system/bin/darwin-wifid"
+modem="-y /system/bin/darwin-modemd"
+trim_android_services() {
+	local svc stopped=""
+	while read -r svc; do
+		case $svc in
+		'' | darwin* | adbd | logd | vold | ueventd | servicemanager | hwservicemanager | vndservicemanager | \
+		surfaceflinger | *composer* | *hwc* | *allocator* | *mapper* | wpa_supplicant | *wifi* | *wlan* | cnss* | \
+		*ril* | *qcril* | *radio* | netd | netmgr* | cnd)
+			continue ;;
+		audioserver | cameraserver | mediaserver | media | media.* | mediaextractor | mediametrics | mediaswcodec | \
+		traced | traced_probes | perfetto | statsd | incidentd | tombstoned | heapprofd | \
+		dumpstate | atrace | idmap2d | bluetooth* | gnss_service | loc_launcher | mlid | citsensor* | dms-hal* | \
+		vendor-dolby* | vendor-qti-media* | vendor.cas-hal* | vendor.drm* | \
+		vendor.audio* | vendor.camera* | vendor.sensors* | sensors-hal* | vendor.bluetooth* | vendor.gnss* | \
+		vendor.vibrator* | vendor.qti.vibrator | vendor.light* | vendor.ir* | vendor.nfc* | vendor.ims*)
+			stop "$svc" 2> /dev/null || setprop ctl.stop "$svc" 2> /dev/null || true
+			stopped="$stopped $svc"
+			;;
+		esac
+	done << EOF
+$(getprop | sed -n 's/^\[init\.svc\.\([^]]*\)\]: *\[running\]$/\1/p')
+EOF
+	[ -n "$stopped" ] && echo "start.sh: trim-android stopped:$stopped" >> $LOG/start.log
+}
+
+if [ $trim_android = 1 ]; then
+	# Free non-essential HAL bridges, 3 Java ART VMs (gnss/sensors/bt), and bloat Android daemons while keeping Wi-Fi/display/GPU. (hacki-oss-distributions)
+	all_cpus=$(grep -c ^processor /proc/cpuinfo)
+	[ $all_cpus -gt 8 ] && all_cpus=8
+	[ $all_cpus -ge 4 ] && cpus=$all_cpus
+	haptic= audio= camera= gnss= sensors= bt= sensors_arg=
+	[ -e $LOG/nowifi ] && wifi=
+	[ -e $LOG/nomodem ] && modem=
+	for cp in background system-background restricted; do
+		[ -w /dev/cpuset/$cp/cpus ] && echo 0-1 > /dev/cpuset/$cp/cpus 2> /dev/null || true
+	done
+	[ -w /proc/sys/vm/swappiness ] && echo 10 > /proc/sys/vm/swappiness 2> /dev/null || true
+	[ -w /proc/sys/vm/page-cluster ] && echo 0 > /proc/sys/vm/page-cluster 2> /dev/null || true
+	[ -w /sys/kernel/mm/ksm/run ] && echo 0 > /sys/kernel/mm/ksm/run 2> /dev/null || true
+	trim_android_services
+	echo "start.sh: trim-android active (cpus=$cpus, wifi=$([ -n "$wifi" ] && echo on || echo off), modem=$([ -n "$modem" ] && echo on || echo off), swappiness=$(cat /proc/sys/vm/swappiness 2> /dev/null))" >> $LOG/start.log
+fi
+[ -s $LOG/cpus ] && cpus=$(cat $LOG/cpus 2> /dev/null || echo $cpus)
+ram_arg=
+[ -s $LOG/ram-mb ] && ram_arg="-m $(cat $LOG/ram-mb 2> /dev/null)"
 if [ -s /data/local/tmp/darwin-wifi.txt ]; then
 	mv -f /data/local/tmp/darwin-wifi.txt $LOG/wifi-network
 	chown 0:0 $LOG/wifi-network
@@ -149,6 +201,7 @@ if [ ! -s $H/system.apfs ]; then
 		case $status in
 		0) [ -f $LOG/wifi-network ] && export DARWIN_WIFI_NETWORK=$LOG/wifi-network ;;
 		2) setprop sys.powerctl shutdown; exit 0 ;;
+		3) setprop sys.powerctl reboot; exit 0 ;;
 		*) sleep 5 ;;
 		esac
 	done
@@ -257,7 +310,16 @@ fi
 # (decided again before each run: two that failed in a row, and the next is reims-vgpu's)
 gpu_mode() {
 	arcturus=1
-	unset DARWIN_GPU DARWIN_ARCTURUS_MARK DARWIN_KGSL_UNCOHERENT
+	gles_mode=0
+	unset DARWIN_GPU DARWIN_ARCTURUS_MARK DARWIN_KGSL_UNCOHERENT DARWIN_GPU_ALLOW_GLES
+	# Opt-in ($LOG/gles): route backboardd CoreAnimation through OpenGL ES (darwin-gpud gles.cpp + libdarwin-gl.dylib). (hacki-oss-distributions)
+	if [ -e $LOG/gles ] && [ -z "$nogpu" ]; then
+		arcturus=0
+		gles_mode=1
+		export DARWIN_GPU=gles DARWIN_GPU_ALLOW_GLES=1
+		echo "start.sh: the GPU: OpenGL ES ($LOG/gles; requires /darwin/lib/libdarwin-gl.dylib in root26-ios.apfs)" >> $LOG/start.log
+		return
+	fi
 	# ($H/arcturus: the image has Arcturus Engine's plug-in, GSI_GPU=arcturus or GSI_ARCTURUS=1; without it Metal would find none for kgsl's GPU)
 	if [ -e $LOG/noarcturus ] || [ -n "$nogpu" ] || [ ! -e $H/arcturus ]; then
 		arcturus=0
@@ -274,6 +336,10 @@ gpu_mode() {
 		# ($LOG/kgsl-uncoherent: the GPU's memory without I/O coherence, the A610's, on any Adreno: doc/gsi/gsi-internals.md)
 		[ -e $LOG/kgsl-uncoherent ] && export DARWIN_KGSL_UNCOHERENT=1
 		vulkan=
+		if grep -q '^vulkan' $H/arcturus 2> /dev/null; then
+			# Always persist Vulkan pipeline cache even when arcturus cascades to Vulkan on non-A635 GPUs (Mali, Adreno 7xx/8xx, PowerVR, Xclipse)
+			export DARWIN_VULKAN_PIPELINES=$LOG/vulkan-pipelines
+		fi
 		if [ -e $LOG/vulkan ] && ! grep -q '^vulkan' $H/arcturus; then
 			echo "start.sh: $LOG/vulkan: this image's engine was built without Vulkan (RUST=1)" >> $LOG/start.log
 		elif [ -e $LOG/vulkan ]; then
@@ -282,8 +348,7 @@ gpu_mode() {
 			unset DARWIN_ARCTURUS_MARK
 		fi
 		[ -n "$vulkan" ] && echo "start.sh: the GPU: Arcturus Engine through the phone's Vulkan driver ($LOG/vulkan)" >> $LOG/start.log
-		[ -n "$vulkan" ] || echo "start.sh: the GPU: Arcturus Engine through kgsl, where kgsl has it and gpud's table the chip (the A635 family:" \
-		    "console.log's \"kgsl: chip\"; $LOG/noarcturus: reims-vgpu's)" >> $LOG/start.log
+		[ -n "$vulkan" ] || echo "start.sh: the GPU: Arcturus Engine (kgsl -> Vulkan -> CPU Metal fallback; $LOG/vulkan to force Vulkan)" >> $LOG/start.log
 	fi
 }
 # (cameracaptured shown the device too: Arcturus Engine shows it only to the processes it names, and without Metal the
@@ -295,20 +360,84 @@ metal="metal=1 metal_procs=cameracaptured"
 # (gsi/host/thermal.c; doc/gsi/gsi-internals.md, "Heat"), giving it all back when it ends. $LOG/thermal-android
 # there
 # (adb shell touch /data/local/tmp/darwin/thermal-android): Android's, as before.
+# Safe mode: two starts in a row that did not get as far as 60 s of darwin-launcher (the phone rebooted, or it kept
+# ending), and the next ones are without the GPU and without the daemons that drive the vendor's HALs: one of those
+# failing on a phone nobody has tried must not keep iOS from starting. $LOG/boot-tries counts; rm it (adb shell) to try
+# all of it again at once.
+TRIES=$LOG/boot-tries
+tries=$(cat $TRIES 2> /dev/null || echo 0)
+echo $((tries + 1)) > $TRIES
+sync
+safe=0
+safe_mode() {
+	safe=1
+	nogpu=1 gpu=-N metal= haptic= audio= camera= gnss= sensors= bt= wifi= modem= sensors_arg=
+	echo "start.sh: safe mode: no GPU, sound, camera, Wi-Fi, Bluetooth, GNSS, sensors or haptics ($TRIES)" >> $LOG/start.log
+}
+[ $tries -ge 2 ] && safe_mode
+# Nothing in this image says that Android booted (no system_server). Without sys.boot_completed init reboots the phone
+# into its bootloader once a critical service has ended four times, however far apart; a flashed image's A/B slot is
+# never marked good and is given up after some boots (vold marks it as it commits the checkpoint); and vendors' own
+# scripts wait for it. Said here, as system_server would, once darwin-launcher has run 60 s. $LOG/no-boot-completed: not.
+boot_done() {
+	# (after safe mode the next start has all of it again, and one more failure brings safe mode back)
+	if [ $safe = 1 ]; then echo 1 > $TRIES; else rm -f $TRIES; fi
+	[ -e $LOG/no-boot-completed ] && return
+	[ "$(getprop sys.boot_completed)" = 1 ] && return
+	setprop sys.boot_completed 1
+	vdc checkpoint commitChanges >> $LOG/start.log 2>&1
+	echo "start.sh: the boot said to be done (sys.boot_completed, the slot marked good)" >> $LOG/start.log
+}
+run=0
+fails=0
+# The threads that make a frame on the fast cores (gsi/host/place.c): nothing of iOS's priorities reaches Linux's
+# scheduler, which spread them over the slow cores too (POCO X5 Pro, frames a second: the shade 35 so, 54 with this;
+# scrolling 49 and 69) -- and, once the system is up, the kernel's threads with them (pages swiped: 73, and 96).
+if [ $safe = 0 ] && [ -x $H/darwin-place ] && ! grep -qw place=off $LOG/bootargs 2> /dev/null; then
+	pkill -x darwin-place 2> /dev/null
+	$H/darwin-place big >> $LOG/start.log 2>&1 &
+fi
 while :; do
 	[ -f $LOG/console.log ] && mv -f $LOG/console.log $LOG/console.1.log
 	gpu_mode
+	run_metal="$metal"
+	[ "$gles_mode" = 1 ] && run_metal=
 	thermal=
 	[ -e $LOG/thermal-android ] && thermal=thermal=0
 	# (more of the kernel's arguments, read before each run, for a test: as root, adb shell
 	# 'echo wallpaper_raster=0 > /data/local/tmp/darwin/bootargs'; rm it for none)
 	extra=$(cat $LOG/bootargs 2> /dev/null)
+	# CoreAnimation's blurs and backdrops drawn by render passes, not compute kernels: on the phone's GPU a kernel
+	# keeps its tile in memory with barriers, and the shade or an app opening is several screens of them a frame. Its
+	# own switches, for the two processes that composite (boot-arg exec_env, one rule, under 160 bytes).
+	# ca_compute=1 in $LOG/bootargs leaves the kernels, to compare.
+	blur=
+	if [ -n "$run_metal" ] && ! grep -qE '(^| )(ca_compute=1|exec_env=)' $LOG/bootargs 2> /dev/null; then
+		blur='exec_env=backboardd,SpringBoard:CA_DISABLE_COMPUTE_BLUR=1;CA_DISABLE_BACKDROP_COMPUTE=1;CA_DISABLE_COMPUTE_COPY_BASE_MIP=1;CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1'
+	fi
 	began=$(cut -d. -f1 /proc/uptime)
-	$H/darwin-launcher -c $cpus $display $gpu $haptic $audio $camera $gnss $sensors $bt $wifi -I $IOS/identity.idnt -r $H/flashboot.apfs -R $H/root26-ios.apfs -d system=$IOS/system.apfs \
-	    $var $H/kernel.gsi debug=0xa -v root_apfs=gsi_system launchd_unsecure_cache=1 $sensors_arg $metal $var_apfs $thermal \
-	    $extra > $LOG/console.log 2>&1
+	run=$((run + 1))
+	echo $run > $LOG/run
+	(
+		for wait_s in 4 8 18 30; do
+			sleep $wait_s
+			[ "$(cat $LOG/run 2> /dev/null)" = $run ] || exit 0
+			[ $trim_android = 1 ] && trim_android_services
+		done
+		[ "$(cat $LOG/run)" = $run ] && pidof darwin-launcher > /dev/null && boot_done
+	) &
+	$H/darwin-launcher $ram_arg -c $cpus $display $gpu $haptic $audio $camera $gnss $sensors $bt $wifi $modem -I $IOS/identity.idnt -r $H/flashboot.apfs -R $H/root26-ios.apfs -d system=$IOS/system.apfs \
+	    $var $H/kernel debug=0xa -v root_apfs=gsi_system launchd_unsecure_cache=1 $sensors_arg $run_metal $var_apfs $thermal \
+	    $extra ${blur:+"$blur"} > $LOG/console.log 2>&1
 	status=$?
 	echo "start.sh: darwin-launcher exited with $status" >> $LOG/console.log
+	echo ended > $LOG/run
+	if [ $status != 0 ] && [ $status != 82 ] && [ $(($(cut -d. -f1 /proc/uptime) - began)) -lt 60 ]; then
+		fails=$((fails + 1))
+		[ $fails -ge 2 ] && [ $safe = 0 ] && safe_mode
+	else
+		fails=0
+	fi
 	# (Arcturus Engine's runs that failed early, one after the other: a run that lasted or ended as the system ended it
 	# clears the count)
 	if [ $arcturus = 1 ]; then

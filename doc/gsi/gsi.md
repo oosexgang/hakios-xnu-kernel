@@ -16,7 +16,7 @@ of this tree on a phone yet.
   4  darwin   system.apfs, root26-ios.apfs, flashboot.apfs, identity.idnt: iOS, out of your IPSW
   3  gpu      darwin-gpud and a Metal plug-in (may be left out: the processors draw)
   2  host     darwin-launcher, darwin-stub and a daemon for each device: Android's side
-  1  kernel   kernel.gsi: XNU as a Linux program
+  1  kernel   kernel: XNU as a Linux program
   0  base     Google's Android GSI, given: init, adb, the services the vendor's HALs need
   ---------------------------------------------------------------------------------------
      the phone's own: bootloader, boot image and Linux, vendor partition. Not touched.
@@ -25,7 +25,7 @@ of this tree on a phone yet.
 | Layer | Needs | Made by | Goes to |
 | --- | --- | --- | --- |
 | 0 base | `GSI_BASE=system.img`: `aosp_arm64`, unpacked, of the phone's vendor's Android release or a newer one | nothing: it is Google's | |
-| 1 kernel | a built `kernel.gsi` (`GSI_KERNEL=FILE`): this branch has no kernel sources, the kernel's branch builds it | nothing here | `/system/darwin/` |
+| 1 kernel | a built `kernel` (`GSI_KERNEL=FILE`): this branch has no kernel sources, the kernel's branch builds it | nothing here | `/system/darwin/` |
 | 2 host | Android's NDK; its SDK (a platform and build-tools) and a JDK | `gsi/host/build.sh` | `/system/darwin/`, `/system/bin/`, `/system/framework/` |
 | 3 gpu | `GSI_GPU=arcturus`: the NDK, `meson`, `ninja`, `bison`, `flex`. `GSI_GPU=gpud`: a built `reims-vgpu` (`REIMS`), a macOS SDK (`MACOS_SDK`) | `gsi/gpud/build.sh`, `userland/darwin/userland/arcturus.sh`; `bundle.sh`, `turnip.sh` | `/system/bin/`, and the plug-in into layer 4's small image |
 | 4 darwin | the IPSW you have, unpacked (`userland/darwin/tools/unpack.sh`), `ldid`, `mkapfs` | the phones' own scripts in `userland/darwin/`, then `gsi/image/mkroot.sh` | `/system/darwin/` |
@@ -55,14 +55,14 @@ gsi/build.sh verify          # the finished image read back: every file, the job
 ```
 
 `make gsi-check` is `check`. Nothing is downloaded, and nothing touches a phone. If something is missing, the build
-stops before the first layer and says all of it. The configuration is `build.config.gsi`; any value of it can be given in
+stops before the first layer and says all of it. The configuration is `build.config`; any value of it can be given in
 the environment instead.
 
 The files end up so:
 
 ```
 build/gsi/
-  1-kernel/kernel.gsi
+  1-kernel/kernel
   2-host/       darwin-launcher darwin-stub secilc klog dsuput darwin-*d darwin-*.dex libdarwin-sfshow.so
   3-gpu/        darwin-gpud reims-graphics [libvulkan_freedreno.so] [arcturus-engine/]
   4-darwin/     system.apfs root26-ios.apfs flashboot.apfs identity.idnt; ios/ is its workplace
@@ -102,7 +102,7 @@ phone only.
 
 | Where | What |
 | --- | --- |
-| `build.config.gsi` | The configuration |
+| `build.config` | The configuration |
 | `gsi/build.sh` | The layers in order: `list`, `check`, building |
 | `gsi/layers/NAME.sh` | One layer: `layer_about`, `layer_needs`, `layer_build` |
 | `gsi/files.list` | Every file the image gets, its layer, path, mode, owner and label. The one place a file is added |

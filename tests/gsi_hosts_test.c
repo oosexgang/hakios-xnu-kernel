@@ -217,12 +217,14 @@ main(int argc, char **argv)
 	camera_start("/none/darwin-camerad");
 	wifi_start(&m, "/none/darwin-wifid");
 	CHECK(strstr(said, "no Wi-Fi: /none/darwin-wifid") != NULL, "%s", said);
+	modem_start(&m, "/none/darwin-modemd");
+	CHECK(strstr(said, "no modem: /none/darwin-modemd") != NULL, "%s", said);
 	CHECK(!java_start("sensors", "/none/darwin-sensord.dex", "darwin.Sensord", SENSORS_FD), "a host that is not there");
 	gpu_start(&m, "/none/darwin-gpud", 1080, 2400, 0, -1);
 	haptic_answer(&m);
 	audio_answer(&m);
 	camera_answer(&m);
-	CHECK(!m.haptic_by && !m.audio_can && !m.camera_given && !m.wifi_given && !m.gpu_region_size, "devices of none");
+	CHECK(!m.haptic_by && !m.audio_can && !m.camera_given && !m.wifi_given && !m.modem_given && !m.gpu_region_size, "devices of none");
 	CHECK(open_now() == before, "%d descriptors more", open_now() - before);
 
 	/* all of them, started together and asked after, as darwin-launcher does */
@@ -230,6 +232,7 @@ main(int argc, char **argv)
 	audio_start(self);
 	camera_start(self);
 	wifi_start(&m, self);
+	modem_start(&m, self);
 	m.sensors_given = java_start("sensors", self, "darwin.Sensord", SENSORS_FD);
 	haptic_answer(&m);
 	audio_answer(&m);
@@ -240,9 +243,10 @@ main(int argc, char **argv)
 	CHECK(m.camera_given && hears(CAMERA_FD, text, sizeof(text)) == 1 && text[0] == GIVEN_RIGHT, "the cameras'");
 	CHECK(lseek(CAMERA_MEM_FD, 0, SEEK_END) == (off_t)GSI_CAMERA_MEM_BYTES, "the pictures' memory");
 	CHECK(m.wifi_given && hears(WIFI_FD, text, sizeof(text)) == 1 && text[0] == GIVEN_RIGHT, "the Wi-Fi's");
+	CHECK(m.modem_given && hears(MODEM_FD, text, sizeof(text)) == 1 && text[0] == GIVEN_RIGHT, "the modem's");
 	CHECK(m.sensors_given && hears(SENSORS_FD, text, sizeof(text)) > 1 &&
 	    strcmp(text, "/system/bin darwin.Sensord 1 /gsi_hosts_test") == 0, "app_process: %s", text);
-	CHECK(open_now() == before + 6, "%d descriptors more, of 6", open_now() - before);
+	CHECK(open_now() == before + 7, "%d descriptors more, of 7", open_now() - before);
 	for (int fd = 100; fd < 200; fd++) {
 		CHECK(fcntl(fd, F_GETFD) != 0, "%d is every program's darwin-launcher starts", fd);
 		close(fd);

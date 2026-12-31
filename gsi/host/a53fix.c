@@ -1,5 +1,5 @@
 /*
- * Darwin GSI: the kernel's image (kernel.gsi, linked by ld64, which has no --fix-cortex-a53-843419) kept off the
+ * Darwin GSI: the kernel's image (kernel, linked by ld64, which has no --fix-cortex-a53-843419) kept off the
  * Cortex-A53's errata 843419 and 835769, as Android's toolchain keeps darwin-launcher, the stub and gpud (lld's
  * --fix-cortex-a53-843419, clang's -mfix-cortex-a53-835769: the NDK's clang turns both on): the kernel runs on the
  * phone's processors, an A53 among them on the Snapdragon 4xx and 6xx and the 835's silver cores. Run by build.sh on
@@ -12,7 +12,7 @@
  * a branch back, in the section the link left for them, zeros (__TEXT_EXEC,__a53fix). The sites are found in the
  * image as linked, before any is changed: a section's whole code is seen, no page's end.
  *
- *   a53fix kernel.gsi           in place; exit 1 if the section is missing or too small, 0 if done (or done before)
+ *   a53fix kernel           in place; exit 1 if the section is missing or too small, 0 if done (or done before)
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -42,7 +42,7 @@ int
 main(int argc, char **argv)
 {
 	if (argc != 2) {
-		fprintf(stderr, "usage: a53fix kernel.gsi\n");
+		fprintf(stderr, "usage: a53fix kernel\n");
 		return 2;
 	}
 	FILE *f = fopen(argv[1], "rb");

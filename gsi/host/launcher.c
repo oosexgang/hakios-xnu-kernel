@@ -563,7 +563,7 @@ top_app(void)
  * other one (-N), else the one of its name in darwin-launcher's own directory. Those in Java are in the system's too,
  * in a GSI.
  */
-enum { GPUD, HAPTICD, WIFID, AUDIOD, CAMERAD, GNSSD, SENSORD, BTD, HOSTS };
+enum { GPUD, HAPTICD, WIFID, MODEMD, AUDIOD, CAMERAD, GNSSD, SENSORD, BTD, HOSTS };
 static struct host {
 	const char      with, without;
 	const char      *name, *in_system;
@@ -574,6 +574,7 @@ static struct host {
 	[GPUD] = { .with = 'g', .without = 'N', .name = "darwin-gpud" },
 	[HAPTICD] = { .with = 'v', .without = 'V', .name = "darwin-hapticd" },
 	[WIFID] = { .with = 'w', .without = 'W', .name = "darwin-wifid" },
+	[MODEMD] = { .with = 'y', .without = 'Y', .name = "darwin-modemd" },
 	[AUDIOD] = { .with = 'a', .without = 'A', .name = "darwin-audiod" },
 	[CAMERAD] = { .with = 'k', .without = 'K', .name = "darwin-camerad" },
 	[GNSSD] = { .with = 'p', .without = 'P', .name = "darwin-gnssd.dex", .in_system = "/system/framework/darwin-gnssd.dex" },
@@ -629,7 +630,7 @@ main(int argc, char **argv)
 	static const char usage[] =
 	    "usage: darwin-launcher [-m MB] [-c CPUS] [-s STUB] [-r IMAGE] [-R IMAGE] [-d NAME=PATH]... [-D NAME=PATH]... "
 	    "[-F DRM | -F sf | -F auto | -G] "
-	    "[-I IDENTITY] [-n] [-g GPUD | -N] [-v HAPTICD | -V] [-w WIFID | -W] [-a AUDIOD | -A] [-k CAMERAD | -K] [-p GNSSD.DEX | -P] [-x SENSORD.DEX | -X] [-b BTD.DEX | -B] KERNEL [BOOT-ARG...]\n";
+	    "[-I IDENTITY] [-n] [-g GPUD | -N] [-v HAPTICD | -V] [-w WIFID | -W] [-y MODEMD | -Y] [-a AUDIOD | -A] [-k CAMERAD | -K] [-p GNSSD.DEX | -P] [-x SENSORD.DEX | -X] [-b BTD.DEX | -B] KERNEL [BOOT-ARG...]\n";
 	const char *drm = "/dev/dri/card0";
 	const char *identity = NULL;
 	int no_input = 0;
@@ -641,7 +642,10 @@ main(int argc, char **argv)
 		return thermal_main(argc - 2, argv + 2);
 	}
 	say_to_kmsg();
-	while ((opt = getopt(argc, argv, "+m:c:s:r:R:d:D:F:GSI:ng:Nv:Vw:Wa:Ak:Kp:Px:Xb:B")) != -1) {
+	/* (Linux ends a sleep up to 50 us late by itself: as long as the kernel's shortest waits. Every thread and process started
+	 * from here on has the launcher's slack.) */
+	(void)prctl(PR_SET_TIMERSLACK, 1UL, 0, 0, 0);
+	while ((opt = getopt(argc, argv, "+m:c:s:r:R:d:D:F:GSI:ng:Nv:Vw:Wy:Ya:Ak:Kp:Px:Xb:B")) != -1) {
 		switch (opt) {
 		case 'I': identity = optarg; break;
 		case 'n': no_input = 1; break;
@@ -696,10 +700,16 @@ main(int argc, char **argv)
 		pthread_attr_destroy(&attr);
 	}
 	if (ram_mb == 0) {
-		/* 45% of the host's, between 1.5 and 3 GB: Android's own services keep running beside it */
+		/*
+		 * 48% of the host's RAM, clamped to 1.5..3.5 GB (leaving >=3.2 GB on 7+ GB phones for Android,
+		 * SurfaceFlinger, darwin-gpud, and Linux page cache so Linux does not thrash).
+		 */
 		const uint64_t host_mb = (uint64_t)sysconf(_SC_PHYS_PAGES) * (uint64_t)sysconf(_SC_PAGESIZE) >> 20;
-		ram_mb = host_mb * 45 / 100;
-		ram_mb = ram_mb < 1536 ? 1536 : ram_mb > 3072 ? 3072 : ram_mb;
+		ram_mb = host_mb * 48 / 100;
+		if (host_mb > 3584 && host_mb - ram_mb < 2560) {
+			ram_mb = host_mb - 2560;
+		}
+		ram_mb = ram_mb < 1536 ? 1536 : ram_mb > 3584 ? 3584 : ram_mb;
 		ram_mb &= ~255ULL;
 	}
 	uint64_t ram_size = ram_mb << 20;
@@ -769,6 +779,9 @@ main(int argc, char **argv)
 	    (void *)GSI_PHYSMAP_BASE) {
 		die("the physical aperture");
 	}
+#ifdef MADV_HUGEPAGE
+	(void)madvise((void *)GSI_PHYSMAP_BASE, ram_size, MADV_HUGEPAGE);
+#endif
 
 	if (PA(img.hi) - GSI_PHYS_BASE + (64ULL << 20) > ram_size) {
 		say("darwin-launcher: %llu MB of memory is too little for this image\n", (unsigned long long)ram_mb);
@@ -811,6 +824,10 @@ main(int argc, char **argv)
 	/* the Wi-Fi's, bringing the radio up while the rest starts */
 	if ((path = host_path(&hosts[WIFID], argv[0])) != NULL) {
 		wifi_start(&machine, path);
+	}
+	/* the cellular modem's, bridging RIL/netdev state into XNU */
+	if ((path = host_path(&hosts[MODEMD], argv[0])) != NULL) {
+		modem_start(&machine, path);
 	}
 	/*
 	 * The display's memory (gsi_boot.h's struct gsi_display), before the GPU's host, which gives it the GPU too: room for

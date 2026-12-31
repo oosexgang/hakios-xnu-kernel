@@ -15,7 +15,7 @@ from files you have, or the phone downloads iOS from Apple itself.
 ```sh
 makedefs/toolchain.sh                      # the cross compiler for iOS's side, once
 export GSI_BASE=system.img                 # Google's Android GSI for arm64
-export GSI_KERNEL=kernel.gsi               # the kernel, built beforehand (see below)
+export GSI_KERNEL=kernel               # the kernel, built beforehand (see below)
 gsi/build.sh check                         # what is still missing
 gsi/build.sh
 ```
@@ -25,7 +25,7 @@ gsi/build.sh
 
 ## The kernel
 
-`kernel.gsi` is XNU built as a Linux program. This branch does not build it: its sources, with the rest of the tree, are
+`kernel` is XNU built as a Linux program. This branch does not build it: its sources, with the rest of the tree, are
 in `HackiOS-GSI-source.tar.xz`, beside the image: [download](https://drive.google.com/drive/folders/1-q9GpXftPkqYz6uBRm-Do4sS6KbxH7Xz).
 
 ## What is here

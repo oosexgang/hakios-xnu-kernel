@@ -181,6 +181,22 @@ HM_REFUSES_OUT_LOUD
 		[self release];
 		return nil;
 	}
+	/* On processor fallback without thermal sensors exposed (non-Qualcomm boards), unlock full SMP worker scaling instead
+	 * of double-halving thread count, unless overridden by metal_threads= or ARCTURUS_ENGINE_THREADS. (hacki-oss-distributions) */
+	if (arcturus_engine_on_processor(_gpu) && hm_boot_arg("metal_threads=") == NULL && getenv("ARCTURUS_ENGINE_THREADS") == NULL) {
+		int32_t therm = 0;
+		size_t tsz = sizeof(therm);
+		if (sysctlbyname("hw.thermal.hottest", &therm, &tsz, NULL, 0) != 0 || therm <= -2730) {
+			long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+			if (ncpu > 2) {
+				char opt[32];
+				long target = ncpu > 8 ? 8 : ncpu - 1;
+				if (target < 2) target = 2;
+				snprintf(opt, sizeof(opt), "metal_threads=%ld", target);
+				arcturus_engine_processor_threads(opt);
+			}
+		}
+	}
 	/* (the window server, once a boot, takes away the stages of other builds of the compiler, in the background: they
 	 * can never be found again, and the cache lives in memory with the rest of /private/var.
 	 * After the device is open: which stages are this one's depends on who runs them, the GPU or the processor) */

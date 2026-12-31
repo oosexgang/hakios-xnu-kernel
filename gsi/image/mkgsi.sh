@@ -135,6 +135,23 @@ sign() {
 }
 : > "$work/cmds"
 
+# Ensure /dev/ion keeps its ion_device label on 5.4/vendor kernels where AOSP 17 dropped it from plat_file_contexts. (hacki-oss-distributions)
+fix_ion_context() {
+	local label
+	label=$(ex 'stat /system/etc/selinux/plat_file_contexts' | sed -n 's/.*security\.selinux.*= *"\([^"\\]*\).*/\1/p')
+	ex 'cat /system/etc/selinux/plat_file_contexts' > "$work/plat_file_contexts"
+	if [ -s "$work/plat_file_contexts" ] && ! grep -qE '^/dev/ion([[:space:]]|$)' "$work/plat_file_contexts" &&
+	    grep -qw 'ion_device' "$work/plat_sepolicy.cil"; then
+		printf '\n# Darwin GSI: legacy /dev/ion for vendor HALs on 5.4 kernels (hacki-oss-distributions)\n/dev/ion\tu:object_r:ion_device:s0\n' >> "$work/plat_file_contexts"
+		put "$work/plat_file_contexts" /system/etc/selinux/plat_file_contexts 0100644 0 0 system
+		if [ -n "$label" ]; then
+			label "$label" platfc
+			echo "ea_set -f $work/label.platfc /system/etc/selinux/plat_file_contexts security.selinux" >> "$work/cmds"
+		fi
+		echo "mkgsi.sh: /system/etc/selinux/plat_file_contexts: added /dev/ion -> ion_device ($label)"
+	fi
+}
+
 if [ "${UPDATE:-0}" = 1 ]; then
 	ex 'cat /system/etc/selinux/plat_sepolicy.cil' > "$work/plat_sepolicy.cil"
 	grep -q '^(typepermissive darwin)' "$work/plat_sepolicy.cil" || die "$BASE is no image of this script's"
@@ -143,7 +160,13 @@ if [ "${UPDATE:-0}" = 1 ]; then
 	at=$(grep -nxF -- "$first" "$work/plat_sepolicy.cil" | tail -1 | cut -d: -f1)
 	[ -n "$at" ] || die "$BASE: its policy has no darwin.cil to replace"
 	head -n $((at - 1)) "$work/plat_sepolicy.cil" > "$work/policy" && cat "$HERE/darwin.cil" >> "$work/policy"
+	fix_ion_context
 	darwin_rc
+	# (an image made before the kernel was named `kernel`)
+	if [ -n "$(ex 'stat /system/darwin/kernel.gsi' | grep -o 'Type: regular')" ]; then
+		echo "rm /system/darwin/kernel.gsi" >> "$work/cmds"
+		echo "mkgsi.sh: /system/darwin/kernel.gsi goes (now /system/darwin/kernel)"
+	fi
 	# (an image made before darwin-gpud moved to /system/bin/ has it in /system/darwin/ too)
 	if [ -n "$(ex 'stat /system/darwin/darwin-gpud' | grep -o 'Type: regular')" ]; then
 		echo "rm /system/darwin/darwin-gpud" >> "$work/cmds"
@@ -256,6 +279,7 @@ put "$work/darwin.rc" /system/etc/init/darwin.rc 0100644 0 0 system
 put "$work/secilc.aosp" /system/bin/secilc.aosp 0100700 0 0 system
 put "$work/build.prop" /system/build.prop 0100$(ex 'stat /system/build.prop' | sed -n 's/.*Mode: *0*\([0-7]\{3\}\) .*/\1/p') 0 0 system
 put "$work/plat_sepolicy.cil" /system/etc/selinux/plat_sepolicy.cil 0100644 0 0 sepolicy
+fix_ion_context
 for z in zygote32 zygote64 zygote64_32; do put "$work/zygote.rc" /system/etc/init/hw/init.$z.rc 0100644 0 0 system; done
 echo "rm /system/etc/init/bootanim.rc" >> "$work/cmds"
 put "$work/surfaceflinger.rc" /system/etc/init/surfaceflinger.rc 0100644 0 0 system

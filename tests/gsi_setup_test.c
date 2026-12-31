@@ -1,16 +1,18 @@
 /*
  * darwin-installer's parts that need no phone (gsi/setup/screen): its DHCP against packets made here, damaged ones among them, and
  * its screens -- each drawn at the sizes of three panels and of odd ones, what is written on them inside the picture, a key
- * for every character a passphrase may have, and each found where it is drawn.
+ * for every character a passphrase may have, and each found where it is drawn; and what is read of a phone, from files made here.
  *
- *   cc -std=gnu11 -Igsi/setup/screen -o t tests/gsi_setup_test.c -lm && ./t
+ *   cc -std=gnu11 -Igsi/setup/screen -o t tests/gsi_setup_test.c -lm && ./t DIR
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "../gsi/setup/screen/dhcp.c"
 #include "../gsi/setup/screen/ui.c"
+#include "../gsi/setup/screen/phone.c"
 
 static int failed, checks;
 #define CHECK(ok) do { checks++; if (!(ok)) { failed++; printf("%s:%d: %s\n", __FILE__, __LINE__, #ok); } } while (0)
@@ -137,20 +139,138 @@ has(const struct ui *u, int what)
 	return 0;
 }
 
+/* the menus, in every language, with values as wide as they come */
+static void
+menus(struct ui *u)
+{
+	for (uint8_t l = 0; l < UI_LANG_COUNT; l++) {
+		u->lang = l;
+		for (int full = 0; full < 2; full++) {
+			for (int i = 0; i < UI_PHONE_COUNT; i++) {
+				memset(u->phone[i].value, full ? 'W' : 0, sizeof(u->phone[i].value) - 1);
+			}
+			u->had_gb = full ? 14.6 : 0;
+			u->battery = full ? 7 : -1;
+			u->screen = UI_WELCOME;
+			drawn(u);
+			u->screen = UI_PHONE;
+			drawn(u);
+			CHECK(has(u, UI_BACK));
+			u->screen = UI_POWER;
+			drawn(u);
+			CHECK(has(u, UI_BACK) && has(u, UI_RESTART) && has(u, UI_OFF) && has(u, UI_ERASE_PICK) == full);
+			u->screen = UI_ERASE;
+			drawn(u);
+			CHECK(has(u, UI_BACK) && has(u, UI_ERASE_DO));
+		}
+	}
+	u->lang = UI_LANG_EN;
+	u->screen = UI_WELCOME;
+}
+
+static void
+put(const char *root, const char *path, const char *text)
+{
+	char name[512];
+
+	snprintf(name, sizeof(name), "%s%s", root, path);
+	for (char *p = name + strlen(root); (p = strchr(p, '/')) != NULL; p++) {
+		*p = 0;
+		(void)mkdir(name, 0755);
+		*p = '/';
+	}
+	FILE *const f = fopen(name, "w");
+	CHECK(f != NULL && fputs(text, f) >= 0 && fclose(f) == 0);
+}
+
+/* two phones as they say what they are, and one that says nothing */
+static void
+phones(const char *dir)
+{
+	static const struct { const char *said, *name; } gpus[] = {
+		{ "Adreno642Lv1", "Adreno 642L" }, { "Adreno660v2", "Adreno 660" }, { "Adreno (TM) 730", "Adreno 730" }, { "adreno", "Adreno" },
+		{ "Mali-G57 2 cores r0p1 0x9093", "Mali-G57" }, { "powervr", "powervr" },
+	};
+	struct ui u = { .w = 1080, .h = 2400, .lang = UI_LANG_EN };
+	char root[256], s[48];
+
+	for (unsigned i = 0; i < sizeof(gpus) / sizeof(gpus[0]); i++) {
+		phone_gpu_name(gpus[i].said, s, sizeof(s));
+		CHECK(strcmp(s, gpus[i].name) == 0);
+	}
+	CHECK(phone_memory_gb(7576340) == 8 && phone_memory_gb(1900000) == 2 && phone_memory_gb(11400000) == 12);
+
+	snprintf(root, sizeof(root), "%s/phone-none", dir);
+	phone_read(&u, root);
+	CHECK(u.battery == -1 && u.phone[UI_PHONE_MODEL].value[0] == 0 && u.phone[UI_PHONE_GPU].value[0] == 0 &&
+	    u.phone[UI_PHONE_BATTERY].value[0] == 0 && strcmp(u.phone[UI_PHONE_SCREEN].value, "1080 × 2400") == 0);
+
+	snprintf(root, sizeof(root), "%s/phone-one", dir);
+	put(root, "/prop/ro.product.vendor.marketname", "POCO X5 Pro 5G\n");
+	put(root, "/prop/ro.product.vendor.brand", "poco\n");
+	put(root, "/prop/ro.soc.manufacturer", "QTI\n");
+	put(root, "/prop/ro.soc.model", "SM7325\n");
+	put(root, "/sys/class/kgsl/kgsl-3d0/gpu_model", "Adreno642Lv1\n");
+	put(root, "/proc/meminfo", "MemTotal:        7576340 kB\nMemFree: 1 kB\n");
+	put(root, "/sys/class/power_supply/pen/type", "Battery\n");
+	put(root, "/sys/class/power_supply/pen/scope", "Device\n");
+	put(root, "/sys/class/power_supply/pen/capacity", "3\n");
+	put(root, "/sys/class/power_supply/usb/type", "USB\n");
+	put(root, "/sys/class/power_supply/battery/type", "Battery\n");
+	put(root, "/sys/class/power_supply/battery/capacity", "82\n");
+	put(root, "/sys/class/power_supply/battery/status", "Discharging\n");
+	phone_read(&u, root);
+	CHECK(strcmp(u.phone[UI_PHONE_MODEL].value, "POCO X5 Pro 5G") == 0);
+	CHECK(strcmp(u.phone[UI_PHONE_CHIP].value, "Qualcomm SM7325") == 0);
+	CHECK(strcmp(u.phone[UI_PHONE_GPU].value, "Adreno 642L") == 0);
+	CHECK(strcmp(u.phone[UI_PHONE_MEMORY].value, "8 GB") == 0);
+	CHECK(u.battery == 82 && !u.charging && u.phone[UI_PHONE_BATTERY].state == UI_PLAIN);
+	put(root, "/sys/class/power_supply/battery/status", "Charging\n");
+	put(root, "/sys/class/power_supply/battery/capacity", "9\n");
+	phone_battery(&u, root);
+	CHECK(u.battery == 9 && u.charging && u.phone[UI_PHONE_BATTERY].state == UI_GOOD);
+
+	snprintf(root, sizeof(root), "%s/phone-two", dir);
+	put(root, "/prop/ro.product.vendor.model", "M2006C3LG\n");
+	put(root, "/prop/ro.product.vendor.brand", "Redmi\n");
+	put(root, "/prop/ro.board.platform", "mt6765\n");
+	put(root, "/prop/ro.hardware.egl", "powervr\n");
+	phone_read(&u, root);
+	CHECK(strcmp(u.phone[UI_PHONE_MODEL].value, "Redmi M2006C3LG") == 0 && strcmp(u.phone[UI_PHONE_CHIP].value, "mt6765") == 0);
+}
+
 static void
 screens(int w, int h)
 {
 	struct ui u = { .w = w, .h = h, .load = 10.4, .room = 13.9 };
-	char seen[128] = "";
+	char seen[128] = "", seen_network[UI_NETWORKS_MOST] = "";
 
 	u.px = malloc((size_t)w * (size_t)h * 4);
+	u.free_gb = 38.4;
 	strcpy(u.name, "iOS 27.2 (24B119)");
 	strcpy(u.title, "Joining the Network");
 	drawn(&u);
-	CHECK(has(&u, UI_NEXT) && has(&u, UI_OFF));
+	CHECK(has(&u, UI_NEXT) && has(&u, UI_LANG_PICK) && has(&u, UI_PHONE_PICK) && has(&u, UI_POWER_PICK) && !has(&u, UI_OFF));
+	menus(&u);
+	u.screen = UI_LANGUAGE;
+	for (uint8_t l = 0; l < UI_LANG_COUNT; l++) {
+		u.lang = l;
+		drawn(&u);
+		CHECK(has(&u, UI_NEXT) && has(&u, UI_BACK) && has(&u, UI_LANG_OPT) && has(&u, UI_LANG_OPT + 1) && has(&u, UI_LANG_OPT + 2));
+	}
+	u.lang = UI_LANG_RU;
+	u.screen = UI_WELCOME;
+	drawn(&u);
+	CHECK(has(&u, UI_NEXT) && has(&u, UI_LANG_PICK));
+	u.lang = UI_LANG_UK;
+	u.ipsw_ready = 1;
+	drawn(&u);
+	CHECK(has(&u, UI_NEXT));
+	u.lang = UI_LANG_EN;
+	u.ipsw_ready = 0;
 	u.screen = UI_NETWORKS;
 	drawn(&u);
-	CHECK(!has(&u, UI_DOWN));
+	CHECK(!ui_drag(&u, 0, -500) && has(&u, UI_BACK) && has(&u, UI_SCAN));
 	for (u.count = 0; u.count < UI_NETWORKS_MOST; u.count++) {
 		struct ui_network *n = &u.networks[u.count];
 
@@ -160,10 +280,24 @@ screens(int w, int h)
 		n->secure = u.count & 1;
 	}
 	drawn(&u);
-	CHECK(has(&u, UI_NETWORK) && has(&u, UI_DOWN) && !has(&u, UI_UP));
-	u.first = UI_NETWORKS_MOST - 1;
-	drawn(&u);
-	CHECK(has(&u, UI_NETWORK + UI_NETWORKS_MOST - 1) && !has(&u, UI_DOWN) && has(&u, UI_UP));
+	CHECK(has(&u, UI_NETWORK) && !has(&u, UI_NETWORK + UI_NETWORKS_MOST - 1));
+	/* (moved by a finger: no further than its ends, every network reached on the way) */
+	CHECK(!ui_drag(&u, 0, 300));
+	for (int moved = 0, step = h / 4; moved < UI_NETWORKS_MOST * h; moved += step) {
+		for (int i = 0; i < UI_NETWORKS_MOST; i++) {
+			seen_network[i] |= (char)has(&u, UI_NETWORK + i);
+		}
+		if (!ui_drag(&u, u.scroll, -step)) {
+			break;
+		}
+		drawn(&u);
+		CHECK(has(&u, UI_BACK) && has(&u, UI_SCAN));
+	}
+	for (int i = 0; i < UI_NETWORKS_MOST; i++) {
+		CHECK(seen_network[i]);
+	}
+	CHECK(has(&u, UI_NETWORK + UI_NETWORKS_MOST - 1) && !has(&u, UI_NETWORK));
+	CHECK(ui_drag(&u, 0, 0) && u.scroll == 0);
 
 	u.screen = UI_PASSWORD;
 	u.chosen = 31;
@@ -187,21 +321,26 @@ screens(int w, int h)
 	u.screen = UI_WORK;
 	for (int i = 0; i <= 10; i++) {
 		u.done = i / 10.;
+		u.step = i / 5;
 		drawn(&u);
+		CHECK(has(&u, UI_STOP));
 	}
 	u.screen = UI_ERROR;
 	memset(u.text, 'W', sizeof(u.text) - 1);        /* (one word wider than the panel) */
 	drawn(&u);
-	CHECK(has(&u, UI_RETRY));
+	CHECK(has(&u, UI_RETRY) && has(&u, UI_WIFI_PICK) && has(&u, UI_PHONE_PICK) && has(&u, UI_POWER_PICK));
 	free(u.px);
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
 	static const int sizes[][2] = { { 1080, 2400 }, { 720, 1600 }, { 1600, 2560 }, { 2560, 1600 }, { 540, 960 }, { 1440, 3200 } };
 
 	dhcp();
+	if (argc > 1) {
+		phones(argv[1]);
+	}
 	for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
 		screens(sizes[i][0], sizes[i][1]);
 	}

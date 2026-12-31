@@ -298,6 +298,54 @@ to_pstore(void)
 	kmsg_say(said);
 }
 
+/* Honor androidboot.selinux=permissive when user GSI init forced enforcing mode (hacki-oss-distributions). */
+static void
+honor_permissive(void)
+{
+	char cmdline[4096], buf[64];
+	int fd = open("/proc/cmdline", O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return;
+	}
+	ssize_t n = read(fd, cmdline, sizeof(cmdline) - 1);
+	close(fd);
+	if (n <= 0) {
+		return;
+	}
+	cmdline[n] = 0;
+	const char *needle = "androidboot.selinux=permissive";
+	const size_t nlen = strlen(needle);
+	const char *hit = strstr(cmdline, needle);
+	while (hit != NULL) {
+		const int left_ok = hit == cmdline || hit[-1] == ' ' || hit[-1] == '\t' || hit[-1] == '\n';
+		const char right = hit[nlen];
+		const int right_ok = right == 0 || right == ' ' || right == '\t' || right == '\n';
+		if (left_ok && right_ok) {
+			break;
+		}
+		hit = strstr(hit + nlen, needle);
+	}
+	if (hit == NULL) {
+		return;
+	}
+	fd = open("/sys/fs/selinux/enforce", O_RDWR | O_CLOEXEC);
+	if (fd < 0) {
+		snprintf(buf, sizeof(buf), "darwin-klog: selinux permissive open failed: %s\n", strerror(errno));
+		kmsg_say(buf);
+		return;
+	}
+	char cur = 0;
+	if (read(fd, &cur, 1) == 1 && cur == '1') {
+		if (pwrite(fd, "0", 1, 0) == 1) {
+			kmsg_say("darwin-klog: selinux set permissive (androidboot.selinux=permissive)\n");
+		} else {
+			snprintf(buf, sizeof(buf), "darwin-klog: selinux permissive write failed: %s\n", strerror(errno));
+			kmsg_say(buf);
+		}
+	}
+	close(fd);
+}
+
 /* /dev/kmsg's records ("PRIORITY,SEQ,MICROSECONDS,FLAGS;TEXT", continuation lines after) as dmesg prints them */
 static int
 follow(const char *file, int screen, int pstore, const char *copy)
@@ -307,6 +355,7 @@ follow(const char *file, int screen, int pstore, const char *copy)
 	if (in < 0) {
 		return 1;
 	}
+	honor_permissive();
 	struct sigaction sa = { .sa_handler = on_term }; /* no SA_RESTART: a signal ends the wait */
 	sigaction(SIGTERM, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);

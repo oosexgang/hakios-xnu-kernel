@@ -287,6 +287,9 @@ tree_build(const struct machine *m, uint8_t *place, size_t room)
 	dt_u32(w, "security-domain", 1);
 	dt_u32(w, "production-cert", 1);
 	dt_u32(w, "development-cert", 0);
+	if (m->modem_given) {
+		dt_u32(w, "cellular-capable", 1);
+	}
 	static uint8_t nvram_image[NVRAM_BANK_SIZE];
 	build_nvram_image(nvram_image);
 	dt_u32(w, "nvram-bank-size", NVRAM_BANK_SIZE);
@@ -406,6 +409,18 @@ tree_build(const struct machine *m, uint8_t *place, size_t room)
 	if (m->wifi_given) {
 		dt_begin(w, "gsi-wifi");
 		dt_u32(w, "fd", WIFI_FD);
+		dt_end(w);
+	}
+
+	/* the cellular modem (modem_start(); osfmk/gsi/gsi_modem.h, bsd/dev/gsi/gsi_modem.c) */
+	if (m->modem_given) {
+		dt_begin(w, "gsi-modem");
+		dt_u32(w, "fd", MODEM_FD);
+		dt_end(w);
+
+		dt_begin(w, "baseband");
+		dt_str(w, "compatible", "apple,baseband-gsi");
+		dt_prop(w, "local-mac-address", unit.wifi_address, sizeof(unit.wifi_address));
 		dt_end(w);
 	}
 

@@ -41,6 +41,14 @@ layer_needs() {
 layer_build() {
 	# shellcheck source=../../makedefs/env.sh
 	source "$DARWIN_TREE/makedefs/env.sh"
+	if [ -d "$DARWIN_TREE/../rust/bin" ] && ! command -v cargo > /dev/null 2>&1; then
+		export PATH="$DARWIN_TREE/../rust/bin:$PATH"
+	fi
+	if [ "${RUST:-}" = 0 ]; then
+		RUST=
+	elif [ -z "${RUST:-}" ] && command -v cargo > /dev/null 2>&1 && command -v rustc > /dev/null 2>&1; then
+		export RUST=1
+	fi
 	rm -rf "$D/obj" "$D/arcturus" "$D/arcturus-engine" "$D/reims-graphics" "$D/libvulkan_freedreno.so"
 	if [ "$GSI_GPU" = gpud ]; then
 		"$GSI/gpud/build.sh" "$D" && "$GSI/gpud/bundle.sh" "$D" || return 1

@@ -1,0 +1,7 @@
+# Commands run by the launchd job com.darwin.demo (see launchd/demo.plist).
+/darwin/bin/hello_dyn started by launchd
+/darwin/bin/svc_test
+/darwin/bin/surf_test
+/bin/ps -A
+# "swipe up to open": until somebody can do it with a finger
+/darwin/bin/rwtouch wait 32 swipe 0.5 0.985 0.5 0.3 250 &

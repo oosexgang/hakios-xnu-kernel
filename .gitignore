@@ -19,6 +19,8 @@ userland/darwin/userland/obj27/
 /out/
 /userland/build/
 /userland/arcturus/out/
+/rust/target/
+**/Cargo.lock
 
 # phones' descriptions brought in from elsewhere
 /userland/boards/*/

@@ -1877,14 +1877,14 @@ animation_rates(const char *arguments)
 {
 	Method add = class_getInstanceMethod(objc_getClass("CALayer"), sel_registerName("addAnimation:forKey:"));
 
-	anim_max = boot_arg(arguments, "anim_max=1");
+	anim_max = !boot_arg(arguments, "anim_max=0");
 	if ((!anim_max && !dl_say) || add == NULL) {
 		return;
 	}
 	original_add_animation = (void (*)(id, SEL, id, id))method_getImplementation(add);
 	method_setImplementation(add, (IMP)add_animation_full_rate);
 	if (anim_max) {
-		say("darwin: SpringBoard's animations ask for 80..120 a second (anim_max=1)\n");
+		say("darwin: SpringBoard's animations ask for 80..120 a second (anim_max=0 to cap)\n");
 	}
 }
 

@@ -143,7 +143,8 @@ def unpack(tar_path, prefix, package):
             # "fully_trusted": the prefix is full of links to absolute paths of its own
             # (/var/jb/bin/run-parts -> /var/jb/usr/bin/run-parts), which the careful filter
             # refuses; where the files land is checked above instead.
-            tar.extract(member, prefix, set_attrs=True, filter='fully_trusted')
+            extract_kw = {'filter': 'fully_trusted'} if hasattr(tarfile, 'fully_trusted_filter') else {}
+            tar.extract(member, prefix, set_attrs=True, **extract_kw)
 
 
 def main():

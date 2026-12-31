@@ -2,7 +2,7 @@
  * darwin-installer: what a phone shows when this system has no iOS on it yet (gsi/image/start.sh runs it before darwin-launcher,
  * doc/gsi/setup.md): a Wi-Fi network is chosen, and darwin-setup makes iOS's volume out of Apple's own IPSW while the panel shows how
  * far it is. It ends with 0 when iOS is there, with 1 when it could not be shown (its log says why), with 2 to turn the phone
- * off.
+ * off, with 3 to restart it.
  *
  *   darwin-installer HERE DIR NETWORK
  *
@@ -28,6 +28,7 @@
 #include "display.h"
 #include "input.h"
 #include "net.h"
+#include "phone.h"
 #include "ui.h"
 
 #define say(...)        fprintf(stderr, "darwin-installer: " __VA_ARGS__)
@@ -43,6 +44,141 @@ static struct input_dev inputs[INPUTS];
 static int ninputs;
 static const char *here, *dir, *network_file;
 static char ipsw[512];                          /* a file; empty: Apple's server */
+static char lang_file[512];
+
+enum {
+	MSG_START_FAILED,
+	MSG_STAGE_DL, MSG_STAGE_UNPACK, MSG_STAGE_PREP, MSG_STAGE_CHECK,
+	MSG_WAIT_WIFI, MSG_WAIT_JOIN, MSG_WAIT_CONN, MSG_WAIT_APPLE,
+	MSG_WAIT_IOS, MSG_WAIT_IOS_SUB, MSG_WAIT_OFF, MSG_WAIT_RESTART,
+	MSG_NO_CONN, MSG_WRONG_PASS, MSG_NO_JOIN,
+	MSG_NOT_HEARD, MSG_REFUSED, MSG_NO_ANSWER,
+	MSG_NO_WIFI, MSG_NO_WIFI_BODY,
+	MSG_RETRY_CONN, MSG_STORAGE_TITLE,
+	MSG_COUNT
+};
+
+static const char *const lmsg[UI_LANG_COUNT][MSG_COUNT] = {
+	[UI_LANG_EN] = {
+		[MSG_START_FAILED] = "That Did Not Work",
+		[MSG_STAGE_DL] = "Downloading iOS",
+		[MSG_STAGE_UNPACK] = "Unpacking iOS",
+		[MSG_STAGE_PREP] = "Preparing iOS",
+		[MSG_STAGE_CHECK] = "Checking iOS",
+		[MSG_WAIT_WIFI] = "Starting Wi-Fi",
+		[MSG_WAIT_JOIN] = "Joining the Network",
+		[MSG_WAIT_CONN] = "Connecting",
+		[MSG_WAIT_APPLE] = "Connecting to Apple",
+		[MSG_WAIT_IOS] = "Starting iOS",
+		[MSG_WAIT_IOS_SUB] = "The first start takes a few minutes.",
+		[MSG_WAIT_OFF] = "Turning Off",
+		[MSG_WAIT_RESTART] = "Restarting",
+		[MSG_NO_CONN] = "No Connection",
+		[MSG_WRONG_PASS] = "The password is not right.",
+		[MSG_NO_JOIN] = "Could Not Join",
+		[MSG_NOT_HEARD] = "The network is not heard any more.",
+		[MSG_REFUSED] = "The access point refused the phone.",
+		[MSG_NO_ANSWER] = "The network did not answer.",
+		[MSG_NO_WIFI] = "No Wi-Fi",
+		[MSG_NO_WIFI_BODY] = "This system could not start Wi-Fi. Put restore.ipsw at /data/darwin/ios/restore.ipsw with adb and try again.",
+		[MSG_RETRY_CONN] = "The connection was lost. Trying again.",
+		[MSG_STORAGE_TITLE] = "Not Enough Storage",
+	},
+	[UI_LANG_RU] = {
+		[MSG_START_FAILED] = "Произошла ошибка",
+		[MSG_STAGE_DL] = "Загрузка iOS",
+		[MSG_STAGE_UNPACK] = "Распаковка iOS",
+		[MSG_STAGE_PREP] = "Подготовка iOS",
+		[MSG_STAGE_CHECK] = "Проверка iOS",
+		[MSG_WAIT_WIFI] = "Запуск Wi-Fi",
+		[MSG_WAIT_JOIN] = "Подключение к сети",
+		[MSG_WAIT_CONN] = "Получение адреса",
+		[MSG_WAIT_APPLE] = "Соединение с Apple",
+		[MSG_WAIT_IOS] = "Запуск iOS",
+		[MSG_WAIT_IOS_SUB] = "Первый запуск займёт несколько минут.",
+		[MSG_WAIT_OFF] = "Выключение",
+		[MSG_WAIT_RESTART] = "Перезагрузка",
+		[MSG_NO_CONN] = "Нет подключения",
+		[MSG_WRONG_PASS] = "Неверный пароль.",
+		[MSG_NO_JOIN] = "Не удалось подключиться",
+		[MSG_NOT_HEARD] = "Сеть больше не обнаружена.",
+		[MSG_REFUSED] = "Точка доступа отклонила подключение.",
+		[MSG_NO_ANSWER] = "Сеть не отвечает.",
+		[MSG_NO_WIFI] = "Нет Wi-Fi",
+		[MSG_NO_WIFI_BODY] = "Не удалось запустить Wi-Fi. Поместите restore.ipsw в /data/darwin/ios/restore.ipsw через adb и повторите.",
+		[MSG_RETRY_CONN] = "Соединение прервано. Повтор...",
+		[MSG_STORAGE_TITLE] = "Недостаточно памяти",
+	},
+	[UI_LANG_UK] = {
+		[MSG_START_FAILED] = "Сталася помилка",
+		[MSG_STAGE_DL] = "Завантаження iOS",
+		[MSG_STAGE_UNPACK] = "Розпакування iOS",
+		[MSG_STAGE_PREP] = "Підготовка iOS",
+		[MSG_STAGE_CHECK] = "Перевірка iOS",
+		[MSG_WAIT_WIFI] = "Запуск Wi-Fi",
+		[MSG_WAIT_JOIN] = "Підключення до мережі",
+		[MSG_WAIT_CONN] = "Отримання адреси",
+		[MSG_WAIT_APPLE] = "З'єднання з Apple",
+		[MSG_WAIT_IOS] = "Запуск iOS",
+		[MSG_WAIT_IOS_SUB] = "Перший запуск триватиме кілька хвилин.",
+		[MSG_WAIT_OFF] = "Вимкнення",
+		[MSG_WAIT_RESTART] = "Перезавантаження",
+		[MSG_NO_CONN] = "Немає з'єднання",
+		[MSG_WRONG_PASS] = "Невірний пароль.",
+		[MSG_NO_JOIN] = "Не вдалося приєднатися",
+		[MSG_NOT_HEARD] = "Мережа більше не знайдена.",
+		[MSG_REFUSED] = "Точка доступу відхилила запит.",
+		[MSG_NO_ANSWER] = "Мережа не відповідає.",
+		[MSG_NO_WIFI] = "Немає Wi-Fi",
+		[MSG_NO_WIFI_BODY] = "Не вдалося запустити Wi-Fi. Скопіюйте restore.ipsw у /data/darwin/ios/restore.ipsw через adb і повторіть.",
+		[MSG_RETRY_CONN] = "З'єднання втрачено. Повтор...",
+		[MSG_STORAGE_TITLE] = "Недостатньо пам'яті",
+	},
+};
+
+static const char *
+tmsg(int id)
+{
+	return lmsg[ui.lang < UI_LANG_COUNT ? ui.lang : UI_LANG_EN][id];
+}
+
+static void
+lang_save(void)
+{
+	static const char *const codes[UI_LANG_COUNT] = { "en\n", "ru\n", "uk\n" };
+	const int fd = open(lang_file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+
+	if (fd >= 0) {
+		const char *s = codes[ui.lang < UI_LANG_COUNT ? ui.lang : UI_LANG_EN];
+		(void)!write(fd, s, strlen(s));
+		close(fd);
+	}
+}
+
+static bool
+lang_load(void)
+{
+	const int fd = open(lang_file, O_RDONLY | O_CLOEXEC);
+	char buf[16] = "";
+	ssize_t n;
+
+	if (fd < 0) {
+		return false;
+	}
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0) {
+		return false;
+	}
+	if (strncmp(buf, "ru", 2) == 0) {
+		ui.lang = UI_LANG_RU;
+	} else if (strncmp(buf, "uk", 2) == 0) {
+		ui.lang = UI_LANG_UK;
+	} else {
+		ui.lang = UI_LANG_EN;
+	}
+	return true;
+}
 
 /* darwin-setup while it runs */
 static struct {
@@ -60,6 +196,9 @@ static struct {
 } work;
 static bool downloaded;
 static uint64_t wanted;
+static bool dragging;                   /* a finger moves the list of networks */
+
+enum { STAY, END_OFF = 2, END_RESTART = 3 };    /* what a touch asks for: this program's exit status */
 
 /* how much of the whole each stage is, of a thousand: the two images, the two small members, the changes, the comparison */
 static const int share[] = { 0, 600, 250, 5, 5, 80, 60 };
@@ -126,6 +265,23 @@ run(char *const argv[], int *out, int *err)
 	return pid;
 }
 
+/* what an installation cut short has on the flash already */
+static uint64_t
+had_bytes(void)
+{
+	static const char *const parts[] = { "system.part", "scratch.part" };
+	uint64_t had = 0;
+
+	for (int i = 0; i < 2; i++) {
+		char path[512];
+		struct stat st;
+
+		snprintf(path, sizeof(path), "%s/%s", dir, parts[i]);
+		had += stat(path, &st) == 0 ? (uint64_t)st.st_blocks * 512 : 0;
+	}
+	return had;
+}
+
 /* what the recipe says of itself: false, and it is no recipe */
 static bool
 about(void)
@@ -158,6 +314,14 @@ about(void)
 	downloaded = done != 0;
 	ui.load = (double)a / 1e9;
 	ui.room = (double)b / 1e9;
+	ui.ipsw_ready = (ipsw[0] != 0 || downloaded) ? 1 : 0;
+	struct statvfs v;
+	const uint64_t had = had_bytes();
+
+	ui.had_gb = (double)had / 1e9;
+	if (statvfs(dir, &v) == 0) {
+		ui.free_gb = (double)((uint64_t)v.f_bavail * v.f_frsize + had) / 1e9;
+	}
 	return true;
 }
 
@@ -192,7 +356,7 @@ work_start(void)
 	work.pid = run(argv, &work.out, &work.err);
 	if (work.pid < 0) {
 		work.pid = 0;
-		show(UI_ERROR, "That Did Not Work", strerror(errno));
+		show(UI_ERROR, tmsg(MSG_START_FAILED), strerror(errno));
 		return;
 	}
 	(void)fcntl(work.out, F_SETFL, O_NONBLOCK);
@@ -210,8 +374,10 @@ work_shown(void)
 	const double done = (before + (work.stage < 7 ? share[work.stage] : 0) * work.part) / 1000;
 	const int percent = (int)(ui.done * 100);
 	char text[sizeof(ui.text)] = "";
-	const char *title = work.stage < 5 ? (ipsw[0] != 0 ? "Unpacking iOS" : "Downloading iOS") :
-	    work.stage == 5 ? "Preparing iOS" : "Checking iOS";
+	char detail[sizeof(ui.detail)] = "";
+	ui.step = work.stage < 5 ? 0 : work.stage == 5 ? 1 : 2;
+	const char *title = work.stage < 5 ? tmsg(ipsw[0] != 0 ? MSG_STAGE_UNPACK : MSG_STAGE_DL) :
+	    tmsg(work.stage == 5 ? MSG_STAGE_PREP : MSG_STAGE_CHECK);
 
 	/* (the time left: the download's, by its speed since a minute into it) */
 	if (work.stage >= 1 && work.stage < 5) {
@@ -221,15 +387,30 @@ work_shown(void)
 		if (work.since == 0) {
 			work.since = now;
 			work.from = done;
-		} else if (now - work.since > 60 && done > work.from) {
-			const double left = (all - done) / (done - work.from) * (double)(now - work.since) / 60;
-
-			if (left > 90) {
-				snprintf(text, sizeof(text), "About %.0f hours left", left / 60 + .5);
-			} else if (left >= 1.5) {
-				snprintf(text, sizeof(text), "About %.0f minutes left", left);
-			} else if (left > 0) {
-				snprintf(text, sizeof(text), "About a minute left");
+		} else if (now - work.since > 10 && done > work.from) {
+			const double dt = (double)(now - work.since);
+			const double mbps = (done - work.from) / all * ui.load * 1000.0 / dt;
+			if (ipsw[0] == 0 && mbps >= 0.05) {
+				snprintf(detail, sizeof(detail), ui.lang == UI_LANG_EN ? "%.1f MB/s" : "%.1f МБ/с", mbps);
+			}
+			if (now - work.since > 30) {
+				const double left = (all - done) / (done - work.from) * dt / 60;
+				if (left > 90) {
+					snprintf(text, sizeof(text),
+					    ui.lang == UI_LANG_RU ? "Осталось около %.0f ч." :
+					    ui.lang == UI_LANG_UK ? "Залишилось близько %.0f год." :
+					    "About %.0f hours left", left / 60 + .5);
+				} else if (left >= 1.5) {
+					snprintf(text, sizeof(text),
+					    ui.lang == UI_LANG_RU ? "Осталось около %.0f мин." :
+					    ui.lang == UI_LANG_UK ? "Залишилось близько %.0f хв." :
+					    "About %.0f minutes left", left);
+				} else if (left > 0) {
+					snprintf(text, sizeof(text), "%s",
+					    ui.lang == UI_LANG_RU ? "Осталось около минуты" :
+					    ui.lang == UI_LANG_UK ? "Залишилась близько хвилини" :
+					    "About a minute left");
+				}
 			}
 		}
 	}
@@ -237,9 +418,11 @@ work_shown(void)
 	if (done > ui.done) {
 		ui.done = done;
 	}
-	if (ui.screen != UI_WORK || percent != (int)(ui.done * 100) || strcmp(title, ui.title) != 0 || strcmp(text, ui.text) != 0) {
+	if (ui.screen != UI_WORK || percent != (int)(ui.done * 100) || strcmp(title, ui.title) != 0 ||
+	    strcmp(text, ui.text) != 0 || strcmp(detail, ui.detail) != 0) {
 		snprintf(ui.title, sizeof(ui.title), "%s", title);
 		snprintf(ui.text, sizeof(ui.text), "%s", text);
+		snprintf(ui.detail, sizeof(ui.detail), "%s", detail);
 		ui.screen = UI_WORK;
 		draw();
 	}
@@ -289,6 +472,21 @@ work_read(void)
 	}
 }
 
+/* it is ended wherever it is: what it has written is counted only once it is on the flash (recipe.rs, set_state()) */
+static void
+work_stop(void)
+{
+	if (work.pid != 0) {
+		kill(work.pid, SIGKILL);
+		waitpid(work.pid, NULL, 0);
+		close(work.out);
+		close(work.err);
+		work.pid = 0;
+	}
+	work.again = 0;
+	work.failed = 0;
+}
+
 /* ---- what happens ----------------------------------------------------------------------------------------------- */
 
 static uint32_t scanning, joining;      /* the requests waited for */
@@ -327,13 +525,13 @@ join(void)
 	}
 	joining = net_ask(&net, GSI_WIFI_JOIN, &j, sizeof(j));
 	wipe(&j, sizeof(j));
-	show(UI_WAIT, "Joining the Network", "");
+	show(UI_WAIT, tmsg(MSG_WAIT_JOIN), "");
 }
 
 static void
 networks_shown(void)
 {
-	ui.first = 0;
+	ui.scroll = 0;
 	scan_next = 0;
 	show(UI_NETWORKS, "", "");
 }
@@ -345,13 +543,13 @@ connected(void)
 	char why[200];
 
 	net.lost = false;
-	show(UI_WAIT, "Connecting", "");
+	show(UI_WAIT, tmsg(MSG_WAIT_CONN), "");
 	if (!net_address(&net, why, sizeof(why))) {
-		show(UI_ERROR, "No Connection", why);
+		show(UI_ERROR, tmsg(MSG_NO_CONN), why);
 		return;
 	}
 	network_kept(&ui.networks[ui.chosen]);
-	show(UI_WAIT, "Connecting to Apple", "");
+	show(UI_WAIT, tmsg(MSG_WAIT_APPLE), "");
 	work_start();
 }
 
@@ -369,7 +567,7 @@ wifi_start(void)
 	} else if (net.ready) {
 		networks_shown();
 	} else {
-		show(UI_WAIT, "Starting Wi-Fi", "");
+		show(UI_WAIT, tmsg(MSG_WAIT_WIFI), "");
 	}
 }
 
@@ -377,19 +575,17 @@ static void
 begin(void)
 {
 	struct statvfs v;
-	struct stat st;
-	char part[512], text[256];
-	uint64_t had = 0;
+	char text[256];
+	const uint64_t had = had_bytes();
 
-	/* (what an earlier run has on the flash already) */
-	snprintf(part, sizeof(part), "%s/system.part", dir);
-	had += stat(part, &st) == 0 ? (uint64_t)st.st_blocks * 512 : 0;
-	snprintf(part, sizeof(part), "%s/scratch.part", dir);
-	had += stat(part, &st) == 0 ? (uint64_t)st.st_blocks * 512 : 0;
 	if (statvfs(dir, &v) == 0 && (uint64_t)v.f_bavail * v.f_frsize + had < wanted) {
-		snprintf(text, sizeof(text), "iOS needs %.0f GB more of storage than there is. With DSU, give the system a larger "
-		    "userdata: 24 GB or more.", (double)(wanted - had - (uint64_t)v.f_bavail * v.f_frsize) / 1e9 + .5);
-		show(UI_ERROR, "Not Enough Storage", text);
+		const double lack = (double)(wanted - had - (uint64_t)v.f_bavail * v.f_frsize) / 1e9 + .5;
+		snprintf(text, sizeof(text),
+		    ui.lang == UI_LANG_RU ? "Нужно ещё %.0f ГБ свободного места. Выделите в DSU 24 ГБ или больше." :
+		    ui.lang == UI_LANG_UK ? "Потрібно ще %.0f ГБ вільного місця. Виділіть у DSU 24 ГБ або більше." :
+		    "iOS needs %.0f GB more of storage than there is. With DSU, give the system a larger userdata: 24 GB or more.",
+		    lack);
+		show(UI_ERROR, tmsg(MSG_STORAGE_TITLE), text);
 	} else if (ipsw[0] != 0 || downloaded) {
 		work_start();
 	} else {
@@ -427,11 +623,10 @@ wifi_said(void)
 			scanning = 0;
 			scan_next = now_s() + 8;
 			/* (a scan refused, as one may be while another ends, leaves the list) */
-			if (heard.count > 0 && ui.screen == UI_NETWORKS && ui.held == UI_NONE) {
+			if (heard.count > 0 && ui.screen == UI_NETWORKS && ui.held == UI_NONE && !dragging) {
 				net_sort(&heard);
 				memcpy(ui.networks, heard.networks, sizeof(ui.networks));
 				ui.count = heard.count;
-				ui.first = ui.first < ui.count ? ui.first : 0;
 				draw();
 			}
 		} else if (m.op == GSI_WIFI_DONE && m.seq != 0 && m.seq == joining) {
@@ -439,17 +634,16 @@ wifi_said(void)
 			if (m.a[0] == GSI_WIFI_E_OK) {
 				connected();
 			} else if (m.a[0] == GSI_WIFI_E_KEY && ui.networks[ui.chosen].secure) {
-				show(UI_PASSWORD, "", "The password is not right.");
+				show(UI_PASSWORD, "", tmsg(MSG_WRONG_PASS));
 			} else {
-				show(UI_ERROR, "Could Not Join", m.a[0] == GSI_WIFI_E_NOTFOUND ? "The network is not heard any more." :
-				    m.a[0] == GSI_WIFI_E_REFUSED ? "The access point refused the phone." : "The network did not answer.");
+				show(UI_ERROR, tmsg(MSG_NO_JOIN), m.a[0] == GSI_WIFI_E_NOTFOUND ? tmsg(MSG_NOT_HEARD) :
+				    m.a[0] == GSI_WIFI_E_REFUSED ? tmsg(MSG_REFUSED) : tmsg(MSG_NO_ANSWER));
 			}
 		}
 	}
 	if (net.gone && work.pid == 0 && (ui.screen == UI_WAIT || ui.screen == UI_NETWORKS)) {
 		scanning = joining = 0;
-		show(UI_ERROR, "No Wi-Fi", "This system could not start the phone's Wi-Fi. iOS can be installed from a computer "
-		    "instead: put Apple's IPSW at /data/darwin/ios/restore.ipsw with adb, then try again.");
+		show(UI_ERROR, tmsg(MSG_NO_WIFI), tmsg(MSG_NO_WIFI_BODY));
 	}
 }
 
@@ -530,12 +724,15 @@ work_ended(void)
 	work.failed_at = ui.done;
 	if (++work.failed < TRIES && work.stage < 5) {
 		work.again = now_s() + 5 * (uint64_t)work.failed;
-		show(ui.screen, ui.title, "The connection was lost. Trying again.");
+		show(ui.screen, ui.title, tmsg(MSG_RETRY_CONN));
 	} else {
-		char text[sizeof(work.said) + 64];
+		char text[sizeof(work.said) + 96];
 
-		snprintf(text, sizeof(text), "%s.\nWhat is there already is kept.", why);
-		show(UI_ERROR, "That Did Not Work", text);
+		snprintf(text, sizeof(text), "%s\n%s", why,
+		    ui.lang == UI_LANG_RU ? "Загруженные ранее данные сохранены." :
+		    ui.lang == UI_LANG_UK ? "Завантажені раніше дані збережено." :
+		    "What is there already is kept.");
+		show(UI_ERROR, tmsg(MSG_START_FAILED), text);
 	}
 	return false;
 }
@@ -556,8 +753,53 @@ network_chosen(int which)
 	}
 }
 
-/* a finger was lifted from WHAT; true: the phone is to be turned off */
-static bool
+/* the screen the menus were opened over, as it was: an error's words among it */
+static struct {
+	enum ui_screen screen;
+	char title[sizeof(ui.title)], text[sizeof(ui.text)];
+} behind = { .screen = UI_WELCOME };
+
+static void
+menu_open(enum ui_screen menu)
+{
+	behind.screen = ui.screen == UI_ERROR ? UI_ERROR : UI_WELCOME;
+	snprintf(behind.title, sizeof(behind.title), "%s", ui.title);
+	snprintf(behind.text, sizeof(behind.text), "%s", ui.text);
+	phone_read(&ui, "");
+	show(menu, "", "");
+}
+
+static void
+menu_close(void)
+{
+	phone_read(&ui, "");                    /* (the language may be another now) */
+	show(behind.screen, behind.title, behind.text);
+}
+
+/* the installation cut short is deleted: the volume so far, what was kept beside it, and how far they are, that first */
+static void
+start_over(void)
+{
+	static const char *const files[] = { "state", "state.new", "scratch.part", "system.part" };
+
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		char path[512];
+
+		snprintf(path, sizeof(path), "%s/%s", dir, files[i]);
+		if (unlink(path) != 0 && errno != ENOENT) {
+			say("%s: %s\n", path, strerror(errno));
+		}
+	}
+	say("begun anew, as asked\n");
+	ui.done = 0;
+	work.failed = 0;
+	work.failed_at = 0;
+	(void)about();
+	show(UI_WELCOME, "", "");
+}
+
+/* a finger was lifted from WHAT: how this program is to end, or STAY */
+static int
 touched(int what)
 {
 	const size_t n = strlen(ui.password);
@@ -571,12 +813,22 @@ touched(int what)
 		ui.text[0] = 0;
 	} else if (what >= UI_NETWORK) {
 		network_chosen(what - UI_NETWORK);
-		return false;
+		return STAY;
+	} else if (what >= UI_LANG_OPT && what < UI_LANG_OPT + UI_LANG_COUNT) {
+		ui.lang = (uint8_t)(what - UI_LANG_OPT);
+		lang_save();
+		draw();
+		return STAY;
 	}
 	switch (what) {
 	case UI_NEXT:
-		begin();
-		return false;
+		if (ui.screen == UI_LANGUAGE) {
+			lang_save();
+			menu_close();
+		} else {
+			begin();
+		}
+		return STAY;
 	case UI_RETRY:
 		work.failed = 0;
 		snprintf(ipsw, sizeof(ipsw), "%s/restore.ipsw", dir);
@@ -585,15 +837,49 @@ touched(int what)
 		}
 		(void)about();
 		begin();
-		return false;
+		return STAY;
 	case UI_BACK:
-		networks_shown();
-		return false;
+		if (ui.screen == UI_LANGUAGE || ui.screen == UI_PHONE || ui.screen == UI_POWER) {
+			menu_close();
+		} else if (ui.screen == UI_ERASE) {
+			show(UI_POWER, "", "");
+		} else if (ui.screen == UI_NETWORKS) {
+			show(UI_WELCOME, "", "");
+		} else {
+			networks_shown();
+		}
+		return STAY;
+	case UI_WIFI_PICK:
+		net.lost = true;
+		wifi_start();
+		return STAY;
+	case UI_LANG_PICK: menu_open(UI_LANGUAGE); return STAY;
+	case UI_PHONE_PICK: menu_open(UI_PHONE); return STAY;
+	case UI_POWER_PICK:
+		(void)about();
+		menu_open(UI_POWER);
+		return STAY;
+	case UI_ERASE_PICK: show(UI_ERASE, "", ""); return STAY;
+	case UI_ERASE_DO: start_over(); return STAY;
+	case UI_STOP:
+		say("paused at %d%%\n", (int)(ui.done * 100));
+		work_stop();
+		joining = 0;                    /* (its answer would begin the work again) */
+		(void)about();
+		phone_read(&ui, "");
+		show(UI_WELCOME, "", "");
+		return STAY;
+	case UI_SCAN:
+		scan_next = 0;
+		ui.count = 0;
+		ui.scroll = 0;
+		draw();
+		return STAY;
 	case UI_JOIN:
 		join();
-		return false;
-	case UI_OFF:
-		return true;
+		return STAY;
+	case UI_OFF: return END_OFF;
+	case UI_RESTART: return END_RESTART;
 	case UI_SHOW: ui.show = !ui.show; break;
 	case UI_DELETE:
 		if (n > 0) {
@@ -608,21 +894,22 @@ touched(int what)
 		}
 		break;
 	case UI_SYMBOLS: ui.symbols = ui.symbols == 0; break;
-	case UI_DOWN: ui.first += 5; break;
-	case UI_UP: ui.first = ui.first > 5 ? ui.first - 5 : 0; break;
 	}
 	draw();
-	return false;
+	return STAY;
 }
 
-/* the first finger's place, as the touch screen's events say it; true: the phone is to be turned off */
-static bool
+/* the first finger's place, as the touch screen's events say it: how this program is to end, or STAY */
+static int
 finger(struct input_dev *d)
 {
-	static int slot, x = -1, y = -1, down = -1;     /* (down: 1 on the glass, 0 lifted, -1 nothing new) */
+	static int slot, x = -1, y = -1, down = -1;     /* (down: 1 put on the glass, 2 on it, 0 lifted, -1 not on it) */
+	static int from_y;                              /* where it was put, and where the list was then */
+	static float from_scroll;
 	struct input_event e[64];
 	ssize_t n;
-	bool off = false;
+	int end = STAY;
+	bool moved = false;
 
 	while ((n = read(d->fd, e, sizeof(e))) > 0) {
 		for (size_t i = 0; i < (size_t)n / sizeof(e[0]); i++) {
@@ -647,24 +934,41 @@ finger(struct input_dev *d)
 					/* (lifted elsewhere than it was put: nothing is meant) */
 					ui.held = UI_NONE;
 					down = -1;
+					dragging = false;
 					if (held != UI_NONE) {
 						if (held == on) {
-							off |= touched(held);
+							const int asked = touched(held);
+
+							end = asked != STAY ? asked : end;
 						} else {
 							draw();
 						}
 					}
 				} else if (down == 1) {
 					down = 2;
+					from_y = y;
+					from_scroll = ui.scroll;
 					ui.held = on;
 					if (on != UI_NONE) {
 						draw();
 					}
+				} else if (down == 2 && ui.screen == UI_NETWORKS) {
+					/* (a finger is never quite still: a hundredth of the panel is no movement yet) */
+					if (!dragging && abs(y - from_y) > ui.h / 100) {
+						dragging = true;
+						moved |= ui.held != UI_NONE;
+						ui.held = UI_NONE;
+					}
+					moved |= dragging && ui_drag(&ui, from_scroll, y - from_y);
 				}
 			}
 		}
 	}
-	return off;
+	/* (once for all that was read: the panel is slower than the glass) */
+	if (moved) {
+		draw();
+	}
+	return end;
 }
 
 /* a volume and an identity of a computer's, put there over adb while this waits */
@@ -705,6 +1009,8 @@ main(int argc, char **argv)
 	if (access(ipsw, R_OK) != 0) {
 		ipsw[0] = 0;
 	}
+	snprintf(lang_file, sizeof(lang_file), "%s/lang", dir);
+	const bool had_lang = lang_load();
 	if (!about()) {
 		say("%s has no recipe that darwin-setup can read\n", here);
 		return 1;
@@ -718,6 +1024,7 @@ main(int argc, char **argv)
 	if (ui.px == NULL) {
 		return 1;
 	}
+	phone_read(&ui, "");
 	ninputs = input_probe(inputs, INPUTS, panel.width, panel.height);
 	awake(true);
 	setenv("DARWIN_WIFI_NETWORK", network_file, 1);
@@ -725,8 +1032,10 @@ main(int argc, char **argv)
 	if (ipsw[0] != 0 || downloaded || access(network_file, R_OK) == 0) {
 		begin();
 	} else {
-		show(UI_WELCOME, "", "");
+		show(had_lang ? UI_WELCOME : UI_LANGUAGE, "", "");
 	}
+	int end = STAY;
+	uint64_t battery_next = 0;
 	for (;;) {
 		struct pollfd p[INPUTS + 3];
 		int n = 0;
@@ -742,8 +1051,9 @@ main(int argc, char **argv)
 			struct input_event e;
 
 			if (inputs[i].kind == INPUT_TOUCH) {
-				if (finger(&inputs[i])) {
-					goto off;
+				end = finger(&inputs[i]);
+				if (end != STAY) {
+					goto end;
 				}
 			} else {
 				while (read(inputs[i].fd, &e, sizeof(e)) > 0) {
@@ -766,6 +1076,15 @@ main(int argc, char **argv)
 			}
 			continue;
 		}
+		if ((ui.screen == UI_WELCOME || ui.screen == UI_PHONE) && now_s() >= battery_next) {
+			const int percent = ui.battery, charging = ui.charging;
+
+			battery_next = now_s() + 5;
+			phone_battery(&ui, "");
+			if (percent != ui.battery || charging != ui.charging) {
+				draw();
+			}
+		}
 		if (made_elsewhere()) {
 			break;
 		}
@@ -783,12 +1102,13 @@ main(int argc, char **argv)
 		say("%s is not needed any more\n", ipsw);
 		unlink(ipsw);
 	}
-	show(UI_WAIT, "Starting iOS", "The first start takes a few minutes.");
+	show(UI_WAIT, tmsg(MSG_WAIT_IOS), tmsg(MSG_WAIT_IOS_SUB));
 	net_stop(&net);
 	awake(false);
 	return 0;
-off:
-	show(UI_WAIT, "Turning Off", "");
+end:
+	show(UI_WAIT, tmsg(end == END_OFF ? MSG_WAIT_OFF : MSG_WAIT_RESTART), "");
+	work_stop();
 	net_stop(&net);
-	return 2;
+	return end;
 }

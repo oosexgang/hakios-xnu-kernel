@@ -18,6 +18,14 @@ source "$RN/userland/env.sh"
 M=$IOS_REPO/userland/arcturus
 export IOS_ARCH=arm64e
 mkdir -p "$OBJ"
+if [ -d "$IOS_REPO/../rust/bin" ] && ! command -v cargo > /dev/null 2>&1; then
+	export PATH="$IOS_REPO/../rust/bin:$PATH"
+fi
+if [ "${RUST:-}" = 0 ]; then
+	RUST=
+elif [ -z "${RUST:-}" ] && command -v cargo > /dev/null 2>&1 && command -v rustc > /dev/null 2>&1; then
+	RUST=1
+fi
 "$M/tools/mk-mesa.sh" > "$OBJ/mk-mesa.log" 2>&1 || { tail -20 "$OBJ/mk-mesa.log" >&2; exit 1; }
 make -s -C "$M" ios MESA=1 RUST="${RUST:-}" IOS_ARCH=$IOS_ARCH XNUDEPS="$XNUDEPS" -j"$(nproc)"
 TMPMK=$(mktemp /tmp/arcturus-mesa-libs.XXXXXX.mk)

@@ -1,0 +1,8 @@
+# Commands run by the launchd job com.darwin.demo (see launchd/demo.plist).
+# The home screen in edit mode (RC_JOBS=rc.jobs.jiggle, gpu=1): a long press on an empty place makes
+# the icons jiggle and puts the translucent minus on each of them. Then SpringBoard writes down the
+# layers it has on the screen (com.darwin.layers, see inject_sb.c), which names the badge's views.
+/darwin/bin/sound_test springboard
+/darwin/bin/rwtouch wait 25 swipe 0.5 0.985 0.5 0.3 200 wait 8
+/darwin/bin/rwtouch hold 0.5 0.62 2000
+/darwin/bin/rwtouch wait 6 notify com.darwin.layers wait 10

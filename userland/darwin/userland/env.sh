@@ -24,6 +24,12 @@ DARWIN_TREE=${DARWIN_TREE:-$IOS_REPO}
 source "$IOS_REPO/SETUP/${DARWIN_BUILD_CONFIG:-build.config.darwin27}"
 OBJ=${OBJ:-$IOS/obj}
 LDID=${LDID:-$(command -v ldid || echo "$THEOS/toolchain/linux/iphone/bin/ldid")}
+if [ ! -x "$LDID" ]; then
+	for _cand in "$(dirname "$IOS_REPO")/bin/ldid" "$(dirname "$IOS_REPO")/dl/ldid"; do
+		[ -x "$_cand" ] && { LDID=$_cand; break; }
+	done
+	unset _cand
+fi
 if [ -z "${BOARD+set}" ]; then
 	BOARD=$(cd "$IOS_REPO" && python3 -c '
 import os, sys
@@ -34,6 +40,9 @@ found = [n for n, b in boards.usable(None, "env.sh")[1].items() if "uefi" in b]
 print(named or (found[0] if len(found) == 1 else ""))')
 fi
 SDK=${DARWIN_SDK:-$THEOS/sdks/iPhoneOS16.5.sdk}   # (DARWIN_SDK: another place of it, as makedefs/build.sh takes)
+if [ ! -d "$SDK" ] && [ -d "$(dirname "$IOS_REPO")/sdks/iPhoneOS16.5.sdk" ]; then
+	SDK="$(dirname "$IOS_REPO")/sdks/iPhoneOS16.5.sdk"
+fi
 # our own arm64e code: built against the 16.5 SDK (theos), run on iOS 26/27 after pacstrip has taken its
 # pointer authentication out
 # Linked by ld64 (theos' cctools, or DARWIN_LD), as arm64e. Without it, by LLVM's ld64.lld, which writes arm64e

@@ -47,4 +47,16 @@ struct sfshow_scan {
 	uint32_t offset, stride;
 };
 
+/*
+ * A word to the launcher (a buffer's or a frame's) with the panel's timing behind it: one of its refreshes
+ * (CLOCK_MONOTONIC, ns) and their period, as Choreographer has them. Just the word while they are not known.
+ */
+#define SFSHOW_TIMING           0x53465654u
+struct sfshow_reply {
+	uint32_t word;
+	uint32_t magic;                 /* SFSHOW_TIMING */
+	uint64_t vsync_ns;
+	uint64_t period_ns;
+};
+
 #endif /* _GSI_SFSHOW_H_ */
