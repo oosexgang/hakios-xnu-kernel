@@ -150,3 +150,5 @@ for f in "$O"/*.dylib "$O/DarwinAudio"; do
 	"$LDID" -S "$f"
 	echo "  $(basename "$f"): $(file -b "$f" | cut -c1-60)"
 done
+# HackiOS AuthStore daemon & unified compatibility library (hacki-oss-distributions)
+"$RN/../../userland/components/apple-id/authstore/build.sh" "$O"

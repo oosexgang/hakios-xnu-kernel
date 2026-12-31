@@ -24,6 +24,7 @@
 #include <arpa/inet.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <mach-o/dyld.h>
 #include <netinet/in.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -235,37 +236,68 @@ trace_call(const char *fn, CFDictionaryRef d)
 static OSStatus (*orig_SecItemAdd)(CFDictionaryRef, CFTypeRef *);
 static OSStatus (*orig_SecItemUpdate)(CFDictionaryRef, CFDictionaryRef);
 static int hook_fired;   /* incremented inside hooked_SecItemAdd, read by the self-test */
+static __thread int kc_in_sec = 0;
 
 static OSStatus
 hooked_SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result)
 {
-	CFDictionaryRef fixed = downgrade(attributes);
 	OSStatus (*orig)(CFDictionaryRef, CFTypeRef *) = orig_SecItemAdd ? orig_SecItemAdd : SecItemAdd;
+
+	if (!ours || kc_in_sec > 0) {
+		return orig(attributes, result);
+	}
+	CFDictionaryRef fixed = downgrade(attributes);
+	OSStatus status;
 
 	hook_fired++;
 	trace_call("SecItemAdd", attributes);
+	kc_in_sec++;
 	if (fixed != NULL) {
-		OSStatus status = orig(fixed, result);
+		status = orig(fixed, result);
 		CFRelease(fixed);
-		return status;
+	} else {
+		status = orig(attributes, result);
 	}
-	return orig(attributes, result);
+	kc_in_sec--;
+	return status;
 }
 
 static OSStatus
 hooked_SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate)
 {
-	CFDictionaryRef fixed = downgrade(attributesToUpdate);
 	OSStatus (*orig)(CFDictionaryRef, CFDictionaryRef) = orig_SecItemUpdate ? orig_SecItemUpdate : SecItemUpdate;
 
-	trace_call("SecItemUpdate", attributesToUpdate);
-	if (fixed != NULL) {
-		OSStatus status = orig(query, fixed);
-		CFRelease(fixed);
-		return status;
+	if (!ours || kc_in_sec > 0) {
+		return orig(query, attributesToUpdate);
 	}
-	return orig(query, attributesToUpdate);
+	CFDictionaryRef fixed = downgrade(attributesToUpdate);
+	OSStatus status;
+
+	trace_call("SecItemUpdate", attributesToUpdate);
+	kc_in_sec++;
+	if (fixed != NULL) {
+		status = orig(query, fixed);
+		CFRelease(fixed);
+	} else {
+		status = orig(query, attributesToUpdate);
+	}
+	kc_in_sec--;
+	return status;
 }
+
+#ifndef DYLD_INTERPOSE
+#define DYLD_INTERPOSE(_replacement, _replacee) \
+	__attribute__((used)) static struct { \
+		const void *replacement; \
+		const void *replacee; \
+	} _kc_interpose_##_replacee \
+	__attribute__((section("__DATA,__interpose"))) = { \
+		(const void *)(unsigned long)&_replacement, \
+		(const void *)(unsigned long)&_replacee \
+	}
+#endif
+DYLD_INTERPOSE(hooked_SecItemAdd, SecItemAdd);
+DYLD_INTERPOSE(hooked_SecItemUpdate, SecItemUpdate);
 
 typedef void (*MSHookFunction_t)(void *symbol, void *replace, void **result);
 typedef void (*MSHookMessageEx_t)(Class cls, SEL sel, IMP replace, IMP *result);
@@ -707,36 +739,72 @@ hooked_json(id self, SEL _cmd, id data, unsigned long opt, id *err)
 	return orig_json(self, _cmd, data, opt, err);
 }
 
+static bool
+kc_hook_msg(MSHookMessageEx_t mshook, Class cls, SEL sel, IMP repl, IMP *orig_out)
+{
+	if (cls == NULL || sel == NULL) {
+		return false;
+	}
+	if (mshook != NULL) {
+		mshook(cls, sel, repl, orig_out);
+		return true;
+	}
+	Method m = class_getInstanceMethod(cls, sel);
+	if (m == NULL) {
+		return false;
+	}
+	IMP cur = method_getImplementation(m);
+	if (cur == repl) {
+		return true;
+	}
+	IMP prev = class_replaceMethod(cls, sel, repl, method_getTypeEncoding(m));
+	if (orig_out != NULL) {
+		IMP old_imp = prev != NULL ? prev : cur;
+		if (old_imp != repl) {
+			*orig_out = old_imp;
+		}
+	}
+	return true;
+}
+
+static pthread_mutex_t kc_hook_mu = PTHREAD_MUTEX_INITIALIZER;
+
 static void
 install_hooks(void)
 {
-	void *h = dlopen("/var/jb/usr/lib/libsubstrate.dylib", RTLD_NOW);
-	MSHookFunction_t MSHookFunction;
+	static bool substrate_checked = false;
+	static MSHookFunction_t MSHookFunction = NULL;
+	static MSHookMessageEx_t MSHookMessageEx = NULL;
+	static bool kc_inline_done = false;
+	static bool kc_json_done = false;
+	static bool kc_session_done = false;
+	static bool kc_url_done = false;
+	static bool kc_mdata_done = false;
+	static bool kc_nserr_done = false;
+	static bool kc_bag_done = false;
 
-	if (h == NULL) {
-		h = dlopen("/var/jb/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate", RTLD_NOW);
+	pthread_mutex_lock(&kc_hook_mu);
+	if (!substrate_checked) {
+		void *h = dlopen("/var/jb/usr/lib/libsubstrate.dylib", RTLD_NOW);
+		substrate_checked = true;
+		if (h == NULL) {
+			h = dlopen("/var/jb/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate", RTLD_NOW);
+		}
+		if (h != NULL) {
+			MSHookFunction = (MSHookFunction_t)dlsym(h, "MSHookFunction");
+			MSHookMessageEx = (MSHookMessageEx_t)dlsym(h, "MSHookMessageEx");
+		} else {
+			say("darwin: kc: libsubstrate unavailable; using ObjC runtime + interpose hooks\n");
+		}
 	}
-	if (h == NULL) {
-		say("darwin: kc: dlopen(libsubstrate) failed: %s\n", dlerror());
-		return;
-	}
-	MSHookFunction = (MSHookFunction_t)dlsym(h, "MSHookFunction");
-	if (MSHookFunction == NULL) {
-		say("darwin: kc: MSHookFunction not found\n");
-		return;
-	}
-	MSHookFunction((void *)SecItemAdd, (void *)hooked_SecItemAdd, (void **)&orig_SecItemAdd);
-	MSHookFunction((void *)SecItemUpdate, (void *)hooked_SecItemUpdate, (void **)&orig_SecItemUpdate);
-	say("darwin: kc: inline hooks installed (SecItemAdd=%p SecItemUpdate=%p)\n",
-	    (void *)orig_SecItemAdd, (void *)orig_SecItemUpdate);
 
-	/*
-	 * Self-test: does a call through the public SecItemAdd symbol actually land in our hook? If the
-	 * shared-cache code page could not be made writable, MSHookFunction returns a trampoline but the
-	 * patch never took, and real callers (including akd's own) sail past untouched. Call it once and
-	 * see whether hook_fired moved.
-	 */
-	{
+	if (!kc_inline_done && MSHookFunction != NULL) {
+		kc_inline_done = true;
+		MSHookFunction((void *)SecItemAdd, (void *)hooked_SecItemAdd, (void **)&orig_SecItemAdd);
+		MSHookFunction((void *)SecItemUpdate, (void *)hooked_SecItemUpdate, (void **)&orig_SecItemUpdate);
+		say("darwin: kc: inline hooks installed (SecItemAdd=%p SecItemUpdate=%p)\n",
+		    (void *)orig_SecItemAdd, (void *)orig_SecItemUpdate);
+
 		const void *k[2] = { kSecClass, kSecAttrService };
 		const void *v[2] = { kSecClassGenericPassword, CFSTR("darwin.kc.hooktest") };
 		CFDictionaryRef q = CFDictionaryCreate(NULL, k, v, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -748,78 +816,93 @@ install_hooks(void)
 		say("darwin: kc: hook self-test: hooked_SecItemAdd fired=%s\n", hook_fired > before ? "YES" : "NO");
 	}
 
-	/* Store daemons: also log small JSON response bodies, to see the media-account auth failure. */
+	/* Store daemons: ObjC bag/session/error hooks work with or without libsubstrate. */
 	{
 		const char *pn = getprogname();
 
 		if (pn != NULL && (strcmp(pn, "itunesstored") == 0 || strcmp(pn, "appstored") == 0
 		    || strcmp(pn, "AppStore") == 0 || strcmp(pn, "akd") == 0)) {
-			MSHookMessageEx_t MSHookMessageEx = (MSHookMessageEx_t)dlsym(h, "MSHookMessageEx");
-			Class meta = object_getClass((id)objc_getClass("NSJSONSerialization"));
-
-			Class urlsession = (Class)objc_getClass("NSURLSession");
-
-			if (MSHookMessageEx != NULL && meta != NULL) {
-				MSHookMessageEx(meta, sel_registerName("JSONObjectWithData:options:error:"),
-				    (IMP)hooked_json, (IMP *)&orig_json);
-				say("darwin: kc: JSON response logging installed\n");
-			} else {
-				say("darwin: kc: MSHookMessageEx=%p NSJSONSerialization=%p (JSON log not installed)\n",
-				    (void *)MSHookMessageEx, (void *)meta);
+			if (!kc_json_done) {
+				Class meta = object_getClass((id)objc_getClass("NSJSONSerialization"));
+				if (kc_hook_msg(MSHookMessageEx, meta, sel_registerName("JSONObjectWithData:options:error:"),
+				    (IMP)hooked_json, (IMP *)&orig_json)) {
+					kc_json_done = true;
+					say("darwin: kc: JSON response logging installed\n");
+				}
 			}
-			if (MSHookMessageEx != NULL && urlsession != NULL) {
-				MSHookMessageEx(urlsession, sel_registerName("dataTaskWithRequest:completionHandler:"),
-				    (IMP)hooked_dataTask, (IMP *)&orig_dataTask);
-				MSHookMessageEx(urlsession, sel_registerName("dataTaskWithRequest:"),
-				    (IMP)hooked_dataTask1, (IMP *)&orig_dataTask1);
-				say("darwin: kc: NSURLSession proxy+logging installed\n");
+			if (!kc_session_done) {
+				Class urlsession = (Class)objc_getClass("NSURLSession");
+				if (urlsession != NULL) {
+					bool a = kc_hook_msg(MSHookMessageEx, urlsession, sel_registerName("dataTaskWithRequest:completionHandler:"),
+					    (IMP)hooked_dataTask, (IMP *)&orig_dataTask);
+					bool b = kc_hook_msg(MSHookMessageEx, urlsession, sel_registerName("dataTaskWithRequest:"),
+					    (IMP)hooked_dataTask1, (IMP *)&orig_dataTask1);
+					if (a || b) {
+						kc_session_done = true;
+						say("darwin: kc: NSURLSession proxy+logging installed\n");
+					}
+				}
 			}
-			if (MSHookMessageEx != NULL) {
+			if (!kc_url_done) {
 				Class nsurl = object_getClass((id)objc_getClass("NSURL"));
-
-				if (nsurl != NULL) {
-					MSHookMessageEx(nsurl, sel_registerName("URLWithString:"),
-					    (IMP)hooked_urlWithString, (IMP *)&orig_urlWithString);
+				if (kc_hook_msg(MSHookMessageEx, nsurl, sel_registerName("URLWithString:"),
+				    (IMP)hooked_urlWithString, (IMP *)&orig_urlWithString)) {
+					kc_url_done = true;
 					say("darwin: kc: NSURL URLWithString rewrite installed\n");
 				}
 			}
-			if (MSHookMessageEx != NULL) {
+			if (!kc_mdata_done) {
 				Class md = (Class)objc_getClass("NSMutableData");
-
 				if (md != NULL) {
-					MSHookMessageEx(md, sel_registerName("appendData:"),
+					bool a = kc_hook_msg(MSHookMessageEx, md, sel_registerName("appendData:"),
 					    (IMP)hooked_appendData, (IMP *)&orig_appendData);
-					MSHookMessageEx(md, sel_registerName("appendBytes:length:"),
+					bool b = kc_hook_msg(MSHookMessageEx, md, sel_registerName("appendBytes:length:"),
 					    (IMP)hooked_appendBytes, (IMP *)&orig_appendBytes);
-					say("darwin: kc: NSMutableData body logging installed\n");
+					if (a || b) {
+						kc_mdata_done = true;
+						say("darwin: kc: NSMutableData body logging installed\n");
+					}
 				}
 			}
-			if (MSHookMessageEx != NULL) {
+			if (!kc_nserr_done) {
 				Class nserr = (Class)objc_getClass("NSError");
-
 				if (nserr != NULL) {
-					MSHookMessageEx(object_getClass((id)nserr),
+					bool a = kc_hook_msg(MSHookMessageEx, object_getClass((id)nserr),
 					    sel_registerName("errorWithDomain:code:userInfo:"),
 					    (IMP)my_nserr_with, (IMP *)&orig_nserr_with);
-					MSHookMessageEx(nserr, sel_registerName("initWithDomain:code:userInfo:"),
+					bool b = kc_hook_msg(MSHookMessageEx, nserr, sel_registerName("initWithDomain:code:userInfo:"),
 					    (IMP)my_nserr_init, (IMP *)&orig_nserr_init);
-					say("darwin: kc: NSError auth capture installed\n");
+					if (a || b) {
+						kc_nserr_done = true;
+						say("darwin: kc: NSError auth capture installed\n");
+					}
 				}
 			}
-			if (MSHookMessageEx != NULL) {
+			if (!kc_bag_done) {
 				Class bagshim = (Class)objc_getClass("ISAMSBagShim");
-
 				if (bagshim != NULL) {
-					MSHookMessageEx(bagshim, sel_registerName("_bagValueForKey:valueType:"),
+					bool a = kc_hook_msg(MSHookMessageEx, bagshim, sel_registerName("_bagValueForKey:valueType:"),
 					    (IMP)my_bagValue, (IMP *)&orig_bagValue);
-					MSHookMessageEx(bagshim, sel_registerName("arrayForKey:"),
+					bool b = kc_hook_msg(MSHookMessageEx, bagshim, sel_registerName("arrayForKey:"),
 					    (IMP)my_arrayForKey, (IMP *)&orig_arrayForKey);
-					say("darwin: kc: ISAMSBagShim absinthe-requests injection installed (arrayForKey+_bagValueForKey)\n");
-				} else {
-					say("darwin: kc: ISAMSBagShim class not found (injection not installed)\n");
+					if (a || b) {
+						kc_bag_done = true;
+						say("darwin: kc: ISAMSBagShim absinthe-requests injection installed (arrayForKey+_bagValueForKey)\n");
+					}
 				}
 			}
 		}
+	}
+	pthread_mutex_unlock(&kc_hook_mu);
+}
+
+static void
+kc_on_image_added(const struct mach_header *mh, intptr_t slide)
+{
+	(void)mh;
+	(void)slide;
+	if (ours) {
+		install_hooks();
 	}
 }
 
@@ -927,6 +1010,7 @@ darwin_kc_init(void)
 	say("darwin: kc: loaded by \"%s\"%s\n", name != NULL ? name : "(null)", ours ? "" : " (watching nothing)");
 	if (ours) {
 		install_hooks();
+		_dyld_register_func_for_add_image(kc_on_image_added);
 	}
 
 	/* Run the keychain-class probe once, from SpringBoard (an injectable process with keychain access). */

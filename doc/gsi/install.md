@@ -1,5 +1,7 @@
 # How to install HackiOS GSI
 
+**Experimental. Nobody has started this image on a phone yet**, by these steps or any other. It may not boot.
+
 ## What you need
 
 - A phone with an unlocked bootloader and dynamic partitions
@@ -60,8 +62,6 @@ HackiOS. Do not put your accounts or important passwords in it.
 There are no calls, SMS or mobile data, so **no emergency calls**. No App Store and no Apple ID.
 
 ## If it does not work
-
-(In images built from these sources; the one of 26 December 2026 has no safe mode.)
 
 After two starts in a row that did not last a minute, HackiOS starts in safe mode: no graphics chip, sound, camera, Wi-Fi,
 Bluetooth, location, sensors or vibration. It is slow, but it shows whether iOS itself starts on your phone. To try

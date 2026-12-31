@@ -1,0 +1,120 @@
+--- a/include/apple_auth/core.hpp
++++ b/include/apple_auth/core.hpp
+@@ -156,6 +156,12 @@ class ProvisioningSession {
+                         ProfileKind kind,
+                         const ProvisioningEntropy& entropy = ProvisioningEntropy::random());
+     APPLE_AUTH_EXPORT
++    ProvisioningSession(ByteView challenge,
++                        const HardwareId& hardware,
++                        std::uint32_t unix_seconds,
++                        std::uint64_t store_dsid,
++                        const ProvisioningEntropy& entropy = ProvisioningEntropy::random());
++    APPLE_AUTH_EXPORT
+     ProvisioningSession(ByteView challenge,
+                         const HardwareId& hardware,
+                         std::uint32_t unix_seconds,
+--- a/src/adi/core.cpp
++++ b/src/adi/core.cpp
+@@ -216,7 +216,7 @@ Profile Profile::import_file(ByteView file, const HardwareId& hardware, std::str
+ }
+ 
+ ProfileKind Profile::kind() const noexcept {
+-    return impl_->state.profile == UINT64_MAX ? ProfileKind::store : ProfileKind::grandslam;
++    return impl_->state.profile == UINT64_MAX - 1 ? ProfileKind::grandslam : ProfileKind::store;
+ }
+ 
+ ProfilePlatform Profile::platform() const noexcept {
+@@ -345,12 +345,27 @@ ProvisioningSession::ProvisioningSession(ByteView challenge,
+                                          std::uint32_t seconds,
+                                          ProfileKind kind,
+                                          const ProvisioningEntropy& entropy)
++    : ProvisioningSession(challenge,
++                          hardware,
++                          seconds,
++                          kind == ProfileKind::store ? UINT64_MAX : (UINT64_MAX - 1),
++                          entropy) {
++    if (kind != ProfileKind::grandslam && kind != ProfileKind::store) {
++        throw Error(ErrorCode::invalid_argument, "Unsupported profile kind");
++    }
++}
++
++ProvisioningSession::ProvisioningSession(ByteView challenge,
++                                         const HardwareId& hardware,
++                                         std::uint32_t seconds,
++                                         std::uint64_t store_dsid,
++                                         const ProvisioningEntropy& entropy)
+     : ProvisioningSession(challenge, hardware, seconds, ProfilePlatform::windows, entropy) {
+-    if (kind == ProfileKind::grandslam) {
++    if (store_dsid == UINT64_MAX - 1) {
+         return;
+     }
+-    if (kind != ProfileKind::store) {
+-        throw Error(ErrorCode::invalid_argument, "Unsupported profile kind");
++    if (store_dsid == 0) {
++        throw Error(ErrorCode::invalid_argument, "Store provisioning DSID must be nonzero");
+     }
+     checked([&] {
+         const auto& parameters = detail::parameters::request();
+@@ -363,7 +378,7 @@ ProvisioningSession::ProvisioningSession(ByteView challenge,
+         std::copy_n(entropy.body.begin() + 52, 20, body_entropy.second_nonce.begin());
+         std::copy_n(entropy.body.begin() + 72, 12, body_entropy.padding.begin());
+         impl_->start.body = detail::make_provisioning_start_body(
+-            selector, hardware, body_entropy, -1, seconds, parameters, 2);
++            selector, hardware, body_entropy, static_cast<std::int64_t>(store_dsid), seconds, parameters, 2);
+         const auto& response = parameters.response;
+         const auto fields = detail::read_provisioning_challenge_fields(challenge);
+         const auto material = detail::decode_provisioning_spim_material(fields.encrypted_material,
+--- a/src/adi/provisioning.cpp
++++ b/src/adi/provisioning.cpp
+@@ -627,13 +627,19 @@ StateBody finish_provisioning_profile(std::span<const std::uint8_t> spim,
+     }
+     const auto payload = decrypt_authenticated_provisioning_end_packet(
+         std::span<const std::uint8_t, 240>(spim.data() + 8, 240), ptm, trust_key, parameters);
+-    if (read_state_body_integer(start_body.subspan(132, 8)) == UINT64_MAX) {
++    const auto req_dsid = read_state_body_integer(start_body.subspan(132, 8));
++    if (req_dsid != UINT64_MAX - 1) {
+         const auto word = [&](std::size_t offset) {
+             return read_provisioning_end_word(
+                 std::span<const std::uint8_t, 4>(payload.data() + offset, 4));
+         };
+-        if (payload.size() != 320 || word(0) != 272 || word(276) != 32) {
+-            throw std::invalid_argument("Unsupported Store provisioning fields");
++        const auto w0 = payload.size() >= 4 ? word(0) : 0U;
++        const auto w276 = payload.size() >= 280 ? word(276) : 0U;
++        if (payload.size() != 320 || w0 != 272 || w276 != 32) {
++            throw std::invalid_argument(
++                "Unsupported Store provisioning fields (payload=" +
++                std::to_string(payload.size()) + " w0=" + std::to_string(w0) +
++                " w276=" + std::to_string(w276) + " dsid=" + std::to_string(req_dsid) + ")");
+         }
+         std::uint8_t difference = 0;
+         for (std::size_t i = 0; i < 32; ++i) {
+@@ -643,7 +649,7 @@ StateBody finish_provisioning_profile(std::span<const std::uint8_t> spim,
+             throw std::invalid_argument("Store response belongs to a different start session");
+         }
+         StateBody profile{};
+-        profile.profile = UINT64_MAX;
++        profile.profile = req_dsid;
+         std::copy_n(start_body.begin() + 72, 60, profile.profile_data.begin());
+         std::copy_n(start_body.begin() + 4, 32, profile.encrypted_seed.begin());
+         profile.secondary.assign(payload.begin() + 4, payload.begin() + 276);
+--- a/src/adi/state.cpp
++++ b/src/adi/state.cpp
+@@ -46,7 +46,7 @@ std::vector<std::uint8_t> serialize_state_body(const StateBody& state,
+                                                const StateBodySchemaParameters& parameters,
+                                                std::span<const std::uint8_t> padding) {
+     const std::size_t secondary_size = state.secondary.size();
+-    if (!((state.profile == UINT64_MAX && secondary_size == 272) ||
++    if (!((state.profile != UINT64_MAX - 1 && state.profile != 0 && secondary_size == 272) ||
+           (state.profile == UINT64_MAX - 1 &&
+            (secondary_size == 208 || secondary_size == 384 || secondary_size == 400)))) {
+         throw std::invalid_argument("Unsupported ADI profile or secondary size");
+@@ -145,7 +145,7 @@ StateBody parse_state_body(std::span<const std::uint8_t> encoded,
+     }
+     const auto profile = read_state_body_integer(fields[0]);
+     const std::size_t secondary_size = fields[2].size();
+-    if (!((profile == UINT64_MAX && secondary_size == 272) ||
++    if (!((profile != UINT64_MAX - 1 && profile != 0 && secondary_size == 272) ||
+           (profile == UINT64_MAX - 1 &&
+            (secondary_size == 208 || secondary_size == 384 || secondary_size == 400)))) {
+         throw std::invalid_argument("Unsupported ADI profile or secondary size");

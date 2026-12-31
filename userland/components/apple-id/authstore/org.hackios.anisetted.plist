@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Copyright (c) 2026 hacki-oss-distributions. HackiOS Anisette & AuthStore daemon -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.hackios.anisetted</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/darwin/bin/darwin-anisetted</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>UserName</key>
+	<string>root</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HACKIOS_ANISETTE_DIR</key>
+		<string>/private/var/db/hackios-auth/adi</string>
+		<key>HACKIOS_FP_CRED_DIR</key>
+		<string>/private/var/db/hackios-auth/fp</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>/var/log/hackios-anisetted.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/log/hackios-anisetted.log</string>
+</dict>
+</plist>

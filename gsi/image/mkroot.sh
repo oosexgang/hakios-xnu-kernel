@@ -71,6 +71,18 @@ if [ "$PLUGIN" != - ]; then
 elif [ -z "${ARCTURUS:-}" ]; then
 	echo "mkroot.sh: no Metal plug-in: CoreAnimation on the processors"
 fi
+if [ -n "${GPU_PLUGIN:-}" ]; then
+	[ -f "$GPU_PLUGIN" ] || die "GPU_PLUGIN=$GPU_PLUGIN is not a file"
+	gpu_plist=${GPU_PLIST:-$HERE/../../../hxnu-rel/gpu/metal/Gpu.plist}
+	[ -f "$gpu_plist" ] || die "GPU_PLIST=$gpu_plist is not a file"
+	mkdir -p "$B/Gpu.bundle"
+	cp "$GPU_PLUGIN" "$B/Gpu.bundle/Gpu"
+	chmod 0755 "$B/Gpu.bundle/Gpu"
+	cp "$gpu_plist" "$B/Gpu.bundle/Info.plist"
+	grep -q '/private/var/db/gpu-cache$' "$work/darwin/etc/var.skel" 2> /dev/null ||
+		printf 'd\t1777\t0\t0\t/private/var/db/gpu-cache\n' >> "$work/darwin/etc/var.skel"
+	echo "mkroot.sh: Gpu in lib/DarwinMetal.bundle/Gpu.bundle"
+fi
 if [ -n "${ARCTURUS:-}" ]; then
 	[ -f "$ARCTURUS" ] || die "ARCTURUS=$ARCTURUS is not a file"
 	mkdir -p "$B/ArcturusEngine.bundle"
@@ -111,13 +123,23 @@ if ! grep -q '/var/jb/prep.sh' "$jobs" 2> /dev/null; then
 	echo "mkroot.sh: the package manager's prefix made ready (/var/jb/prep.sh) among the jobs"
 fi
 # PUBLIC=1: an image for everybody (GSI_IOS=phone): without the libraries for Apple's stores and its sign-in, which nothing
-# injects unless root26-darwin.sh was asked to
-if [ "${PUBLIC:-0}" = 1 ]; then
-	for f in fairplay store mescal kc; do
-		! grep -q "libdarwin-$f\.dylib" "$work/darwin/etc/inject.conf" || die "PUBLIC=1, and libdarwin-$f.dylib is injected (STOREFRONT, SIGNIN)"
+# injects unless root26-darwin.sh was asked to (GSI_STORE=1 explicitly opts into shipping Store + AuthStore + Sign-In)
+if [ "${PUBLIC:-0}" = 1 ] && [ "${GSI_STORE:-0}" != 1 ]; then
+	left="fairplay store mescal kc authstore"
+	if [ "${AUTHSTORE:-0}" = 1 ]; then
+		left="fairplay store mescal kc"
+		echo "mkroot.sh: PUBLIC=1 with AUTHSTORE=1: AuthStore is IN this image, which is for your own phone and not to be uploaded"
+	fi
+	for f in $left; do
+		! grep -q "libdarwin-$f\.dylib" "$work/darwin/etc/inject.conf" || die "PUBLIC=1, and libdarwin-$f.dylib is injected (STOREFRONT, SIGNIN, AUTHSTORE)"
 		rm -f "$work/darwin/lib/libdarwin-$f.dylib"
 	done
-	echo "mkroot.sh: PUBLIC=1: nothing for Apple's stores or its sign-in"
+	if [ "${AUTHSTORE:-0}" != 1 ]; then
+		rm -f "$work/darwin/bin/darwin-anisetted" "$work/darwin/LaunchDaemons/org.hackios.anisetted.plist"
+		echo "mkroot.sh: PUBLIC=1: nothing for Apple's stores or its sign-in"
+	fi
+elif [ "${GSI_STORE:-0}" = 1 ]; then
+	echo "mkroot.sh: GSI_STORE=1: Storefront + AuthStore + Sign-In libraries kept in this image"
 fi
 if [ "${SHARE:-0}" = 1 ]; then
 	rm -rf "$work/darwin/etc/ssh" "$work/darwin"/fw/network*

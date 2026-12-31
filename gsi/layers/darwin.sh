@@ -49,7 +49,7 @@ ios_build() {
 recipe() {
 	local from=$1 work=$2 tree=$1/image-tree-gsi
 	rm -rf "$tree"
-	IOS=$from STAGE0=$work/obj/stage0 LAUNCHDAEMONS=$work/jobs26 WORK=$tree \
+	IOS=$from STAGE0=$work/obj/stage0 LAUNCHDAEMONS=$work/jobs26 WORK=$tree SAPD_DIR=${SAPD_DIR:-} \
 		python3 "$DARWIN_TREE/userland/darwin/tools/mkimage26.py" --prune --metal --tree "$D/none.apfs" &&
 		IOS=$from IPSW_URL=$GSI_IPSW_URL IPSW_NAME="iOS $(ios_version "$from")" \
 			"$GSI/setup/recipe.sh" "$tree" "$GSI_IPSW" "$D/work" "$D" || return 1
@@ -82,6 +82,26 @@ layer_build() {
 			python3 "$DARWIN_TREE/userland/darwin/tools/fips26.py" "$work/dyld-strip" $GSI_FIPS || return 1
 		touch "$work/dyld-strip/.done"
 	fi
+	if [ "${GSI_STORE:-0}" = 1 ]; then
+		export AUTHSTORE=${AUTHSTORE:-1}
+		export STOREFRONT=${STOREFRONT:-1}
+		export SIGNIN=${SIGNIN:-1}
+		export APPSTORED_NO_MIGRATION=${APPSTORED_NO_MIGRATION:-1}
+		export STORE_CONF=${STORE_CONF:-"DARWIN_MAKE_TYPES=1;DARWIN_FAKE_MEDIA_TOKEN=1;DARWIN_NO_APPSSO=1;DARWIN_FIX_ICONS=1"}
+		[ -n "${SAPD_DIR:-}" ] || [ ! -d "$DARWIN_TREE/../sapd-out" ] || export SAPD_DIR=$DARWIN_TREE/../sapd-out
+	fi
+	# (the plug-ins of the layer under this one, where it made them)
+	gpu=$(dir_of gpu)
+	if [ "$GSI_GPU" != none ]; then
+		[ ! -f "$gpu/reims-graphics" ] || plugin=$gpu/reims-graphics
+		if [ -f "$gpu/gpu-plugin/Gpu" ]; then
+			export GPU_PLUGIN=$gpu/gpu-plugin/Gpu
+			export GPU_PLIST=$gpu/gpu-plugin/Gpu.plist
+		fi
+		if [ -f "$gpu/arcturus-engine/ArcturusEngine" ]; then
+			export ARCTURUS=$gpu/arcturus-engine/ArcturusEngine
+		fi
+	fi
 	# (JOBS is how many compiles at once to the kernel's build, and which of iOS's jobs to replace to this one)
 	unset JOBS
 	"$DARWIN_TREE/userland/darwin/userland/inj26.sh" && "$DARWIN_TREE/userland/darwin/userland/root26-darwin.sh" || return 1
@@ -94,14 +114,6 @@ layer_build() {
 		python3 "$DARWIN_TREE/gsi/loader/mkidentity.py" --blob "$D/identity.idnt" "$work/DeviceTree.bin" || return 1
 	fi
 	mv "$work/flashboot.apfs" "$D/flashboot.apfs"
-	# (the plug-ins of the layer under this one, where it made them)
-	gpu=$(dir_of gpu)
-	if [ "$GSI_GPU" != none ]; then
-		[ ! -f "$gpu/reims-graphics" ] || plugin=$gpu/reims-graphics
-		if [ -f "$gpu/arcturus-engine/ArcturusEngine" ]; then
-			export ARCTURUS=$gpu/arcturus-engine/ArcturusEngine
-		fi
-	fi
 	[ "$GSI_IOS" = image ] || export PUBLIC=1
 	VAR_MB=$GSI_VAR_MB "$GSI/image/mkroot.sh" "$work/root26-darwin-tree" "$plugin" "$D/root26-ios.apfs"
 }

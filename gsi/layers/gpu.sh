@@ -49,7 +49,7 @@ layer_build() {
 	elif [ -z "${RUST:-}" ] && command -v cargo > /dev/null 2>&1 && command -v rustc > /dev/null 2>&1; then
 		export RUST=1
 	fi
-	rm -rf "$D/obj" "$D/arcturus" "$D/arcturus-engine" "$D/reims-graphics" "$D/libvulkan_freedreno.so"
+	rm -rf "$D/obj" "$D/arcturus" "$D/arcturus-engine" "$D/gpu-plugin" "$D/reims-graphics" "$D/libvulkan_freedreno.so"
 	if [ "$GSI_GPU" = gpud ]; then
 		"$GSI/gpud/build.sh" "$D" && "$GSI/gpud/bundle.sh" "$D" || return 1
 		rm -rf "$D/obj"
@@ -59,9 +59,25 @@ layer_build() {
 	fi
 	mv "$D/darwin-gpud.stripped" "$D/darwin-gpud"
 	if with_arcturus; then
-		(export OBJ=$D/arcturus-engine && "$DARWIN_TREE/userland/darwin/userland/arcturus.sh") || return 1
-		# (start.sh reads the second line: only the engine with its Rust core can draw through Vulkan)
-		echo "Arcturus Engine's plug-in is in root26-ios.apfs" > "$D/arcturus"
+		if [ "${GSI_METAL_ENGINE:-hxnu}" = hxnu ] && [ -x "$DARWIN_TREE/../hxnu-rel/gpu/build.sh" ]; then
+			hxnu_gpu=$DARWIN_TREE/../hxnu-rel/gpu
+			hxnu_deps=${XNUDEPS:-}
+			[ -d "$DARWIN_TREE/../xnu-12377-hxnu-deps" ] && hxnu_deps=$DARWIN_TREE/../xnu-12377-hxnu-deps
+			hxnu_ld=${DARWIN_LD:-}
+			[ -n "$hxnu_ld" ] && [ -x "$hxnu_ld" ] || hxnu_ld=$(command -v ld64 2>/dev/null || echo /Library/Developer/CommandLineTools/usr/bin/ld)
+			mkdir -p "$D/gpu-plugin"
+			(
+				unset DARWIN_KERNEL DARWIN_TREE BUILD_CONFIG UPSTREAM_TAG XNU_SRC XNU_SDK_PATH XNU_PLATFORM_PATH XNU_ARCH XNU_CPU_FLAGS
+				OBJ="$D/gpu-plugin" XNUDEPS="$hxnu_deps" DARWIN_LD="$hxnu_ld" RUST="${RUST:-}" JOBS="${JOBS:-4}" \
+					"$hxnu_gpu/build.sh"
+			) || return 1
+			cp "$hxnu_gpu/metal/Gpu.plist" "$D/gpu-plugin/Gpu.plist"
+			echo "Gpu Engine's plug-in is in root26-ios.apfs" > "$D/arcturus"
+		else
+			(export OBJ=$D/arcturus-engine && "$DARWIN_TREE/userland/darwin/userland/arcturus.sh") || return 1
+			# (start.sh reads the second line: only the engine with its Rust core can draw through Vulkan)
+			echo "Arcturus Engine's plug-in is in root26-ios.apfs" > "$D/arcturus"
+		fi
 		if [ -n "${RUST:-}" ]; then echo vulkan >> "$D/arcturus"; fi
 	fi
 }

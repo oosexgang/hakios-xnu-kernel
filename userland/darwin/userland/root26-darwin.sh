@@ -173,6 +173,12 @@ cp "$OBJ/xtra_fetch" "$T/bin/xtra_fetch"
 cp "$OBJ/pm_test" "$T/bin/pm_test"
 "$LDID" -S "$T/bin/pm_test"
 cp "$OBJ/record_test" "$T/bin/record_test"
+if [ -f "$OBJ/darwin-anisetted" ]; then
+	cp "$OBJ/darwin-anisetted" "$T/bin/darwin-anisetted"
+	chmod 755 "$T/bin/darwin-anisetted"
+	cp "$IOS_REPO/userland/components/apple-id/authstore/org.hackios.anisetted.plist" \
+		"$T/LaunchDaemons/org.hackios.anisetted.plist"
+fi
 # the SSH server and its shell, when userland/darwin/userland/ssh.sh has built them (rc.jobs.ssh starts the server); the keys of
 # this machine's ../ssh/ with them, unless SHARE=1 (an image for somebody else: no host key of ours in it). dropbear
 # refuses keys whose file or directory anyone but their owner may write: 600 and 700
@@ -191,12 +197,19 @@ fi
 # specialisation of CoreAnimation's uber shader is compiled again the first time a frame needs it, mid-gesture. The
 # plug-in looks in /darwin/share/darwin-metal-cache after its own cache (DarwinMetalCA.m: HM_CACHE_SEED); a stage of
 # another build of the compiler is never taken (its name has the build in it), only room.
-SEED=${ARCTURUS_CACHE_SEED:-${METAL_CACHE_SEED:-$OBJ/metal-cache-seed}}
+SEED=${GPU_CACHE_SEED:-${ARCTURUS_CACHE_SEED:-${METAL_CACHE_SEED:-$OBJ/metal-cache-seed}}}
 if [ -d "$SEED" ] && { [ -n "$(ls "$SEED"/*.stage 2> /dev/null)" ] || [ -n "$(ls "$SEED"/*.kernel 2> /dev/null)" ]; }; then
-	mkdir -p "$T/share/arcturus-engine-cache"
-	cp "$SEED"/*.stage "$T/share/arcturus-engine-cache/" 2> /dev/null || true
-	cp "$SEED"/*.kernel "$T/share/arcturus-engine-cache/" 2> /dev/null || true
-	echo "  Arcturus: $(ls "$SEED"/*.stage "$SEED"/*.kernel 2>/dev/null | wc -l) compiled cache entries from an earlier boot ($(du -sh "$SEED" | cut -f1))"
+	if [ -n "${GPU_PLUGIN:-}" ] && [ -f "$GPU_PLUGIN" ]; then
+		mkdir -p "$T/share/gpu-cache"
+		cp "$SEED"/*.stage "$T/share/gpu-cache/" 2> /dev/null || true
+		cp "$SEED"/*.kernel "$T/share/gpu-cache/" 2> /dev/null || true
+		echo "  GPU: $(ls "$SEED"/*.stage "$SEED"/*.kernel 2>/dev/null | wc -l) compiled cache entries from an earlier boot ($(du -sh "$SEED" | cut -f1))"
+	else
+		mkdir -p "$T/share/arcturus-engine-cache"
+		cp "$SEED"/*.stage "$T/share/arcturus-engine-cache/" 2> /dev/null || true
+		cp "$SEED"/*.kernel "$T/share/arcturus-engine-cache/" 2> /dev/null || true
+		echo "  Arcturus: $(ls "$SEED"/*.stage "$SEED"/*.kernel 2>/dev/null | wc -l) compiled cache entries from an earlier boot ($(du -sh "$SEED" | cut -f1))"
+	fi
 fi
 cp "$OBJ"/*.dylib "$T/lib/"
 # (the test tweak's filter beside it: a scenario copies both into /var/jb/usr/lib/TweakInject, userland/components/tweaks/tweak_test.c)
@@ -278,6 +291,7 @@ printf 'd\t700\t501\t501\t/private/var/mobile/tmp\n' >> "$T/etc/var.skel"
 # and more stages anew each time -- most of its processor time in ir3 while the interface moved (darwin_prof=backboardd,
 # 25.11: ir3_legalize, merge_sets_interfere, ir3_spill at the top). Root's, open to all and sticky: each user keeps
 # its stages in a directory of its own inside it, HM_CACHE_DIR/UID, 0700 (hm_shared_cache_parent)
+printf 'd\t1777\t0\t0\t/private/var/db/gpu-cache\n' >> "$T/etc/var.skel"
 printf 'd\t1777\t0\t0\t/private/var/db/arcturus-engine-cache\n' >> "$T/etc/var.skel"
 printf 'd\t1777\t0\t0\t/private/var/db/darwin-metal-cache\n' >> "$T/etc/var.skel"
 # the libraries the kernel inserts (kern.exec_inject, set by init): LIBRARY NAME..., one line each; @apps is
@@ -292,10 +306,16 @@ cat > "$T/etc/inject.conf" <<'CONF'
 /darwin/lib/libdarwin-tweaks.dylib Preferences
 /darwin/lib/libdarwin-app.dylib Sileo
 /darwin/lib/libdarwin-setup.dylib Setup
-/darwin/lib/libdarwin-mad.dylib mobileactivationd
 CONF
 if [ -f "$T/lib/libdarwin-cellular.dylib" ]; then
 	echo "/darwin/lib/libdarwin-cellular.dylib CommCenter SpringBoard Preferences AppStore Setup" >> "$T/etc/inject.conf"
+fi
+echo "/darwin/lib/libdarwin-mad.dylib mobileactivationd" >> "$T/etc/inject.conf"
+# (GSI_IOS=phone's image is the one given to others: without these unless AUTHSTORE=1 asks for them)
+if [ "${GSI_IOS:-image}" = phone ]; then AUTHSTORE=${AUTHSTORE:-0}; else AUTHSTORE=${AUTHSTORE:-1}; fi
+if [ "$AUTHSTORE" = 1 ]; then
+	echo "/darwin/lib/libdarwin-authstore.dylib akd accountsd appleaccountd cdpd cloudd bird cloudphotod photolibraryd ProtectedCloudKeySyncing com.apple.sbd apsd identityservicesd amsengagementd installd installcoordinationd absd passd nehelper Preferences Setup Passwords" >> "$T/etc/inject.conf"
+	printf 'd\t700\t0\t0\t/private/var/db/hackios-auth\nd\t700\t0\t0\t/private/var/db/hackios-auth/adi\nd\t700\t0\t0\t/private/var/db/hackios-auth/fp\nd\t755\t0\t0\t/private/var/containers/Bundle/Application\n' >> "$T/etc/var.skel"
 fi
 # (libdarwin-tweaks: the package manager's tweaks, in Settings, where a tweak's own pane belongs; SpringBoard's
 # library opens it by itself. libdarwin-app: what killed Sileo, the prefix's application. As on 16.5.)
@@ -333,7 +353,13 @@ cp "$RN/../../userland/components/audio/audio_plugin.plist" "$T/lib/DarwinAudio.
 # Arcturus Engine plug-in (userland/darwin/userland/arcturus.sh): installed as /darwin/lib/ArcturusEngine.bundle, with
 # DarwinMetal.bundle symlinked to it so flashed system images (/System/Library/Extensions/DarwinMetal.bundle)
 # resolve directly to ArcturusEngine.
-if [ -f "$OBJ/ArcturusEngine" ]; then
+if [ -n "${GPU_PLUGIN:-}" ] && [ -f "$GPU_PLUGIN" ]; then
+	mkdir -p "$T/lib/DarwinMetal.bundle/Gpu.bundle"
+	cp "$GPU_PLUGIN" "$T/lib/DarwinMetal.bundle/Gpu.bundle/Gpu"
+	chmod 0755 "$T/lib/DarwinMetal.bundle/Gpu.bundle/Gpu"
+	cp "${GPU_PLIST:-$IOS_REPO/../hxnu-rel/gpu/metal/Gpu.plist}" "$T/lib/DarwinMetal.bundle/Gpu.bundle/Info.plist"
+	echo "  GPU driver: lib/DarwinMetal.bundle/Gpu.bundle"
+elif [ -f "$OBJ/ArcturusEngine" ]; then
 	mkdir -p "$T/lib/ArcturusEngine.bundle"
 	cp "$OBJ/ArcturusEngine" "$T/lib/ArcturusEngine.bundle/ArcturusEngine"
 	cp "$IOS_REPO/userland/arcturus/metal/ArcturusEngine.plist" "$T/lib/ArcturusEngine.bundle/Info.plist"
@@ -553,9 +579,9 @@ if [ -n "${STOREFRONT:-}" ]; then
 		cp "$OBJ/libdarwin-store.dylib" $T/var/darwin/libdarwin-store.dylib
 		printf 'd\t755\t0\t0\t/private/var/darwin\n' >> $T/etc/var.skel
 		printf 'f\t644\t0\t0\t/private/var/darwin/libdarwin-store.dylib\t/var/darwin/libdarwin-store.dylib\n' >> $T/etc/var.skel
-		echo "/var/darwin/libdarwin-store.dylib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd}" >> $T/etc/inject.conf
+		echo "/var/darwin/libdarwin-store.dylib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd jetpackassetd}" >> $T/etc/inject.conf
 	else
-		echo "/darwin/lib/libdarwin-store.dylib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd}" >> $T/etc/inject.conf
+		echo "/darwin/lib/libdarwin-store.dylib ${STORE_PROCS:-appstored amsaccountsd AppStore accountsd jetpackassetd}" >> $T/etc/inject.conf
 	fi
 	# ... and every process that signs with AMS Mescal, not only the App Store: Weather and its widget (their
 	# forecast requests are Mescal-signed the same way), WeatherKit's auth service (Maps' weather badge:
@@ -610,7 +636,7 @@ fi
 # SIGNIN=1: and the keychain class that Apple ID sign-in cannot store here (userland/components/apple-id/src/inject_kc.c). Apart
 # from a sign-in it changes nothing, so it is its own knob.
 if [ -n "${SIGNIN:-}" ]; then
-	echo "/darwin/lib/libdarwin-kc.dylib akd accountsd" >> $T/etc/inject.conf
+	echo "/darwin/lib/libdarwin-kc.dylib akd accountsd itunesstored appstored AppStore" >> $T/etc/inject.conf
 fi
 # The kernel matches executable names, not the build template's @apps token.
 python3 - "$T/etc/inject.conf" "$IOS/rootfs" <<'PY'
@@ -634,8 +660,8 @@ for line in conf.read_text().splitlines():
         words = [word for word in words if word != '@apps'] + sorted(names)
     lines.append(' '.join(words))
 text = '\n'.join(lines) + '\n'
-if len(text.encode()) >= 8192:
-    raise SystemExit('inject.conf exceeds kern.exec_inject capacity (8192)')
+if len(text.encode()) >= 4096:
+    raise SystemExit(f'inject.conf exceeds kern.exec_inject capacity ({len(text.encode())} >= 4096)')
 conf.write_text(text)
 PY
 # SETTINGS_NUDE=1: Preferences gets none of our injected libraries, to tell a white Settings screen that is
@@ -680,12 +706,14 @@ done
 if [ -n "${RC_JOBS:-}" ]; then
 	cp "$RC_JOBS" $T/etc/rc.jobs
 else
-cat > $T/etc/rc.jobs <<'EOF'
+TO_BENCH_DIRS="/private/var/db/arcturus-engine-cache /private/var/tmp/arcturus-engine-cache"
+[ -n "${GPU_PLUGIN:-}" ] && [ -f "$GPU_PLUGIN" ] && TO_BENCH_DIRS="/private/var/db/gpu-cache /private/var/tmp/gpu-cache"
+cat > $T/etc/rc.jobs <<EOF
 # iOS 26/27: towards SpringBoard
 /bin/ps -A
 # (the shaders' stages the GPU driver compiles, for the next image: tools/ios/run.sh takes them off the phone after the
 #  run, SEED above. With boot-arg out_mb=N; without, this says so and ends)
-/darwin/bin/to_bench --watch 30 /private/var/db/arcturus-engine-cache /private/var/tmp/arcturus-engine-cache &
+/darwin/bin/to_bench --watch 30 $TO_BENCH_DIRS &
 # (with wifi=1: en0 configured by configd's own Wi-Fi service, or else DHCP asked for it; without, nothing)
 /darwin/bin/net_test wifi
 /darwin/bin/net_test waitaddr en0 60
@@ -704,7 +732,7 @@ fi
 #  sets its own HOME to /usr/local/sapd-home, since the runner forces HOME=/var/mobile. The system image places
 #  sapd on the flash with SAPD_DIR, so the line is harmless when it is absent: exec fails and the store falls back.
 #  xtra_fetch waits, at a minute's pace, for the modem's GNSS receiver, which is there with modem=1 alone.)
-{ echo "/darwin/bin/var_store watch &"; echo "/var/jb/bin/sh /var/jb/prep.sh &"; [ -n "${SAPD_RC:-}" ] && echo "/usr/local/sapd >> /var/sapd.log &"; echo "/darwin/bin/xtra_fetch >> /var/xtra.log &"; cat $T/etc/rc.jobs; } > $T/etc/rc.jobs.new && mv $T/etc/rc.jobs.new $T/etc/rc.jobs
+{ echo "/darwin/bin/var_store watch &"; echo "/var/jb/bin/sh /var/jb/prep.sh &"; [ -f "$T/bin/darwin-anisetted" ] && [ "$AUTHSTORE" = 1 ] && echo "/darwin/bin/darwin-anisetted >> /var/hackios-anisetted.log &"; [ -n "${SAPD_RC:-}" ] && echo "/usr/local/sapd >> /var/sapd.log &"; echo "/darwin/bin/xtra_fetch >> /var/xtra.log &"; cat $T/etc/rc.jobs; } > $T/etc/rc.jobs.new && mv $T/etc/rc.jobs.new $T/etc/rc.jobs
 # For a system image whose /sbin/launchd is Apple's (mkimage26.py --ram; boot-args darwin_vol=md1 var_apfs=ramfs): nothing of
 # ours runs before it. The kernel mounts this image on /darwin and makes /private/var from etc/var.skel (early_boot.c),
 # logd's markers with it, and launchd takes Apple's job list from xpc/launchd.plist here (stockjobs.py). JOBS_QUIET=1: what
@@ -720,7 +748,9 @@ JOB_OPTS=()
 set -- ${JOBS_ENV:-}
 while [ $# -ge 2 ]; do JOB_OPTS+=(--env "$1" "$2"); shift 2; done
 for j in ${JOBS_MORE:-}; do JOB_OPTS+=(--job "$US/launchd/$j.plist"); done
-python3 "$RN/tools/stockjobs.py" $([ -n "${JOBS_QUIET:-}" ] || echo --console) ${JOB_OPTS[@]+"${JOB_OPTS[@]}"} --job "$US/launchd/com.darwin.shaders.plist" \
+STOCK_AUTH_JOB=()
+[ ! -f "$T/LaunchDaemons/org.hackios.anisetted.plist" ] || STOCK_AUTH_JOB=(--job "$IOS_REPO/userland/components/apple-id/authstore/org.hackios.anisetted.plist")
+python3 "$RN/tools/stockjobs.py" $([ -n "${JOBS_QUIET:-}" ] || echo --console) ${JOB_OPTS[@]+"${JOB_OPTS[@]}"} ${STOCK_AUTH_JOB[@]+"${STOCK_AUTH_JOB[@]}"} --job "$US/launchd/com.darwin.shaders.plist" \
 	"$IOS/rootfs" "$T/xpc/launchd.plist" | tail -n 1
 # The image is what somebody would be handed to run this on a second phone, and two of the things put in it
 # are secrets: the Wi-Fi network's name and passphrase, and this machine's ssh keys. One small file each in
