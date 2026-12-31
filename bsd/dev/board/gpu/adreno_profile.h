@@ -18,6 +18,7 @@ struct adreno_board_profile {
 	uint32_t uche_cmdq_config;              /* 0: not written */
 	uint32_t speed_fuse, gaming_fuse, highest_bank_bit;
 	uint32_t gcc_debug_gpucc;
+	uint64_t zap_memory;                    /* the memory the phone keeps for the zap shader; 0: not known, the GPU is not started */
 	bool zap_must_authenticate;             /* stop when TrustZone does not confirm the zap shader */
 	uint32_t speed_count, default_speed;    /* speeds[0] is "off": the board's speeds follow from 1 */
 	struct adreno_speed speeds[7];
@@ -52,6 +53,20 @@ adreno642_gmu_chip_id(uint32_t chip)
 	       ((chip & 0xf) << 8) | ((chip >> 4 & 0xf) << 28);
 }
 
+/*
+ * Where the zap shader goes: the reserved region the phone's own tree has for it (reserved-memory, what the GPU's zap-shader
+ * node points at). It differs from chip to chip and from phone to phone, and at a wrong address the shader would go into memory
+ * that is in use. A board file from before there was a key for it gets the SM7325's and SM7350's, the two it was tried on.
+ */
+static inline uint64_t
+adreno_zap_memory(const struct darwin_board *board)
+{
+	if (board->gpu.zap_memory != 0) {
+		return board->gpu.zap_memory;
+	}
+	return board->soc != NULL && (strcmp(board->soc, "sm7325") == 0 || strcmp(board->soc, "sm7350") == 0) ? 0x8b71a000ull : 0;
+}
+
 /* The profile of the board this kernel runs on; NULL when it has no GPU this driver knows. */
 static inline const struct adreno_board_profile *
 adreno_profile_for_board(void)
@@ -79,6 +94,7 @@ adreno_profile_for_board(void)
 	p->gaming_fuse = board->gpu.gaming_fuse;
 	p->highest_bank_bit = board->gpu.highest_bank_bit;
 	p->gcc_debug_gpucc = board->gpu.gcc_debug_gpucc;
+	p->zap_memory = adreno_zap_memory(board);
 	p->zap_must_authenticate = board->gpu.zap_must_authenticate != 0;
 	p->speed_count = board->gpu.speed_count + 1u;
 	p->default_speed = board->gpu.default_speed;

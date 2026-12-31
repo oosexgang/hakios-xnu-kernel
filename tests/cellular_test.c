@@ -34,7 +34,7 @@ nap(unsigned ms)
 /* ---- the other parts of the modem's driver ------------------------------------------------------------------------------------ */
 
 static bool no_dms, no_gnss, mode_there, data_up, hurried;
-static unsigned online_asked, agrees_after, uim_online, sims, datas, gnsses, registered_told, data_steps, gnss_steps;
+static unsigned online_asked, agrees_after, uim_online, sims, datas, gnsses, registered_told, data_steps, gnss_steps, messages, message_steps, voices, voice_steps;
 
 bool darwin_dms_start(struct darwin_qrtr_router *r) { CHECK(r == &router, "ours"); return !no_dms; }
 void darwin_dms_stop(void) { mode_there = false; }
@@ -48,6 +48,12 @@ void darwin_wds_stop(void) { datas = 0; data_up = false; }
 void darwin_wds_registered(bool registered) { registered_told += registered; }
 void darwin_wds_advance(void) { data_steps++; }
 bool darwin_wds_up(void) { return data_up; }
+bool darwin_wms_start(struct darwin_qrtr_router *r __unused) { messages++; return true; }
+void darwin_wms_stop(void) { messages = 0; }
+void darwin_wms_advance(void) { message_steps++; }
+bool darwin_voice_start(struct darwin_qrtr_router *r __unused) { voices++; return true; }
+void darwin_voice_stop(void) { voices = 0; }
+void darwin_voice_advance(void) { voice_steps++; }
 bool darwin_gnss_start(struct darwin_qrtr_router *r __unused) { gnsses++; return !no_gnss; }
 void darwin_gnss_stop(void) { gnsses = 0; }
 void darwin_gnss_advance(void) { gnss_steps++; }
@@ -74,7 +80,7 @@ modem(uint32_t to __unused, const void *data, size_t length)
 		qmi_write_bytes(&w, serving, sizeof(serving));
 		qmi_write_close(&w);
 		if (network) {
-			qmi_write_open(&w, 0x10);
+			qmi_write_open(&w, 0x12);
 			qmi_write_bytes(&w, plmn, sizeof(plmn));
 			qmi_write_close(&w);
 		}

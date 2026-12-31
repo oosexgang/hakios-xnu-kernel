@@ -25,6 +25,27 @@ lsd_raised(void)
 	CHECK(active == MEMORY_FLOOR_DEFAULT_MB && inactive == MEMORY_FLOOR_DEFAULT_MB, "%d and %d MB", active, inactive);
 }
 
+/* the programs that draw hold this GPU's driver and its compiler: Apple's limits for the idle ones are under what those take */
+static void
+drawing_ones_raised(void)
+{
+	int32_t active = 200, inactive = 15;
+
+	CHECK(memory_floor_raise("iconservicesagent", MEMORY_FLOOR_DEFAULT_MB, &active, &inactive) == 1 && active == 200 && inactive == 200,
+	    "idle as much as at work: %d and %d", active, inactive);
+	active = 115;
+	inactive = 45;
+	CHECK(memory_floor_raise("WidgetRenderer_Default", MEMORY_FLOOR_DEFAULT_MB, &active, &inactive) == 1 && active == 200 &&
+	    inactive == 200, "%d and %d", active, inactive);
+	active = 200;
+	inactive = 15;
+	CHECK(memory_floor_raise("iconservicesagent", 256, &active, &inactive) == 1 && active == 256 && inactive == 256,
+	    "memfloor= higher than its own: %d and %d", active, inactive);
+	active = 200;
+	inactive = 15;
+	CHECK(memory_floor_raise("iconservicesagent", 0, &active, &inactive) == 0 && inactive == 15, "memfloor=0: %d", inactive);
+}
+
 /* each of the five, and none other: a name that only begins or ends like one is not it */
 static void
 only_the_five(void)
@@ -90,7 +111,7 @@ int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
-		{ "lsd_raised", lsd_raised }, { "only_the_five", only_the_five }, { "system_limit_left", system_limit_left },
+		{ "lsd_raised", lsd_raised }, { "only_the_five", only_the_five }, { "drawing_ones_raised", drawing_ones_raised }, { "system_limit_left", system_limit_left },
 		{ "higher_limit_left", higher_limit_left }, { "no_floor", no_floor },
 	};
 

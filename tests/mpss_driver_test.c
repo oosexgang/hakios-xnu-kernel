@@ -81,6 +81,7 @@ struct darwin_firmware;
 /* (what mpss.c calls elsewhere: these scenarios reach none of it, or nothing of it that answers) */
 bool darwin_firmware_read(struct darwin_firmware *file __unused, const char *root __unused, const char *name __unused,
     uint64_t most __unused) { return false; }
+bool darwin_modem_file(struct darwin_firmware *file __unused, const char *path __unused, uint64_t most __unused) { return false; }
 void darwin_firmware_release(struct darwin_firmware *file __unused) { }
 int darwin_ufs_read_partition(const char *name __unused, uint64_t offset __unused, uint8_t *to __unused, uint64_t size __unused,
     uint64_t *whole __unused) { return ENXIO; }

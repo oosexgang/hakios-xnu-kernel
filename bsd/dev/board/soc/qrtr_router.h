@@ -58,7 +58,7 @@ struct darwin_qrtr_router {
 	/* (the link's: a port closed from a callback does not wait for that callback. The thread clears it when it ends: a new
 	 * one at the same address must not be taken for it) */
 	thread_t thread;
-	struct darwin_qrtr_port ports[16];
+	struct darwin_qrtr_port ports[24];      /* (the modem's driver has 15 open, and one more for each of 4 files on their way) */
 	uint32_t next_port;
 	struct darwin_qrtr_server servers[64];  /* theirs */
 	struct darwin_qrtr_server offered[4];   /* ours, told of on hello and on a lookup of theirs */

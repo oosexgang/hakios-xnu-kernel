@@ -139,6 +139,8 @@ check_pack(void)
 		{ "goodix_fw_2.bin", "goodix", 0, 0 },                  /* the same file again */
 		{ "focaltech_a.bin", "one", 0, 0 },
 		{ "focaltech_b.bin", "another", 0, 0 },
+		{ "yupik_ipa_fws.mdt", "ipa", 0, 0 },
+		{ "mbn_sw.txt", "one carrier's", 0, 0 },
 	};
 	enum { COUNT = sizeof(files) / sizeof(files[0]) };
 	struct firmware_pack_entry *entry = (struct firmware_pack_entry *)(pack + 16);
@@ -170,6 +172,10 @@ check_pack(void)
 	CHECK(data != NULL && size == 7 && memcmp(data, "novatek", 7) == 0, "a file no RAM disk has comes from the pack, whatever its case");
 	data = darwin_image_file("fw", "goodix*", &size, NULL);
 	CHECK(data != NULL && size == 6 && memcmp(data, "goodix", 6) == 0, "one by the beginning of its name");
+	data = darwin_image_file("fw", "image/yupik_ipa_fws.mdt", &size, NULL);
+	CHECK(data != NULL && size == 3 && memcmp(data, "ipa", 3) == 0, "a file of the firmware partition's image/ is in the pack without it");
+	CHECK(darwin_image_file("fw", "image/modem_pr/mcfg/mbn_sw.txt", &size, NULL) == NULL,
+	    "one further down is not told from others of its name: none");
 	CHECK(darwin_image_file("fw", "outside.bin", &size, NULL) == NULL, "an entry past the pack's end is no file");
 	CHECK(darwin_image_file("fw", "wraps.bin", &size, NULL) == NULL, "nor one whose size wraps");
 	CHECK(darwin_firmware_pack_file(1, &name, &size) != NULL && strcmp(name, "Goodix_fw.bin") == 0, "the second one: %s", name);

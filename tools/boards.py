@@ -159,7 +159,7 @@ BOARD_SCHEMA = {
                   'uart_pins': ([int], True), 'uart_function': (int, True), 'enable_ppid': (int, True),
                   'sw_ctrl': (int, True), 'supplies': ([str], True), 'supply_mv': ([int], True), 'rf_clock': (str, True),
                   'firmware': (str, False), 'rampatch': (str, False), 'nvm': (str, False)},
-    'bt_wcn6750': {'serial_engine': (int, True), 'wrapper': (int, True)},
+    'bt_wcn6750': {'serial_engine': (int, True), 'wrapper': (int, True), 'supplies': ([str], False)},
     'speaker': {'sda': (int, True), 'scl': (int, True), 'addresses': ([int], True), 'interrupts': ([int], True),
                 'sound_pins': ([int], True), 'sound_function': (int, True), 'tdm': (int, False)},
     'buttons': {'pon': (int, True), 'volume_up': (int, True), 'pon_name': (str, False), 'volume_up_name': (str, False)},
@@ -171,7 +171,7 @@ BOARD_SCHEMA = {
     'gpu': {'model': (str, True), 'chip_id': (int, True), 'firmware': (str, True), 'gmem_kb': (int, True),
             'primitive_fifo': (int, True), 'hang_cycles': (int, True), 'uche_cmdq_config': (int, False),
             'speed_fuse': (int, True), 'gaming_fuse': (int, True), 'highest_bank_bit': (int, True),
-            'gcc_debug_gpucc': (int, True), 'zap_must_authenticate': (bool, False),
+            'gcc_debug_gpucc': (int, True), 'zap_must_authenticate': (bool, False), 'zap_memory': (int, False),
             'speeds_khz': ([int], True), 'speed_levels': ([int], True), 'default_speed': (int, True), 'speed_bins': ([int], False),
             'alt_model': (str, False), 'alt_bins': ([int], False)},
     'mic': {'codec_reset': (int, True)},
@@ -756,6 +756,9 @@ def load(problems=None):
         bt = data.get('bluetooth')
         if bt is not None:
             bluetooth_problems(f'{rel} [bluetooth]', bt, problems)
+        rails = data.get('bt_wcn6750', {}).get('supplies')
+        if rails is not None and (len(rails) != 6 or len(set(rails)) != 6 or any(not re.fullmatch(r'[a-z0-9]{1,7}', n) for n in rails)):
+            problems.add(f'{rel} [bt_wcn6750]', 'supplies: six different names of RPMh\'s, each of 1 to 7 letters and digits')
         touch = data.get('touch')
         if touch is not None:
             wires = list(touch['bus_pins']) + [touch['interrupt']] + list(touch.get('vendor_pins', [])) + \
@@ -873,6 +876,8 @@ def load(problems=None):
                 problems.add(f'{rel} [gpu]', f'speed_bins: each bin (0 to 255) once, with 1 to {len(speeds)} of speeds_khz')
             if not re.fullmatch(r'[A-Za-z0-9._-]+', gpu['firmware']):
                 problems.add(f'{rel} [gpu]', 'firmware: the name of a directory of the small image, without slashes')
+            if gpu.get('zap_memory', 0x1000) & 0xfff or gpu.get('zap_memory', 1) == 0:
+                problems.add(f'{rel} [gpu]', 'zap_memory: the address of a reserved region, in whole pages')
             if gpu['chip_id'] == 0:
                 problems.add(f'{rel} [gpu]', 'chip_id must not be 0')
             if ('alt_model' in gpu) != ('alt_bins' in gpu) or not 1 <= len(gpu.get('alt_bins', [0])) <= 2:
@@ -1175,7 +1180,8 @@ def table_text(socs, boards):
             out.append((f'\t\t\t{files},\n' if files else '') + '\t\t},')
         wcn = board.get('bt_wcn6750')
         if wcn:
-            out.append(f'\t\t.bt_wcn6750 = {{ .serial_engine = {wcn["serial_engine"]:#x}, .wrapper = {wcn["wrapper"]:#x} }},')
+            rails = f', .supply = {{ {", ".join(c_string(n) for n in wcn["supplies"])} }}' if 'supplies' in wcn else ''
+            out.append(f'\t\t.bt_wcn6750 = {{ .serial_engine = {wcn["serial_engine"]:#x}, .wrapper = {wcn["wrapper"]:#x}{rails} }},')
         touch = board.get('touch')
         if touch:
             pins, clocks = touch['bus_pins'], touch['clocks']
@@ -1268,6 +1274,8 @@ def table_text(socs, boards):
                 bins = (gpu['alt_bins'] * 2)[:2]        # (one bin: twice, an empty place would be bin 0)
                 out.append(f'\t\t\t.alt_model = {c_string(gpu["alt_model"])}, '
                            f'.alt_bins = {{ {bins[0]:#x}, {bins[1]:#x} }},')
+            if 'zap_memory' in gpu:
+                out.append(f'\t\t\t.zap_memory = {gpu["zap_memory"]:#010x},')
             out += [
                 f'\t\t\t.chip_id = {gpu["chip_id"]:#010x}, .gmem_bytes = {gpu["gmem_kb"]} * 1024,',
                 f'\t\t\t.primitive_fifo = {gpu["primitive_fifo"]:#010x}, .hang_cycles = {gpu["hang_cycles"]:#x}, '

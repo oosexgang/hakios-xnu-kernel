@@ -588,6 +588,7 @@ class Check(Sandbox):
             ('default-speed = <2>;', 'default-speed = <2>;\n\t\talt-model = "Adreno 643";\n\t\talt-bins = <1 2 3>;', 'one or two speed bins'),
             ('default-speed = <2>;', 'default-speed = <2>;\n\t\talt-model = "Adreno 643";\n\t\talt-bins = <0xac>;', None),
             ('default-speed = <2>;', 'default-speed = <2>;\n\t\tzap-must-authenticate = "yes";', 'bool expected'),
+            ('default-speed = <2>;', 'default-speed = <2>;\n\t\tzap-memory = <0x8b51a010>;', 'in whole pages'),
         ]
         for old, new, reason in cases:
             with self.subTest(reason=reason):
@@ -775,10 +776,11 @@ class Generate(Sandbox):
         self.assertNotIn('.gpu = {', boards.table_text(*boards.load()))
         self.soc('\tthermal {', GPU_SOC + '\tthermal {')
         path.write_text(path.read_text().replace('"cpufreq-epss"', '"cpufreq-epss", "gpu-a660"') +
-                        GPU.replace('\t};\n};', '\t\talt-model = "Adreno 643";\n\t\talt-bins = <0xac>;\n\t\tzap-must-authenticate;\n\t};\n};'))
+                        GPU.replace('\t};\n};', '\t\talt-model = "Adreno 643";\n\t\talt-bins = <0xac>;\n\t\tzap-memory = <0x8b51a000>;\n\t\tzap-must-authenticate;\n\t};\n};'))
         text = boards.table_text(*boards.load())
         for expected in ('DARWIN_HAS_CPUFREQ_EPSS | DARWIN_HAS_GPU_A660,', '.model = "Adreno 642", .firmware = "fw-phone",',
                          '.alt_model = "Adreno 643", .alt_bins = { 0xac, 0xac },',       # (not bin 0 in the empty place)
+                         '.zap_memory = 0x8b51a000,',
                          '.chip_id = 0x06060010, .gmem_bytes = 1536 * 1024,', '.uche_cmdq_config = 0x0,',
                          '.gcc_debug_gpucc = 0x13c, .zap_must_authenticate = 1,', '.speed_count = 2, .default_speed = 2,',
                          '.speeds_khz = { 285000, 490000 },', '.speed_levels = { 64, 144 },',

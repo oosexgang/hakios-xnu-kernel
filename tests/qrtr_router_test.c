@@ -327,8 +327,8 @@ not_believed(void)
 	says(&a, QRTR_DEL_CLIENT, THEM, 7, 0, 0);
 	darwin_qrtr_down(&a);
 	CHECK(darwin_qrtr_services(&a) == 0 && a.peer == 0, "down: nothing of theirs is left");
-	for (unsigned i = 1; i < 16; i++) {
-		CHECK(darwin_qrtr_open(&a.ops, receive, NULL, NULL) != NULL, "sixteen ports");
+	for (unsigned i = 1; i < countof(a.ports); i++) {
+		CHECK(darwin_qrtr_open(&a.ops, receive, NULL, NULL) != NULL, "as many as there are");
 	}
 	CHECK(darwin_qrtr_open(&a.ops, receive, NULL, NULL) == NULL, "not seventeen");
 }

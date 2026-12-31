@@ -1,6 +1,6 @@
 /*
  * The QMI NAS parser (bsd/dev/board/modem/nas.c), compiled as it is, given the serving system's answer as the modem sends it.
- * What is tested: the network's name in TLV 0x10 is what the network sent, cut to what is kept, and nothing in it that
+ * What is tested: the network's name in TLV 0x12 is what the network sent, cut to what is kept, and nothing in it that
  * is not printable ASCII reaches the state the log and kern.darwin.cellular_operator are made from: an escape, a
  * line's end or a byte of UTF-8 is a '?', and a zero ends the name.
  *
@@ -29,7 +29,8 @@ serving_system(const void *name, uint8_t length)
 	at += 4;
 	frame[at++] = 1, frame[at++] = 6, frame[at++] = 0;              /* the serving system: registered, CS, PS, 3GPP, 1 radio: LTE */
 	frame[at++] = 1, frame[at++] = 1, frame[at++] = 1, frame[at++] = 3, frame[at++] = 1, frame[at++] = 8;
-	frame[at++] = 0x10, frame[at++] = (uint8_t)(5 + length), frame[at++] = 0;
+	frame[at++] = 0x10, frame[at++] = 1, frame[at++] = 0, frame[at++] = 1;                  /* not roaming */
+	frame[at++] = 0x12, frame[at++] = (uint8_t)(5 + length), frame[at++] = 0;
 	frame[at++] = 262 & 0xff, frame[at++] = 262 >> 8, frame[at++] = 2, frame[at++] = 0, frame[at++] = length;
 	memcpy(frame + at, name, length);
 	at += length;
@@ -56,6 +57,7 @@ plain_name(void)
 
 	CHECK(darwin_nas_apply(&state, frame, serving_system("Telekom.de", 10)) == 1, "a change");
 	CHECK(state.registered && state.mcc == 262 && state.mnc == 2, "registered with 262-02 (%u-%u)", state.mcc, state.mnc);
+	CHECK(state.serving_radio == 8 && state.calls == 1 && state.packets == 1, "on LTE, attached for both");
 	CHECK(strcmp(state.operator_name, "Telekom.de") == 0, "the name as sent: \"%s\"", state.operator_name);
 	CHECK(darwin_nas_apply(&state, frame, serving_system("Telekom.de", 10)) == 0, "the same again: no change");
 }
@@ -94,12 +96,32 @@ long_name(void)
 	CHECK(all_printable(state.operator_name), "nothing but printable ASCII kept");
 }
 
+/* the signal of the radio it is registered on, whichever others are told of, and no reading that is none */
+static void
+signals(void)
+{
+	static const uint8_t wcdma[] = { 0x13, 3, 0, (uint8_t)-80, 0, 0 }, lte[] = { 0x14, 6, 0, (uint8_t)-70, 0, (uint8_t)-101, 0xff, 0, 0 };
+	static const uint8_t no_lte[] = { 0x14, 6, 0, 0, 0, 0, 0x80, 0, 0 };
+	static const uint8_t head[] = { 2, 1, 0, 0x4f, 0, 0, 0, 2, 4, 0, 0, 0, 0, 0 };
+	struct darwin_nas_state state = { 0 };
+	uint8_t f[64];
+
+	(void)darwin_nas_apply(&state, frame, serving_system("x", 1));
+	memcpy(f, head, sizeof(head));
+	memcpy(f + sizeof(head), wcdma, sizeof(wcdma));
+	memcpy(f + sizeof(head) + sizeof(wcdma), lte, sizeof(lte));
+	f[5] = 7 + sizeof(wcdma) + sizeof(lte);
+	CHECK(darwin_nas_apply(&state, f, 7u + f[5]) == 1 && state.dbm == -101 && state.radio_interface == 8 && state.bars == 3, "LTE's: %d", state.dbm);
+	memcpy(f + sizeof(head) + sizeof(wcdma), no_lte, sizeof(no_lte));
+	CHECK(darwin_nas_apply(&state, f, 7u + f[5]) == 1 && state.dbm == -80 && state.radio_interface == 5, "the other's: %d", state.dbm);
+}
+
 int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "plain_name", plain_name }, { "escape_in_name", escape_in_name }, { "utf8_and_zero", utf8_and_zero },
-		{ "long_name", long_name },
+		{ "long_name", long_name }, { "signals", signals },
 	};
 
 	if (argc < 2) {

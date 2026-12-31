@@ -209,13 +209,21 @@ firmware_pack(uint32_t *files, uint64_t *size)
 	return pack;
 }
 
+/*
+ * A file of the pack by its name. The loader keeps no folders: "image/NAME", as the modem's side has the files of the phone's firmware
+ * partition, is NAME there. What lies further down (image/modem_pr/mcfg/...: many files of one name) is not in it to be told apart.
+ */
 static const uint8_t *
 firmware_pack_file(const char *name, uint64_t *size)
 {
+	static const char folder[] = "image/";
 	uint32_t files;
 	uint64_t pack_size;
 	const uint8_t *pack;
 
+	if (strncmp(name, folder, sizeof(folder) - 1) == 0) {
+		name += sizeof(folder) - 1;
+	}
 	if ((pack = firmware_pack(&files, &pack_size)) == NULL) {
 		return NULL;
 	}

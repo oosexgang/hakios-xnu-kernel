@@ -12,7 +12,9 @@ struct darwin_nas_state {
 	uint8_t radio_interface; /* QMI NAS: 4 GSM, 5 UMTS, 8 LTE, 12 NR */
 	int16_t dbm;            /* LTE/NR RSRP; GSM/UMTS RSSI */
 	uint8_t bars;           /* 0 until registration and a valid signal reading */
-	uint16_t mcc, mnc;      /* the current PLMN (serving system TLV 0x10); 0: none told */
+	uint8_t serving_radio;  /* the radio it is registered on, numbered the same; 0: none told */
+	uint8_t calls, packets; /* attached for calls, and for packets: 1 yes, 2 no, 0 not known */
+	uint16_t mcc, mnc;      /* the current PLMN (serving system TLV 0x12); 0: none told */
 	char operator_name[32]; /* its description, as the network gives it; "" when none */
 };
 

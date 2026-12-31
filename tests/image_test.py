@@ -104,6 +104,17 @@ class Payload(unittest.TestCase):
         self.assertEqual(image.payload_entries(made), [('loader.efi', LOADER), ('kernel', KERNEL), ('firmware', image.FIRMWARE),
                                                        ('cmdline', b'a=1 b\0')])
 
+    def test_the_modem_s_files_are_asked_for_with_the_modem(self):
+        for cmdline, asked in (('a=1 modem=1 b', True), ('modem=1', True), ('modem=0', False), ('modem_step=2 xmodem=1', False), ('', False)):
+            with tempfile.TemporaryDirectory() as work:
+                Path(work, 'k').write_bytes(KERNEL)
+                subprocess.run(['python3', str(ROOT / 'boot/loader/mkpayload.py'), '-o', 'p.bin', 'kernel=k', '--cmdline', cmdline],
+                               cwd=work, check=True, capture_output=True)
+                wanted = dict(image.payload_entries(Path(work, 'p.bin').read_bytes()))['firmware']
+            self.assertEqual(wanted, image.firmware_wanted(cmdline), cmdline)
+            self.assertEqual(b'modem.b*' in wanted.split(b'\n'), asked, cmdline)
+            self.assertIn(b'a*_zap.*', wanted.split(b'\n'))
+
     def test_what_is_not_a_payload_is_said_to_be(self):
         with self.assertRaisesRegex(SystemExit, 'not a payload'):
             image.payload_entries(b'ELF!' + bytes(20))

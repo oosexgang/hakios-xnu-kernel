@@ -258,6 +258,8 @@
 		// gaming-fuse = <0x1ed>;       // qcom,gpu-gaming-bin
 		// highest-bank-bit = <14>;     // qcom,highest-bank-bit; 14 with LPDDR4X whatever the tree says (a6xx_init)
 		// gcc-debug-gpucc = <0x13c>;   // the GPU clock controller in GCC's debug multiplexer (Linux's debugcc)
+		// zap-memory = <0x8b71a000>;   // where the zap shader goes: the reserved-memory region (gpu_micro_code) the
+		//                              // GPU's zap-shader node points at. Never a guess: another phone's is in use here
 		// zap-must-authenticate;       // stop when TrustZone does not confirm the zap shader. Without it the driver
 		//                              // goes on with the one presumed to remain from the firmware
 		// speeds-khz = <285000 365000 443000 490000>; // qcom,gpu-pwrlevels of the phone's speed bin, slowest first
@@ -346,11 +348,13 @@
 		// nvm = "msnv11.bin";          // its configuration, sent after the patch; without either the ROM runs as it is
 	// };
 
-	// A WCN6750's Bluetooth wired as redwood has it (feature "bluetooth-wcn6750", bsd/dev/board/bluetooth/bt_wcn6750.c): the
-	// pins, clock votes and supplies are that phone's, so only a phone wired the same way lists it; the clock
+	// A WCN6750's Bluetooth on serial engine 7 of an SM7325 (feature "bluetooth-wcn6750", bsd/dev/board/bluetooth/bt_wcn6750.c):
+	// the UART's pins and clock votes are that chip's, the supplies are named below; the clock
 	// controller, the pins and RPMh are the SoC file's. bt=2 hands the controller to Darwin.
 	// bt-wcn6750 {
 		// serial-engine = <0x0099c000>; // the UART's serial engine (qupv3_se7_4uart, qcom,qup_uart@99c000)
 		// wrapper = <0x009c0000>;       // that engine's QUP wrapper (qupv3_0, qcom,wrapper-core)
+		// supplies = "ldob19", "smpb7", "smpb1", "smpb8", "smpc1", "ldoc11";  // RPMh's names of its io, aon, rfa1, rfa2,
+		//                              // ipa-2p2 and asd supplies: all six, or none where they are redwood's
 	// };
 };

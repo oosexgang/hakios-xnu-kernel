@@ -17,6 +17,9 @@ import argparse, struct
 # (the zap shader's name is in Android's GPU driver alone, by the GPU's model: no device tree says it, and without the file no
 # Adreno of these generations starts)
 FIRMWARE = b'a*_zap.*\n'
+# The modem's image, its data path's (the IPA) and the table of its services: read only when the modem is asked for, as they
+# are 85 MB of the phone's memory.
+FIRMWARE_MODEM = b'modem.mdt\nmodem.b*\n*_ipa_fws.*\n*.jsn\n'
 
 ap = argparse.ArgumentParser()
 ap.add_argument('-o', '--output', required=True)
@@ -38,7 +41,7 @@ for item in args.items:
     add(name, open(path, 'rb').read())
 names = [item.split('=', 1)[0] for item in args.items]
 if 'kernel' in names and 'firmware' not in names:
-    add('firmware', FIRMWARE)
+    add('firmware', FIRMWARE + (FIRMWARE_MODEM if 'modem=1' in args.cmdline.split() else b''))
 if args.cmdline:
     add('cmdline', args.cmdline.encode() + b'\0')
 if args.physbase:

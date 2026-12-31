@@ -349,6 +349,12 @@ darwin_adreno_init(void)
 		adreno_profile = NULL;
 		return;
 	}
+	if (adreno_profile->zap_memory == 0) {
+		printf("adreno: disabled: nothing says which memory this phone keeps for the zap shader (gpu { } zap-memory); the system "
+		    "draws with its software renderer\n");
+		adreno_profile = NULL;
+		return;
+	}
 	printf("adreno: %s: %s (chip %#x), %u speeds up to %u MHz, default %u MHz\n", adreno_profile->board, adreno_profile->model,
 	    adreno_profile->chip_id, adreno_profile->speed_count - 1, adreno_profile->speeds[adreno_profile->speed_count - 1].khz / 1000,
 	    adreno_profile->speeds[adreno_profile->default_speed].khz / 1000);

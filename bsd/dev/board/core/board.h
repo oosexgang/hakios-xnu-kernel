@@ -151,6 +151,7 @@ struct darwin_board {
 		uint32_t speed_fuse, gaming_fuse;       /* where in the fuses the speed and gaming bins are */
 		uint32_t highest_bank_bit;
 		uint32_t gcc_debug_gpucc;       /* the GPU clock controller's place in GCC's debug multiplexer */
+		uint32_t zap_memory;            /* the 8 KB the phone keeps for the zap shader; 0: not said (adreno_profile.h) */
 		uint8_t zap_must_authenticate;  /* stop when TrustZone does not confirm the zap shader */
 		uint8_t speed_count, default_speed;     /* how many of speeds_khz; the one to run at, counted from 1 */
 		uint32_t speeds_khz[6], speed_levels[6];        /* the core clock's steps and their supply levels */
@@ -335,9 +336,10 @@ struct darwin_board {
 	} bluetooth;
 
 	/* a WCN6750's Bluetooth wired as redwood's (board: bt-wcn6750 { }, feature "bluetooth-wcn6750"): its UART's serial
-	 * engine and that engine's QUP wrapper */
+	 * engine and that engine's QUP wrapper, and RPMh's names of its supplies in the driver's order; "": redwood's */
 	struct {
 		uint32_t serial_engine, wrapper;
+		char supply[6][8];
 	} bt_wcn6750;
 
 	/* the speaker's two amplifiers (board: speaker { }): the I2C bus they share and what tells them apart */

@@ -862,6 +862,13 @@ scenario_universal_subsystems(void)
 	dtb_begin(&db, "reserved-memory");
 	dtb_prop_u32(&db, "#address-cells", 2);
 	dtb_prop_u32(&db, "#size-cells", 2);
+	dtb_begin(&db, "gpu_micro_code_region@8b51a000");
+	dtb_prop_u32(&db, "phandle", 77);
+	{
+		uint32_t r[4] = { 0, 0x8b51a000u, 0, 0x2000u };
+		dtb_prop(&db, "reg", dt_push_u32s(buf16, r, 4), sizeof(buf16));
+	}
+	dtb_end(&db);
 	dtb_begin(&db, "cmd-db@85fe0000");
 	dtb_prop_str(&db, "compatible", "qcom,cmd-db");
 	{
@@ -1074,6 +1081,9 @@ scenario_universal_subsystems(void)
 		uint8_t b48[48];
 		dtb_prop(&db, "reg", dt_push_u32s(b48, r, 12), sizeof(b48));
 	}
+	dtb_begin(&db, "zap-shader");
+	dtb_prop_u32(&db, "memory-region", 77);
+	dtb_end(&db);
 	dtb_end(&db);
 
 	/* arm,scmi shmem + mailbox */
@@ -1146,6 +1156,10 @@ scenario_universal_subsystems(void)
 		    info.touch_kind, info.has_spmi, info.buttons_pon, info.buttons_vol_up);
 		return 1;
 	}
+	if (imported.gpu.zap_memory != 0x8b51a000u) {
+		fprintf(stderr, "scenario_universal_subsystems: the zap shader's memory is %#x\n", imported.gpu.zap_memory);
+		return 1;
+	}
 	if (imported.touch.serial_engine != 0x00988000u ||
 	    imported.touch.data_in != 20 || imported.touch.reset != 30 || imported.touch.interrupt != 31 ||
 	    strcmp(imported.touch.io_supply, "ldob1") != 0) {
@@ -1185,6 +1199,182 @@ scenario_touch_makers(void)
 		if (scenario_universal_subsystems() != 0 || touch_features != makers[i].feature) {
 			fprintf(stderr, "scenario_touch_makers: %s: features %#x, not %#x\n", makers[i].compatible, touch_features,
 			    makers[i].feature);
+			failed = 1;
+		}
+	}
+	return failed;
+}
+
+/*
+ * Phones that are not the one this was written on: what is read is what their trees say, and what is not said is not made up. The
+ * numbers are those of Linux's trees of these chips (sm8350.dtsi, sdm845.dtsi, sm6350.dtsi, kodiak.dtsi).
+ */
+static int
+scenario_other_chips(void)
+{
+	static const struct {
+		const char *soc, *gcc, *gpu;            /* the root's name of the chip, its clock controller's, its GPU's */
+		uint32_t chipid;                        /* qcom,chipid; 0: not in the tree */
+		uint32_t zap;                           /* the zap shader's memory; 0: not in the tree */
+		int zap_linked;                         /* the GPU's node points at it, and its name says nothing */
+		const char *freq;
+		const char *radio;
+		uint32_t fuse, first_bit;               /* gpu-speed-bin */
+		uint32_t want_chip, want_zap, want_fuse;
+		int want_osm, want_bluetooth, want_gpu;
+		uint32_t rails;                         /* how many of the radio's six supplies the tree names */
+	} phones[] = {
+		{ "qcom,sm8350", "qcom,gcc-sm8350", "qcom,adreno-660.1", 0, 0x8b51a000, 1, "qcom,cpufreq-epss", "qcom,wcn6750-bt", 0, 0,
+		    0x06060001, 0x8b51a000, 0, 0, 0, 1, 6 },
+		{ "qcom,sdm845", "qcom,gcc-sdm845", "qcom,adreno-630.2", 0, 0x8c415000, 1, "qcom,cpufreq-hw", "qcom,wcn3990-bt", 0, 0,
+		    0, 0x8c415000, 0, 1, 0, 0, 6 },
+		{ "qcom,sm6350", "qcom,gcc-sm6350", "qcom,adreno-619.0", 0, 0xf0d00000, 0, "qcom,cpufreq-hw", "qcom,wcn3990-bt", 0x2015, 0,
+		    0, 0xf0d00000, 0, 1, 0, 0, 6 },
+		/* (a chip in no list at all, as every one sold after this was written is) */
+		{ "qcom,sm9999", "qcom,gcc-sm9999", "qcom,adreno-43050a01", 0, 0, 0, "qcom,cpufreq-hw", "qcom,wcn7850-bt", 0, 0,
+		    0, 0, 0, 1, 0, 0, 6 },
+		/* (sold under a name of its own: the clock controller's says which chip it is) */
+		{ "qcom,yupik", "qcom,yupik-gcc", "qcom,kgsl-3d0", 0x06030500, 0x8b71a000, 0, "qcom,cpufreq-hw", "qcom,wcn6750-bt", 0x1e9, 5,
+		    0x06030500, 0x8b71a000, 0x1e9, 0, 1, 1, 6 },
+		/* (the same, and one supply not said: none is guessed, and its Bluetooth stays off) */
+		{ "qcom,yupik", "qcom,yupik-gcc", "qcom,kgsl-3d0", 0x06030500, 0x8b71a000, 0, "qcom,cpufreq-hw", "qcom,wcn6750-bt", 0x1e9, 5,
+		    0x06030500, 0x8b71a000, 0x1e9, 0, 0, 1, 5 },
+		{ "qcom,sm7325", "qcom,yupik-gcc", "qcom,kgsl-3d0", 0, 0, 0, "qcom,cpufreq-hw-epss", "qcom,wcn3990-bt", 0x1e9, 2,
+		    0x06030500, 0, 0x1e9, 0, 0, 1, 6 },
+	};
+	int failed = 0;
+
+	for (unsigned i = 0; i < sizeof(phones) / sizeof(phones[0]); i++) {
+		static struct dtb_buf db;
+		static struct uefi_fdt_info info;
+		uint8_t b[24];
+		char name[48];
+
+		dtb_init(&db);
+		dtb_begin(&db, "");
+		dtb_prop_str(&db, "model", "Another Phone");
+		dtb_prop_str(&db, "compatible", phones[i].soc);
+		dtb_prop_u32(&db, "#address-cells", 2);
+		dtb_prop_u32(&db, "#size-cells", 2);
+		if (phones[i].zap != 0) {
+			dtb_begin(&db, "reserved-memory");
+			dtb_prop_u32(&db, "#address-cells", 2);
+			dtb_prop_u32(&db, "#size-cells", 2);
+			snprintf(name, sizeof(name), "%s@%x", phones[i].zap_linked ? "memory" : "gpu_micro_code_region", phones[i].zap);
+			dtb_begin(&db, name);
+			dtb_prop_u32(&db, "phandle", 5);
+			dtb_prop(&db, "reg", dt_push_u32s(b, (uint32_t[]){ 0, phones[i].zap, 0, 0x2000 }, 4), 16);
+			dtb_end(&db);
+			dtb_end(&db);
+		}
+		dtb_begin(&db, "soc@0");
+		dtb_prop_u32(&db, "#address-cells", 2);
+		dtb_prop_u32(&db, "#size-cells", 2);
+		/* (before the clock controller: the order of a tree's nodes says nothing) */
+		dtb_begin(&db, "cpufreq@18591000");
+		dtb_prop_str(&db, "compatible", phones[i].freq);
+		dtb_prop(&db, "reg", dt_push_u32s(b, (uint32_t[]){ 0, 0x18591000, 0, 0x1000 }, 4), 16);
+		dtb_end(&db);
+		dtb_begin(&db, "gpu@3d00000");
+		dtb_prop_str(&db, "compatible", phones[i].gpu);
+		if (phones[i].chipid != 0) {
+			dtb_prop_u32(&db, "qcom,chipid", phones[i].chipid);
+		}
+		dtb_prop(&db, "reg", dt_push_u32s(b, (uint32_t[]){ 0, 0x03d00000, 0, 0x40000 }, 4), 16);
+		if (phones[i].zap_linked) {
+			dtb_begin(&db, "zap-shader");
+			dtb_prop_u32(&db, "memory-region", 5);
+			dtb_end(&db);
+		}
+		dtb_end(&db);
+		if (phones[i].fuse != 0) {
+			dtb_begin(&db, "qfprom@780000");
+			dtb_prop_str(&db, "compatible", "qcom,qfprom");
+			dtb_prop(&db, "reg", dt_push_u32s(b, (uint32_t[]){ 0, 0x00780000, 0, 0x7000 }, 4), 16);
+			snprintf(name, sizeof(name), "gpu-speed-bin@%x", phones[i].fuse);
+			dtb_begin(&db, name);
+			dtb_prop(&db, "bits", dt_push_u32s(b, (uint32_t[]){ phones[i].first_bit, 8 }, 2), 8);
+			dtb_end(&db);
+			dtb_end(&db);
+		}
+		dtb_begin(&db, "clock-controller@100000");
+		dtb_prop_str(&db, "compatible", phones[i].gcc);
+		dtb_prop(&db, "reg", dt_push_u32s(b, (uint32_t[]){ 0, 0x00100000, 0, 0x1f0000 }, 4), 16);
+		dtb_end(&db);
+		for (uint32_t r = 0; r < 6; r++) {
+			static const char *const rails[6] = { "ldob3", "smpb7", "smpb1", "smpb8", "smpc1", "ldoc9" };
+
+			snprintf(name, sizeof(name), "rpmh-regulator-%s", rails[r]);
+			dtb_begin(&db, name);
+			dtb_prop_str(&db, "qcom,resource-name", rails[r]);
+			dtb_begin(&db, "regulator");
+			dtb_prop_u32(&db, "phandle", 9 + r);
+			dtb_end(&db);
+			dtb_end(&db);
+		}
+		dtb_begin(&db, "geniqup@9c0000");
+		dtb_prop_u32(&db, "#address-cells", 2);
+		dtb_prop_u32(&db, "#size-cells", 2);
+		dtb_begin(&db, "serial@99c000");
+		dtb_prop_str(&db, "compatible", "qcom,geni-uart");
+		dtb_prop(&db, "reg", dt_push_u32s(b, (uint32_t[]){ 0, 0x0099c000, 0, 0x4000 }, 4), 16);
+		dtb_begin(&db, "bluetooth");
+		for (uint32_t r = 0; r < phones[i].rails; r++) {
+			static const char *const roles[6] = { "qcom,bt-vdd-io-supply", "qcom,bt-vdd-aon-supply", "qcom,bt-vdd-rfa1-supply",
+				"qcom,bt-vdd-rfa2-supply", "qcom,bt-vdd-ipa-2p2-supply", "qcom,bt-vdd-asd-supply" };
+
+			dtb_prop_u32(&db, roles[r], 9 + r);
+		}
+		dtb_prop_str(&db, "compatible", phones[i].radio);
+		dtb_prop(&db, "qcom,bt-reset-gpio", dt_push_u32s(b, (uint32_t[]){ 3, 85, 0 }, 3), 12);
+		dtb_prop(&db, "qcom,bt-sw-ctrl-gpio", dt_push_u32s(b, (uint32_t[]){ 3, 86, 0 }, 3), 12);
+		dtb_end(&db);
+		dtb_end(&db);
+		dtb_end(&db);
+		dtb_end(&db);
+		dtb_end(&db);
+		if (!uefi_fdt_parse(db.out, dtb_finish(&db), &info)) {
+			fprintf(stderr, "scenario_other_chips: %s: not read\n", phones[i].soc);
+			return 1;
+		}
+		if (info.gpu_chip_id != phones[i].want_chip || info.gpu_zap_memory != phones[i].want_zap ||
+		    info.gpu_speed_fuse != phones[i].want_fuse || info.cpufreq_osm != phones[i].want_osm ||
+		    info.has_bt_wcn6750 != phones[i].want_bluetooth || info.gpu_auto != phones[i].want_gpu ||
+		    strcmp(info.bt_supply[1], "smpb7") != 0 || (info.bt_supply[5][0] != 0) != (phones[i].rails == 6)) {
+			fprintf(stderr, "scenario_other_chips: %s: chip %#x, zap %#llx, fuse %#x, osm %d, bluetooth %d, gpu %d, supply \"%s\"\n",
+			    phones[i].soc, info.gpu_chip_id, (unsigned long long)info.gpu_zap_memory, info.gpu_speed_fuse,
+			    info.cpufreq_osm, info.has_bt_wcn6750, info.gpu_auto, info.bt_supply[1]);
+			failed = 1;
+		}
+	}
+	return failed;
+}
+
+/* The storage's host controller is a standard one: found whichever maker's name its node has. */
+static int
+scenario_storage_makers(void)
+{
+	static const char *const makers[] = { "qcom,ufshc", "mediatek,mt6895-ufshci", "samsung,exynos-ufs", "jedec,ufs-2.0" };
+	static const int found[] = { 1, 1, 1, 1 };
+	int failed = 0;
+
+	for (unsigned i = 0; i < sizeof(makers) / sizeof(makers[0]); i++) {
+		static struct dtb_buf db;
+		static struct uefi_fdt_info info;
+		uint8_t b[16];
+
+		dtb_init(&db);
+		dtb_begin(&db, "");
+		dtb_prop_str(&db, "compatible", "maker,chip");
+		dtb_prop_u32(&db, "#address-cells", 2);
+		dtb_prop_u32(&db, "#size-cells", 2);
+		dtb_begin(&db, "ufs@11270000");
+		dtb_prop_str(&db, "compatible", makers[i]);
+		dtb_prop(&db, "reg", dt_push_u32s(b, (uint32_t[]){ 0, 0x11270000, 0, 0x2300 }, 4), 16);
+		dtb_end(&db);
+		dtb_end(&db);
+		if (!uefi_fdt_parse(db.out, dtb_finish(&db), &info) || (info.ufs == 0x11270000) != found[i]) {
+			fprintf(stderr, "scenario_storage_makers: %s: %#llx\n", makers[i], (unsigned long long)info.ufs);
 			failed = 1;
 		}
 	}
@@ -1235,6 +1425,8 @@ main(int argc, char **argv)
 		{ "board_given_choose", scenario_board_given_choose },
 		{ "universal_subsystems", scenario_universal_subsystems },
 		{ "touch_makers", scenario_touch_makers },
+		{ "other_chips", scenario_other_chips },
+		{ "storage_makers", scenario_storage_makers },
 		{ "generic_uefi_no_fdt", scenario_generic_uefi_no_fdt },
 	};
 	if (argc < 2) {

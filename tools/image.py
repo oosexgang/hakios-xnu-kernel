@@ -60,6 +60,7 @@ import defconfig  # noqa: E402  (SETUP/configs)
 
 PAYLOAD_MAGIC = 0x50554E58      # "XNUP" (boot/loader/mkpayload.py)
 FIRMWARE = b'a*_zap.*\n'         # the phone's own files the loader reads beside those its device tree names (mkpayload.py)
+FIRMWARE_MODEM = b'modem.mdt\nmodem.b*\n*_ipa_fws.*\n*.jsn\n'     # ... and with modem=1
 IDENTITY_MAGIC = b'IDNT'        # an identity blob (mkidentity.py --blob)
 PLACEHOLDER = b'darwin-placeholder'     # what the placeholder identity puts in a loader, and a real one never does
 DEFAULT_DEFCONFIG = 'phone_first'
@@ -82,6 +83,11 @@ def plain_name(file):
 
 
 # ---- the payload ----------------------------------------------------------------------------------------------------
+
+def firmware_wanted(cmdline):
+    """The payload's "firmware" entry for a kernel started with CMDLINE, as mkpayload.py makes it."""
+    return FIRMWARE + (FIRMWARE_MODEM if 'modem=1' in cmdline.split() else b'')
+
 
 def payload_pack(entries):
     """An XNUP container of [(name, bytes)], as mkpayload.py writes one."""
@@ -295,8 +301,9 @@ def build(options):
     preset = options.defconfig or DEFAULT_DEFCONFIG
     cmdline = boot_arguments(board, preset)
     preset = Path(preset).name.removesuffix('_defconfig')     # (a file of one's own: its name, not where it is)
-    # (what mkpayload.py asks for beside what the phone's device tree names: the GPU's zap shader)
-    entries = [('loader.efi', loader), ('kernel', kernel), ('firmware', FIRMWARE), ('cmdline', cmdline.encode() + b'\0')]
+    # (what mkpayload.py asks for beside what the phone's device tree names: the GPU's zap shader, the modem's image)
+    entries = [('loader.efi', loader), ('kernel', kernel), ('firmware', firmware_wanted(cmdline)),
+               ('cmdline', cmdline.encode() + b'\0')]
     identity = None
     if options.identity:
         identity = identity_blob(options.identity, options.model)

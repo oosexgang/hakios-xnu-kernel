@@ -182,6 +182,18 @@ static const struct supply {
 };
 #define SUPPLIES                (sizeof(supplies) / sizeof(supplies[0]))
 
+/*
+ * RPMh's name of supply I: as the board has the radio wired, else redwood's. The voltages are the radio's own. (All six or none
+ * of them: supplies_known(). One phone's names beside another's would put a voltage on a rail that is something else's.)
+ */
+static const char *
+supply_name(unsigned i)
+{
+	const char *const wired = darwin_board()->bt_wcn6750.supply[i];
+
+	return wired[0] != 0 ? wired : supplies[i].name;
+}
+
 static vm_offset_t se, qup, gcc, tlmm;
 static int level;                       /* bt= */
 
@@ -226,13 +238,21 @@ static bool
 supplies_known(void)
 {
 	bool all = true;
+	unsigned named = 0;
 
 	for (unsigned i = 0; i < SUPPLIES; i++) {
-		const uint32_t address = darwin_soc_rpmh_address(supplies[i].name);
+		named += darwin_board()->bt_wcn6750.supply[i][0] != 0;
+	}
+	if (named != 0 && named != SUPPLIES) {
+		say("bt: the board names %u of the radio's %u supplies: none is switched on\n", named, (unsigned)SUPPLIES);
+		return false;
+	}
+	for (unsigned i = 0; i < SUPPLIES; i++) {
+		const uint32_t address = darwin_soc_rpmh_address(supply_name(i));
 
-		say("bt: supply %s, %s: RPMh %#x\n", supplies[i].name, supplies[i].what, address);
+		say("bt: supply %s, %s: RPMh %#x\n", supply_name(i), supplies[i].what, address);
 		if (address == 0 || (address >> 16 & 0x7) != 4) {
-			say("bt: %s is no regulator RPMh knows\n", supplies[i].name);
+			say("bt: %s is no regulator RPMh knows\n", supply_name(i));
 			all = false;
 		}
 	}
@@ -244,10 +264,10 @@ supplies_on(void)
 {
 	for (unsigned i = 0; i < SUPPLIES; i++) {
 		uint32_t voted;         /* (never withdrawn: see cleanup()) */
-		const char *const problem = darwin_soc_regulator_on(supplies[i].name, supplies[i].millivolts, &voted);
+		const char *const problem = darwin_soc_regulator_on(supply_name(i), supplies[i].millivolts, &voted);
 
 		if (problem != NULL) {
-			say("bt: supply %s not switched on: %s\n", supplies[i].name, problem);
+			say("bt: supply %s not switched on: %s\n", supply_name(i), problem);
 			return false;
 		}
 	}

@@ -124,7 +124,8 @@ struct uefi_fdt_info {
 	uint64_t bt_se, bt_wrapper;
 	uint16_t bt_enable_ppid;
 	int16_t bt_sw_ctrl;
-	int has_bt_wcn6750;
+	int has_bt_wcn6750, bt_is_wcn6750;
+	char bt_supply[6][8];           /* RPMh's names of its supplies, in the order of struct darwin_board's; "": not said */
 	int has_bt_uart;
 
 	/* Clocks, display, backlight & Adreno */
@@ -145,6 +146,9 @@ struct uefi_fdt_info {
 	int has_gpu_init_pwrlevel;
 	char gpu_model[24];
 	int gpu_auto;
+	uint64_t gpu_zap_memory, gpu_zap_memory_size;   /* the memory kept for the GPU's zap shader */
+	uint32_t gpu_tree_speed_fuse, gpu_tree_gaming_fuse;     /* the bins' places in the fuses, as the tree has them */
+	int is_yupik;                   /* an SM7325 or SC7280, whatever it is sold as: by its clock controller's name */
 
 	uint64_t thermal_tsens[8];
 	uint32_t thermal_tsens_count;
@@ -593,6 +597,8 @@ struct fdt_node_state {
 	uint32_t gpu_chipid, gpu_gmem, gpu_hbb, gpu_init_pwrlevel;
 	int has_gpu_init_pwrlevel;
 	int in_pwrlevels;
+	uint32_t fuse_bits[2];
+	int has_fuse_bits;
 	uint32_t pwr_freqs_khz[6], pwr_levels[6], pwr_count;
 
 	/* SPI touch & QUP */
@@ -607,6 +613,8 @@ struct fdt_node_state {
 
 	/* Bluetooth, LPASS, Sound */
 	uint32_t bt_reset_ph, bt_reset_pin, bt_sw_ph, bt_sw_pin;
+	uint32_t bt_supply_ph[6];
+	int is_wcn6750_bt, is_yupik_gcc;
 	int has_bt_reset, has_bt_sw;
 	uint64_t swrm_io_base, swrm_hctl, lpi_slew;
 	int has_mi2s;
@@ -998,7 +1006,75 @@ fdt_commit_reserved(struct uefi_fdt_info *info, const struct fdt_node_state *st)
 			info->splash_base = base;
 			info->splash_size = size;
 		}
+	} else if (fdt_has_prefix(st->name, "gpu_micro") || fdt_has_prefix(st->name, "gpu-micro") || fdt_has_prefix(st->name, "zap")) {
+		/* (by its name; what the GPU's own node points at goes before it: fdt_commit_zap()) */
+		if (info->gpu_zap_memory == 0) {
+			info->gpu_zap_memory = base;
+			info->gpu_zap_memory_size = size;
+		}
 	}
+}
+
+/* The memory of the zap shader: the reserved region its node points at, inside the GPU's node or as an image of TrustZone's */
+static void
+fdt_commit_zap(struct uefi_fdt_info *info, const struct fdt_node_state *st)
+{
+	const struct fdt_phandle_entry *re;
+
+	if (st->mem_region_phandle == 0 || !(fdt_strstr(st->name, "zap-shader") || fdt_strstr(st->name, "zap_shader") ||
+	    fdt_strstr(st->qcom_fw_name, "_zap") || fdt_strstr(st->fw_name, "_zap"))) {
+		return;
+	}
+	re = fdt_find_phandle(st->mem_region_phandle);
+	if (re != NULL && re->reg0 != 0) {
+		info->gpu_zap_memory = re->reg0;
+		info->gpu_zap_memory_size = re->size0;
+	}
+}
+
+/*
+ * The chip ID in the name Linux's trees give a GPU: "qcom,adreno-635.0" is 0x06030500, "qcom,adreno-43050a01" is that
+ * number itself (adreno_device.c, find_chipid()). 0: no such name.
+ */
+static uint32_t
+fdt_adreno_chip(const uint8_t *pval, uint32_t plen)
+{
+	static const char prefix[] = "qcom,adreno-";
+	const uint32_t skip = (uint32_t)sizeof(prefix) - 1u;
+
+	for (uint32_t i = 0; i < plen;) {
+		const char *s = (const char *)(pval + i);
+		uint32_t n = 0, hex = 0, digits = 0;
+
+		while (i + n < plen && s[n] != 0) {
+			n++;
+		}
+		if (i + n >= plen) {
+			break;
+		}
+		if (n > skip && fdt_has_prefix(s, prefix)) {
+			const char *d = s + skip;
+
+			if (n == skip + 5u && d[3] == '.' && d[0] >= '1' && d[0] <= '9' && d[1] >= '0' && d[1] <= '9' &&
+			    d[2] >= '0' && d[2] <= '9' && d[4] >= '0' && d[4] <= '9') {
+				return (uint32_t)(d[0] - '0') << 24 | (uint32_t)(d[1] - '0') << 16 | (uint32_t)(d[2] - '0') << 8 |
+				    (uint32_t)(d[4] - '0');
+			}
+			for (; digits < n - skip; digits++) {
+				const char c = d[digits];
+
+				if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+					break;
+				}
+				hex = hex << 4 | (uint32_t)(c <= '9' ? c - '0' : c - 'a' + 10);
+			}
+			if (digits == 8u && n == skip + 8u) {
+				return hex;
+			}
+		}
+		i += n + 1u;
+	}
+	return 0;
 }
 
 struct a6xx_defaults {
@@ -1059,10 +1135,11 @@ fdt_commit_gpu(struct uefi_fdt_info *info, const struct fdt_node_state *st)
 		}
 		info->adreno_rscc = fdt_reg_named(st, "rscc", 0xffffffffu);
 	}
-	if (chip == 0 && fdt_streq(info->soc, "sm7325")) {
-		chip = 0x06030500u;
-	}
 	def = fdt_find_a6xx(chip);
+	if (def == NULL && info->is_yupik) {
+		chip = 0x06030500u;             /* (its only GPU: a tree may leave the number out, or have the name it is sold by) */
+		def = fdt_find_a6xx(chip);
+	}
 	if (def == NULL) {
 		return;
 	}
@@ -1072,11 +1149,9 @@ fdt_commit_gpu(struct uefi_fdt_info *info, const struct fdt_node_state *st)
 	info->gpu_highest_bank_bit = st->gpu_hbb ? st->gpu_hbb : def->hbb;
 	info->gpu_primitive_fifo = def->fifo;
 	info->gpu_hang_cycles = def->hang;
-	if (fdt_streq(info->soc, "sm7325") || (chip & 0xffffff00u) == 0x06030500u) {
-		info->gpu_speed_fuse = def->speed_fuse;
-		info->gpu_gaming_fuse = def->gaming_fuse;
-		info->gpu_gcc_debug_gpucc = def->debug_gpucc;
-	}
+	info->gpu_speed_fuse = def->speed_fuse;
+	info->gpu_gaming_fuse = def->gaming_fuse;
+	info->gpu_gcc_debug_gpucc = def->debug_gpucc;
 	if (st->pwr_count > 0) {
 		uint32_t cnt = st->pwr_count <= 6u ? st->pwr_count : 6u;
 		uint32_t khz[6], lvl[6], orig_idx[6];
@@ -1184,6 +1259,9 @@ fdt_commit_node(struct uefi_fdt_info *info, int depth, struct fdt_node_state *st
 		if (st->kind & FDT_NODE_PSCI) {
 			info->psci_hvc = st->psci_hvc;
 		}
+		if (st->is_yupik_gcc) {
+			info->is_yupik = 1;
+		}
 		if ((st->kind & FDT_NODE_CPU) && st->reg_count >= 1) {
 			uint64_t mpidr = st->reg_base[0];
 			int shift = ((mpidr & 0xffULL) == 0 && (mpidr & 0xff00ULL) != 0) ? 8 : 0;
@@ -1243,15 +1321,11 @@ fdt_commit_node(struct uefi_fdt_info *info, int depth, struct fdt_node_state *st
 				}
 			}
 			info->cpufreq_domain_size = min_sz ? (uint32_t)min_sz : 0x1000u;
-			if (!st->cpufreq_is_epss && !fdt_streq(info->soc, "sm7325") &&
-			    !fdt_streq(info->soc, "sc7280") && !fdt_streq(info->soc, "sm8350")) {
-				/* Keep OSM only for SDM845/SM8150/SM8250-era qcom,cpufreq-hw */
-				if (fdt_streq(info->soc, "sdm845") || fdt_streq(info->soc, "sm8150") ||
-				    fdt_streq(info->soc, "sm8250") || fdt_streq(info->soc, "sc7180") ||
-				    fdt_streq(info->soc, "sm6350") || fdt_streq(info->soc, "sm7225")) {
-					info->cpufreq_osm = 1;
-				}
-			}
+			/*
+			 * Which of the two layouts is the node's own word: a name with "epss" in it is one, plain "cpufreq-hw" the
+			 * other (cpufreq_hw.h), on every chip (but for two: uefi_fdt_parse())
+			 */
+			info->cpufreq_osm = !st->cpufreq_is_epss;
 		}
 		if ((st->kind & FDT_NODE_TLMM) && st->reg_count >= 1 && info->tlmm == 0) {
 			uint64_t base = st->reg_base[0], size = st->reg_size[0];
@@ -1492,6 +1566,13 @@ fdt_commit_node(struct uefi_fdt_info *info, int depth, struct fdt_node_state *st
 	    parent->reg_count >= 1 && info->bt_se == 0) {
 		info->bt_se = parent->reg_base[0];
 		info->has_bt_uart = 1;
+		info->bt_is_wcn6750 = st->is_wcn6750_bt || fdt_strstr(st->name, "wcn6750");
+		for (unsigned i = 0; i < 6u; i++) {
+			if (st->bt_supply_ph[i] != 0) {
+				fdt_resolve_supply_name(b, struct_end, off_strings, size_strings, st->bt_supply_ph[i],
+				    info->bt_supply[i], sizeof(info->bt_supply[i]));
+			}
+		}
 		if (st->has_bt_reset) {
 			const struct fdt_phandle_entry *ge = fdt_find_phandle(st->bt_reset_ph);
 			if (ge != NULL && ge->spmi_bus_idx >= 0 && (uint32_t)ge->spmi_bus_idx < FDT_MAX_SPMI_BUSES &&
@@ -1527,6 +1608,16 @@ fdt_commit_node(struct uefi_fdt_info *info, int depth, struct fdt_node_state *st
 	if ((st->kind2 & FDT_NODE2_CAM_IFE_SMMU) && st->iommu_count >= 1u && info->camera_stream[0] == 0) {
 		info->camera_stream[0] = st->iommu_id[0];
 		info->camera_stream[1] = st->iommu_mask[0];
+	}
+
+	fdt_commit_zap(info, st);
+	if (parent != NULL && (parent->kind & FDT_NODE_QFPROM) && fdt_strstr(st->name, "gpu") && st->unit_addr != 0) {
+		/* (the driver reads eight bits from the sixth on: another chip's bin, kept otherwise, is not read at all) */
+		if (fdt_strstr(st->name, "speed") && st->has_fuse_bits && st->fuse_bits[0] == 5u && st->fuse_bits[1] == 8u) {
+			info->gpu_tree_speed_fuse = st->unit_addr;
+		} else if (fdt_strstr(st->name, "gaming")) {
+			info->gpu_tree_gaming_fuse = st->unit_addr;
+		}
 	}
 
 	/* Clocks, Display, Panel Backlight, Adreno, TSENS */
@@ -1795,7 +1886,8 @@ fdt_match_compatible(struct fdt_node_state *st, const uint8_t *pval, uint32_t pl
 	if (fdt_compat_has(pval, plen, "arm,gic-v3", 1)) {
 		st->kind |= FDT_NODE_GICV3;
 	}
-	if (fdt_compat_has(pval, plen, "qcom,ufshc", 0) || fdt_compat_has(pval, plen, "jedec,ufs", 0)) {
+	if (fdt_compat_has(pval, plen, "qcom,ufshc", 0) || fdt_compat_has(pval, plen, "jedec,ufs", 0) ||
+	    fdt_compat_has(pval, plen, "-ufshci", 0) || fdt_compat_has(pval, plen, "exynos-ufs", 0)) {
 		st->kind |= FDT_NODE_UFSHC;
 	}
 	if (fdt_compat_has(pval, plen, "arm,pl011", 1)) {
@@ -1916,6 +2008,9 @@ fdt_match_compatible(struct fdt_node_state *st, const uint8_t *pval, uint32_t pl
 	}
 	if (fdt_compat_has(pval, plen, "bluetooth", 0) || fdt_compat_has(pval, plen, "-bt", 0)) {
 		st->kind2 |= FDT_NODE2_BT_DEV;
+		if (fdt_compat_has(pval, plen, "wcn6750", 0)) {
+			st->is_wcn6750_bt = 1;
+		}
 	}
 	if (fdt_compat_has(pval, plen, "qcom,tx-macro", 0)) {
 		st->kind2 |= FDT_NODE2_TX_MACRO;
@@ -1935,6 +2030,10 @@ fdt_match_compatible(struct fdt_node_state *st, const uint8_t *pval, uint32_t pl
 	}
 	if (fdt_compat_has(pval, plen, "qcom,gcc", 0) || fdt_compat_has(pval, plen, "-gcc", 0)) {
 		st->kind |= FDT_NODE_GCC;
+		if (fdt_compat_has(pval, plen, "yupik", 0) || fdt_compat_has(pval, plen, "sc7280", 0) ||
+		    fdt_compat_has(pval, plen, "sm7325", 0)) {
+			st->is_yupik_gcc = 1;
+		}
 	}
 	if (fdt_compat_has(pval, plen, "qcom,dispcc", 0) || fdt_compat_has(pval, plen, "-dispcc", 0)) {
 		st->kind |= FDT_NODE_DISPCC;
@@ -1948,6 +2047,9 @@ fdt_match_compatible(struct fdt_node_state *st, const uint8_t *pval, uint32_t pl
 	if (fdt_compat_has(pval, plen, "qcom,kgsl-3d0", 1) ||
 	    (fdt_compat_has(pval, plen, "qcom,adreno", 0) && !fdt_compat_has(pval, plen, "gmu", 0))) {
 		st->kind |= FDT_NODE_ADRENO_GPU;
+		if (st->gpu_chipid == 0) {
+			st->gpu_chipid = fdt_adreno_chip(pval, plen);
+		}
 	}
 	if (fdt_compat_has(pval, plen, "qcom,gmu", 0) || fdt_compat_has(pval, plen, "qcom,kgsl-gmu", 0) ||
 	    fdt_compat_has(pval, plen, "-gmu", 0)) {
@@ -2196,6 +2298,19 @@ fdt_parse_prop(const uint8_t *b, uint32_t struct_end, uint32_t off_strings, uint
 		st->panel_bl_inv_dbv = 1;
 	} else if (fdt_streq(pname, "qcom,chipid") && plen == 4u) {
 		st->gpu_chipid = fdt_be32(pval);
+	} else if (fdt_streq(pname, "bits") && plen == 8u) {
+		st->fuse_bits[0] = fdt_be32(pval);
+		st->fuse_bits[1] = fdt_be32(pval + 4);
+		st->has_fuse_bits = 1;
+	} else if (fdt_has_prefix(pname, "qcom,bt-vdd-") && plen >= 4u) {
+		/* (in the order the driver has them: bsd/dev/board/bluetooth/bt_wcn6750.c) */
+		static const char *const rails[6] = { "io-supply", "aon-supply", "rfa1-supply", "rfa2-supply", "ipa-2p2-supply", "asd-supply" };
+
+		for (unsigned i = 0; i < 6u; i++) {
+			if (fdt_streq(pname + 12, rails[i])) {
+				st->bt_supply_ph[i] = fdt_be32(pval);
+			}
+		}
 	} else if (fdt_streq(pname, "qcom,gmem-size") && plen == 4u) {
 		st->gpu_gmem = fdt_be32(pval);
 	} else if (fdt_streq(pname, "qcom,highest-bank-bit") && plen == 4u) {
@@ -2595,6 +2710,7 @@ uefi_fdt_parse(const void *dtb, uint32_t max_bytes, struct uefi_fdt_info *info)
 {
 	const uint8_t *b = (const uint8_t *)dtb;
 	uint32_t magic, totalsize, off_struct, off_strings, size_struct, size_strings;
+	unsigned bt_supplies = 0;
 
 	memset(info, 0, sizeof(*info));
 	fdt_phandle_count = 0;
@@ -2634,6 +2750,13 @@ uefi_fdt_parse(const void *dtb, uint32_t max_bytes, struct uefi_fdt_info *info)
 	if (!fdt_walk_dtb(b, totalsize, off_struct, off_strings, size_struct, size_strings, info, 1)) {
 		return 0;
 	}
+	if (fdt_streq(info->soc, "sm7325") || fdt_streq(info->soc, "sc7280") || fdt_streq(info->soc, "qcm6490") ||
+	    fdt_streq(info->soc, "qcs6490")) {
+		info->is_yupik = 1;
+	}
+	if (info->is_yupik || fdt_streq(info->soc, "sm8350")) {
+		info->cpufreq_osm = 0;          /* (these have no OSM, whatever the node is called) */
+	}
 	if (!fdt_walk_dtb(b, totalsize, off_struct, off_strings, size_struct, size_strings, info, 2)) {
 		return 0;
 	}
@@ -2652,13 +2775,26 @@ uefi_fdt_parse(const void *dtb, uint32_t max_bytes, struct uefi_fdt_info *info)
 
 	/* Safe IPA firmware stem default when DTB omits firmware-name */
 	if (info->modem_ipa_firmware[0] == 0 && info->modem_ipa_memory != 0 && info->ipa_registers != 0) {
-		const char *def_fw = fdt_streq(info->soc, "sm7325") ? "yupik_ipa_fws" : "ipa_fws";
+		const char *def_fw = info->is_yupik ? "yupik_ipa_fws" : "ipa_fws";
 		fdt_copy_str(info->modem_ipa_firmware, sizeof(info->modem_ipa_firmware),
 		    (const uint8_t *)def_fw, (uint32_t)str_len(def_fw));
 	}
 
-	/* Match dedicated WCN6750 UART wiring when QCOM WCN6750 Bluetooth sits on TLMM pin + WPSS SE */
-	if (info->has_bt_uart && info->bt_se != 0 && info->bt_wrapper != 0 &&
+	/* The tree's own word for where the GPU's bins are goes before the table's */
+	if (info->gpu_auto && info->gpu_tree_speed_fuse != 0) {
+		info->gpu_speed_fuse = info->gpu_tree_speed_fuse;
+		info->gpu_gaming_fuse = info->gpu_tree_gaming_fuse;
+	}
+
+	/*
+	 * That radio's driver switches the clocks of one serial engine of an SM7325's clock controller: on another chip, or with
+	 * another radio on that wire, it would write to registers that are something else. And it raises six supplies to set
+	 * voltages: where the tree does not name each of them, none is guessed.
+	 */
+	for (unsigned i = 0; i < 6u; i++) {
+		bt_supplies += info->bt_supply[i][0] != 0;
+	}
+	if (bt_supplies == 6u && info->has_bt_uart && info->bt_is_wcn6750 && info->is_yupik && info->bt_se == 0x0099c000u && info->bt_wrapper != 0 &&
 	    info->wifi_pin[1] >= 0 && info->bt_sw_ctrl >= 0) {
 		info->has_bt_wcn6750 = 1;
 	}
@@ -2826,7 +2962,8 @@ uefi_synthesize_board_text(char *buf, uint32_t cap, const struct uefi_fdt_info *
 	int have_ipa = (info->ipa_registers != 0 && info->ipa_shared != 0 && info->ipa_gsi != 0);
 	int have_adreno_blocks = (info->adreno_gpu != 0 && info->adreno_gmu != 0 && info->adreno_gpucc != 0 &&
 	    info->adreno_cx_misc != 0 && info->adreno_rscc != 0 && info->adreno_smmu != 0 &&
-	    info->adreno_pdc != 0 && info->adreno_qfprom != 0 && info->clocks_gcc != 0 && have_rpmh);
+	    info->adreno_pdc != 0 && info->adreno_qfprom != 0 && info->clocks_gcc != 0 && have_rpmh &&
+	    info->gpu_zap_memory != 0 && info->gpu_zap_memory < 0x100000000ULL && info->gpu_zap_memory_size >= 0x2000u);
 
 	if (cap < 64 || !info->found || plat == NULL) {
 		return 0;
@@ -3088,6 +3225,14 @@ uefi_synthesize_board_text(char *buf, uint32_t cap, const struct uefi_fdt_info *
 	if (info->has_bt_wcn6750) {
 		buf_append_fmt_u64(buf, cap, &len, "bt_wcn6750.serial_engine", info->bt_se);
 		buf_append_fmt_u64(buf, cap, &len, "bt_wcn6750.wrapper", info->bt_wrapper);
+		for (uint32_t i = 0; i < 6u; i++) {
+			char key[32];
+
+			if (info->bt_supply[i][0] != 0) {
+				format_into(key, sizeof(key), "bt_wcn6750.supply[%u]", i);
+				buf_append_fmt_str(buf, cap, &len, key, info->bt_supply[i]);
+			}
+		}
 	}
 	if (info->has_bt_uart) {
 		buf_append_fmt_u64(buf, cap, &len, "bluetooth.serial_engine", info->bt_se);
@@ -3121,6 +3266,7 @@ uefi_synthesize_board_text(char *buf, uint32_t cap, const struct uefi_fdt_info *
 		buf_append_fmt_str(buf, cap, &len, "gpu.model", info->gpu_model);
 		buf_append_fmt_str(buf, cap, &len, "gpu.firmware", "fw");
 		buf_append_fmt_u64(buf, cap, &len, "gpu.chip_id", info->gpu_chip_id);
+		buf_append_fmt_u64(buf, cap, &len, "gpu.zap_memory", info->gpu_zap_memory);
 		buf_append_fmt_u64(buf, cap, &len, "gpu.gmem_bytes", info->gpu_gmem_bytes);
 		buf_append_fmt_u64(buf, cap, &len, "gpu.primitive_fifo", info->gpu_primitive_fifo);
 		buf_append_fmt_u64(buf, cap, &len, "gpu.hang_cycles", info->gpu_hang_cycles);

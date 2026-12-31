@@ -201,7 +201,7 @@ adreno_step_zap_signature(void)
  * The rest of what Linux does with the zap shader (mdt_loader.c: qcom_mdt_pas_init,
  * qcom_mdt_load; adreno_gpu.c: zap_shader_load_mdt): after the header (step 12), TrustZone is
  * told where the image will be -- the two pages the device tree reserves for it
- * (reserved-memory gpu_micro_code@8b71a000, the zap-shader node's memory-region) --, the image's
+ * (reserved-memory gpu_micro_code, the zap-shader node's memory-region; gpu { } zap-memory) --, the image's
  * one segment (the file a660_zap.b02, relocatable: at the start of that memory) is put there,
  * and TrustZone is asked to authenticate it and run it. The vendor's driver does this before it
  * starts the 3D core's command processor (a6xx_rb_start: a6xx_microcode_load), Linux after;
@@ -218,7 +218,7 @@ adreno_step_zap_signature(void)
  * (Step 21 is what tells whether the 3D core gets out of secure mode with it.) There was a
  * boot-arg adreno_zap=0 for the second and later runs of a started phone; nothing reads it now.
  */
-#define ZAP_MEMORY              0x8b71a000ull
+#define ZAP_MEMORY              (adreno_profile->zap_memory)   /* (never 0: darwin_adreno_init()) */
 #define ZAP_MEMORY_SIZE         0x2000u
 
 /* TrustZone is to give the zap shader up, and its memory with it. */

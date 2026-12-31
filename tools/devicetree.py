@@ -661,6 +661,11 @@ def from_dts(text, panel=None):
             adreno['gpucc'] = unit_address(node)
         if (re.fullmatch(r'kgsl-smmu@[0-9a-fA-F]+', node.name) or 'kgsl_smmu' in node.labels) and unit_address(node):
             adreno['smmu'] = unit_address(node)
+        if 'zap-shader' in node.name or 'zap_shader' in node.name:
+            region = referred(tree, node.props.get('memory-region'))
+            if region is not None and unit_address(region):
+                notes.append(f"the GPU's zap shader goes to {unit_address(region):#x} ({region.name}): the board's gpu {{ }} "
+                             'zap-memory, without which the GPU is not started')
         if 'qcom,qfprom' in compatible and unit_address(node):
             adreno.setdefault('qfprom', unit_address(node))
         if ('qcom,qpnp-power-on' in compatible or any(re.fullmatch(r'qcom,pm[a-z0-9]+-pon', c) for c in compatible)) \

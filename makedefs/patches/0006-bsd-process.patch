@@ -507,7 +507,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  #include <sys/kern_memorystatus.h>
 +#include "memory_floor.h"
 +
-+/* the floor under the memory limits of a few of the system's daemons (memory_floor.h), boot-arg memfloor=MB */
++/* the floor under the memory limits of a few of the system's programs (memory_floor.h), boot-arg memfloor=MB */
 +static TUNABLE(uint32_t, memory_floor_mb, "memfloor", MEMORY_FLOOR_DEFAULT_MB);
 +
 +static const char *

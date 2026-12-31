@@ -42,6 +42,21 @@ darwin_firmware_read(struct darwin_firmware *file, const char *root, const char 
 	return true;
 }
 
+/* ... and the phone's partition one more, in a folder */
+bool
+darwin_modem_file(struct darwin_firmware *file, const char *path, uint64_t most)
+{
+	*file = (struct darwin_firmware){ 0 };
+	if (strcmp(path, "image/modem_pr/so/b.mbn") != 0) {
+		return false;
+	}
+	file->data = kalloc_data(3, 0);
+	memcpy((void *)(uintptr_t)file->data, "so!", 3);
+	file->size = 3;
+	file->ours = true;
+	return true;
+}
+
 /* ---- the modem's ----------------------------------------------------------------------------------------------- */
 
 #define FILE_A          "/readonly/firmware/image/mcfg/a.mbn"
@@ -129,6 +144,18 @@ a_read(void)
 	CHECK(sent_count == 1 && is_block(&sent[0], 4, 900, 100), "the last block is short");
 	say_to(sent[0].from, TFTP_ACK, 4, NULL, 0);
 	CHECK(sent_count == 0 && ports_open() == 1 && held == 0 && darwin_tqftp_counts().served == 1, "over: %u held", held);
+	end();
+}
+
+/* one that only the phone's partition has */
+static void
+from_the_partition(void)
+{
+	begin();
+	ASK(TFTP_RRQ, "/readonly/firmware/image/modem_pr/so/b.mbn\0octet");
+	CHECK(sent_count == 1 && sent[0].length == 7 && memcmp(sent[0].data, "\0\3\0\1so!", 7) == 0, "its one block");
+	ASK(TFTP_RRQ, "/readonly/firmware/image/modem_pr/so/c.mbn\0octet");
+	CHECK(is_error(&sent[0], TFTP_ENOENT, "file not found"), "and one that nobody has");
 	end();
 }
 
@@ -308,7 +335,7 @@ int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
-		{ "a_read", a_read }, { "whole_blocks", whole_blocks }, { "a_part", a_part }, { "many_blocks", many_blocks },
+		{ "a_read", a_read }, { "whole_blocks", whole_blocks }, { "from_the_partition", from_the_partition }, { "a_part", a_part }, { "many_blocks", many_blocks },
 		{ "a_write", a_write }, { "refused", refused }, { "busy", busy }, { "nothing_left", nothing_left },
 	};
 

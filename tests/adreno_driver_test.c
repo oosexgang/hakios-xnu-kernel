@@ -540,6 +540,22 @@ error_text(void)
 	    "no escape, DEL or byte above 0x7e in the log");
 }
 
+/* where the zap shader goes: where the board says, else the two chips' it was tried on, else nowhere */
+static void
+zap_memory_of_the_phone(void)
+{
+	struct darwin_board b;
+
+	memset(&b, 0, sizeof(b));
+	CHECK(adreno_zap_memory(&b) == 0, "a board without a chip's name");
+	b.soc = "sm7325";
+	CHECK(adreno_zap_memory(&b) == 0x8b71a000ull, "a board file from before the key");
+	b.soc = "sm8350";
+	CHECK(adreno_zap_memory(&b) == 0, "another chip's place is not guessed");
+	b.gpu.zap_memory = 0x8b51a000u;
+	CHECK(adreno_zap_memory(&b) == 0x8b51a000ull, "the phone's own word");
+}
+
 /* a zap shader's header file of three bytes: refused, and no byte past its end is read (the sanitizers say so) */
 static void
 zap_header_short(void)
@@ -688,6 +704,7 @@ main(int argc, char **argv)
 		{ "stop_as_asked_keeps_cx", stop_as_asked_keeps_cx },
 		{ "stop_with_cx_not_ours", stop_with_cx_not_ours }, { "short_answer", short_answer }, { "error_text", error_text },
 		{ "zap_header_short", zap_header_short },
+		{ "zap_memory_of_the_phone", zap_memory_of_the_phone },
 		{ "generic_zero_fuses_no_debug_mux", generic_zero_fuses_no_debug_mux },
 		{ "far_gpu", far_gpu },
 	};
