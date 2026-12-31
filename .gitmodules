@@ -6,3 +6,7 @@
 	path = modem-engine
 	url = https://github.com/oosexgang/hxnu-modem-engine.git
 	branch = main
+[submodule "gpu"]
+	path = gpu
+	url = https://github.com/oosexgang/hakios-metal.git
+	branch = main

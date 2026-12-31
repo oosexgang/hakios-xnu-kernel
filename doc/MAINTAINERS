@@ -224,7 +224,7 @@ F:	iokit/Kernel/MiniIOMobileFramebuffer.cpp
 F:	iokit/Kernel/MiniIOMobileFramebuffer.h
 F:	iokit/Kernel/MiniIOMobileFramebufferUserClient.cpp
 F:	iokit/Kernel/MiniIOAccelerator.cpp
-F:	gpu/
+F:	gpu
 T:	tests/board_gpu_test.cpp
 T:	tests/display_pace_test.cpp
 T:	tests/framebuffer_test.cpp

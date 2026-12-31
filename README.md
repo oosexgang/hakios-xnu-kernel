@@ -20,7 +20,8 @@ copied here: `makedefs/assemble.sh` fetches the pinned release, puts our files i
   * `bsd` - The BSD part: the drivers (`dev/board`), the GSI's (`dev/gsi`), APFS and the file system in memory (`miscfs`)
   * `config` - The machine configurations
   * `EXTERNAL_HEADERS` - Headers of Apple's closed parts that the open release lacks
-  * `gpu` - The [GPU driver](gpu/README.md): Metal on the phone's GPU or on its processor
+  * `gpu` - The GPU driver: Metal on the phone's GPU or on its processor, a submodule:
+    [hakios-metal](https://github.com/oosexgang/hakios-metal)
   * `iokit` - Stand-ins for Apple's closed kernel extensions: the display, IOSurface, the GPU, the keystore, the battery
   * `libkern` - The code signing policy in the place of Apple's (`amfi`)
   * `makedefs` - The pinned release, the patches to Apple's files, and the scripts that assemble, check and build

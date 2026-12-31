@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true  # (the modem's sources are links into modem-engine/)
       - name: Tools
         # (the runner's package mirror is not always there, and has been seen to hang: each try has four
         # minutes, and there are three before the job gives up)
