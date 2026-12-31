@@ -1,1 +1,0 @@
-../../modem-engine/kernel/protocol/gsi_modem.h
